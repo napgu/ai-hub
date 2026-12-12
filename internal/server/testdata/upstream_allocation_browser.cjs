@@ -153,6 +153,8 @@ async function main() {
     await page.evaluate(() => { hide("notice"); window.scrollTo(0, 0); });
     await page.screenshot({path: path.join(screenshots, "upstream-allocation-desktop.png"), fullPage: true});
     await page.setViewportSize({width: 390, height: 844});
+    // Match the folded add-account section of a fresh mobile visit.
+    await page.locator("#upstream-add-details").evaluate((node) => { node.open = false; });
     await page.locator(".upstream-history-filter").evaluate((node) => { node.open = false; });
     await card().locator(".upstream-account-details").evaluate((node) => { node.open = false; });
     await page.evaluate(() => window.scrollTo(0, 0));

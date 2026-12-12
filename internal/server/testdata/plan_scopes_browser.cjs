@@ -59,6 +59,8 @@ const memberState = {
 
 async function dashboard(browser, viewport, user, hash, handler) {
   const page = await browser.newPage({viewport, locale: "zh-CN"});
+  // Use the active window of the day and month subscriptions in the fixture.
+  await page.clock.setFixedTime(new Date("2026-11-25T12:00:00Z"));
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.route("**/*", async route => {

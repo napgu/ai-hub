@@ -14,16 +14,24 @@ const state = {user: member, recently_verified: true, login_methods: {password: 
   devices: [{id: "device", name: "开发工作站", status: "active"}],
   api_keys: [{id: "key", device_id: "device", name: "工作凭证", key_prefix: "gw_synthetic", status: "active"}]};
 const billing = {user: member, cash_balance_usd: "12.345678", source_disabled: {day: false, week: false, month: false, cash: false},
-  subscriptions: {month: {enabled: true, quota_usd: "200", remaining_usd: "165.25", period_count: 0, current_period_number: 2,
-    period_started_at: "2099-10-01T00:00:00Z", period_ends_at: "2099-11-01T00:00:00Z", expires_at: null}},
+  subscriptions: [{id: "subscription-month", name: "标准月额度", tier: "month", enabled: true, quota_usd: "200",
+    remaining_usd: "165.25", period_count: 1, current_period_number: 1, period_started_at: "2026-12-01T00:00:00+08:00",
+    period_ends_at: "2027-01-01T00:00:00+08:00", expires_at: "2027-01-01T00:00:00+08:00"}],
   ledger_entries: [], pagination: {offset: 0, limit: 50, has_more: false}};
-const usage = {summary: {requests: 128, tokens: 987650, error_rate: 0.0156, charged_usd: "4.00235000", cache_rate: 0.62},
-  requests: [{requested_at: "2026-10-05T08:15:00Z", completed_at: "2026-10-05T08:16:00Z", request_id: "request-1", user_id: "member",
-    model: "gpt-6-astra", state: "completed", http_status: 200, device_id: "device", api_key_id: "key", input_tokens: 4200, output_tokens: 760}]};
+const requests = [
+  ["2026-12-12T21:15:00+08:00", "gpt-6.3-astra", 200],
+  ["2026-12-12T21:13:00+08:00", "gemini-3.8-flash-high", 200],
+  ["2026-12-12T20:50:00+08:00", "gpt-6.3-astra", 429],
+];
+const usage = {summary: {requests: 128, tokens: 987650, error_rate: 0.0156, charged_usd: "4.00235", cache_rate: 0.62},
+  requests: requests.map(([at, model, status], index) => ({requested_at: at, completed_at: at, request_id: `request-${index + 1}`,
+    user_id: member.id, model, state: status === 200 ? "completed" : "failed", http_status: status,
+    device_id: "device", api_key_id: "key", input_tokens: 4200, output_tokens: 760}))};
 
 async function fixture(browser, options = {}) {
-  const context = await browser.newContext({viewport: {width: 1440, height: 1080}, locale: "zh-CN", colorScheme: "light", ...options});
+  const context = await browser.newContext({viewport: {width: 1440, height: 1080}, locale: "zh-CN", timezoneId: "Asia/Shanghai", colorScheme: "light", ...options});
   const page = await context.newPage();
+  await page.clock.setFixedTime(new Date("2026-12-13T10:24:00+08:00"));
   const errors = [], writes = [];
   let signedIn = false;
   page.on("pageerror", (error) => errors.push(error.message));
@@ -36,7 +44,9 @@ async function fixture(browser, options = {}) {
     const send = (value, status = 200, contentType = "application/json") => route.fulfill({status, contentType,
       headers: {"Content-Security-Policy": csp}, body: typeof value === "string" ? value : JSON.stringify(value)});
     if (["/", "/recover"].includes(url.pathname)) return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
+    if (url.pathname === "/auth/oidc/callback") return send(fs.readFileSync(path.join(assets, "oidc-callback.html"), "utf8"), 200, "text/html");
     const files = {"/static/app.js": ["app.js", "application/javascript"], "/static/theme.js": ["theme.js", "application/javascript"],
+      "/static/oidc-callback.js": ["oidc-callback.js", "application/javascript"],
       "/static/style.css": ["style.css", "text/css"], "/static/favicon.svg": ["favicon.svg", "image/svg+xml"]};
     if (files[url.pathname]) {
       const [name, type] = files[url.pathname];
@@ -44,6 +54,8 @@ async function fixture(browser, options = {}) {
     }
     if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
     if (url.pathname === "/auth/oidc/config") return send({enabled: true});
+    if (url.pathname === "/auth/oidc/complete") return send({status: "registration_required", flow_id: "fixture-flow",
+      masked_email: "li***@example.test", expires_at: "2026-12-13T10:30:00+08:00"});
     if (url.pathname === "/site/community") return send({community: null});
     if (url.pathname === "/admin/site") return send({community: null, recharge: null});
     if (url.pathname === "/admin/model-catalog") return send({models: [{id: "gpt-example"}]});
@@ -63,6 +75,53 @@ const currentTheme = (page) => page.locator("html").getAttribute("data-theme");
 const choice = (page, value) => page.locator(`[data-theme-choice="${value}"]:visible`).first();
 const settled = (page) => page.waitForFunction(() => ["overview-subscriptions", "overview-recent-requests"].every((id) => document.getElementById(id).getAttribute("aria-busy") === "false"));
 const noOverflow = async (page, label) => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, label);
+// Computed sRGB colors from the styles actually served to Chromium.
+const luminance = (color) => (color.match(/[\d.]+/g) || []).slice(0, 3)
+  .map((channel) => Number(channel) / 255)
+  .map((channel) => channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4)
+  .reduce((total, channel, index) => total + [.2126, .7152, .0722][index] * channel, 0);
+const assertContrast = (ink, backing, minimum, label) => {
+  const [low, high] = [luminance(ink), luminance(backing)].sort((a, b) => a - b);
+  const ratio = (high + .05) / (low + .05);
+  assert.ok(ratio >= minimum, `${label} needs ${minimum}:1, got ${ratio.toFixed(2)}:1 (${ink} on ${backing})`);
+};
+async function settleTransitions(page) {
+  await page.evaluate(async () => {
+    await new Promise(requestAnimationFrame);
+    await Promise.allSettled(document.getAnimations().filter((motion) => motion instanceof CSSTransition).map((motion) => motion.finished));
+  });
+}
+async function checkAuthContrast(page, theme) {
+  await settleTransitions(page);
+  const colors = await page.locator("#login-view").evaluate((card) => {
+    const input = getComputedStyle(card.querySelector("input"));
+    const placeholder = getComputedStyle(card.querySelector("input"), "::placeholder");
+    const action = getComputedStyle(card.querySelector('button[type="submit"]'));
+    const cardStyle = getComputedStyle(card);
+    return {paper: cardStyle.backgroundColor, title: getComputedStyle(card.querySelector("h1")).color, field: input.backgroundColor,
+      border: input.borderTopColor, placeholder: placeholder.color, button: action.backgroundColor, buttonInk: action.color};
+  });
+  assertContrast(colors.title, colors.paper, 4.5, `${theme} login title`);
+  assertContrast(colors.placeholder, colors.field, 4.5, `${theme} field placeholder`);
+  assertContrast(colors.border, colors.field, 3, `${theme} field border`);
+  assertContrast(colors.buttonInk, colors.button, 4.5, `${theme} password action`);
+}
+async function checkOverviewContrast(page, theme) {
+  await settleTransitions(page);
+  const colors = await page.locator(".overview-welcome").evaluate((hero) => {
+    const body = getComputedStyle(hero.querySelector(".overview-welcome-copy > p:not(.eyebrow)"));
+    const action = getComputedStyle(hero.querySelector(".button"));
+    return {gradient: getComputedStyle(hero).backgroundImage, text: body.color, actionInk: action.color,
+      action: action.backgroundColor, caption: getComputedStyle(hero.querySelector(".eyebrow")).color};
+  });
+  const gradientStops = colors.gradient.match(/rgb\([^)]+\)/g) || [];
+  assert.equal(gradientStops.length, 3, "the console hero has an ink wash behind the text");
+  for (const stop of gradientStops) {
+    assertContrast(colors.text, stop, 4.5, `${theme} overview summary`);
+    assertContrast(colors.caption, stop, 4.5, `${theme} overview caption`);
+  }
+  assertContrast(colors.actionInk, colors.action, 4.5, `${theme} setup action`);
+}
 const capture = async (page, name) => {
   await page.evaluate(() => {document.activeElement?.blur(); window.scrollTo(0, 0);});
   await page.screenshot({path: path.join(screenshots, name), fullPage: true, animations: "disabled"});
@@ -121,14 +180,27 @@ async function main() {
     await capture(page, "login-light-desktop.png");
     for (const theme of ["light", "dark"]) {
       await select(page, theme);
-      for (const width of [320, 390]) {
+      await checkAuthContrast(page, theme);
+      for (const width of [320, 390, 768, 1024]) {
         await page.setViewportSize({width, height: 844});
         await noOverflow(page, `${width} ${theme} login fits`);
         const control = await choice(page, theme).boundingBox();
-        assert.ok(control.width >= 40 && control.height >= 40, "mobile mode controls have usable touch targets");
+        assert.ok(control.width >= 44 && control.height >= 44, "mode controls have usable touch targets");
+        assert.equal(await page.locator(".story-landscape").getAttribute("aria-hidden"), "true");
+        assert.equal(await page.locator(".story-landscape").evaluate((svg) => getComputedStyle(svg).pointerEvents), "none");
         if (width === 390) await capture(page, `login-${theme}-mobile.png`);
       }
     }
+
+    // Windows-style high contrast should still show a keyboard focus indicator.
+    await page.setViewportSize({width: 320, height: 600});
+    await page.emulateMedia({forcedColors: "active", reducedMotion: "reduce"});
+    assert.equal(await page.locator(".story-landscape").isVisible(), false);
+    const username = page.locator('#password-login-form input[name="username"]');
+    await username.focus();
+    assert.equal(await username.evaluate((input) => getComputedStyle(input).outlineStyle), "solid");
+    await noOverflow(page, "320 high contrast login fits");
+    await page.emulateMedia({forcedColors: "none", reducedMotion: "no-preference"});
 
     // Authenticate through the real form handlers and retain the chosen mode.
     await page.locator('#password-login-form input[name="username"]').fill("lin");
@@ -140,14 +212,20 @@ async function main() {
     assert.equal(await currentTheme(page), "dark");
     assert.match(await page.locator("#sidebar .brand").textContent(), /百川阁\s*众源成流，聚流成渊/);
     assert.match(await page.locator("#overview-cash").textContent(), /12\.345678/);
+    assert.match(await page.locator("#overview-subscriptions").textContent(), /标准月额度.*165\.25/);
+    await page.locator(".overview-welcome .button").click();
+    await page.locator('[data-section="guide"]').waitFor({state: "visible"});
+    await page.goBack();
+    await page.locator('[data-section="overview"]').waitFor({state: "visible"});
     for (const theme of ["dark", "light"]) {
       await select(page, theme);
-      for (const width of [1440, 390, 320]) {
+      await checkOverviewContrast(page, theme);
+      for (const width of [1440, 1024, 851, 850, 390, 320]) {
         await page.setViewportSize({width, height: width < 600 ? 844 : 1080});
         await noOverflow(page, `${width} ${theme} overview fits`);
-        if (width !== 320) await capture(page, `dashboard-${theme}-${width === 1440 ? "desktop" : "mobile"}.png`);
+        if (width === 1440 || width === 390) await capture(page, `dashboard-${theme}-${width === 1440 ? "desktop" : "mobile"}.png`);
       }
-      for (const section of ["resources", "keys", "guide", "billing", "security", "usage"]) {
+      for (const section of ["resources", "guide", "billing", "security", "usage"]) {
         await page.evaluate((value) => {location.hash = value;}, section);
         await page.locator(`[data-section="${section}"]`).waitFor({state: "visible"});
         await noOverflow(page, `320 ${theme} ${section} fits`);
@@ -167,6 +245,13 @@ async function main() {
     await page.locator("#recover-view").waitFor({state: "visible"});
     assert.equal(await currentTheme(page), "dark");
     await noOverflow(page, "320 recovery fits");
+    await capture(page, "recovery-dark-mobile.png");
+    await page.goto(`${origin}/auth/oidc/callback`);
+    await page.locator("#oidc-registration").waitFor({state: "visible"});
+    assert.equal(await currentTheme(page), "dark");
+    await noOverflow(page, "320 authorization fits");
+    await page.setViewportSize({width: 1440, height: 900});
+    await capture(page, "callback-dark-desktop.png");
     assert.deepEqual(errors, []);
     await context.close();
 
@@ -190,7 +275,7 @@ async function main() {
       assert.deepEqual(probe.errors, []);
       await probe.context.close();
     }
-    console.log(JSON.stringify({browser: browser.version(), checks: "branding, full login/startup, same-origin CSP, system changes, explicit preference/reload, Enter/Space, storage failures, 320/390/1440 login/dashboard/recovery and all member views", screenshots}));
+    console.log(JSON.stringify({browser: browser.version(), checks: "branding, full login/startup, same-origin CSP, WCAG contrast checks, forced colors, system changes, explicit preference/reload, Enter/Space, storage failures, 320–1440px login/workspace/recovery and member views, OIDC callback", screenshots}));
   } finally {await browser.close();}
 }
 main().catch((error) => {console.error(error); process.exitCode = 1;});

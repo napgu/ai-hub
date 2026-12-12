@@ -106,10 +106,15 @@ async function main() {
     await page.locator('#sidebar [data-view="upstream-accounts"]').click(); await accountSettled();
     assert.equal(await page.evaluate(() => document.activeElement.id), "content");
     assert.equal(await page.evaluate(() => navigationDrawerOpen), false);
+    const details = page.locator("#upstream-add-details");
+    // Resizing a loaded desktop keeps its disclosure state. A phone freshly
+    // opening the dashboard starts with this section folded.
+    if (await details.evaluate((node) => node.open)) await details.locator("summary").click();
     const summary = page.locator('[data-account-id="codex-1"]');
-    assert.ok((await summary.boundingBox()).y < 650, "first account summary visible on mobile first screen");
     await noOverflow("mobile account summary");
     await capture({path: path.join(screenshots, "accounts-mobile.png")});
+    const firstCard = await summary.boundingBox();
+    assert.ok(firstCard && firstCard.y < 650, `first account starts below the expected position: ${JSON.stringify(firstCard)}`);
     await page.locator('[data-upstream-provider="antigravity"]').click(); await accountSettled();
     await page.locator('[data-account-id="antigravity-1"]').waitFor();
     await page.goBack(); await page.locator('[data-account-id="codex-1"]').waitFor();
