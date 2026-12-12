@@ -485,9 +485,10 @@ func TestOfficialDiscountLeavesSellerPlansAtListPricePostgresIntegration(t *test
 	// A seller plan ignores the confirmed ratio and charges list price.
 	for _, test := range []struct {
 		ratio, balance string
-		count          int
+		quantity       int
 	}{{"", "6.000000000000", 2}, {"0.5", "4.000000000000", 1}, {"0.3", "2.000000000000", 1}} {
-		buy := f.purchase(t, plan.BillingPlan, 0, test.count)
+		buy := f.purchase(t, plan.BillingPlan, 0, 1)
+		buy.Quantity = test.quantity
 		buy.DiscountRatio = test.ratio
 		bought, err := f.s.PurchaseBillingPlan(f.ctx, buy)
 		if err != nil || bought.Discount != nil || bought.BalanceUSD != test.balance || bytes.Contains(bought.Ledger.TransactionSnapshot, []byte(`"discount"`)) {

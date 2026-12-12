@@ -200,7 +200,7 @@ func TestBillingPlanSellerQuantityPostgresIntegration(t *testing.T) {
 	}
 	plan, err := f.s.CreateSellerPlan(f.ctx, SellerPlanParams{
 		BillingWriteParams: billingIntegrationWrite(t, f.actor.ID, "seller plan", f.now),
-		Name:               "weekly", PriceUSD: "2", Tier: BillingTierWeek, AllowanceUSD: "10",
+		Name:               "weekly", PriceUSD: "6", Tier: BillingTierWeek, AllowanceUSD: "10",
 		ModelIDs: billingIntegrationSubscriptionModels(t, f.ctx, f.s), MinPeriodCount: 1, Active: true,
 	})
 	if err != nil {
@@ -217,7 +217,7 @@ func TestBillingPlanSellerQuantityPostgresIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	order := f.purchase(t, plan.BillingPlan, 0, 3)
+	order := f.purchase(t, plan.BillingPlan, 0, 1)
 	order.Quantity = 2
 	if _, err := f.s.PurchaseBillingPlan(f.ctx, order); !errors.Is(err, ErrThirdPartyAcknowledgement) {
 		t.Fatalf("sale without consent: %v", err)
@@ -239,7 +239,7 @@ func TestBillingPlanSellerQuantityPostgresIntegration(t *testing.T) {
 		t.Fatalf("seller sales: %+v, %v", sales, err)
 	}
 	sale := sales.Sales[0]
-	if sale.PeriodCount != 3 || sale.Quantity != 2 || !equalAllocationDecimal(sale.GrossUSD, receipt.TotalUSD) ||
+	if sale.PeriodCount != 1 || sale.Quantity != 2 || !equalAllocationDecimal(sale.GrossUSD, receipt.TotalUSD) ||
 		!equalAllocationDecimal(sale.GrossUSD, "12") || !equalAllocationDecimal(sale.CommissionUSD, "3") || !equalAllocationDecimal(sale.NetUSD, "9") {
 		t.Fatalf("seller split: %+v", sale)
 	}

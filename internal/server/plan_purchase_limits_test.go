@@ -173,3 +173,64 @@ func TestSoldOutPurchaseIsAConflictBuyersUnderstand(t *testing.T) {
 		t.Fatalf("sold out: %d %s", w.Code, w.Body)
 	}
 }
+
+func TestMemberPlanCheckoutErrors(t *testing.T) {
+	const purchasePath = "/admin/billing/me/purchases"
+	const renewalPath = "/admin/billing/me/subscriptions/550e8400-e29b-41d4-a716-446655440001/renewals"
+	for _, test := range []struct {
+		path, body, code, message string
+		err                       error
+		status                    int
+	}{
+		{purchasePath, planTestPurchase, "member_plan_single_period", "成员套餐每份只能购买 1 期", store.ErrMemberPlanSinglePeriod, http.StatusBadRequest},
+		{renewalPath, planTestRenewal, "member_plan_single_period", "续费只能追加下一期", store.ErrMemberPlanSinglePeriod, http.StatusBadRequest},
+		{renewalPath, planTestRenewal, "next_period_already_paid", "下一期已购买", store.ErrNextPeriodAlreadyPaid, http.StatusConflict},
+		{renewalPath, planTestRenewal, "plan_sold_out", "套餐剩余限购份数不足", store.ErrPlanSoldOut, http.StatusConflict},
+	} {
+		t.Run(test.path+"/"+test.code, func(t *testing.T) {
+			now := time.Now()
+			s, _ := newBillingSourceTestServer(t, store.UserRoleMember, &now)
+			s.billingPlanRepo = &billingPlanTestRepository{err: test.err}
+			r := billingPlanTestRequest(http.MethodPost, test.path, test.body)
+			addBillingSourceTestSession(t, r)
+			w := httptest.NewRecorder()
+			s.mux.ServeHTTP(w, r)
+			if w.Code != test.status || !strings.Contains(w.Body.String(), test.code) || !strings.Contains(w.Body.String(), test.message) {
+				t.Fatalf("status=%d body=%s", w.Code, w.Body)
+			}
+		})
+	}
+}
+
+func TestMemberPlanEditorPreservesLegacyPeriodCountForReplay(t *testing.T) {
+	s, _ := newBillingSourceTestServer(t, store.UserRoleMember, nil)
+	const body = `{"operation_id":"` + planTestOperationID + `","name":"Mine","price_usd":"1","tier":"day","period_days":1,"allowance_usd":"2","model_ids":["gpt-test"],"min_period_count":2,"active":true}`
+	for _, method := range []string{http.MethodPost, http.MethodPut} {
+		payload := body
+		if method == http.MethodPut {
+			payload = strings.TrimSuffix(payload, "}") + `,"version":1}`
+		}
+		w := httptest.NewRecorder()
+		input, ok := s.decodeSellerPlan(w, billingPlanTestRequest(method, "/", payload), method == http.MethodPut)
+		if !ok || input.MinPeriodCount == nil || *input.MinPeriodCount != 2 || input.OperationID != planTestOperationID {
+			t.Fatalf("%s legacy request cannot reach the store's replay lookup: %d %s", method, w.Code, w.Body)
+		}
+	}
+}
+
+func TestMemberPlanRenewalBlockReasonInBillingState(t *testing.T) {
+	plan := store.BillingPlan{ID: "member", MemberPlan: true}
+	for _, reason := range []string{"next_period_already_paid", "plan_sold_out"} {
+		values := billingSubscriptionsResponse([]store.BillingSubscriptionState{
+			{ID: "member-subscription", Plan: &plan, RenewalBlockReason: reason},
+			{ID: "official-subscription", Plan: &store.BillingPlan{ID: "official"}, CanRenew: true},
+		})
+		if values[0]["renewal_block_reason"] != reason || values[0]["can_renew"] != false || values[1]["renewal_block_reason"] != nil || values[1]["can_renew"] != true {
+			t.Fatalf("unexpected billing subscriptions: %+v", values)
+		}
+		encoded, err := json.Marshal(values)
+		if err != nil || !strings.Contains(string(encoded), `"member_plan":true`) || strings.Contains(string(encoded), `"seller_user_id"`) {
+			t.Fatalf("unexpected plan marker: %s %v", encoded, err)
+		}
+	}
+}

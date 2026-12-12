@@ -77,6 +77,7 @@ type BillingSubscriptionState struct {
 	Entitlements        []BillingSubscriptionEntitlement `json:"entitlements"`
 	Plan                *BillingPlan                     `json:"plan"`
 	CanRenew            bool                             `json:"can_renew"`
+	RenewalBlockReason  string                           `json:"renewal_block_reason,omitempty"`
 	ConfigVersion       int64                            `json:"config_version"`
 	ID                  string                           `json:"id,omitempty"`
 	Tier                string                           `json:"tier"`
@@ -1859,7 +1860,8 @@ func (s *Store) GetBillingStateWithLedger(ctx context.Context, userID string, li
 			state.GroupMemberUsedUSD = &groups[0].MemberUsedUSD
 			state.GroupMemberRemainingUSD = groups[0].MemberRemainingUSD
 		}
-		if _, err := rollBillingSubscriptionsTx(ctx, tx, userID, s.now().UTC()); err != nil {
+		at := s.now().UTC()
+		if _, err := rollBillingSubscriptionsTx(ctx, tx, userID, at); err != nil {
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT `+billingSubscriptionStateColumns+billingSubscriptionStateJoins+`
@@ -1875,7 +1877,6 @@ func (s *Store) GetBillingStateWithLedger(ctx context.Context, userID string, li
 				_ = rows.Close()
 				return fmt.Errorf("scan billing subscription state: %w", err)
 			}
-			value.CanRenew = value.Plan != nil && value.Enabled && value.ExpiresAt != nil && value.ExpiresAt.After(s.now().UTC())
 			state.Subscriptions = append(state.Subscriptions, value)
 		}
 		if err := rows.Close(); err != nil {
@@ -1883,6 +1884,9 @@ func (s *Store) GetBillingStateWithLedger(ctx context.Context, userID string, li
 		}
 		if err := rows.Err(); err != nil {
 			return fmt.Errorf("iterate billing subscriptions: %w", err)
+		}
+		if err := loadSubscriptionRenewalAvailabilityTx(ctx, tx, state.Subscriptions, at); err != nil {
+			return err
 		}
 		if foldRequests {
 			state.Ledger, state.LedgerTotal, err = foldedBillingLedgerTx(ctx, tx, userID, limit, offset)

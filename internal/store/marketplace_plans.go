@@ -229,6 +229,7 @@ const planOnSaleSQL = `(p.deleted_at IS NULL AND p.active AND (p.seller_user_id 
 
 func scanSellerPlan(row rowScanner) (SellerPlan, error) {
 	var plan SellerPlan
+	plan.MemberPlan = true
 	var models []byte
 	err := row.Scan(&plan.ID, &plan.Name, &plan.PriceUSD, &plan.Tier, &plan.AllowanceUSD, &plan.MinPeriodCount, &plan.Active,
 		&plan.Version, &plan.CreatedAt, &plan.UpdatedAt, &plan.PeriodDays, &models, &plan.DeletedAt,
@@ -382,6 +383,7 @@ func (s *Store) MarketPlans(ctx context.Context, viewerUserID string) ([]MarketP
 				return nil, fmt.Errorf("decode market plan amount tiers: %w", err)
 			}
 		}
+		plan.MemberPlan = !plan.Platform
 		plan.Own = plan.Own && !plan.Platform
 		plan.Providers = []MarketPlanProviders{}
 		plans = append(plans, plan)

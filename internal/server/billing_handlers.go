@@ -124,7 +124,7 @@ func billingGroupsResponse(values []store.BillingGroupState) []map[string]any {
 func billingSubscriptionsResponse(values []store.BillingSubscriptionState) []map[string]any {
 	result := make([]map[string]any, 0, len(values))
 	for _, value := range values {
-		result = append(result, map[string]any{
+		item := map[string]any{
 			"id": value.ID, "tier": value.Tier, "enabled": value.Enabled,
 			"name": value.Name, "period_days": value.PeriodDays, "model_ids": value.ModelIDs,
 			"priority": value.Priority, "charge_enabled": value.ChargeEnabled, "entitlements": value.Entitlements,
@@ -134,7 +134,11 @@ func billingSubscriptionsResponse(values []store.BillingSubscriptionState) []map
 			"period_id":  value.PeriodID, "period_started_at": value.PeriodStartsAt,
 			"period_ends_at": value.PeriodEndsAt, "updated_at": value.UpdatedAt,
 			"plan": value.Plan, "can_renew": value.CanRenew, "config_version": value.ConfigVersion,
-		})
+		}
+		if value.RenewalBlockReason != "" {
+			item["renewal_block_reason"] = value.RenewalBlockReason
+		}
+		result = append(result, item)
 	}
 	return result
 }
@@ -351,10 +355,14 @@ func (s *Server) billingStoreError(w http.ResponseWriter, r *http.Request, opera
 		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "billing_operation_cleaned", "此 operation_id 的历史账务已清理，禁止再次执行；请为新操作使用新的 ID")
 	case errors.Is(err, store.ErrOfficialDiscountChanged):
 		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "official_discount_changed", "官方折扣已变更，请刷新后重新确认价格")
+	case errors.Is(err, store.ErrMemberPlanSinglePeriod):
+		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "member_plan_single_period", "成员套餐每份只能购买 1 期，续费只能追加下一期")
+	case errors.Is(err, store.ErrNextPeriodAlreadyPaid):
+		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "next_period_already_paid", "下一期已购买，请在最后一个已购周期内续费")
 	case errors.Is(err, store.ErrBillingPlanChanged):
 		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "billing_plan_changed", "套餐或订阅配置已变更，或续费绑定已失效；请刷新后重新确认")
 	case errors.Is(err, store.ErrPlanSoldOut):
-		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "plan_sold_out", "套餐剩余可购数量不足，请减少购买份数，或等待商家重置限购")
+		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "plan_sold_out", "套餐剩余限购份数不足，无法完成本次交易")
 	case errors.Is(err, store.ErrConflict):
 		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "billing_operation_conflict", "operation_id 已用于不同的账务操作")
 	case errors.Is(err, store.ErrInvalid):

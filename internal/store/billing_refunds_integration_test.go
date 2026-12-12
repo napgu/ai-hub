@@ -154,7 +154,7 @@ func TestBillingRefundRecoversSellerIncomePostgresIntegration(t *testing.T) {
 	plan, err := f.s.CreateSellerPlan(f.ctx, SellerPlanParams{UseOwnQuota: new(false),
 		BillingWriteParams: billingIntegrationWrite(t, seller.ID, "seller plan to refund", f.now),
 		Name:               "Member plan", Tier: BillingTierDay, PriceUSD: "2", AllowanceUSD: "10", Active: true,
-		ModelIDs: []string{"billing-priced-model"},
+		ModelIDs: []string{"billing-priced-model"}, PurchaseLimit: new(2),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -169,8 +169,11 @@ func TestBillingRefundRecoversSellerIncomePostgresIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bought, err := f.s.PurchaseBillingPlan(f.ctx, f.purchase(t, plan.BillingPlan, 0, 2))
+	bought, err := f.s.PurchaseBillingPlan(f.ctx, f.purchase(t, plan.BillingPlan, 0, 1))
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.RenewBillingSubscription(f.ctx, f.renewal(t, plan.BillingPlan, bought.Subscription, 1)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.s.AdjustUserBalance(f.ctx, AdjustUserBalanceParams{BillingWriteParams: billingIntegrationWrite(t, f.actor.ID, "seller used proceeds", f.now),
@@ -186,22 +189,25 @@ func TestBillingRefundRecoversSellerIncomePostgresIntegration(t *testing.T) {
 	if err != nil || result.AmountUSD != "3.200000000000" {
 		t.Fatalf("buyer refund = %+v, %v", result, err)
 	}
+	assertMemberPeriodTestStock(t, f, seller, plan, 2)
 	var balance, clawback, available string
-	err = f.s.db.QueryRowContext(f.ctx, `SELECT a.balance_usd::text, r.seller_clawback_usd::text,
+	err = f.s.db.QueryRowContext(f.ctx, `SELECT a.balance_usd::text,
+		(SELECT sum(r.seller_clawback_usd)::text FROM billing_subscription_refunds r WHERE r.seller_user_id=a.user_id AND r.subscription_id=$2),
 		(SELECT sum(c.remaining_usd)::text FROM billing_cash_credit_lots c WHERE c.user_id=a.user_id)
-		FROM billing_accounts a JOIN billing_subscription_refunds r ON r.seller_user_id=a.user_id
-		WHERE a.user_id=$1 AND r.subscription_id=$2`, seller.ID, bought.Subscription.ID).Scan(&balance, &clawback, &available)
+		FROM billing_accounts a WHERE a.user_id=$1`, seller.ID, bought.Subscription.ID).Scan(&balance, &clawback, &available)
 	if err != nil || balance != "-3.600000000000" || clawback != "3.600000000000" || available != "0.000000000000" {
 		t.Fatalf("seller clawback = %s, balance = %s, available = %s: %v", clawback, balance, available, err)
 	}
 	sales, err := f.s.SellerSales(f.ctx, seller.ID, 20, 0)
-	if err != nil || len(sales.Sales) != 1 {
+	if err != nil || len(sales.Sales) != 2 || sales.Summary.NetUSD != "3.600000000000" || sales.Summary.ActualNetUSD != "0.000000000000" {
 		t.Fatalf("seller sales = %+v: %v", sales, err)
 	}
-	sale := sales.Sales[0]
-	if sale.BuyerUserID != "" || sale.RefundedPeriodCount != 2 || sale.BuyerRefundUSD != "3.200000000000" ||
-		sale.SellerRefundUSD != "3.600000000000" || sale.ActualNetUSD != "0.000000000000" ||
-		sales.Summary.NetUSD != "3.600000000000" || sales.Summary.ActualNetUSD != sale.ActualNetUSD {
-		t.Fatalf("seller sale = %+v, summary = %+v", sale, sales.Summary)
+	expectedRefunds := map[string]string{"purchase": "1.200000000000", "renewal": "2.000000000000"}
+	for _, sale := range sales.Sales {
+		if sale.BuyerUserID != "" || sale.RefundedPeriodCount != 1 || sale.BuyerRefundUSD != expectedRefunds[sale.Kind] ||
+			sale.SellerRefundUSD != "1.800000000000" || sale.ActualNetUSD != "0.000000000000" {
+			t.Fatalf("seller sale = %+v", sale)
+		}
+		delete(expectedRefunds, sale.Kind)
 	}
 }

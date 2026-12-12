@@ -239,7 +239,7 @@ test("sellers see sold subscriptions like the buyer, with used-up ones archived"
 test("the seller editor defaults new plans on and restores each saved setting", () => {
   const ui = dashboard("member");
   ui.form("seller-plan-form", Object.fromEntries(["name", "description", "price_usd", "tier", "period_days", "allowance_usd",
-    "min_period_count", "purchase_limit", "active", "use_own_quota"].map(name => [name, ""])));
+    "purchase_limit", "active", "use_own_quota"].map(name => [name, ""])));
   ui.run("loadFormModelPicker = () => {}; openSellerPlanEditor({use_own_quota: false})");
   const checkbox = ui.node("seller-plan-form").elements.use_own_quota;
   assert.equal(checkbox.checked, false);
@@ -253,7 +253,7 @@ test("the seller editor validates and keeps an unconfirmed operation for retry",
   const ui = dashboard("member", {enabled: true, max_plans_per_user: 3});
   ui.responses.push(myPlans, mySalesResponse, mySoldResponse);
   await ui.run("loadMySellerPlans()");
-  const values = {use_own_quota: "", name: "新套餐", description: "说明", price_usd: "3", tier: "day", period_days: "1", allowance_usd: "20", min_period_count: "1", purchase_limit: "10", active: "true"};
+  const values = {use_own_quota: "", name: "新套餐", description: "说明", price_usd: "3", tier: "day", period_days: "1", allowance_usd: "20", purchase_limit: "10", active: "true"};
   ui.form("seller-plan-form", values);
   ui.node("seller-plan-models").modelPicker = {values: () => ["gpt-test"]};
   ui.node("seller-plan-form").elements.use_own_quota.checked = true;

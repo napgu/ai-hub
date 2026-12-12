@@ -23,7 +23,7 @@ func TestBillingRefundHistoryCleanupRetainsRefundableSalesPostgresIntegration(t 
 	}
 	plan, err := f.s.CreateSellerPlan(f.ctx, SellerPlanParams{UseOwnQuota: new(false),
 		BillingWriteParams: billingIntegrationWrite(t, seller.ID, "seller plan for cleanup", f.now),
-		Name:               "Seller plan", Tier: BillingTierDay, PriceUSD: "2", AllowanceUSD: "10", Active: true,
+		Name:               "Seller plan", Tier: BillingTierDay, PriceUSD: "10", AllowanceUSD: "10", Active: true,
 		ModelIDs: []string{"billing-priced-model"},
 	})
 	if err != nil {
@@ -39,10 +39,27 @@ func TestBillingRefundHistoryCleanupRetainsRefundableSalesPostgresIntegration(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	order := f.purchase(t, plan.BillingPlan, 0, 5)
+	order := f.purchase(t, plan.BillingPlan, 0, 1)
 	order.Quantity = 2
 	purchase, err := f.s.PurchaseBillingPlan(f.ctx, order)
 	if err != nil {
+		t.Fatal(err)
+	}
+	// Seed a legacy five-period sale for both copies. This tests retention of
+	// live paid entitlements after their original ledger entries are deleted.
+	expiry := f.now.Add(5 * 24 * time.Hour)
+	if _, err := f.s.db.ExecContext(f.ctx, `UPDATE billing_subscriptions SET period_count=5, expires_at=$2 WHERE source_plan_id=$1`, plan.ID, expiry); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.db.ExecContext(f.ctx, `UPDATE billing_subscription_periods SET period_count=5 WHERE subscription_id IN
+		(SELECT id FROM billing_subscriptions WHERE source_plan_id=$1)`, plan.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.db.ExecContext(f.ctx, `UPDATE billing_subscription_entitlements SET period_count=5, ends_at=$2,
+		purchase_period_count=5, paid_unit_usd=2, seller_net_unit_usd=1.8 WHERE purchase_operation_id=$1`, order.OperationID, expiry); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.db.ExecContext(f.ctx, `UPDATE marketplace_sales SET period_count=5 WHERE operation_id=$1`, order.OperationID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.s.AdjustUserBalance(f.ctx, AdjustUserBalanceParams{
@@ -52,8 +69,8 @@ func TestBillingRefundHistoryCleanupRetainsRefundableSalesPostgresIntegration(t 
 		t.Fatal(err)
 	}
 
-	// Advance both copies beyond the initial period. The ledger and its cash
-	// lots are now old enough to delete, but the sale still backs live rights.
+	// Advance both copies beyond their initial period. The ledger and its
+	// cash lots are old enough to delete, while the sale still backs live rights.
 	f.now = now
 	if _, err := f.s.GetBillingState(f.ctx, f.user.ID, 50, 0); err != nil {
 		t.Fatal(err)
@@ -73,7 +90,7 @@ func TestBillingRefundHistoryCleanupRetainsRefundableSalesPostgresIntegration(t 
 	}
 
 	// Refund the first copy from the purchase metadata retained with the
-	// entitlement. The second copy still has scheduled paid periods.
+	// entitlement. The second copy is still within its refundable period.
 	quote := f.refundQuote(t, purchase.Subscriptions[0].ID, f.now)
 	result, err := f.s.RefundBillingSubscription(f.ctx, f.refundParams(t, quote, f.now))
 	if err != nil || result.AmountUSD != "4.000000000000" {

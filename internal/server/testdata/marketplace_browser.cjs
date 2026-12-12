@@ -20,7 +20,7 @@ const sellerPlans = [
     price_usd: "6.000000000000", tier: "week", period_days: 7, allowance_usd: "15.000000000000", min_period_count: 1, active: true,
     version: 3, model_ids: ["family:claude"], providers: [{provider: "anthropic", official: 2, third_party: 0}], third_party_api: false, own: false},
   {id: "s2", name: "Bob 的 GPT 日卡", platform: false, seller_name: "Bob", description: "含一个 API Key 供应商作为补充。",
-    price_usd: "1.500000000000", tier: "day", period_days: 1, allowance_usd: "4.000000000000", min_period_count: 2, active: true,
+    price_usd: "1.500000000000", tier: "day", period_days: 1, allowance_usd: "4.000000000000", min_period_count: 1, active: true,
     version: 1, model_ids: ["family:gpt"], providers: [{provider: "codex", official: 1, third_party: 1}], third_party_api: true, own: false},
 ];
 const billingMe = (user) => ({user: {id: user.id, username: user.username, display_name: user.display_name}, cash_balance_usd: "25.000000000000",
@@ -117,8 +117,8 @@ async function dashboard(browser, viewport, user, hash, handler) {
         if (url.pathname === "/admin/billing/plans") return {plans: [platformPlan]};
         if (url.pathname === "/admin/market/plans") return {plans: [platformPlan, ...sellerPlans]};
         if (url.pathname === "/admin/billing/me") return billingMe(carol);
-        if (url.pathname === "/admin/billing/me/purchases") return {plan: sellerPlans[1], period_count: 2, total_usd: "3.000000000000",
-          balance_usd: "22.000000000000", subscription: {id: "sub-1"}, ledger: {id: 9}};
+        if (url.pathname === "/admin/billing/me/purchases") return {plan: sellerPlans[1], period_count: 1, total_usd: "1.500000000000",
+          balance_usd: "23.500000000000", subscription: {id: "sub-1"}, ledger: {id: 9}};
         return undefined;
       });
       await page.evaluate(() => loadBillingDashboard());
@@ -144,7 +144,7 @@ async function dashboard(browser, viewport, user, hash, handler) {
         await page.getByRole("button", {name: "确认购买"}).click();
         await page.locator("#billing-purchase-dialog").waitFor({state: "hidden"});
         assert.deepEqual({...writes[0], body: {...writes[0].body, operation_id: "x"}}, {path: "/admin/billing/me/purchases", method: "POST",
-          body: {plan_version: 1, period_count: 2, quantity: 1, plan_id: "s2", acknowledge_third_party: true, operation_id: "x"}});
+          body: {plan_version: 1, period_count: 1, quantity: 1, plan_id: "s2", acknowledge_third_party: true, operation_id: "x"}});
       }
       assert.deepEqual(errors, []);
       await page.close();
