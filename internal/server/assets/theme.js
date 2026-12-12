@@ -26,7 +26,7 @@
       ? (systemTheme?.matches ? "dark" : "light") : preference;
     document.documentElement.dataset.theme = theme;
     document.documentElement.dataset.themePreference = preference;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#0d191c" : "#f4f8f7");
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#101e1c" : "#f2f3ec");
     syncControls();
   }
 

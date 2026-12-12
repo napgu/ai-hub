@@ -62,7 +62,7 @@ function pressed(ui, choice) {
 test("saved appearance applies before body parsing and synchronizes all controls afterward", () => {
   const ui = browser({saved: "dark", dark: false});
   assert.equal(ui.root.dataset.theme, "dark");
-  assert.equal(ui.themeMeta.attributes.content, "#0d191c");
+  assert.equal(ui.themeMeta.attributes.content, "#101e1c");
   ui.ready();
   pressed(ui, "dark");
   assert.deepEqual(ui.reads, ["shuiyuan-theme"]);
@@ -74,7 +74,7 @@ test("choices persist only the appearance enum and survive reload", () => {
   ui.ready();
   ui.click("light", 1);
   assert.equal(ui.root.dataset.theme, "light");
-  assert.equal(ui.themeMeta.attributes.content, "#f4f8f7");
+  assert.equal(ui.themeMeta.attributes.content, "#f2f3ec");
   pressed(ui, "light");
   ui.system(true);
   assert.equal(ui.root.dataset.theme, "light", "explicit choice must override operating system");
@@ -89,7 +89,7 @@ test("system mode tracks operating system changes and can be restored after an e
   pressed(ui, "system");
   ui.system(true);
   assert.equal(ui.root.dataset.theme, "dark");
-  assert.equal(ui.themeMeta.attributes.content, "#0d191c");
+  assert.equal(ui.themeMeta.attributes.content, "#101e1c");
   ui.click("light");
   ui.click("system");
   assert.equal(ui.root.dataset.theme, "dark");
