@@ -349,7 +349,7 @@ func TestMarketplacePostgresIntegration(t *testing.T) {
 		plan := onSale(seller, "Split", "3.333333333333")
 		credit(buyer, "20")
 		params := PurchaseBillingPlanParams{BillingWriteParams: billingIntegrationWrite(t, buyer.ID, "buy", now),
-			UserID: buyer.ID, PlanID: plan.ID, PlanVersion: plan.Version, PeriodCount: 3}
+			UserID: buyer.ID, PlanID: plan.ID, PlanVersion: plan.Version, PeriodCount: 1, Quantity: 3}
 		first, err := s.PurchaseBillingPlan(ctx, params)
 		if err != nil {
 			t.Fatal(err)

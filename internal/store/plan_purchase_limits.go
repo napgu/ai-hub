@@ -8,15 +8,13 @@ import (
 	"time"
 )
 
-// Per-plan purchase limits (migration 0062). A plan's merchant sets how many
-// subscriptions buyers may buy from it; PurchasedCount counts them until the
-// merchant resets it. Renewals never count.
+// Per-plan purchase limits (migration 0062). PurchasedCount counts each new
+// subscription and each member plan renewal until the merchant resets it.
 
 // MaxPlanPurchaseLimit bounds a plan's purchase limit. 0 means no limit.
 const MaxPlanPurchaseLimit = 1000000
 
-// ErrPlanSoldOut refuses a purchase that would buy more subscriptions than
-// the plan's limit leaves.
+// ErrPlanSoldOut refuses a purchase or member plan renewal exceeding the plan's limit.
 var ErrPlanSoldOut = fmt.Errorf("plan purchase limit reached: %w", ErrConflict)
 
 // planPurchaseState is a plan's limit row. A plan without one has no limit
@@ -53,15 +51,24 @@ func planPurchaseLimitSchema(ctx context.Context, db queryRower) (bool, error) {
 
 // planPurchaseStates reads the limit rows of the given plans.
 func (s *Store) planPurchaseStates(ctx context.Context, planIDs []string) (map[string]planPurchaseState, error) {
+	return readPlanPurchaseStates(ctx, s.db, planIDs)
+}
+
+type planPurchaseQuerier interface {
+	queryRower
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func readPlanPurchaseStates(ctx context.Context, db planPurchaseQuerier, planIDs []string) (map[string]planPurchaseState, error) {
 	result := make(map[string]planPurchaseState, len(planIDs))
 	if len(planIDs) == 0 {
 		return result, nil
 	}
-	present, err := planPurchaseLimitSchema(ctx, s.db)
+	present, err := planPurchaseLimitSchema(ctx, db)
 	if err != nil || !present {
 		return result, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT plan_id::text,purchase_limit,purchased_count,counted_since
+	rows, err := db.QueryContext(ctx, `SELECT plan_id::text,purchase_limit,purchased_count,counted_since
 		FROM billing_plan_purchase_limits WHERE plan_id=ANY($1::uuid[])`, planIDs)
 	if err != nil {
 		return nil, mapDBError("read plan purchase limits", err)
@@ -124,9 +131,9 @@ func savePlanPurchaseLimitTx(ctx context.Context, tx *sql.Tx, planID string, lim
 	return state, mapDBError("save plan purchase limit", err)
 }
 
-// countPlanPurchasesTx counts quantity new subscriptions against the plan's
-// limit. The caller holds the plan row FOR SHARE, so the limit cannot change
-// meanwhile; the counter row lock serializes concurrent buyers of the plan.
+// countPlanPurchasesTx counts each new subscription or member plan renewal
+// against the plan's limit. The caller holds the plan row FOR SHARE and the
+// counter row lock serializes concurrent transactions for the plan.
 func countPlanPurchasesTx(ctx context.Context, tx *sql.Tx, planID string, quantity int, at time.Time) (planPurchaseState, error) {
 	present, err := planPurchaseLimitSchema(ctx, tx)
 	if err != nil || !present {

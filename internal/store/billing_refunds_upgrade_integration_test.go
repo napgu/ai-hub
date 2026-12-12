@@ -71,7 +71,7 @@ func TestBillingRefundMigrationBackfillsHistoricalSalesPostgresIntegration(t *te
 	}
 	sellerPlan, err := s.CreateSellerPlan(ctx, SellerPlanParams{
 		BillingWriteParams: billingIntegrationWrite(t, seller.ID, "historical seller plan", now),
-		Name:               "Historical member plan", Tier: BillingTierDay, PriceUSD: "0.000000000002", AllowanceUSD: "10", Active: true,
+		Name:               "Historical member plan", Tier: BillingTierDay, PriceUSD: "0.000000000004", AllowanceUSD: "10", Active: true,
 		ModelIDs: []string{"billing-priced-model"},
 	})
 	if err != nil {
@@ -87,7 +87,7 @@ func TestBillingRefundMigrationBackfillsHistoricalSalesPostgresIntegration(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	sellerOrder := f.purchase(t, sellerPlan.BillingPlan, 0, 2)
+	sellerOrder := f.purchase(t, sellerPlan.BillingPlan, 0, 1)
 	sellerOrder.Quantity = 3
 	sellerPurchase, err := s.PurchaseBillingPlan(ctx, sellerOrder)
 	if err != nil {
@@ -129,7 +129,7 @@ func TestBillingRefundMigrationBackfillsHistoricalSalesPostgresIntegration(t *te
 		if err := s.db.QueryRowContext(ctx, `SELECT seller_clawback_usd::text FROM billing_subscription_refunds WHERE subscription_id=$1`, sub.ID).Scan(&clawback); err != nil {
 			t.Fatal(err)
 		}
-		if want := []string{"0.000000000004", "0.000000000004", "0.000000000002"}[i]; clawback != want {
+		if want := []string{"0.000000000004", "0.000000000003", "0.000000000003"}[i]; clawback != want {
 			t.Fatalf("seller copy %d clawback = %s, want %s", i, clawback, want)
 		}
 	}

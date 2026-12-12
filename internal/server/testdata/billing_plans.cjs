@@ -651,12 +651,13 @@ test("member plans and manual drafts never send a discount ratio", async () => {
   const page = dashboard();
   page.run(`adoptOfficialDiscount(${discountView("0.8", 3)}); openBillingPurchase(${JSON.stringify(sellerPlan)})`);
   assert.equal(page.run("billingPurchaseDraft.discount"), null);
-  assert.match(page.node("billing-purchase-summary").textContent, /本次金额：US\$0\.100000000001 × 2 期/);
+  assert.match(page.node("billing-purchase-summary").textContent, /本次金额：US\$0\.100000000001 × 1 期/);
   assert.doesNotMatch(page.node("billing-purchase-summary").textContent, /原价/);
   page.confirm(); await page.run("submitBillingPurchase()");
   assert.equal(Object.hasOwn(JSON.parse(page.writes[0].body), "discount_ratio"), false);
   // A draft built without a discount (older callers) is treated as list price.
   page.run(`billingPurchaseDraft = {kind: "purchase", plan: initialPlan, userID: "self", generation: identityGeneration, thirdParty: false};`);
+  page.purchase.elements.period_count.value = "2";
   page.confirm(); await page.run("submitBillingPurchase()");
   assert.equal(Object.hasOwn(JSON.parse(page.writes[1].body), "discount_ratio"), false);
 });
@@ -874,6 +875,54 @@ test("a sold-out plan offers no purchase but its subscriptions still renew", () 
   assert.equal(page.run('planSoldOut({purchase_limit: 0})'), false);
   page.open("renewal");
   assert.equal(page.node("billing-purchase-dialog").open, true);
+});
+
+test("member purchases use one period per copy and restore official checkout controls", async () => {
+  const page = dashboard();
+  page.run(`const memberPlan = ${JSON.stringify({...sellerPlan, purchase_limit: 4, purchases_remaining: 2})};
+    billingPlans = [memberPlan]; renderBillingPlans(); openBillingPurchase(memberPlan);`);
+  const text = cardFor(page, "seller-plan").textContent;
+  assert.match(text, /每份 1 期.*仅可续费下一期，购买和续费均计入限购/);
+  assert.doesNotMatch(text, /期起购|99 期/);
+  assert.equal(page.purchase.elements.period_count.value, "1");
+  assert.equal(page.purchase.elements.period_count.min, "1");
+  assert.equal(page.purchase.elements.period_count.max, "1");
+  assert.equal(page.purchase.elements.period_count.readOnly, true);
+  assert.equal(page.purchase.elements.quantity.max, "2");
+  page.purchase.elements.period_count.value = "3";
+  page.purchase.elements.quantity.value = "2";
+  page.context.response = async () => ({plan: sellerPlan, subscription, subscriptions: [subscription, {...subscription, id: "sub-two"}], total_usd: "0.200000000002", balance_usd: "99.799999999998"});
+  page.confirm(); await page.run("submitBillingPurchase()");
+  assert.equal(JSON.parse(page.writes[0].body).period_count, 1);
+  assert.equal(JSON.parse(page.writes[0].body).quantity, 2);
+  page.open();
+  assert.equal(page.purchase.elements.period_count.value, "2");
+  assert.equal(page.purchase.elements.period_count.max, "99");
+  assert.equal(page.purchase.elements.period_count.readOnly, false);
+});
+
+test("member bindings quote only the next period and explain renewal blocks", async () => {
+  // The subscription binding has a member marker, even when the catalog is unavailable.
+  const {platform, ...boundPlan} = sellerPlan;
+  const current = {...subscription, plan: {...boundPlan, member_plan: true, purchase_limit: 2, purchases_remaining: 1},
+    period_count: 4, expires_at: subscription.period_ends_at};
+  const page = dashboard("member", current);
+  page.run("const binding = billingPlanBinding(initialSub); binding.querySelector('[data-billing-renew]').listeners.click()");
+  assert.equal(page.purchase.elements.period_count.value, "1");
+  assert.equal(page.purchase.elements.period_count.readOnly, true);
+  assert.match(page.node("billing-purchase-minimum").textContent, /仅续费下一期，计入限购 1 份/);
+  assert.match(page.node("billing-purchase-summary").textContent, /追加 1 期/);
+  page.confirm(); await page.run("submitBillingPurchase()");
+  assert.equal(page.writes[0].url, "/admin/billing/me/subscriptions/sub-one/renewals");
+  assert.equal(JSON.parse(page.writes[0].body).period_count, 1);
+  assert.equal(JSON.parse(page.writes[0].body).quantity, undefined);
+  for (const [reason, message] of [["next_period_already_paid", /下一期已购买，请在最后一个已购周期内续费/], ["plan_sold_out", /套餐限购已满，暂时无法续费/]]) {
+    page.run(`Object.assign(initialSub, {can_renew: false, renewal_block_reason: "${reason}"});
+      byId("billing-subscriptions").replaceChildren(billingPlanBinding(initialSub)); openBillingPurchase(initialSub.plan, "renewal", initialSub);`);
+    assert.match(page.node("billing-subscriptions").textContent, message);
+    assert.equal(page.controls("[data-billing-renew]").length, 0);
+    assert.equal(page.node("billing-purchase-dialog").open, false);
+  }
 });
 
 test("the Owner sees the purchased count, sets a limit and resets the count", async () => {

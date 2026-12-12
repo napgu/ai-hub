@@ -28,12 +28,25 @@ const basePlans = () => [
 // Members see the limit and what is left, never the count (the server strips it).
 const buyerView = (plans) => plans.map(({purchased_count: _, purchases_counted_since: __, ...plan}) => plan);
 
-async function open(browser, user, viewport) {
+const memberPlan = {id: "member-plan", name: "成员体验日卡", seller_name: "周同学", platform: false, member_plan: true, tier: "day", period_days: 1,
+  price_usd: "3", allowance_usd: "15", model_ids: ["family:gpt"], min_period_count: 1, active: true, version: 2,
+  purchase_limit: 12, purchases_remaining: 2, providers: [{provider: "codex", official: 1, third_party: 0}]};
+const soldOutMember = {...memberPlan, id: "member-sold-out", name: "限量成员日卡", purchases_remaining: 0};
+const memberSubscriptions = [
+  {id: "can-renew", plan: memberPlan, can_renew: true},
+  {id: "already-paid", plan: memberPlan, renewal_block_reason: "next_period_already_paid", period_count: 2, expires_at: "2099-01-03T08:00:00Z"},
+  {id: "plan-sold-out", plan: soldOutMember, renewal_block_reason: "plan_sold_out"},
+].map((sub) => ({name: sub.plan.name, tier: "day", period_days: 1, enabled: true, model_ids: ["family:gpt"], priority: 1,
+  charge_enabled: true, can_renew: false, config_version: 3, period_count: 1, current_period_number: 1,
+  remaining_usd: "9", quota_usd: "15", period_started_at: since, period_ends_at: "2099-01-02T08:00:00Z", expires_at: "2099-01-02T08:00:00Z", ...sub}));
+
+async function open(browser, user, viewport, memberRules = false) {
   const page = await browser.newPage({viewport, locale: "zh-CN", timezoneId: "Asia/Shanghai"});
   const errors = [], writes = [];
   let plans = basePlans();
   const session = {user, recently_verified: true, recent_verification_required: user.role === "owner", login_methods: {password: true},
     devices: [], projects: [], api_keys: [], passkeys: []};
+  if (memberRules) session.marketplace = {enabled: true};
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("dialog", (dialog) => dialog.accept());
   await page.route("**/*", async (route) => {
@@ -49,8 +62,9 @@ async function open(browser, user, viewport) {
       if (url.pathname === "/admin/state") return send(session);
       if (url.pathname === "/admin/model-catalog") return send({models});
       if (url.pathname === "/admin/billing/plans") return send({plans: user.role === "owner" ? plans : buyerView(plans)});
+      if (url.pathname === "/admin/market/plans") return send({plans: [...buyerView(plans), memberPlan, soldOutMember]});
       if (url.pathname === "/admin/billing/channels") return send({channels: [channel]});
-      if (url.pathname === "/admin/billing/me") return send({user, subscriptions: [], cash_preferences: {priority: 100, charge_enabled: true},
+      if (url.pathname === "/admin/billing/me") return send({user, subscriptions: memberRules ? memberSubscriptions : [], cash_preferences: {priority: 100, charge_enabled: true},
         cash_balance_usd: "200", ledger_entries: [], pagination: {offset: 0, limit: 50, has_more: false}});
       if (url.pathname === "/admin/billing/users") return send({users: [owner, member].map((item) => ({...item, cash_balance_usd: "200"}))});
       return send({});
@@ -150,7 +164,38 @@ async function main() {
       assert.deepEqual(memberView.errors, []);
       await page.close();
     }
-    console.log("plan purchase limits: Owner count, reset and edit; buyer limit, sold out and quantity cap");
+    for (const [name, viewport] of [["desktop", {width: 1440, height: 1050}], ["mobile", {width: 390, height: 844}]]) {
+      const memberView = await open(browser, member, viewport, true);
+      page = memberView.page;
+      assert.match(await card(page, memberPlan.id).textContent(), /每份 1 期.*仅可续费下一期/);
+      assert.equal(await card(page, soldOutMember.id).locator("[data-billing-buy]").count(), 0);
+      await card(page, memberPlan.id).locator("[data-billing-buy]").click();
+      const dialog = page.locator("#billing-purchase-dialog[open]");
+      const periods = dialog.locator('[name="period_count"]');
+      assert.equal(await periods.inputValue(), "1");
+      assert.equal(await periods.getAttribute("readonly"), "");
+      assert.equal(await dialog.locator('[name="quantity"]').getAttribute("max"), "2");
+      assert.match(await dialog.locator("#billing-purchase-minimum").textContent(), /每份固定 1 期，每份计入限购 1 份/);
+      await snapshot(page, `member-single-period-purchase-${name}`);
+      await dialog.getByRole("button", {name: "关闭"}).click();
+      await page.locator('[data-section="plans"] .section-head a[href="#billing"]').click();
+      const subscriptions = page.locator("#billing-subscriptions");
+      await subscriptions.getByText("下一期已购买，请在最后一个已购周期内续费。", {exact: true}).waitFor();
+      await subscriptions.getByText("套餐限购已满，暂时无法续费。", {exact: true}).waitFor();
+      assert.equal(await subscriptions.locator("[data-billing-renew]").count(), 1);
+      const renew = subscriptions.locator('[data-billing-renew="can-renew"]');
+      await renew.scrollIntoViewIfNeeded();
+      if (name === "desktop") await snapshot(page, "member-renewal-eligibility-desktop");
+      await renew.click();
+      assert.equal(await periods.inputValue(), "1");
+      assert.equal(await periods.getAttribute("readonly"), "");
+      assert.match(await dialog.locator("#billing-purchase-minimum").textContent(), /仅续费下一期，计入限购 1 份/);
+      await snapshot(page, `member-next-period-renewal-${name}`);
+      assert.equal(memberView.writes.length, 0);
+      assert.deepEqual(memberView.errors, []);
+      await page.close();
+    }
+    console.log("plan purchase limits: official purchase cap, member single-period checkout and next-period renewal eligibility");
   } finally {
     await browser.close();
   }
