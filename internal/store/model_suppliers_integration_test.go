@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -63,6 +64,23 @@ func TestModelSupplierPostgresLifecycle(t *testing.T) {
 	}
 	if err := pool.ReplaceModelSupplierKey(ctx, persisted); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("stale key rotation=%v", err)
+	}
+	persisted.Revision++
+	persisted.Models = []string{"claude-new-model"}
+	if err := pool.ReplaceModelSupplierModels(ctx, persisted); err != nil {
+		t.Fatalf("replace discovered model catalog: %v", err)
+	}
+	if err := pool.ReplaceModelSupplierModels(ctx, persisted); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale catalog refresh=%v", err)
+	}
+	persisted.Revision++
+	persisted.Models = nil
+	if err := pool.ReplaceModelSupplierModels(ctx, persisted); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("empty catalog refresh=%v", err)
+	}
+	values, err = pool.ModelSuppliers(ctx)
+	if err != nil || len(values) != 1 || values[0].Revision != 3 || !slices.Equal(values[0].Models, []string{"claude-new-model"}) {
+		t.Fatalf("failed refresh changed saved supplier: %+v %v", values, err)
 	}
 	if err := pool.DeleteModelSupplier(ctx, value.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("enabled credential deletion=%v", err)

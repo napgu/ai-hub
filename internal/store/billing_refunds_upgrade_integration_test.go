@@ -16,7 +16,7 @@ func TestBillingRefundMigrationBackfillsHistoricalSalesPostgresIntegration(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	var upgrade Migration
+	var upgrade, trust Migration
 	for _, migration := range migrations {
 		if migration.Name == "0064_negative_balance_and_refunds.sql" {
 			upgrade = migration
@@ -26,8 +26,23 @@ func TestBillingRefundMigrationBackfillsHistoricalSalesPostgresIntegration(t *te
 			t.Fatalf("apply %s: %v", migration.Name, err)
 		}
 	}
+	for _, migration := range migrations {
+		if migration.Name == "0067_marketplace_seller_trust.sql" {
+			trust = migration
+			break
+		}
+	}
 	if upgrade.SQL == "" {
 		t.Fatal("refund migration missing")
+	}
+	if trust.SQL == "" {
+		t.Fatal("marketplace seller trust migration missing")
+	}
+	// Current seller-plan readers include the trust flag. Apply its independent
+	// schema change before creating the historical seller-sale fixture, then
+	// apply 0064 below to verify its backfill against that fixture.
+	if _, err := s.db.ExecContext(ctx, trust.SQL); err != nil {
+		t.Fatalf("apply %s: %v", trust.Name, err)
 	}
 
 	billingIntegrationModelScopes(t, ctx, s, "billing-priced-model")
@@ -70,6 +85,7 @@ func TestBillingRefundMigrationBackfillsHistoricalSalesPostgresIntegration(t *te
 		t.Fatal(err)
 	}
 	sellerPlan, err := s.CreateSellerPlan(ctx, SellerPlanParams{
+		UseOwnQuota:        new(false),
 		BillingWriteParams: billingIntegrationWrite(t, seller.ID, "historical seller plan", now),
 		Name:               "Historical member plan", Tier: BillingTierDay, PriceUSD: "0.000000000004", AllowanceUSD: "10", Active: true,
 		ModelIDs: []string{"billing-priced-model"},

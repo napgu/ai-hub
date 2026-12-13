@@ -1670,7 +1670,7 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
               </article>
               <article class="panel" aria-labelledby="market-seller-plans-title">
                 <div class="panel-heading"><div><h3 id="market-seller-plans-title">成员套餐</h3><p class="muted">强制下架后卖家不能自行上架，已售订阅照常服务。</p></div></div>
-                <div class="table-wrap"><table><thead><tr><th>套餐</th><th>卖家</th><th>状态</th><th>价格</th><th>有效订阅</th><th>处理</th></tr></thead><tbody id="market-seller-plans-body"></tbody></table></div>
+                <div class="table-wrap"><table><thead><tr><th>套餐</th><th>卖家</th><th>信任</th><th>状态</th><th>价格</th><th>有效订阅</th><th>处理</th></tr></thead><tbody id="market-seller-plans-body"></tbody></table></div>
               </article>
               <article class="panel" aria-labelledby="market-sales-title">
                 <div class="panel-heading"><div><h3 id="market-sales-title">全部成交</h3><p id="market-sales-summary" class="muted"></p></div></div>
@@ -2088,7 +2088,7 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
 
   <dialog id="seller-plan-dialog" aria-labelledby="seller-plan-dialog-title">
     <form id="seller-plan-form">
-      <div class="dialog-heading"><p class="eyebrow">MY PLAN</p><h2 id="seller-plan-dialog-title">发布套餐</h2><p>新套餐保存为草稿，提交审核并通过后才会出现在商城。</p></div>
+      <div class="dialog-heading"><p class="eyebrow">MY PLAN</p><h2 id="seller-plan-dialog-title">发布套餐</h2><p>新套餐保存为草稿，提交后按成员信任状态自动通过或进入 Owner 审核。</p></div>
       <label>套餐名称<input name="name" required maxlength="100" autocomplete="off"></label>
       <label>套餐说明<textarea name="description" maxlength="1000" rows="3" placeholder="例如：官方 OAuth 账号，工作日白天响应快"></textarea></label>
       <label>每周期价格（USD）<input name="price_usd" required inputmode="decimal" autocomplete="off" placeholder="例如 10.00"></label>

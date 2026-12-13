@@ -107,9 +107,9 @@ test("search preserves selections and single mode cannot accumulate selections",
   assert.deepEqual(ui.values(), ["different-id"]);
   ui.run('byId("picker").modelPicker.filter("opaque")');
   assert.deepEqual(ui.values(), ["different-id"]);
-  assert.equal(descendants(host).find((node) => node.dataset.brand === "Gemini").hidden, true);
+  assert.equal(descendants(host).find((node) => node.className === "model-picker-family-group" && descendants(node).some((child) => child.dataset.brand === "Gemini")).hidden, true);
   ui.run('byId("picker").modelPicker.filter("")');
-  assert.equal(descendants(host).find((node) => node.dataset.brand === "Gemini").hidden, false);
+  assert.equal(descendants(host).find((node) => node.className === "model-picker-family-group" && descendants(node).some((child) => child.dataset.brand === "Gemini")).hidden, false);
 });
 
 test("late catalog response after replacing a form or identity cannot overwrite the current selection", async () => {
@@ -171,20 +171,37 @@ test("late API Key creation cannot expose a key to a replacement identity", asyn
   assert.equal(shown, 0);
 });
 
-test("groups start collapsed and each summary carries the group's select-all and count", () => {
+test("family scope stays above collapsed groups and group select-all appears inside the expanded group", () => {
   const ui = dashboard(); ui.context.candidates = candidates;
-  ui.run('renderModelPicker(byId("picker"), candidates, {selected: ["opaque-one"]})');
+  ui.run('renderModelPicker(byId("picker"), candidates, {families: true, selected: ["family:gpt", "different-id"]})');
   const host = ui.node("picker");
-  const groups = descendants(host).filter((node) => node.className === "model-picker-brand");
+  const wrappers = descendants(host).filter((node) => node.className === "model-picker-family-group");
+  const groups = wrappers.map((wrapper) => wrapper.children.find((node) => node.className === "model-picker-brand"));
   assert.deepEqual(groups.map((group) => group.open), [false, false, false]);
-  const summaries = groups.map((group) => group.children.find((child) => child.tagName === "summary"));
-  const gpt = find(summaries[0], "全选 GPT 模型");
-  assert.ok(gpt, "GPT select-all is in the summary");
-  assert.match(summaries[0].textContent, /已选 1 \/ 2/);
-  change(gpt, true);
-  assert.deepEqual(ui.values(), ["opaque-one", "opaque-two"]);
-  assert.match(summaries[0].textContent, /已选 2 \/ 2/);
-  assert.equal(groups[0].open, false, "selecting a whole group leaves it collapsed");
+  const gptWrapper = wrappers[0], gpt = groups[0];
+  const family = gptWrapper.children[0], details = gptWrapper.children[1];
+  const groupAll = find(details, "全选 GPT 模型");
+  assert.equal(family.className, "model-picker-select-all model-picker-family");
+  assert.equal(details.tagName, "details");
+  assert.ok(groupAll, "group select-all stays inside the collapsed details element");
+  assert.equal(details.open, false);
+  assert.equal(groupAll.disabled, true, "a family selection disables the redundant model selection");
+  assert.equal(find(host, "全选当前目录模型") !== undefined, true, "directory select-all stays in the toolbar");
+  assert.equal(find(gptWrapper, "GPT 全系").checked, true);
+  assert.match(gpt.children[0].textContent, /2 个/);
+  gpt.open = true;
+  change(family.children[0], false);
+  assert.deepEqual(ui.values(), ["different-id", "opaque-one", "opaque-two"]);
+  assert.equal(groupAll.disabled, false);
+  assert.equal(groupAll.checked, true, "group state follows family selection");
+  change(groupAll, false);
+  assert.deepEqual(ui.values(), ["different-id"]);
+  assert.equal(find(gptWrapper, "GPT 全系").checked, false, "family state follows model selection");
+  change(family.children[0], true);
+  assert.deepEqual(ui.values(), ["family:gpt", "different-id"]);
+  assert.equal(groupAll.checked, true, "group state follows family selection");
+  assert.equal(groupAll.disabled, true);
+  assert.equal(gpt.open, true, "changing a scope does not collapse the group");
 });
 
 const repo = path.join(__dirname, "../../..");

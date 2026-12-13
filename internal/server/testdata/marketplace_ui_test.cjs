@@ -71,6 +71,7 @@ function dashboard(role = "member", marketplace = {enabled: true, max_accounts_p
 
 const sellerPlan = {id: "s1", name: "Alice Pro", platform: false, seller_name: "Alice", description: "官方账号", price_usd: "2", tier: "day",
   period_days: 1, allowance_usd: "10", min_period_count: 1, active: true, version: 3, model_ids: ["gpt-test"],
+  seller_user_id: "alice-id", seller_trusted: false,
   providers: [{provider: "codex", official: 2, third_party: 1}], third_party_api: true, own: false};
 const platformPlan = {id: "p1", name: "平台月卡", platform: true, price_usd: "5", tier: "month", period_days: 31, allowance_usd: "50",
   min_period_count: 1, active: true, version: 1, model_ids: ["gpt-test"], providers: [], third_party_api: false, own: false};
@@ -262,6 +263,13 @@ test("the seller editor validates and keeps an unconfirmed operation for retry",
     model_ids: ["gpt-test"], min_period_count: 1, purchase_limit: 10, use_own_quota: true, active: true});
   ui.node("seller-plan-form").elements.use_own_quota.checked = false;
   assert.equal(ui.run('sellerPlanPayload(byId("seller-plan-form"), ["gpt-test"]).use_own_quota'), false);
+  assert.deepEqual(JSON.parse(ui.run('JSON.stringify(sellerPlanPayload(byId("seller-plan-form"), ["family:gpt"]))')).model_ids, ["family:gpt"]);
+  ui.run('let pickerOptions; loadFormModelPicker = (_id, _scope, _selected, options) => { pickerOptions = options; };');
+  ui.run(`openSellerPlanEditor(${JSON.stringify({...sellerPlan, price_usd: "10.000000000000", allowance_usd: "1.230000000000"})})`);
+  assert.equal(ui.node("seller-plan-form").elements.price_usd.value, "10");
+  assert.equal(ui.node("seller-plan-form").elements.allowance_usd.value, "1.23");
+  assert.deepEqual(JSON.parse(ui.run("JSON.stringify(pickerOptions)")), {families: true}, "member plans enable family scopes");
+  ui.run("sellerPlanEdit = null");
   ui.form("seller-plan-form", {...values, name: " "});
   assert.throws(() => ui.run('sellerPlanPayload(byId("seller-plan-form"), ["gpt-test"])'), /套餐名称/);
   ui.form("seller-plan-form", {...values, purchase_limit: "-3"});
@@ -303,6 +311,14 @@ test("listing, submission and usage call the seller routes", async () => {
   assert.match(ui.node("my-plans-message").textContent, /已购数量重设为 0/);
 });
 
+test("an automatically approved seller submission reports the approval", async () => {
+  const ui = dashboard("member", {enabled: true, max_plans_per_user: 3});
+  ui.run("loadMySellerPlans = async () => {};");
+  ui.responses.push({review_status: "approved"});
+  await ui.run(`submitMySellerPlan(${JSON.stringify(myPlans.plans[0])})`);
+  assert.match(ui.node("my-plans-message").textContent, /已自动通过/);
+});
+
 test("a seller sees each plan's purchased count and limit", async () => {
   const ui = dashboard("member", {enabled: true, max_plans_per_user: 3});
   const plans = structuredClone(myPlans);
@@ -334,6 +350,11 @@ test("the Owner reviews plans, takes them down and reads every sale", async () =
   assert.equal(ui.node("market-operations").classList.contains("hidden"), false);
   assert.match(ui.node("market-reviews-summary").textContent, /1 个套餐待审核/);
   assert.match(ui.node("market-sales-body").textContent, /Bob/);
+  const sellerRows = ui.node("market-seller-plans-body").children;
+  assert.equal(sellerRows.length, 2);
+  const trustButtons = sellerRows.map((row) => row.querySelectorAll("button").find((button) => /信任成员/.test(button.textContent)));
+  assert.equal(trustButtons.filter(Boolean).length, 1, "one trust switch is shown for each seller");
+  assert.match(sellerRows[1].textContent, /同一卖家/);
   await assert.rejects(ui.run(`reviewMarketPlan(${JSON.stringify(reviews.pending[0])}, false, " ")`), /驳回时请填写原因/);
   ui.run("loadMarketAdmin = async () => {}; refreshState = async () => {};");
   ui.responses.push({id: "r1"});
@@ -343,6 +364,10 @@ test("the Owner reviews plans, takes them down and reads every sale", async () =
   ui.responses.push({id: "r2"});
   await ui.run(`suspendMarketPlan(${JSON.stringify(reviews.plans[1])}, true, "描述不符")`);
   assert.deepEqual(ui.calls.at(-1), {path: "/admin/market/plans/r2/suspend", method: "PUT", body: {suspended: true, reason: "描述不符"}});
+  ui.run("loadMarketAdmin = async () => {}; marketAdminMessage = () => {};");
+  ui.responses.push({status: "ok"});
+  await ui.run(`setMarketplaceSellerTrust(${JSON.stringify(reviews.plans[0])}, true)`);
+  assert.deepEqual(ui.calls.at(-1), {path: "/admin/market/sellers/alice-id/trust", method: "PUT", body: {trusted: true}});
 });
 
 test("market settings are validated before saving", () => {

@@ -33,6 +33,8 @@ func TestMarketplacePlansHTTPPostgresIntegration(t *testing.T) {
 	for _, path := range []string{"/admin/market/plans", "/admin/me/plans", "/admin/me/sales", "/admin/me/sold-subscriptions"} {
 		f.send(t, "GET", path, nil, aliceCookie, 404)
 	}
+	trustPath := "/admin/market/sellers/" + alice.ID + "/trust"
+	f.send(t, "PUT", trustPath, map[string]any{"trusted": true}, f.cookie, 404)
 	f.send(t, "POST", "/admin/me/plans", planBody("2", true), aliceCookie, 404)
 	f.send(t, "GET", "/admin/market/reviews", nil, f.cookie, 404)
 	f.send(t, "GET", "/admin/market/sales", nil, f.cookie, 404)
@@ -42,6 +44,14 @@ func TestMarketplacePlansHTTPPostgresIntegration(t *testing.T) {
 	invitationResponse(t, f.send(t, "PUT", "/admin/market/settings", map[string]any{"enabled": true, "commission_rate": "0.2",
 		"max_accounts_per_user": 4, "max_plans_per_user": 2, "allow_member_suppliers": false, "sellers_see_buyer_names": false, "max_egress_servers_per_user": 1,
 		"revision": settings["revision"]}, f.cookie, 200))
+	f.send(t, "PUT", trustPath, map[string]any{"trusted": true}, aliceCookie, 403)
+	if _, err := f.s.store.DB().ExecContext(ctx, `UPDATE sessions SET recently_verified_at=now()-interval '6 minutes' WHERE user_id=$1`, f.owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.send(t, "PUT", trustPath, map[string]any{"trusted": true}, f.cookie, 403)
+	if _, err := f.s.store.DB().ExecContext(ctx, `UPDATE sessions SET recently_verified_at=now() WHERE user_id=$1`, f.owner.ID); err != nil {
+		t.Fatal(err)
+	}
 
 	// A member publishes a draft; the Owner's plans live elsewhere.
 	f.send(t, "POST", "/admin/me/plans", planBody("2", true), f.cookie, 403)
@@ -71,6 +81,15 @@ func TestMarketplacePlansHTTPPostgresIntegration(t *testing.T) {
 	if submitted["review_status"] != "pending" {
 		t.Fatalf("submitted %v", submitted)
 	}
+	trusted := invitationResponse(t, f.send(t, "PUT", trustPath, map[string]any{"trusted": true}, f.cookie, 200))
+	if trusted["seller_user_id"] != alice.ID || trusted["trusted"] != true {
+		t.Fatalf("trust result %v", trusted)
+	}
+	queuedAfterTrust := invitationResponse(t, f.send(t, "GET", "/admin/me/plans", nil, aliceCookie, 200))["plans"].([]any)[0].(map[string]any)
+	if queuedAfterTrust["review_status"] != "pending" || queuedAfterTrust["seller_trusted"] != true {
+		t.Fatalf("trust changed an already queued plan %v", queuedAfterTrust)
+	}
+	f.send(t, "PUT", trustPath, map[string]any{"trusted": false}, f.cookie, 200)
 	f.send(t, "POST", "/admin/me/plans/"+planID+"/submit", map[string]any{"version": version}, aliceCookie, 409)
 	for _, path := range []string{"/admin/market/reviews", "/admin/market/sales"} {
 		f.send(t, "GET", path, nil, aliceCookie, 403)
@@ -235,6 +254,37 @@ func TestMarketplacePlansHTTPPostgresIntegration(t *testing.T) {
 	invitationResponse(t, f.send(t, "POST", "/admin/me/plans", planBody("1", false), aliceCookie, 200))
 	if failure := invitationResponse(t, f.send(t, "POST", "/admin/me/plans", planBody("1", false), aliceCookie, 409)); failure["error"].(map[string]any)["code"] != "seller_plan_limit" {
 		t.Fatalf("plan limit %v", failure)
+	}
+
+	bobTrustPath := "/admin/market/sellers/" + bob.ID + "/trust"
+	f.send(t, "PUT", bobTrustPath, map[string]any{"trusted": true}, f.cookie, 200)
+	bobPlanBody := planBody("2", true)
+	bobPlanBody["name"] = "Bob 全系套餐"
+	bobPlanBody["model_ids"] = []string{"family:gpt"}
+	bobPlan := invitationResponse(t, f.send(t, "POST", "/admin/me/plans", bobPlanBody, bobCookie, 200))
+	if bobPlan["review_status"] != "draft" || bobPlan["seller_trusted"] != true || len(bobPlan["model_ids"].([]any)) != 1 || bobPlan["model_ids"].([]any)[0] != "family:gpt" {
+		t.Fatalf("trusted family plan draft %v", bobPlan)
+	}
+	bobSubmitted := invitationResponse(t, f.send(t, "POST", "/admin/me/plans/"+bobPlan["id"].(string)+"/submit", map[string]any{"version": bobPlan["version"]}, bobCookie, 200))
+	if bobSubmitted["review_status"] != "approved" || bobSubmitted["on_sale"] != true {
+		t.Fatalf("trusted plan submission %v", bobSubmitted)
+	}
+	bobEdit := planBody("3", true)
+	bobEdit["name"], bobEdit["model_ids"], bobEdit["version"] = "Bob 全系套餐", []string{"family:gpt"}, bobSubmitted["version"]
+	bobEdited := invitationResponse(t, f.send(t, "PUT", "/admin/me/plans/"+bobPlan["id"].(string), bobEdit, bobCookie, 200))
+	if bobEdited["review_status"] != "approved" || bobEdited["on_sale"] != true {
+		t.Fatalf("trusted material edit %v", bobEdited)
+	}
+	f.send(t, "PUT", bobTrustPath, map[string]any{"trusted": false}, f.cookie, 200)
+	bobEdit = planBody("4", true)
+	bobEdit["name"], bobEdit["model_ids"], bobEdit["version"] = "Bob 全系套餐", []string{"family:gpt"}, bobEdited["version"]
+	bobUntrustedEdit := invitationResponse(t, f.send(t, "PUT", "/admin/me/plans/"+bobPlan["id"].(string), bobEdit, bobCookie, 200))
+	if bobUntrustedEdit["review_status"] != "pending" || bobUntrustedEdit["on_sale"] != false || bobUntrustedEdit["seller_trusted"] != false {
+		t.Fatalf("untrusted material edit %v", bobUntrustedEdit)
+	}
+	var trustAudits int
+	if err := f.s.store.DB().QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE event_type='marketplace.seller_trust_changed' AND subject_id=ANY($1)`, []string{alice.ID, bob.ID}).Scan(&trustAudits); err != nil || trustAudits != 4 {
+		t.Fatalf("trust audit count=%d: %v", trustAudits, err)
 	}
 
 	// The Owner's platform plan list never shows seller plans.

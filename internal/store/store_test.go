@@ -24,7 +24,7 @@ func TestEmbeddedMigrationsCoverRequiredSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EmbeddedMigrations: %v", err)
 	}
-	const wantMigrations = 67
+	const wantMigrations = 68
 	if len(migrations) != wantMigrations {
 		t.Fatalf("migration count = %d, want %d", len(migrations), wantMigrations)
 	}

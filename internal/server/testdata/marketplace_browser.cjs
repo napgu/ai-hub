@@ -68,11 +68,11 @@ const sold = (named) => ({buyer_names_visible: named, truncated: false, subscrip
     consumed_usd: "15.000000000000", requests: 301, ...soldUsage(2)}),
 ]});
 const reviews = {
-  pending: [{...sellerPlans[1], seller_user_id: "bob-id", review_status: "pending", review_note: "", submitted_at: "2026-11-24T09:00:00Z",
+  pending: [{...sellerPlans[1], seller_user_id: "bob-id", seller_trusted: false, review_status: "pending", review_note: "", submitted_at: "2026-11-24T09:00:00Z",
     on_sale: false, admin_suspended: false, subscribers: 0}],
   plans: [
-    {...sellerPlans[0], seller_user_id: "alice-id", review_status: "approved", on_sale: true, admin_suspended: false, subscribers: 3},
-    {...sellerPlans[1], seller_user_id: "bob-id", review_status: "pending", on_sale: false, admin_suspended: false, subscribers: 0},
+    {...sellerPlans[0], seller_user_id: "alice-id", seller_trusted: false, review_status: "approved", on_sale: true, admin_suspended: false, subscribers: 3},
+    {...sellerPlans[1], seller_user_id: "bob-id", seller_trusted: false, review_status: "pending", on_sale: false, admin_suspended: false, subscribers: 0},
   ],
 };
 
@@ -90,6 +90,9 @@ async function dashboard(browser, viewport, user, hash, handler) {
       if (url.pathname === `/static/${name}`) return send(fs.readFileSync(path.join(assets, name), "utf8"), 200, contentType);
     }
     if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
+    if (url.pathname === "/admin/model-catalog") return send({models: [
+      {id: "gpt-5.4", group: "GPT"}, {id: "gemini-3-flash", group: "Gemini"}, {id: "claude-sonnet-4-5", group: "Claude"},
+    ]});
     const answer = handler(request, url);
     if (answer !== undefined) return send(answer);
     // Other dashboard panels are outside this fixture; the provider routes are not.
@@ -177,9 +180,12 @@ async function dashboard(browser, viewport, user, hash, handler) {
       await page.screenshot({path: path.join(output, `marketplace-my-plans-${name}.png`), fullPage: true});
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       if (name === "desktop") {
-        await page.evaluate(() => { loadFormModelPicker = () => {}; });
+        await page.setViewportSize({width: 1440, height: 1500});
         await page.getByRole("button", {name: "发布套餐"}).click();
         await page.locator("#seller-plan-dialog").waitFor({state: "visible"});
+        await page.waitForSelector("#seller-plan-models .model-picker-choice", {state: "attached"});
+        await page.locator("#seller-plan-models .model-picker-brand").first().evaluate((group) => { group.open = true; });
+        await page.locator("#seller-plan-models").getByLabel("GPT 全系", {exact: true}).check();
         await page.waitForTimeout(400);
         await page.screenshot({path: path.join(output, `marketplace-seller-editor-${name}.png`)});
         await page.keyboard.press("Escape");
@@ -211,6 +217,7 @@ async function dashboard(browser, viewport, user, hash, handler) {
 
     const owner = {id: "owner-id", role: "owner", username: "owner", display_name: "管理员"};
     for (const [name, viewport] of [["desktop", {width: 1440, height: 1080}], ["mobile", {width: 390, height: 844}]]) {
+      for (const plan of reviews.plans) plan.seller_trusted = false;
       const writes = [];
       const {page, errors} = await dashboard(browser, viewport, owner, "market", (request, url) => {
         if (request.method() !== "GET") writes.push({path: url.pathname, method: request.method(), body: request.postDataJSON()});
@@ -218,6 +225,10 @@ async function dashboard(browser, viewport, user, hash, handler) {
           allow_member_suppliers: false, max_egress_servers_per_user: 2, sellers_see_buyer_names: true, revision: 7, updated_at: "2026-11-24T08:00:00Z"};
         if (url.pathname === "/admin/market/reviews") return reviews;
         if (url.pathname === "/admin/market/sales") return sales(true);
+        if (url.pathname === "/admin/market/sellers/bob-id/trust" && request.method() === "PUT") {
+          for (const plan of reviews.plans) if (plan.seller_user_id === "bob-id") plan.seller_trusted = request.postDataJSON().trusted;
+          return {seller_user_id: "bob-id", trusted: request.postDataJSON().trusted};
+        }
         if (url.pathname === "/admin/market/reviews/s2") return {...reviews.pending[0], review_status: "rejected"};
         return undefined;
       });
@@ -225,13 +236,19 @@ async function dashboard(browser, viewport, user, hash, handler) {
       await page.locator("#market-sales-body", {hasText: "Carol"}).waitFor();
       assert.equal(await page.locator("#market-review-badge").textContent(), "1");
       assert.ok(await page.locator("#market-settings-form input[name=sellers_see_buyer_names]").isChecked());
+      const bobRow = page.locator("#market-seller-plans-body tr", {hasText: "Bob 的 GPT 日卡"});
+      await bobRow.getByRole("button", {name: "设为信任成员"}).click();
+      await page.locator("#market-message", {hasText: "已信任卖家「Bob」"}).waitFor();
+      assert.deepEqual(writes[0], {path: "/admin/market/sellers/bob-id/trust", method: "PUT", body: {trusted: true}});
+      await page.locator("#market-seller-plans-body tr", {hasText: "Bob 的 GPT 日卡"}).getByRole("button", {name: "取消信任"}).waitFor();
       await page.screenshot({path: path.join(output, `marketplace-owner-${name}.png`), fullPage: true});
+      await page.locator('[aria-labelledby="market-seller-plans-title"]').screenshot({path: path.join(output, `marketplace-owner-trust-${name}.png`)});
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       if (name === "desktop") {
         await page.locator(".market-review-note").fill("请说明第三方 API 供应商的来源。");
         await page.locator("#market-reviews-list").getByRole("button", {name: "驳回"}).click();
         await page.locator("#market-message", {hasText: "已驳回"}).waitFor();
-        assert.deepEqual(writes[0], {path: "/admin/market/reviews/s2", method: "POST",
+        assert.deepEqual(writes[1], {path: "/admin/market/reviews/s2", method: "POST",
           body: {decision: "reject", note: "请说明第三方 API 供应商的来源。", version: 1}});
       }
       assert.deepEqual(errors, []);

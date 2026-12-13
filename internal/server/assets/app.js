@@ -448,15 +448,14 @@ function renderModelPicker(host, candidates, options = {}) {
       return label;
     });
     const meta = element("span", {className: "collapsible-meta"});
-    // The group's select-all sits in the summary, so a collapsed group can be
-    // selected whole; a label is its own activation target and never toggles the group.
+    // The family-wide scope stays visible above its collapsed model group.
     const section = element("details", {className: "model-picker-brand", dataset: {brand}},
-      element("summary", {}, element("span", {className: "model-picker-brand-name", text: brand}),
-        single ? null : element("label", {className: "model-picker-select-all model-picker-brand-all"}, toggle, element("span", {text: "全选"})),
-        meta),
-      familyToggle ? element("label", {className: "model-picker-select-all model-picker-family"}, familyToggle,
-        element("span", {text: `${family.label}（自动包含以后新增的 ${brand} 模型）`})) : null,
+      element("summary", {}, element("span", {className: "model-picker-brand-name", text: brand}), meta),
+      single ? null : element("label", {className: "model-picker-select-all model-picker-brand-all"}, toggle, element("span", {text: "全选"})),
       element("div", {className: "model-picker-options", attributes: {role: single ? "radiogroup" : "group", "aria-label": `${brand} 模型`}}, ...children, ...pending));
+    const familyChoice = familyToggle ? element("label", {className: "model-picker-select-all model-picker-family"}, familyToggle,
+      element("span", {text: `${family.label}（自动包含以后新增的 ${brand} 模型）`})) : null;
+    const familyGroup = element("div", {className: "model-picker-family-group"}, familyChoice, section);
     // Groups start closed so long catalogs stay short; the summary shows what is selected.
     section.open = false;
     toggle.addEventListener("change", () => { members.forEach((item) => { if (toggle.checked) selected.add(item.id); else selected.delete(item.id); }); changed(); });
@@ -467,16 +466,16 @@ function renderModelPicker(host, candidates, options = {}) {
       else { families.delete(family.token); members.forEach((item) => selected.add(item.id)); }
       changed();
     });
-    groups.push({ids: members.map((item) => item.id), toggle, section, brand, family: familyToggle, meta});
-    return section;
+    groups.push({ids: members.map((item) => item.id), toggle, section, familyGroup, brand, family: familyToggle, meta});
+    return familyGroup;
   });
   search.addEventListener("input", () => {
     const query = search.value.trim().toLowerCase();
     const matches = (row) => [row.id, row.name, row.brand].some((text) => text.toLowerCase().includes(query));
     [...rows, ...pendingRows].forEach((row) => { row.label.hidden = !matches(row); });
     groups.forEach((group) => {
-      group.section.hidden = Boolean(query) && ![...rows, ...pendingRows].some((row) => row.brand === group.brand && !row.label.hidden);
-      if (query && !group.section.hidden) group.section.open = true;
+      group.familyGroup.hidden = Boolean(query) && ![...rows, ...pendingRows].some((row) => row.brand === group.brand && !row.label.hidden);
+      if (query && !group.familyGroup.hidden) group.section.open = true;
     });
   });
   host.classList.add("model-picker");
@@ -7197,9 +7196,9 @@ function openBillingPlanEditor(plan = null, deleting = false) {
   const form = byId("billing-plan-form");
   form.reset();
   const amountPricing = Boolean(plan?.amount_tiers?.length);
-  for (const [name, value] of Object.entries({name: plan?.name || "", price_usd: amountPricing ? "" : plan?.price_usd || "",
+  for (const [name, value] of Object.entries({name: plan?.name || "", price_usd: amountPricing ? "" : editablePlanDecimal(plan?.price_usd),
     pricing_mode: amountPricing ? "amount" : "fixed", tier: plan?.tier || "day",
-    allowance_usd: amountPricing ? "" : plan?.allowance_usd || "", min_period_count: plan?.min_period_count || 1,
+    allowance_usd: amountPricing ? "" : editablePlanDecimal(plan?.allowance_usd), min_period_count: plan?.min_period_count || 1,
     purchase_limit: planPurchaseLimit(plan),
     active: String(plan?.active === true), period_days: plan?.period_days || 1, reason: ""})) form.elements[name].value = String(value);
   byId("billing-plan-amount-tiers").replaceChildren();
@@ -7215,6 +7214,10 @@ function openBillingPlanEditor(plan = null, deleting = false) {
   byId("billing-plan-dialog").showModal();
   loadFormModelPicker("billing-plan-models", "manageable", billingModels(plan), {families: true});
   if (!deleting) return loadBillingPlanChannels(plan);
+}
+
+function editablePlanDecimal(value) {
+  return String(value ?? "").replace(/(\.\d*?[1-9])0+$/, "$1").replace(/\.0+$/, "");
 }
 
 function billingPlanOperationCurrent(operation) {
@@ -10209,6 +10212,13 @@ function syncUpstreamAccountControls() {
     }
     const rotateKey = card.querySelector(".upstream-supplier-rotate");
     if (rotateKey) rotateKey.disabled = credentialBlocked || account.can_manage !== true;
+    const refreshModels = card.querySelector(".upstream-supplier-models-refresh");
+    if (refreshModels) {
+      const pending = credentialPending === "models";
+      refreshModels.disabled = credentialBlocked || account.can_manage !== true;
+      refreshModels.textContent = pending ? "获取中…" : "获取可用模型";
+      refreshModels.setAttribute("aria-busy", String(pending));
+    }
     // The quota guard is Gateway-owned: it needs neither CPA nor a healthy sync.
     const guardStatus = upstreamQuotaGuardStatus(account);
     for (const guardBadge of card.querySelectorAll(".upstream-account-quota-guard-status")) {
@@ -11860,20 +11870,33 @@ function providerAccountCard(account) {
   toggle.disabled = !account.can_manage || (!enabled && account.admin_suspended);
   toggle.addEventListener("click", () => runButton(toggle, () => providerAccountWrite(account, "status", {enabled: !enabled}, enabled ? "账号已停用。" : "账号已启用。"), "保存中…"));
   const actions = element("div", {className: "actions"}, toggle);
-  if (!supplier) {
+  if (supplier) {
+    const refreshModels = element("button", {type: "button", className: "secondary", text: "获取可用模型"});
+    refreshModels.disabled = !account.can_manage;
+    refreshModels.addEventListener("click", () => runButton(refreshModels, async () => {
+      const current = providersIdentityCurrent();
+      await sensitiveAction(() => api(`/admin/me/providers/${encodeURIComponent(account.provider)}/suppliers/${encodeURIComponent(account.id)}/models/refresh`,
+        {method: "POST", body: "{}"}, current), current);
+      if (!current()) return;
+      await loadMyProviders();
+      notice("可用模型已更新。", "ok");
+    }, "获取中…"));
+    actions.append(refreshModels);
+    if (myProviders?.member_suppliers) {
+      const rotate = element("button", {type: "button", className: "secondary", text: "更换 API Key"});
+      rotate.disabled = !account.can_manage;
+      rotate.addEventListener("click", () => {
+        try { openProviderSupplier("member", {provider: account.provider, id: account.id, label: upstreamAccountLabel(account)}); }
+        catch (error) { notice(friendlyError(error), "error"); }
+      });
+      actions.append(rotate);
+    }
+  } else {
     const refresh = element("button", {type: "button", className: "secondary", text: "刷新凭据"});
     refresh.addEventListener("click", () => runButton(refresh, () => providerAccountWrite(account, "refresh", {}, "凭据已刷新。", "POST"), "刷新中…"));
     const quota = element("button", {type: "button", className: "secondary", text: "查看额度"});
     quota.addEventListener("click", () => runButton(quota, () => providerAccountQuota(account, card), "查询中…"));
     actions.append(refresh, quota, cpaErrorsButton(account, true));
-  } else if (myProviders?.member_suppliers) {
-    const rotate = element("button", {type: "button", className: "secondary", text: "更换 API Key"});
-    rotate.disabled = !account.can_manage;
-    rotate.addEventListener("click", () => {
-      try { openProviderSupplier("member", {provider: account.provider, id: account.id, label: upstreamAccountLabel(account)}); }
-      catch (error) { notice(friendlyError(error), "error"); }
-    });
-    actions.append(rotate);
   }
   const remove = element("button", {type: "button", className: "secondary danger", text: "删除"});
   remove.addEventListener("click", () => {
@@ -12316,7 +12339,9 @@ function upstreamCredentialBlock(account) {
       try { openProviderSupplier("owner", {provider: upstreamAccountProvider, id: account.id, label}); }
       catch (error) { setUpstreamAccountMessage("upstream-account-action-message", friendlyError(error)); }
     });
-    actions.append(rotate);
+    const refreshModels = element("button", {type: "button", className: "secondary upstream-supplier-models-refresh", text: "获取可用模型"});
+    refreshModels.addEventListener("click", () => refreshUpstreamSupplierModels(account));
+    actions.append(rotate, refreshModels);
   } else {
     const refresh = element("button", {type: "button", className: "secondary upstream-credential-refresh", text: "刷新凭据"});
     refresh.addEventListener("click", () => refreshUpstreamCredential(account));
@@ -12395,6 +12420,15 @@ function refreshUpstreamCredential(account) {
   return runUpstreamCredentialOperation(account, "refresh",
     (current) => api(upstreamCredentialPath(provider, account, "refresh"), {method: "POST", body: "{}"}, current),
     `${label} 的凭据已刷新。`, "凭据刷新未完成");
+}
+
+function refreshUpstreamSupplierModels(account) {
+  const provider = upstreamAccountProvider;
+  const label = upstreamAccountLabel(account, account.display_name || account.id || "该供应商");
+  return runUpstreamCredentialOperation(account, "models",
+    (current) => api(`/admin/cpa/api/${encodeURIComponent(provider)}/suppliers/${encodeURIComponent(account.id)}/models/refresh`,
+      {method: "POST", body: "{}"}, current),
+    `${label} 的可用模型已更新。`, "可用模型刷新未完成");
 }
 
 function deleteUpstreamCredential(account) {
@@ -14748,8 +14782,8 @@ function openSellerPlanEditor(plan = null) {
   sellerPlanEdit = plan ? {...plan} : null;
   const form = byId("seller-plan-form");
   form.reset();
-  for (const [name, value] of Object.entries({name: plan?.name || "", description: plan?.description || "", price_usd: plan?.price_usd || "",
-    tier: plan?.tier || "day", period_days: plan?.period_days || 1, allowance_usd: plan?.allowance_usd || "",
+  for (const [name, value] of Object.entries({name: plan?.name || "", description: plan?.description || "", price_usd: editablePlanDecimal(plan?.price_usd),
+    tier: plan?.tier || "day", period_days: plan?.period_days || 1, allowance_usd: editablePlanDecimal(plan?.allowance_usd),
     purchase_limit: planPurchaseLimit(plan),
     active: String(plan ? plan.active === true : true)})) form.elements[name].value = String(value);
   form.elements.use_own_quota.checked = plan ? plan.use_own_quota === true : true;
@@ -14757,7 +14791,7 @@ function openSellerPlanEditor(plan = null) {
   byId("seller-plan-review-warning").classList.toggle("hidden", !plan || plan.review_status === "draft");
   setLocalMessage(form);
   byId("seller-plan-dialog").showModal();
-  loadFormModelPicker("seller-plan-models", "api_key", plan ? billingModels(plan) : null);
+  loadFormModelPicker("seller-plan-models", "api_key", plan ? billingModels(plan) : null, {families: true});
 }
 
 // sellerPlanPayload reads the editor. The server checks every value again.
@@ -14813,16 +14847,20 @@ async function submitSellerPlan() {
   const edit = sellerPlanEdit;
   const payload = sellerPlanPayload(form, selectedPickerModels("seller-plan-models"));
   if (edit) payload.version = edit.version;
-  const success = edit ? (edit.review_status === "draft" ? "套餐已保存。" : "套餐已保存；如修改了价格、额度、周期、模型、名称或说明，需重新审核。") : "套餐已创建为草稿，提交审核并通过后上架。";
+  const success = edit ? (edit.review_status === "draft" ? "套餐已保存。" : edit.seller_trusted
+    ? "套餐已保存，修改自动通过。" : "套餐已保存；如修改了价格、额度、周期、模型、名称或说明，需重新审核。")
+    : "套餐已创建为草稿，提交后按成员信任状态自动通过或进入审核。";
   sellerPlanOperation = makeSellerPlanOperation(edit ? `/admin/me/plans/${encodeURIComponent(edit.id)}` : "/admin/me/plans", edit ? "PUT" : "POST", payload, success);
   await runSellerPlanOperation(sellerPlanOperation, form);
 }
 
 async function submitMySellerPlan(plan) {
   const identity = mySellerPlansCurrent();
-  await sensitiveAction(() => api(`/admin/me/plans/${encodeURIComponent(plan.id)}/submit`, {method: "POST", body: JSON.stringify({version: plan.version})}, identity), identity);
+  const result = await sensitiveAction(() => api(`/admin/me/plans/${encodeURIComponent(plan.id)}/submit`, {method: "POST", body: JSON.stringify({version: plan.version})}, identity), identity);
   if (!identity()) return;
-  mySellerPlansMessage(`已提交「${plan.name}」，等待 Owner 审核。`, false);
+  mySellerPlansMessage(result?.review_status === "approved"
+    ? result.on_sale ? `「${plan.name}」已自动通过并上架。` : `「${plan.name}」已自动通过，可在套餐管理中上架。`
+    : `已提交「${plan.name}」，等待 Owner 审核。`, false);
   await loadMySellerPlans();
 }
 
@@ -14932,8 +14970,12 @@ function renderMarketAdmin() {
   if (!settings.enabled) return;
   byId("market-reviews-summary").textContent = reviews.pending.length ? `${reviews.pending.length} 个套餐待审核` : "没有待审核的套餐。";
   byId("market-reviews-list").replaceChildren(...reviews.pending.map(renderMarketReview));
-  byId("market-seller-plans-body").replaceChildren(...(reviews.plans.length ? reviews.plans.map(renderMarketSellerPlanRow)
-    : [element("tr", {}, element("td", {text: "成员还没有发布套餐。", attributes: {colspan: 6}}))]));
+  const trustControls = new Set();
+  byId("market-seller-plans-body").replaceChildren(...(reviews.plans.length ? reviews.plans.map((plan) => {
+    const showTrust = !trustControls.has(plan.seller_user_id);
+    trustControls.add(plan.seller_user_id);
+    return renderMarketSellerPlanRow(plan, showTrust);
+  }) : [element("tr", {}, element("td", {text: "成员还没有发布套餐。", attributes: {colspan: 7}}))]));
   byId("market-sales-summary").textContent = marketSalesSummaryText(sales.summary);
   byId("market-sales-body").replaceChildren(...(sales.sales.length ? sales.sales.map((sale) => element("tr", {},
     element("td", {text: formatDateTime(sale.created_at)}), element("td", {text: sale.plan_name}),
@@ -14964,14 +15006,27 @@ function renderMarketReview(plan) {
     element("div", {className: "actions"}, approve, reject));
 }
 
-function renderMarketSellerPlanRow(plan) {
+function renderMarketSellerPlanRow(plan, showTrust = true) {
   const reason = element("input", {className: "market-suspend-reason", attributes: {maxlength: 500, placeholder: "原因（必填）", "aria-label": `「${plan.name}」的处理原因`}});
   const toggle = element("button", {type: "button", className: plan.admin_suspended ? "secondary" : "danger", text: plan.admin_suspended ? "恢复" : "强制下架"});
   toggle.addEventListener("click", () => runButton(toggle, () => suspendMarketPlan(plan, !plan.admin_suspended, reason.value)));
+  const trust = element("button", {type: "button", className: "secondary", text: plan.seller_trusted ? "取消信任" : "设为信任成员"});
+  trust.disabled = !showTrust;
+  if (showTrust) trust.addEventListener("click", () => runButton(trust, () => setMarketplaceSellerTrust(plan, !plan.seller_trusted), "保存中…"));
   return element("tr", {dataset: {planID: plan.id}},
     element("td", {text: plan.name}), element("td", {text: plan.seller_name}),
+    element("td", {}, showTrust ? trust : element("span", {className: "muted", text: "同一卖家"})),
     element("td", {text: sellerPlanStatusText(plan)}), element("td", {text: `${formatUSD(plan.price_usd)} / 期`}),
     element("td", {text: formatInteger(plan.subscribers)}), element("td", {}, reason, toggle));
+}
+
+async function setMarketplaceSellerTrust(plan, trusted) {
+  const identity = marketAdminCurrent();
+  await sensitiveAction(() => api(`/admin/market/sellers/${encodeURIComponent(plan.seller_user_id)}/trust`,
+    {method: "PUT", body: JSON.stringify({trusted})}, identity), identity);
+  if (!identity()) return;
+  marketAdminMessage(trusted ? `已信任卖家「${plan.seller_name}」。后续提交和实质修改将自动通过。` : `已取消对「${plan.seller_name}」的信任。`, false);
+  await loadMarketAdmin();
 }
 
 async function reviewMarketPlan(plan, approve, note) {

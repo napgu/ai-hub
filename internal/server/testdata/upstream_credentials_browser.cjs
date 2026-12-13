@@ -33,7 +33,7 @@ const listPaths = {"/admin/upstream-accounts": "codex", "/admin/antigravity-acco
 async function open(browser, viewport, {verified = true} = {}) {
   const page = await browser.newPage({viewport, locale: "zh-CN"});
   const errors = [], writes = [];
-  const world = {verified, oauthDone: false, importFails: false, modelsRequired: false, accounts: structuredClone(fixtures)};
+  const world = {verified, oauthDone: false, importFails: false, modelsRequired: false, modelRefreshFails: false, accounts: structuredClone(fixtures)};
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (event) => {
     if (event.type() === "error" && !/status of (401|403|502)/.test(event.text())) errors.push(event.text());
@@ -80,6 +80,13 @@ async function open(browser, viewport, {verified = true} = {}) {
     if (url.pathname.endsWith("/suppliers") || /\/suppliers\/[0-9a-f]{16}$/.test(url.pathname)) {
       if (world.modelsRequired && !body.models) return send({status: "models_required", models: ["gpt-5.4", "gpt-5.4-mini"]});
       return send({status: "ok", account_id: "fedcba9876543210"});
+    }
+    const modelRefresh = url.pathname.match(/^\/admin\/cpa\/api\/(codex|antigravity|anthropic)\/suppliers\/([0-9a-f]{16})\/models\/refresh$/);
+    if (modelRefresh && request.method() === "POST") {
+      if (world.modelRefreshFails) return send({error: {message: "无法获取非空的可用模型列表，原模型范围已保留", code: "supplier_model_refresh_failed"}}, 502);
+      const supplier = world.accounts[modelRefresh[1]].find((account) => account.id === modelRefresh[2]);
+      supplier.supplier_models = ["gpt-4.1"];
+      return send({status: "ok", account_id: supplier.id, models: supplier.supplier_models});
     }
     if (url.pathname.endsWith("/refresh")) return send({status: "ok"});
     const removal = url.pathname.match(/^\/admin\/cpa\/api\/(codex|antigravity|anthropic)\/accounts\/([0-9a-f]{16})$/);
@@ -177,6 +184,21 @@ const credentialFile = (name, value) => ({name, mimeType: "application/json", bu
     await supplier.getByRole("button", {name: "验证并保存"}).click();
     await supplier.waitFor({state: "hidden"});
     assert.deepEqual(writes.at(-1), {path: "/admin/cpa/api/codex/suppliers/fedcba9876543210", method: "PUT", body: {api_key: "sk-rotated"}});
+
+    await settled(page);
+    const supplierCard = card(page, "备用 API");
+    await supplierCard.locator("summary").click();
+    await supplierCard.getByRole("button", {name: "获取可用模型"}).click();
+    await page.locator("#upstream-account-action-message").filter({hasText: "可用模型已更新"}).waitFor();
+    await settled(page);
+    assert.deepEqual(writes.at(-1), {path: "/admin/cpa/api/codex/suppliers/fedcba9876543210/models/refresh", method: "POST", body: {}});
+    await supplierCard.getByText("gpt-4.1", {exact: false}).waitFor();
+    await supplierCard.screenshot({path: path.join(screenshots, "upstream-supplier-refresh-desktop.png")});
+    world.modelRefreshFails = true;
+    await supplierCard.getByRole("button", {name: "获取可用模型"}).click();
+    await page.locator("#upstream-account-action-message").filter({hasText: "可用模型刷新未完成"}).waitFor();
+    assert.deepEqual(world.accounts.codex.find((account) => account.id === "fedcba9876543210").supplier_models, ["gpt-4.1"]);
+    world.modelRefreshFails = false;
 
     // Refresh and delete on the card.
     await settled(page);

@@ -90,6 +90,33 @@ func (s *Store) ReplaceModelSupplierKey(ctx context.Context, value ModelSupplier
 	return supplierWriteResult(result, err)
 }
 
+// ReplaceModelSupplierModels updates a discovered catalog only if neither the
+// saved key nor the model list changed while discovery was in flight.
+func (s *Store) ReplaceModelSupplierModels(ctx context.Context, value ModelSupplier) error {
+	if value.Revision < 1 || len(value.Models) == 0 {
+		return fmt.Errorf("%w: supplier model refresh requires a revision and non-empty catalog", ErrInvalid)
+	}
+	models, err := json.Marshal(value.Models)
+	if err != nil {
+		return err
+	}
+	// #nosec G202 -- accountScopeSQL is fixed SQL over a placeholder name; values are bound parameters.
+	result, err := s.db.ExecContext(ctx, `UPDATE model_suppliers m SET models=$1::jsonb, revision=revision+1
+		FROM upstream_accounts a WHERE m.account_id=a.id AND a.id=$2 AND a.provider=$3 AND `+accountScopeSQL("a", "$5")+` AND m.revision=$4`,
+		string(models), value.ID, s.upstreamProviderName(), value.Revision, s.upstreamOwnerArg())
+	if err != nil {
+		return mapDBError("refresh model supplier catalog", err)
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count != 1 {
+		return ErrConflict
+	}
+	return nil
+}
+
 func (s *Store) SetModelSupplierEnabled(ctx context.Context, id string, enabled bool) error {
 	status := UpstreamAccountStatusUnavailable
 	if enabled {

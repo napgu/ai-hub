@@ -66,6 +66,10 @@ function memberAPI(writes) {
   let logReads = 0;
   return (request, url) => {
     if (request.method() !== "GET") writes.push({path: url.pathname, method: request.method(), body: request.postData() ? request.postDataJSON() : null});
+    if (url.pathname === "/admin/me/providers/codex/suppliers/a000000000000003/models/refresh") {
+      accounts[2].supplier_models = ["gpt-5.4", "gpt-5.4-mini", "gpt-4.1"];
+      return {status: "ok", account_id: "a000000000000003", models: accounts[2].supplier_models};
+    }
     if (url.pathname === "/admin/me/egress-servers") return {servers: [node], version: 3, runtime: {ready: true, applied_version: 3, node_revisions: {[node.id]: 3}}};
     if (url.pathname === "/admin/me/providers") return {...marketplace, member_suppliers: true, account_count: accounts.length, providers: ["codex", "anthropic", "antigravity"],
       until: "2026-11-24T10:00:00Z", all: false, accounts};
@@ -112,9 +116,14 @@ function memberAPI(writes) {
       }
       await page.getByRole("dialog", {name: "CPA 报错"}).getByRole("button", {name: "关闭"}).click();
       await page.waitForFunction(() => !document.querySelector("#cpa-errors-list").childElementCount);
+      const supplierCard = page.locator(".provider-card", {hasText: "备用 API"});
+      await supplierCard.getByRole("button", {name: "获取可用模型"}).click();
+      await page.locator("#notice", {hasText: "可用模型已更新"}).waitFor();
+      await supplierCard.getByText("gpt-4.1", {exact: false}).waitFor();
+      assert.ok(writes.some(write => write.path === "/admin/me/providers/codex/suppliers/a000000000000003/models/refresh" && write.method === "POST" && JSON.stringify(write.body) === "{}"));
       await page.getByRole("button", {name: "授权登录", exact: true}).click();
       await page.locator("#provider-oauth").waitFor({state: "visible"});
-      assert.deepEqual(writes[0], {path: "/admin/me/providers/codex/oauth", method: "POST", body: {}});
+      assert.deepEqual(writes.find(write => write.path === "/admin/me/providers/codex/oauth"), {path: "/admin/me/providers/codex/oauth", method: "POST", body: {}});
       // Seller pages carry the seller sub-slogan.
       assert.equal(await page.locator('[data-section="providers"] .page-slogan').textContent(), "你出水源，我来汇流");
       assert.ok(await page.locator('[data-section="providers"] .page-slogan').isVisible());

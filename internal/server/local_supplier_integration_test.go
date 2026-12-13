@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -134,6 +135,44 @@ func TestLocalSupplierGatewayIntegration(t *testing.T) {
 	s.upstream = withManagement(gatewayproxy.New(u, "fixture"))
 	useLedger(s, s.upstream)
 	s.anthropic, s.antigravity = nil, nil
+	const ownerSupplierID = "3333333333333333"
+	ownerSupplierKey, _ := makeKey(f.owner.ID, "owner supplier")
+	ownerSupplierCipher, err := security.EncryptSupplierKey(pepper, ownerSupplierID, ownerSupplierKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.WithUpstreamProvider("codex").CreateModelSupplier(ctx, store.ModelSupplier{ID: ownerSupplierID, Provider: "codex",
+		BaseURL: s.config.PublicURL.String() + "/v1", Models: []string{model}, Ciphertext: ownerSupplierCipher}, "", store.EgressActor{UserID: f.owner.ID}); err != nil {
+		t.Fatal(err)
+	}
+	memberRefresh := "/admin/me/providers/codex/suppliers/" + localID + "/models/refresh"
+	ownerRefresh := "/admin/cpa/api/codex/suppliers/" + ownerSupplierID + "/models/refresh"
+	catalogModels := func(result map[string]any) []string {
+		raw, _ := result["models"].([]any)
+		models := make([]string, 0, len(raw))
+		for _, item := range raw {
+			if model, ok := item.(string); ok {
+				models = append(models, model)
+			}
+		}
+		return models
+	}
+	memberCatalog := invitationResponse(t, f.send(t, http.MethodPost, memberRefresh, map[string]any{}, cookie, http.StatusOK))
+	if !slices.Equal(catalogModels(memberCatalog), []string{model}) {
+		t.Fatalf("member supplier catalog %v", memberCatalog)
+	}
+	ownerCatalog := invitationResponse(t, f.send(t, http.MethodPost, ownerRefresh, map[string]any{}, f.cookie, http.StatusOK))
+	if !slices.Equal(catalogModels(ownerCatalog), []string{model}) {
+		t.Fatalf("Owner supplier catalog %v", ownerCatalog)
+	}
+	memberSuppliers, err := s.store.WithUpstreamProvider("codex").WithUpstreamOwner(member.ID).ModelSuppliers(ctx)
+	if err != nil || len(memberSuppliers) != 1 || memberSuppliers[0].Revision != 2 || !slices.Equal(memberSuppliers[0].Models, []string{model}) {
+		t.Fatalf("member refresh did not update the saved catalog: %+v %v", memberSuppliers, err)
+	}
+	ownerSuppliers, err := s.store.WithUpstreamProvider("codex").ModelSuppliers(ctx)
+	if err != nil || len(ownerSuppliers) != 1 || ownerSuppliers[0].Revision != 2 || !slices.Equal(ownerSuppliers[0].Models, []string{model}) {
+		t.Fatalf("Owner refresh did not update the saved catalog: %+v %v", ownerSuppliers, err)
+	}
 	sendWith := func(token string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("POST", "/v1/responses", strings.NewReader(`{"model":"`+model+`","input":"hello","prompt_cache_key":"same-chat"}`))
 		r.Header.Set("Content-Type", "application/json")
@@ -176,7 +215,7 @@ func TestLocalSupplierGatewayIntegration(t *testing.T) {
 	other, _, _ := profileHTTPMember(t, f, "other-supplier")
 	otherToken, otherKeyID := makeKey(other.ID, "other")
 	backToken, backKeyID := makeKey(member.ID, "return")
-	const secondID = "3333333333333333"
+	const secondID = "4444444444444444"
 	backCipher, err := security.EncryptSupplierKey(pepper, secondID, backToken)
 	if err != nil {
 		t.Fatal(err)
@@ -277,7 +316,7 @@ func TestLocalSupplierGatewayIntegration(t *testing.T) {
 		}
 		// A sticky fallback must yield to a newly available normal supplier.
 		sellerToken, _ := makeKey(seller.ID, "normal loopback")
-		const normalID = "4444444444444444"
+		const normalID = "5555555555555555"
 		encrypted, err := security.EncryptSupplierKey(pepper, normalID, sellerToken)
 		if err != nil {
 			t.Fatal(err)

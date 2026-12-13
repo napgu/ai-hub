@@ -301,6 +301,70 @@ func (s *Server) saveModelSupplier(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "account_id": value.ID, "models": models})
 }
 
+func (s *Server) refreshModelSupplierModels(w http.ResponseWriter, r *http.Request) {
+	provider, id := r.PathValue("provider"), r.PathValue("id")
+	if !s.config.SuppliersEnabled || s.store == nil || !cpaProvider(provider) || !validUpstreamAccountID(id) {
+		http.NotFound(w, r)
+		return
+	}
+	var empty struct{}
+	if !cpaJSON(w, r, &empty, 256) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 22*time.Second)
+	defer cancel()
+	value, err := s.findScopedModelSupplier(r.WithContext(ctx), provider, id)
+	if err != nil {
+		s.storeWriteError(w, r, "locate API Key supplier for model refresh", err)
+		return
+	}
+	base, ok := egress.SupplierBaseURL(value.BaseURL, supplierVersion(provider))
+	if !ok {
+		httpx.WriteError(w, r, http.StatusBadGateway, "upstream_error", "supplier_model_refresh_failed", "供应商地址无效，原模型范围已保留")
+		return
+	}
+	client, local := s.localSupplierClient(value.ID, base, supplierVersion(provider))
+	listingProvider := provider
+	if local {
+		base.Path = "/v1"
+		listingProvider = store.UpstreamProviderCodex
+	} else {
+		route, routeErr := s.resolveAccountEgress(ctx, provider, id, "")
+		if routeErr != nil {
+			egressError(w, r, routeErr)
+			return
+		}
+		transport, transportErr := s.supplierTransport(value.ID, base.Hostname(), route)
+		if transportErr != nil {
+			egressError(w, r, transportErr)
+			return
+		}
+		client = supplierHTTP(transport)
+	}
+	defer client.CloseIdleConnections()
+	key, err := security.DecryptSupplierKey(s.config.APIKeyEncryptionKey, value.ID, value.Ciphertext)
+	if err != nil {
+		cpaError(w, r)
+		return
+	}
+	models, manual, err := discoverSupplierModels(ctx, client, base, listingProvider, key, s.supplierModels(provider))
+	if err != nil || manual || len(models) == 0 {
+		httpx.WriteError(w, r, http.StatusBadGateway, "upstream_error", "supplier_model_refresh_failed", "无法获取非空的可用模型列表，原模型范围已保留")
+		return
+	}
+	value.Models = models
+	err = s.store.WithUpstreamProvider(provider).WithUpstreamOwner(requestTenant(r)).ReplaceModelSupplierModels(ctx, value)
+	if errors.Is(err, store.ErrConflict) {
+		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "supplier_changed", "供应商配置已变化，请刷新页面后重试")
+		return
+	}
+	if err != nil {
+		s.storeWriteError(w, r, "replace API Key supplier model catalog", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "account_id": value.ID, "models": models})
+}
+
 func (s *Server) findModelSupplier(ctx context.Context, provider, id string) (store.ModelSupplier, error) {
 	values, err := s.store.WithUpstreamProvider(provider).ModelSuppliers(ctx)
 	if err != nil {

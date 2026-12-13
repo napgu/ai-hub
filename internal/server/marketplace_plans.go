@@ -32,6 +32,7 @@ type marketPlanRepository interface {
 	PendingSellerPlans(context.Context) ([]store.SellerPlan, error)
 	AllSellerPlans(context.Context) ([]store.SellerPlan, error)
 	ReviewSellerPlan(context.Context, store.ReviewSellerPlanParams) (store.SellerPlan, error)
+	SetSellerTrusted(context.Context, store.SellerTrustWriteParams) error
 	SetSellerPlanSuspended(context.Context, store.SetSellerPlanSuspendedParams) (store.SellerPlan, error)
 	AllMarketplaceSales(context.Context, int, int) (store.MarketplaceSales, error)
 }
@@ -65,6 +66,7 @@ func (s *Server) marketplacePlanRoutes() {
 	s.mux.Handle("GET /admin/me/sold-subscriptions", read(s.sellerOnly(s.mySoldSubscriptions)))
 	s.mux.Handle("GET /admin/market/reviews", s.requireSession(s.ownerOnly(market(s.marketReviews))))
 	s.mux.Handle("POST /admin/market/reviews/{plan_id}", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(market(s.reviewSellerPlan)))))
+	s.mux.Handle("PUT /admin/market/sellers/{user_id}/trust", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(market(s.setMarketplaceSellerTrust)))))
 	s.mux.Handle("PUT /admin/market/plans/{plan_id}/suspend", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(market(s.suspendSellerPlan)))))
 	s.mux.Handle("GET /admin/market/sales", s.requireSession(s.ownerOnly(market(s.allMarketSales))))
 }
@@ -422,6 +424,32 @@ func (s *Server) reviewSellerPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, plan)
+}
+
+func (s *Server) setMarketplaceSellerTrust(w http.ResponseWriter, r *http.Request) {
+	userID := r.PathValue("user_id")
+	if !validBillingResourceID(userID) || !strictJSONRequest(r) {
+		s.billingInputError(w, r)
+		return
+	}
+	var trusted *bool
+	if err := decodeExactJSONFields(r, 1024, map[string]any{"trusted": &trusted}); err != nil || trusted == nil {
+		if err == nil {
+			err = errors.New("trusted is required")
+		}
+		badJSON(w, r, err)
+		return
+	}
+	actor := userFrom(r.Context())
+	err := s.marketPlanStorage().SetSellerTrusted(r.Context(), store.SellerTrustWriteParams{
+		SellerUserID: userID, Trusted: *trusted, ActorUserID: actor.ID, ActorSessionID: sessionFrom(r.Context()).ID,
+		RequestID: httpx.RequestID(r.Context()), SourceIP: safeIP(r.Context()), At: time.Now().UTC(),
+	})
+	if err != nil {
+		s.marketplacePlanError(w, r, "change seller trust", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"seller_user_id": userID, "trusted": *trusted})
 }
 
 func (s *Server) suspendSellerPlan(w http.ResponseWriter, r *http.Request) {

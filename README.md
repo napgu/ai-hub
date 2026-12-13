@@ -352,12 +352,12 @@ API Key 供应商。打开前需要已配置账号出口和支持 `credential_ow
 - **我的供应商**：成员可以授权登录或导入自己的 Codex、Claude、Antigravity 账号，添加 API Key 供应商
   （需 Owner 允许），并运行自己的出口服务器（只接受公网 IPv4，或 Owner 白名单中的域名）。账号归成员所有，平台资金（群组、平台
   套餐、现金）永远不使用成员账号。登录到已归他人或平台的账号会被拒绝，原账号不受影响；删除凭据释放
-  归属；只有 Owner 能转移归属，也可以停用成员账号。见[我的供应商](docs/tenant-providers.md)。
+  归属；只有 Owner 能转移归属，也可以停用成员账号。API Key 供应商可用“获取可用模型”重新发现模型，只有成功获取非空可用列表时才替换现有模型范围。见[我的供应商](docs/tenant-providers.md)。
 - **自用与扣费规则 5**：成员自己的账号最先为成员服务，不扣费（可在“额度与订阅”页关闭）。之后依次是
   群组、受限订阅（卖家套餐，或 Owner 设为“指定账号”的平台套餐）和个人订阅与余额。插件按层询问账号资格，
   Gateway 逐层实时判断，套餐范围的修改从下一次请求起生效。卖家套餐额度不足的部分由卖家承担，绝不扣
   买家现金。
-- **套餐商城**：成员在“我的套餐”发布用自己供应商服务的套餐，经 Owner 审核（驳回须写原因）后上架；任何
+- **套餐商城**：成员在“我的套餐”发布用自己供应商服务的套餐，经 Owner 审核（驳回须写原因）后上架；Owner 可在商城管理中信任成员，受信任成员的新套餐提交与实质修改自动通过；任何
   用户都能在“套餐”页用现金余额购买（不能买自己的）。含成员 API Key 供应商的套餐须确认对方能看到请求
   内容；这项确认记在订阅上，可以随时撤回，卖家售出后才加入的 API Key 供应商只为确认过的订阅服务。成交款按成交时的抽成比例（向下取整到 12 位小数）扣除后立即记入卖家的现金余额，不支持提现；
   卖家默认只看到买家编号，Owner 可在商城设置中允许卖家看到买家名称。卖家在“已售订阅”中看到每个订阅的剩余额度、
@@ -374,6 +374,9 @@ API Key 供应商。打开前需要已配置账号出口和支持 `credential_ow
 阶段 [1](docs/aggregation-gateway-stage1-validation.md)、[2](docs/aggregation-gateway-stage2-validation.md)、
 [3](docs/aggregation-gateway-stage3-validation.md)、[4](docs/aggregation-gateway-stage4-validation.md)、
 [5](docs/aggregation-gateway-stage5-validation.md) 的验证记录。
+
+成员套餐信任审核、模型全系选择器、精确金额输入和供应商模型刷新见
+[功能实现与验证](docs/member-marketplace-improvements-validation.md)。
 
 ### 交流群与充值说明
 
