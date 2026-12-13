@@ -165,6 +165,7 @@ func (s *Server) tenantProviderRoutes() {
 	}
 	s.mux.Handle("POST /admin/me/providers/{provider}/suppliers", write(suppliers(s.saveModelSupplier)))
 	s.mux.Handle("PUT /admin/me/providers/{provider}/suppliers/{id}", write(suppliers(s.saveModelSupplier)))
+	s.mux.Handle("POST /admin/me/providers/{provider}/suppliers/{id}/models/refresh", write(suppliers(s.refreshModelSupplierModels)))
 	s.mux.Handle("PUT /admin/me/providers/{provider}/accounts/{id}/status", manage(provider(s.setUpstreamAccountStatus)))
 	s.mux.Handle("PUT /admin/me/providers/{provider}/accounts/{id}/alias", manage(provider(s.setUpstreamAccountAlias)))
 	s.mux.Handle("PUT /admin/me/providers/{provider}/accounts/{id}/concurrent-limit", manage(provider(s.setUpstreamAccountConcurrentLimit)))

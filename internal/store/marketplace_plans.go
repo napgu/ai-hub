@@ -138,7 +138,7 @@ func updateSellerPlanTx(ctx context.Context, tx *sql.Tx, params BillingWritePara
 	}
 	var current BillingPlan
 	var owner sql.NullString
-	var suspended bool
+	var suspended, sellerTrusted bool
 	row := tx.QueryRowContext(ctx, `SELECT version, deleted_at, active, seller_user_id, admin_suspended
 		FROM billing_plans WHERE id=$1 FOR UPDATE`, plan.ID)
 	if err := row.Scan(&current.Version, &current.DeletedAt, &current.Active, &owner, &suspended); err != nil {
@@ -153,17 +153,27 @@ func updateSellerPlanTx(ctx context.Context, tx *sql.Tx, params BillingWritePara
 	if suspended && plan.Active && !current.Active {
 		return BillingPlan{}, ErrSellerPlanSuspended
 	}
+	if err := tx.QueryRowContext(ctx, `SELECT marketplace_trusted FROM users WHERE id=$1 FOR UPDATE`, seller.SellerUserID).Scan(&sellerTrusted); err != nil {
+		return BillingPlan{}, mapDBError("read seller trust", err)
+	}
 	return scanBillingPlan(tx.QueryRowContext(ctx, `UPDATE billing_plans SET
 		review_status=CASE WHEN review_status<>'draft' AND (name,price_usd,tier,allowance_usd,min_period_count,period_days,model_ids,description)
-			IS DISTINCT FROM ($2::text,$3::numeric,$4::text,$5::numeric,$6::integer,$10::integer,$11::jsonb,$12::text) THEN 'pending' ELSE review_status END,
+			IS DISTINCT FROM ($2::text,$3::numeric,$4::text,$5::numeric,$6::integer,$10::integer,$11::jsonb,$12::text)
+			THEN CASE WHEN $13::boolean THEN 'approved' ELSE 'pending' END ELSE review_status END,
 		submitted_at=CASE WHEN review_status<>'draft' AND (name,price_usd,tier,allowance_usd,min_period_count,period_days,model_ids,description)
 			IS DISTINCT FROM ($2::text,$3::numeric,$4::text,$5::numeric,$6::integer,$10::integer,$11::jsonb,$12::text) THEN $8 ELSE submitted_at END,
+		review_note=CASE WHEN review_status<>'draft' AND $13::boolean AND (name,price_usd,tier,allowance_usd,min_period_count,period_days,model_ids,description)
+			IS DISTINCT FROM ($2::text,$3::numeric,$4::text,$5::numeric,$6::integer,$10::integer,$11::jsonb,$12::text) THEN '' ELSE review_note END,
+		reviewed_by_user_id=CASE WHEN review_status<>'draft' AND $13::boolean AND (name,price_usd,tier,allowance_usd,min_period_count,period_days,model_ids,description)
+			IS DISTINCT FROM ($2::text,$3::numeric,$4::text,$5::numeric,$6::integer,$10::integer,$11::jsonb,$12::text) THEN NULL ELSE reviewed_by_user_id END,
+		reviewed_at=CASE WHEN review_status<>'draft' AND $13::boolean AND (name,price_usd,tier,allowance_usd,min_period_count,period_days,model_ids,description)
+			IS DISTINCT FROM ($2::text,$3::numeric,$4::text,$5::numeric,$6::integer,$10::integer,$11::jsonb,$12::text) THEN $8 ELSE reviewed_at END,
 		version=version+CASE WHEN (name,price_usd,tier,allowance_usd,min_period_count,active,period_days,model_ids,description)
 			IS DISTINCT FROM ($2::text,$3::numeric,$4::text,$5::numeric,$6::integer,$7::boolean,$10::integer,$11::jsonb,$12::text) THEN 1 ELSE 0 END,
 		name=$2,price_usd=$3::numeric,tier=$4,allowance_usd=$5::numeric,min_period_count=$6,active=$7,updated_at=$8,
 		updated_by_user_id=$9,period_days=$10,model_ids=$11::jsonb,description=$12
 		WHERE id=$1 RETURNING `+billingPlanColumns, plan.ID, plan.Name, plan.PriceUSD, plan.Tier, plan.AllowanceUSD,
-		plan.MinPeriodCount, plan.Active, params.At, params.ActorUserID, plan.PeriodDays, modelsJSON, seller.Description))
+		plan.MinPeriodCount, plan.Active, params.At, params.ActorUserID, plan.PeriodDays, modelsJSON, seller.Description, sellerTrusted))
 }
 
 // SellerPlan is a seller plan with its review state, as the seller and the
@@ -179,6 +189,7 @@ type SellerPlan struct {
 	SubmittedAt    *time.Time `json:"submitted_at,omitempty"`
 	ReviewedAt     *time.Time `json:"reviewed_at,omitempty"`
 	AdminSuspended bool       `json:"admin_suspended"`
+	SellerTrusted  bool       `json:"seller_trusted"`
 	// OnSale: buyers can buy it in the marketplace right now.
 	OnSale bool `json:"on_sale"`
 	// Subscribers counts subscriptions bought from the plan that are still
@@ -214,7 +225,7 @@ type MarketPlan struct {
 const sellerPlanSelect = `SELECT p.id,p.name,p.price_usd::text,p.tier,p.allowance_usd::text,p.min_period_count,p.active,p.version,
 	p.created_at,p.updated_at,p.period_days,p.model_ids,p.deleted_at,
 	COALESCE((to_jsonb(p)->>'use_own_quota')::boolean,false),p.seller_user_id,COALESCE(NULLIF(u.display_name,''),u.username),p.description,p.review_status,p.review_note,
-	p.submitted_at,p.reviewed_at,p.admin_suspended,` + planOnSaleSQL + `,
+	p.submitted_at,p.reviewed_at,p.admin_suspended,u.marketplace_trusted,` + planOnSaleSQL + `,
 	(SELECT count(*) FROM billing_subscriptions s WHERE s.source_plan_id=p.id AND s.enabled
 		AND (s.expires_at IS NULL OR s.expires_at > now()))
 	FROM billing_plans p JOIN users u ON u.id=p.seller_user_id`
@@ -233,8 +244,9 @@ func scanSellerPlan(row rowScanner) (SellerPlan, error) {
 	var models []byte
 	err := row.Scan(&plan.ID, &plan.Name, &plan.PriceUSD, &plan.Tier, &plan.AllowanceUSD, &plan.MinPeriodCount, &plan.Active,
 		&plan.Version, &plan.CreatedAt, &plan.UpdatedAt, &plan.PeriodDays, &models, &plan.DeletedAt,
-		&plan.UseOwnQuota, &plan.SellerUserID, &plan.SellerName, &plan.Description, &plan.ReviewStatus, &plan.ReviewNote,
-		&plan.SubmittedAt, &plan.ReviewedAt, &plan.AdminSuspended, &plan.OnSale, &plan.Subscribers)
+		&plan.UseOwnQuota,
+		&plan.SellerUserID, &plan.SellerName, &plan.Description, &plan.ReviewStatus, &plan.ReviewNote,
+		&plan.SubmittedAt, &plan.ReviewedAt, &plan.AdminSuspended, &plan.SellerTrusted, &plan.OnSale, &plan.Subscribers)
 	if err == nil {
 		err = json.Unmarshal(models, &plan.ModelIDs)
 	}
@@ -543,16 +555,71 @@ func (s *Store) SubmitSellerPlan(ctx context.Context, params PlanReviewWritePara
 		if status != PlanReviewDraft && status != PlanReviewRejected {
 			return ErrPlanReviewState
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE billing_plans SET review_status='pending', submitted_at=$2 WHERE id=$1`, params.PlanID, params.At); err != nil {
+		var trusted bool
+		if err := tx.QueryRowContext(ctx, `SELECT marketplace_trusted FROM users WHERE id=$1 FOR UPDATE`, params.ActorUserID).Scan(&trusted); err != nil {
+			return mapDBError("read seller trust for submission", err)
+		}
+		decision := PlanReviewPending
+		if trusted {
+			decision = PlanReviewApproved
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE billing_plans SET review_status=$3, submitted_at=$2,
+			review_note=CASE WHEN $3='approved' THEN '' ELSE review_note END,
+			reviewed_by_user_id=CASE WHEN $3='approved' THEN NULL ELSE reviewed_by_user_id END,
+			reviewed_at=CASE WHEN $3='approved' THEN $2 ELSE reviewed_at END WHERE id=$1`, params.PlanID, params.At, decision); err != nil {
 			return mapDBError("submit seller plan", err)
 		}
 		return appendBillingAuditTx(ctx, tx, params.audit(), "marketplace.plan_submitted", "billing_plan", params.PlanID,
-			map[string]any{"version": params.Version, "previous_status": status})
+			map[string]any{"version": params.Version, "previous_status": status, "decision": decision, "trusted_seller": trusted})
 	})
 	if err != nil {
 		return SellerPlan{}, err
 	}
 	return s.SellerPlan(ctx, params.ActorUserID, params.PlanID)
+}
+
+type SellerTrustWriteParams struct {
+	SellerUserID   string
+	Trusted        bool
+	ActorUserID    string
+	ActorSessionID string
+	RequestID      string
+	SourceIP       string
+	At             time.Time
+}
+
+// SetSellerTrusted changes the Owner-controlled marketplace trust flag and
+// records the transition in the same transaction.
+func (s *Store) SetSellerTrusted(ctx context.Context, params SellerTrustWriteParams) error {
+	if !validUUIDText(params.SellerUserID) || !validUUIDText(params.ActorUserID) {
+		return fmt.Errorf("%w: invalid seller trust request", ErrInvalid)
+	}
+	params.At = normalizedBillingTime(params.At, s.now)
+	return s.withTx(ctx, nil, func(tx *sql.Tx) error {
+		if enabled, err := marketplaceEnabledTx(ctx, tx); err != nil {
+			return err
+		} else if !enabled {
+			return ErrMarketplaceDisabled
+		}
+		var role string
+		var previous bool
+		if err := tx.QueryRowContext(ctx, `SELECT role, marketplace_trusted FROM users WHERE id=$1 FOR UPDATE`, params.SellerUserID).Scan(&role, &previous); err != nil {
+			return mapDBError("lock trusted marketplace seller", err)
+		}
+		if role != UserRoleMember {
+			return ErrNotFound
+		}
+		if previous == params.Trusted {
+			return nil
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET marketplace_trusted=$2 WHERE id=$1`, params.SellerUserID, params.Trusted); err != nil {
+			return mapDBError("update marketplace seller trust", err)
+		}
+		return appendBillingAuditTx(ctx, tx, BillingWriteParams{ActorUserID: params.ActorUserID,
+			ActorSessionID: params.ActorSessionID, RequestID: params.RequestID, SourceIP: params.SourceIP, At: params.At},
+			"marketplace.seller_trust_changed", "user", params.SellerUserID,
+			map[string]any{"previous_trusted": previous, "trusted": params.Trusted})
+	})
 }
 
 type ReviewSellerPlanParams struct {

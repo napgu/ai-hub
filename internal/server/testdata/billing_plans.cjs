@@ -448,6 +448,21 @@ test("Owner creates inactive plans with default minimum and edits with a version
   assert.match(page.node("billing-plan-edit-warning").textContent, /保留已有绑定/);
 });
 
+test("plan editors trim decimal padding while preserving exact submitted amounts", async () => {
+  const page = dashboard("owner");
+  page.run('Object.assign(initialPlan, {price_usd: "10.000000000000", allowance_usd: "1.230000000000"})');
+  await page.run("openBillingPlanEditor(initialPlan)");
+  assert.equal(page.editor.elements.price_usd.value, "10");
+  assert.equal(page.editor.elements.allowance_usd.value, "1.23");
+  page.editor.elements.reason.value = "更新套餐";
+  await page.run("submitBillingPlan()");
+  const payload = JSON.parse(page.writes.at(-1).body);
+  assert.equal(payload.price_usd, "10");
+  assert.equal(payload.allowance_usd, "1.23");
+  assert.equal(page.run('editablePlanDecimal("10.000000000000")'), "10");
+  assert.equal(page.run('editablePlanDecimal("1.230000000000")'), "1.23");
+});
+
 test("Owner edits amount tiers and can switch a ten-day plan back to fixed pricing", async () => {
   const page = dashboard("owner");
   const tiers = [{threshold_usd: "10", multiplier: "1.5"}, {threshold_usd: "20", multiplier: "2"}];

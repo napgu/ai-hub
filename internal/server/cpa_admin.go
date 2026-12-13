@@ -63,6 +63,7 @@ func (s *Server) cpaAdminRoutes() {
 	s.mux.Handle("POST /admin/cpa/api/{provider}/credentials", write(s.cpaImport))
 	s.mux.Handle("POST /admin/cpa/api/{provider}/suppliers", write(s.saveModelSupplier))
 	s.mux.Handle("PUT /admin/cpa/api/{provider}/suppliers/{id}", write(s.saveModelSupplier))
+	s.mux.Handle("POST /admin/cpa/api/{provider}/suppliers/{id}/models/refresh", write(s.refreshModelSupplierModels))
 	s.mux.Handle("POST /admin/cpa/api/{provider}/accounts/{id}/refresh", write(s.cpaRefresh))
 	s.mux.Handle("POST /admin/cpa/api/{provider}/accounts/{id}/quota", write(s.cpaQuota))
 	s.mux.Handle("DELETE /admin/cpa/api/{provider}/accounts/{id}", write(s.cpaDelete))

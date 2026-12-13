@@ -115,6 +115,41 @@ test("the provider list shows the member's accounts, limits and suppliers switch
   assert.equal(ui.node("provider-supplier-open").disabled, true);
 });
 
+test("a member refreshes a supplier model catalog and sees the updated list", async () => {
+  const ui = dashboard();
+  ui.run('notice = (message) => { lastNotice = message; };');
+  const supplier = {...listing, accounts: [{...listing.accounts[0], credential_kind: "supplier", supplier_models: ["gpt-old"]}]};
+  ui.responses.push(supplier);
+  await ui.run("loadMyProviders()");
+  const card = ui.node("providers-list").querySelector(".provider-card");
+  const refresh = card.querySelectorAll("button").find((button) => button.textContent === "获取可用模型");
+  assert.ok(refresh);
+  ui.responses.push({status: "ok", models: ["gpt-new"]}, supplier);
+  await refresh.listeners.click();
+  assert.deepEqual(ui.calls.slice(-2), [
+    {path: "/admin/me/providers/codex/suppliers/a000000000000001/models/refresh", method: "POST", body: {}},
+    {path: "/admin/me/providers", method: "GET", body: null},
+  ]);
+  assert.equal(ui.run("lastNotice"), "可用模型已更新。");
+});
+
+test("a failed member supplier refresh reports the error and keeps the saved catalog", async () => {
+  const ui = dashboard();
+  ui.run('notice = (message) => { lastNotice = message; };');
+  const supplier = {...listing, accounts: [{...listing.accounts[0], credential_kind: "supplier", supplier_models: ["gpt-old"]}]};
+  ui.responses.push(supplier);
+  await ui.run("loadMyProviders()");
+  const card = ui.node("providers-list").querySelector(".provider-card");
+  const refresh = card.querySelectorAll("button").find((button) => button.textContent === "获取可用模型");
+  ui.responses.push(new Error("供应商模型列表暂不可用"));
+  await refresh.listeners.click();
+  assert.equal(ui.run("lastNotice"), "供应商模型列表暂不可用");
+  assert.deepEqual(ui.calls.slice(-1), [
+    {path: "/admin/me/providers/codex/suppliers/a000000000000001/models/refresh", method: "POST", body: {}},
+  ]);
+  assert.match(card.textContent, /gpt-old/);
+});
+
 test("a suspended account cannot be re-enabled by its member", async () => {
   const ui = dashboard();
   ui.responses.push({...listing, accounts: [{...listing.accounts[0], admin_suspended: true, gateway_manual_status: "manual_disabled"}]});

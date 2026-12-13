@@ -4334,8 +4334,11 @@ body:has(#auth:not(.hidden)) #site-footer { border: 0; padding-top: 0; }
 .model-picker input[type=checkbox], .model-picker input[type=radio] { width: 18px; height: 18px; min-width: 18px; margin: 0; }
 .model-picker-brand { border-top: 1px solid var(--line); padding: 10px 0; }
 .model-picker-brand summary { cursor: pointer; font-weight: 600; }
-.model-picker-brand > .model-picker-select-all { padding-top: 10px; }
-.model-picker-brand > .model-picker-family { font-weight: 600; }
+.model-picker-family-group { border-top: 1px solid var(--line); padding: 10px 0; }
+.model-picker-family-group[hidden] { display: none; }
+.model-picker-family-group > .model-picker-family { padding: 2px 0 8px; font-weight: 600; }
+.model-picker-family-group .model-picker-brand { border-top: 0; padding: 0; }
+.model-picker-brand > .model-picker-brand-all { padding: 8px 0; }
 .model-picker-choice:has(input:disabled) { cursor: default; opacity: .72; }
 .model-picker-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 8px; padding-top: 10px; }
 .model-picker-choice { min-height: 36px; padding: 6px; border-radius: 6px; overflow-wrap: anywhere; }
@@ -5086,14 +5089,14 @@ details.collapsible[open] > summary::before,
 .usage-models-more-button { padding: .35rem .9rem; font-size: .86rem; }
 .usage-models-table tr[hidden] { display: none; }
 
-/* Select-all controls that stay usable while their group is collapsed. */
+/* Compact select-all controls for model groups and plan scopes. */
 .model-picker-brand-name { font-weight: 600; }
-.model-picker-brand > summary .model-picker-brand-all,
+.model-picker-brand > .model-picker-brand-all,
 .plan-scope-provider > summary .plan-scope-group-label {
   display: inline-flex; align-items: center; gap: 5px; min-height: 0; margin: 0; padding: 2px 9px;
   border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: .8rem; font-weight: 500; line-height: 1.4;
 }
-.model-picker-brand > summary .model-picker-brand-all input,
+.model-picker-brand > .model-picker-brand-all input,
 .plan-scope-provider > summary .plan-scope-group-label input { width: 14px; height: 14px; min-width: 14px; min-height: 0; margin: 0; padding: 0; }
 .plan-scope-all-label { font-weight: 600; }
 

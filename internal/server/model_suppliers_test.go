@@ -27,9 +27,14 @@ func TestDiscoverSupplierModels(t *testing.T) {
 		{"codex", "/v1/models", "Authorization", "Bearer test-key", `{"data":[{"id":"expensive-unpriced"},{"id":"model-a"}]}`, 200, false, false},
 		{"anthropic", "/v1/models", "X-Api-Key", "test-key", `{"data":[{"id":"model-a"}]}`, 200, false, false},
 		{"antigravity", "/v1beta/models", "X-Goog-Api-Key", "test-key", `{"models":[{"name":"models/model-a","supportedGenerationMethods":["generateContent"]}]}`, 200, false, false},
+		{"antigravity", "/v1beta/models", "X-Goog-Api-Key", "test-key", `{"models":[{"name":"models/ignored","supportedGenerationMethods":["embedContent"]},{"name":"models/model-a","supportedGenerationMethods":["generateContent"]}]}`, 200, false, false},
+		{"codex", "/v1/models", "Authorization", "Bearer test-key", `{"data":[]}`, 200, true, false},
 		{"codex", "/v1/models", "Authorization", "Bearer test-key", `{"data":[{"id":"not-priced"}]}`, 200, true, false},
 		{"codex", "/v1/models", "Authorization", "Bearer test-key", `{}`, 404, true, false},
+		{"codex", "/v1/models", "Authorization", "Bearer test-key", `{}`, 405, true, false},
+		{"codex", "/v1/models", "Authorization", "Bearer test-key", `{}`, 501, true, false},
 		{"codex", "/v1/models", "Authorization", "Bearer test-key", `{}`, 401, false, true},
+		{"codex", "/v1/models", "Authorization", "Bearer test-key", `{}`, 429, false, true},
 		{"codex", "/v1/models", "Authorization", "Bearer test-key", `{}`, 302, false, true},
 	} {
 		t.Run(fmt.Sprint(test.provider, "-", test.status, "-", test.fallback), func(t *testing.T) {
@@ -52,6 +57,14 @@ func TestDiscoverSupplierModels(t *testing.T) {
 			}
 		})
 	}
+	t.Run("network error", func(t *testing.T) {
+		remote := httptest.NewServer(http.NotFoundHandler())
+		base, _ := url.Parse(remote.URL + "/v1")
+		remote.Close()
+		if _, manual, err := discoverSupplierModels(t.Context(), &http.Client{Timeout: time.Second}, base, "codex", "test-key", []string{"model-a"}); err == nil || manual {
+			t.Fatalf("network error was accepted: manual=%v err=%v", manual, err)
+		}
+	})
 }
 
 func TestSupplierSlotsShareRootAndDrain(t *testing.T) {

@@ -1,6 +1,6 @@
 # 套餐商城（卖家套餐、审核与分账）
 
-聚合网关阶段 4 的功能说明。成员可以发布用自己的供应商服务的套餐，Owner 审核通过、成员上架后，其他用户在套餐页用现金余额购买；成交款按抽成比例扣除后记入卖家的现金余额。
+聚合网关阶段 4 的功能说明。成员可以发布用自己的供应商服务的套餐，Owner 审核通过、成员上架后，其他用户在套餐页用现金余额购买；受信任成员的新提交和实质修改会自动通过审核。成交款按抽成比例扣除后记入卖家的现金余额。
 
 整个功能由商城开关控制，默认关闭。关闭时本页的界面和接口都不可用（接口返回 404），卖家套餐不能购买或续费；平台套餐照常销售，与升级前一致。成员的供应商、出口和自用见[我的供应商](tenant-providers.md)。
 
@@ -23,9 +23,9 @@
 1. **发布**：填写名称、说明、每期价格、周期、适用模型和每期额度。成员套餐每份固定购买 1 期。新套餐保存为**草稿**，不会出现在商城。数量受每人套餐上限限制。
    创建时默认勾选“使用自己的额度”，升级前创建的套餐默认关闭。买家同意 API 供应商服务后，如果套餐内其他供应商均无法服务本次请求，网关会通过本站入口以商家身份再发起一次请求。商家无需创建或填写 Key。商家侧按普通 Key 的模型权限、群组和个人扣费顺序处理，买家侧照常扣这份套餐。回环使用与手动本站供应商相同的供应商开关（`SUPPLIERS_ENABLED`）和原生协议接口。回环沿用每个请求已有的供应商判重，下一次请求会重新优先尝试普通供应商。编辑开关从后续请求起生效。
 2. **供应商范围**：默认“不限制”，即你此刻的全部账号（不含被停用、已删除的）；也可以“指定”部分账号。范围随时可改，从下一次请求起生效，不需要审核，也不影响已售订阅的续费。
-3. **提交审核**：草稿或被驳回的套餐可以提交，状态变为“待审核”。
-4. **上架 / 下架**：上架意向由你控制。只有同时满足“已通过审核、已上架、未被 Owner 下架、你的账号状态正常、商城已开启”时，套餐才在商城销售。下架后已售订阅照常服务，仍可按续费规则续费。
-5. **修改**：改价格、额度、周期、模型、名称或说明时，已通过（或已驳回、待审核）的套餐重新进入“待审核”，审核期间暂停销售，也不能续费；草稿修改后仍是草稿。只改上下架或供应商范围不需要审核。
+3. **提交审核**：草稿或被驳回的套餐可以提交。普通成员的套餐进入“待审核”，受信任成员的套餐自动通过。
+4. **上架 / 下架**：上架意向由你控制。只有同时满足“已通过审核、已上架、未被 Owner 下架、你的账号状态正常、商城已开启”时，套餐才在商城销售。下架后已售订阅照常服务和续费。
+5. **修改**：改价格、额度、周期、模型、名称或说明时，普通成员已通过（或已驳回、待审核）的套餐重新进入“待审核”，审核期间暂停销售，也不能续费；受信任成员的实质修改自动通过。草稿修改后仍是草稿。只改上下架或供应商范围不需要审核。
 6. **删除**：已售订阅照常服务到期，但不能再续费。
 
 ### 卖家的责任
@@ -57,6 +57,9 @@
 即使该周期仅按比例退给买家。卖家余额允许扣为负数，后续入账先抵消欠款。
 
 ## 审核与处置（Owner）
+
+- **信任成员**：在成员套餐列表中按卖家成员设置信任。接口为 `PUT /admin/market/sellers/{user_id}/trust`，正文为 `{"trusted": true|false}`。仅 Owner 可操作，要求近期身份验证，状态变化写入 `marketplace.seller_trust_changed` 审计事件。信任只影响之后的提交和实质修改，已在审核队列中的套餐保持待审。取消信任后，之后的提交和实质修改恢复人工审核。
+- 界面截图：[成员套餐信任开关](screenshots/marketplace-owner-trust-desktop.png)、[成员套餐编辑与全系选择器](screenshots/marketplace-seller-editor-desktop.png)。
 
 “商城管理”页：
 
@@ -109,6 +112,7 @@ Owner 可据此联系卖家或下架套餐、人工处理买家余额。见[运�
 | `PUT /admin/billing/me/subscriptions/{id}/third-party-consent` | `{"acknowledged": bool}`，确认或撤回卖家 API Key 供应商（只接受本人的成员套餐订阅） | 已登录（Owner 须近期验证） |
 | `GET /admin/market/reviews` | 待审核与全部成员套餐 | Owner |
 | `POST /admin/market/reviews/{id}` | `{"decision": "approve"|"reject", "note", "version"}` | Owner，近期验证 |
+| `PUT /admin/market/sellers/{user_id}/trust` | `{"trusted": boolean}` | Owner，近期验证 |
 | `PUT /admin/market/plans/{id}/suspend` | `{"suspended": bool, "reason"}` | Owner，近期验证 |
 | `GET /admin/market/sales?limit=&offset=` | 全部成交 | Owner |
 | `POST /admin/billing/plans/{id}/purchases/reset` | 把官方套餐的“已购”重设为 0，请求体为 `{}` | Owner，近期验证 |
@@ -121,7 +125,7 @@ Owner 可据此联系卖家或下架套餐、人工处理买家余额。见[运�
 ## 审计
 
 - `billing.plan_create` / `billing.plan_update` / `billing.plan_delete`：卖家套餐的增删改（与平台套餐共用，操作人为卖家）。
-- `marketplace.plan_submitted`、`marketplace.plan_reviewed`（决定与备注）、`marketplace.plan_suspended`（原因）。
+- `marketplace.plan_submitted`（含自动或人工决定）、`marketplace.plan_reviewed`（决定与备注）、`marketplace.plan_suspended`（原因）、`marketplace.seller_trust_changed`。
 - `marketplace.plan_sold`：每笔成交，含买家、卖家、成交额、抽成比例、抽成与到账。
 - `billing.plan_purchase` / `billing.plan_renewal`：买家一侧的购买与续费。
 - `billing.third_party_consent_changed`：买家确认或撤回第三方 API 供应商（含套餐 ID）。

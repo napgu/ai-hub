@@ -9,9 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // TestMarketplacePostgresIntegration covers stage 4 of the aggregation
@@ -56,6 +59,7 @@ func TestMarketplacePostgresIntegration(t *testing.T) {
 	settings(true, "0.1", 20)
 
 	reviewer := globalUsageIntegrationUser(t, ctx, s, "market-reviewer-"+suffix, UserRoleMember)
+	trustActor, _ := globalUsageIntegrationOwner(t, ctx, s, suffix)
 	member := func(name string) User {
 		return globalUsageIntegrationUser(t, ctx, s, "market-"+name+"-"+suffix, UserRoleMember)
 	}
@@ -289,6 +293,63 @@ func TestMarketplacePostgresIntegration(t *testing.T) {
 		if _, err := s.SetSellerPlanListing(ctx, SetSellerPlanListingParams{BillingWriteParams: billingIntegrationWrite(t, seller.ID, "relist suspended", now),
 			PlanID: delisted.ID, Version: delisted.Version, Active: true}); !errors.Is(err, ErrSellerPlanSuspended) {
 			t.Fatalf("relisting a suspended plan = %v", err)
+		}
+	})
+
+	t.Run("seller trust applies to future submissions and substantive edits", func(t *testing.T) {
+		seller := member("trusted")
+		queued := submit(seller, create(seller, "Queued before trust", "2"))
+		if queued.ReviewStatus != PlanReviewPending {
+			t.Fatalf("initial submission = %+v", queued)
+		}
+		trust := func(value bool) error {
+			return s.SetSellerTrusted(ctx, SellerTrustWriteParams{SellerUserID: seller.ID, Trusted: value,
+				ActorUserID: trustActor.ID, RequestID: uuid.NewString(), SourceIP: "127.0.0.1", At: now})
+		}
+		if err := trust(true); err != nil {
+			t.Fatal(err)
+		}
+		stillQueued, err := s.SellerPlan(ctx, seller.ID, queued.ID)
+		if err != nil || stillQueued.ReviewStatus != PlanReviewPending || !stillQueued.SellerTrusted {
+			t.Fatalf("trust changed an existing queue entry: %+v %v", stillQueued, err)
+		}
+		if err := s.SetSellerTrusted(ctx, SellerTrustWriteParams{SellerUserID: trustActor.ID, Trusted: true, ActorUserID: trustActor.ID, At: now}); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("Owner accepted as trusted seller: %v", err)
+		}
+		familyPlan, err := s.CreateSellerPlan(ctx, SellerPlanParams{BillingWriteParams: billingIntegrationWrite(t, seller.ID, "trusted family plan", now),
+			Name: "Trusted family " + suffix, Description: "future models are included", PriceUSD: "2", Tier: BillingTierDay,
+			AllowanceUSD: "10", ModelIDs: []string{"family:gpt"}, MinPeriodCount: 1, Active: true})
+		if err != nil || !reflect.DeepEqual(familyPlan.ModelIDs, []string{"family:gpt"}) || !familyPlan.SellerTrusted {
+			t.Fatalf("family seller plan = %+v %v", familyPlan, err)
+		}
+		familyPlan = submit(seller, familyPlan)
+		if familyPlan.ReviewStatus != PlanReviewApproved || !familyPlan.OnSale || !familyPlan.SellerTrusted {
+			t.Fatalf("trusted submission = %+v", familyPlan)
+		}
+		edited, err := s.UpdateSellerPlan(ctx, SellerPlanParams{BillingWriteParams: billingIntegrationWrite(t, seller.ID, "trusted reprice", now),
+			PlanID: familyPlan.ID, Version: familyPlan.Version, Name: familyPlan.Name, Description: familyPlan.Description,
+			PriceUSD: "3", Tier: familyPlan.Tier, PeriodDays: familyPlan.PeriodDays, AllowanceUSD: familyPlan.AllowanceUSD,
+			ModelIDs: familyPlan.ModelIDs, MinPeriodCount: familyPlan.MinPeriodCount, Active: true})
+		if err != nil || edited.ReviewStatus != PlanReviewApproved || !edited.OnSale {
+			t.Fatalf("trusted material edit = %+v %v", edited, err)
+		}
+		if err := trust(false); err != nil {
+			t.Fatal(err)
+		}
+		untrustedEdit, err := s.UpdateSellerPlan(ctx, SellerPlanParams{BillingWriteParams: billingIntegrationWrite(t, seller.ID, "untrusted reprice", now),
+			PlanID: edited.ID, Version: edited.Version, Name: edited.Name, Description: edited.Description,
+			PriceUSD: "4", Tier: edited.Tier, PeriodDays: edited.PeriodDays, AllowanceUSD: edited.AllowanceUSD,
+			ModelIDs: edited.ModelIDs, MinPeriodCount: edited.MinPeriodCount, Active: true})
+		if err != nil || untrustedEdit.ReviewStatus != PlanReviewPending || untrustedEdit.OnSale || untrustedEdit.SellerTrusted {
+			t.Fatalf("untrusted material edit = %+v %v", untrustedEdit, err)
+		}
+		var audits int
+		if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE event_type='marketplace.seller_trust_changed' AND subject_id=$1`, seller.ID).Scan(&audits); err != nil || audits != 2 {
+			t.Fatalf("seller trust audit count=%d: %v", audits, err)
+		}
+		var ownerTrustAudits int
+		if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE event_type='marketplace.seller_trust_changed' AND actor_user_id=$1`, trustActor.ID).Scan(&ownerTrustAudits); err != nil || ownerTrustAudits < 2 {
+			t.Fatalf("owner trust audit count=%d: %v", ownerTrustAudits, err)
 		}
 	})
 

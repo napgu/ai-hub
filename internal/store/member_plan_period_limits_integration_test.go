@@ -265,11 +265,15 @@ func TestMemberPlanPeriodPolicyMigrationPostgresIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var upgrade Migration
+	var upgrade, trust Migration
 	for _, migration := range migrations {
 		if migration.Name == "0066_member_plan_period_limits.sql" {
 			upgrade = migration
-			break
+			continue
+		}
+		if migration.Name == "0067_marketplace_seller_trust.sql" {
+			trust = migration
+			continue
 		}
 		if _, err := s.db.ExecContext(ctx, migration.SQL); err != nil {
 			t.Fatalf("apply %s: %v", migration.Name, err)
@@ -277,6 +281,14 @@ func TestMemberPlanPeriodPolicyMigrationPostgresIntegration(t *testing.T) {
 	}
 	if upgrade.SQL == "" {
 		t.Fatal("one-period policy migration missing")
+	}
+	if trust.SQL == "" {
+		t.Fatal("marketplace seller trust migration missing")
+	}
+	// Seller plan readers now select the trust field, so include its independent
+	// schema migration while this test isolates the period-limit upgrade.
+	if _, err := s.db.ExecContext(ctx, trust.SQL); err != nil {
+		t.Fatalf("apply %s: %v", trust.Name, err)
 	}
 
 	billingIntegrationModelScopes(t, ctx, s, "billing-priced-model")
