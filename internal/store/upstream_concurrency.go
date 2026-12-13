@@ -81,9 +81,10 @@ func (s *Store) SetUpstreamAccountConcurrentLimit(ctx context.Context, params Se
 }
 
 // EligibleUpstreamAccountLimits returns the accounts authorized for userID and
-// their Gateway-owned admission limits. Unknown accounts retain the default
-// limit of one until synchronized metadata is persisted, but are ineligible
-// when the user is restricted to selected accounts.
+// their Gateway-owned admission limits. IDs without a persisted account row
+// retain the fallback limit of one until registered. Newly created OAuth rows
+// use the database default of three. Unknown IDs are ineligible when the user
+// is restricted to selected accounts.
 func (s *Store) EligibleUpstreamAccountLimits(ctx context.Context, userID string, ids []string) ([]UpstreamAccountEligibility, error) {
 	if !s.validUpstreamProvider() {
 		return nil, fmt.Errorf("%w: invalid upstream provider", ErrInvalid)

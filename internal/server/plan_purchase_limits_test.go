@@ -182,8 +182,8 @@ func TestMemberPlanCheckoutErrors(t *testing.T) {
 		err                       error
 		status                    int
 	}{
-		{purchasePath, planTestPurchase, "member_plan_single_period", "成员套餐每份只能购买 1 期", store.ErrMemberPlanSinglePeriod, http.StatusBadRequest},
-		{renewalPath, planTestRenewal, "member_plan_single_period", "续费只能追加下一期", store.ErrMemberPlanSinglePeriod, http.StatusBadRequest},
+		{purchasePath, planTestPurchase, "member_plan_single_period", "限购套餐每份只能购买 1 期", store.ErrPlanSinglePeriod, http.StatusBadRequest},
+		{renewalPath, planTestRenewal, "member_plan_single_period", "续费只能追加当前已开始周期后面的一期", store.ErrPlanSinglePeriod, http.StatusBadRequest},
 		{renewalPath, planTestRenewal, "next_period_already_paid", "下一期已购买", store.ErrNextPeriodAlreadyPaid, http.StatusConflict},
 		{renewalPath, planTestRenewal, "plan_sold_out", "套餐剩余限购份数不足", store.ErrPlanSoldOut, http.StatusConflict},
 	} {
@@ -218,9 +218,9 @@ func TestMemberPlanEditorPreservesLegacyPeriodCountForReplay(t *testing.T) {
 	}
 }
 
-func TestMemberPlanRenewalBlockReasonInBillingState(t *testing.T) {
+func TestPlanRenewalBlockReasonInBillingState(t *testing.T) {
 	plan := store.BillingPlan{ID: "member", MemberPlan: true}
-	for _, reason := range []string{"next_period_already_paid", "plan_sold_out"} {
+	for _, reason := range []string{"next_period_already_paid", "current_period_not_started", "plan_sold_out"} {
 		values := billingSubscriptionsResponse([]store.BillingSubscriptionState{
 			{ID: "member-subscription", Plan: &plan, RenewalBlockReason: reason},
 			{ID: "official-subscription", Plan: &store.BillingPlan{ID: "official"}, CanRenew: true},

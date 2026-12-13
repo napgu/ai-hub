@@ -803,8 +803,91 @@ func expireBillingSubscriptionsTx(ctx context.Context, tx *sql.Tx, userID string
 	return len(values), nil
 }
 
+type depletedUnboundSubscription struct {
+	id, periodID string
+	startsAt     time.Time
+	endsAt       time.Time
+	expiresAt    sql.NullTime
+}
+
+// endDepletedUnboundBillingSubscriptionsTx closes finite subscriptions that
+// have no live plan binding and have used the final period's full allowance.
+// A request ID limits the scan to periods charged by that settlement. An
+// empty request ID is used for state reads and maintenance convergence.
+func endDepletedUnboundBillingSubscriptionsTx(ctx context.Context, tx *sql.Tx, userID, requestID string, at time.Time) (int, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT s.id,p.id,p.starts_at,p.ends_at,s.expires_at
+		FROM billing_subscriptions s
+		JOIN billing_subscription_periods p ON p.id=s.current_period_id
+		WHERE s.user_id=$1 AND s.enabled AND s.period_count>0
+		  AND p.period_number>=s.period_count AND p.remaining_usd=0
+		  AND (s.plan_id IS NULL OR NOT EXISTS (
+			SELECT 1 FROM billing_plans bp WHERE bp.id=s.plan_id AND bp.deleted_at IS NULL
+		  ))
+		  AND ($2='' OR EXISTS (
+			SELECT 1 FROM billing_charge_allocations ca
+			WHERE ca.subscription_period_id=p.id AND ca.request_id=$2
+		  ))
+		ORDER BY s.id
+		FOR UPDATE OF s,p`, userID, requestID)
+	if err != nil {
+		return 0, mapDBError("list depleted unbound subscriptions", err)
+	}
+	var values []depletedUnboundSubscription
+	for rows.Next() {
+		var value depletedUnboundSubscription
+		if err := rows.Scan(&value.id, &value.periodID, &value.startsAt, &value.endsAt, &value.expiresAt); err != nil {
+			_ = rows.Close()
+			return 0, fmt.Errorf("scan depleted unbound subscription: %w", err)
+		}
+		values = append(values, value)
+	}
+	if err := rows.Close(); err != nil {
+		return 0, fmt.Errorf("close depleted unbound subscriptions: %w", err)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("iterate depleted unbound subscriptions: %w", err)
+	}
+	ended := 0
+	for _, value := range values {
+		result, err := tx.ExecContext(ctx, `UPDATE billing_subscriptions SET enabled=false,
+			disabled_at=LEAST(COALESCE(expires_at,$2),$2),updated_at=$2,config_version=nextval('billing_subscription_config_versions')
+			WHERE id=$1 AND current_period_id=$3 AND enabled`, value.id, at, value.periodID)
+		if err != nil {
+			return ended, mapDBError("end depleted unbound subscription", err)
+		}
+		changed, err := result.RowsAffected()
+		if err != nil {
+			return ended, err
+		}
+		if changed != 1 {
+			continue
+		}
+		closedAt := at
+		if closedAt.Before(value.startsAt) {
+			closedAt = value.startsAt
+		}
+		if closedAt.After(value.endsAt) {
+			closedAt = value.endsAt
+		}
+		var expiry any
+		if value.expiresAt.Valid {
+			expiry = value.expiresAt.Time
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE billing_subscription_periods
+			SET closed_at=COALESCE(closed_at,$2),close_reason=CASE WHEN closed_at IS NULL THEN
+				CASE WHEN $3::timestamptz IS NOT NULL AND $3<=$4 THEN 'expired' ELSE 'exhausted' END
+				ELSE close_reason END
+			WHERE id=$1 AND remaining_usd=0`, value.periodID, closedAt, expiry, at); err != nil {
+			return ended, mapDBError("close depleted unbound subscription period", err)
+		}
+		ended++
+	}
+	return ended, nil
+}
+
 // ExpireBillingSubscriptions converges finite subscriptions that reached their
-// scheduled final boundary without a concurrent admission or billing read.
+// scheduled final boundary or exhausted their final unbound period.
 // Each user is processed under the standard billing-account lock so this job
 // serializes with subscription writes, admissions and settlements.
 func (s *Store) ExpireBillingSubscriptions(ctx context.Context, at time.Time, limit int) (int, error) {
@@ -813,10 +896,16 @@ func (s *Store) ExpireBillingSubscriptions(ctx context.Context, at time.Time, li
 	}
 	at = normalizedBillingTime(at, s.now)
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT DISTINCT user_id
-		FROM billing_subscriptions
-		WHERE enabled AND period_count > 0 AND expires_at <= $1
-		ORDER BY user_id
+		SELECT DISTINCT s.user_id
+		FROM billing_subscriptions s
+		LEFT JOIN billing_subscription_periods p ON p.id=s.current_period_id
+		WHERE s.enabled AND s.period_count > 0 AND (s.expires_at <= $1 OR (
+			p.period_number>=s.period_count AND p.remaining_usd=0 AND
+			(s.plan_id IS NULL OR NOT EXISTS (
+				SELECT 1 FROM billing_plans bp WHERE bp.id=s.plan_id AND bp.deleted_at IS NULL
+			))
+		))
+		ORDER BY s.user_id
 		LIMIT $2`, at, limit)
 	if err != nil {
 		return 0, mapDBError("list expired billing subscriptions", err)
@@ -861,6 +950,11 @@ func (s *Store) convergeBillingSubscriptionsCount(ctx context.Context, userID st
 		}
 		var err error
 		count, err = expireBillingSubscriptionsTx(ctx, tx, userID, at)
+		if err != nil {
+			return err
+		}
+		depleted, err := endDepletedUnboundBillingSubscriptionsTx(ctx, tx, userID, "", at)
+		count += depleted
 		return err
 	})
 	return count, err
@@ -1864,6 +1958,9 @@ func (s *Store) GetBillingStateWithLedger(ctx context.Context, userID string, li
 		if _, err := rollBillingSubscriptionsTx(ctx, tx, userID, at); err != nil {
 			return err
 		}
+		if _, err := endDepletedUnboundBillingSubscriptionsTx(ctx, tx, userID, "", at); err != nil {
+			return err
+		}
 		rows, err := tx.QueryContext(ctx, `SELECT `+billingSubscriptionStateColumns+billingSubscriptionStateJoins+`
 			WHERE s.user_id = $1 AND s.enabled
 			ORDER BY s.priority,s.period_days DESC,p.remaining_usd DESC,s.id`, userID)
@@ -2550,7 +2647,13 @@ func settleBillingTx(ctx context.Context, tx *sql.Tx, requestID string, at time.
 		settledContext, settledAppliedInput, settledAppliedCached, settledAppliedCacheWrite,
 		settledAppliedOutput, settledFallback, groupCharged, personalCharged,
 		observedWrite5m, observedWrite1h, observedTTL, appliedWrite5m, appliedWrite1h))
-	return reservation, mapDBError("settle billing reservation", err)
+	if err != nil {
+		return BillingReservation{}, mapDBError("settle billing reservation", err)
+	}
+	if _, err := endDepletedUnboundBillingSubscriptionsTx(ctx, tx, reservation.UserID, requestID, at); err != nil {
+		return BillingReservation{}, err
+	}
+	return reservation, nil
 }
 
 func pointerDatabaseValue(value *string) any {

@@ -18,8 +18,12 @@ import (
 // ErrBillingPlanChanged requires a fresh quote and explicit confirmation.
 var ErrBillingPlanChanged = fmt.Errorf("billing plan or subscription configuration changed: %w", ErrConflict)
 
-// ErrMemberPlanSinglePeriod refuses a member plan transaction for multiple periods.
-var ErrMemberPlanSinglePeriod = fmt.Errorf("member plans require exactly one period: %w", ErrInvalid)
+// ErrPlanSinglePeriod refuses a limited plan transaction for multiple periods.
+var ErrPlanSinglePeriod = fmt.Errorf("limited plans require exactly one period: %w", ErrInvalid)
+
+// ErrMemberPlanSinglePeriod remains an alias for callers that used the
+// member-only name before limited official plans also became single-period.
+var ErrMemberPlanSinglePeriod = ErrPlanSinglePeriod
 
 // ErrNextPeriodAlreadyPaid refuses renewal while a paid future period is pending.
 var ErrNextPeriodAlreadyPaid = fmt.Errorf("next subscription period already paid: %w", ErrConflict)
@@ -42,7 +46,7 @@ type BillingPlan struct {
 	Version        int64                   `json:"version"`
 	CreatedAt      time.Time               `json:"created_at"`
 	UpdatedAt      time.Time               `json:"updated_at"`
-	// PurchaseLimit caps purchases and member plan renewals until its
+	// PurchaseLimit caps purchases and limited-plan renewals until its
 	// merchant resets PurchasedCount. 0 means no limit.
 	PurchaseLimit int `json:"purchase_limit,omitempty"`
 	// PurchasedCount and PurchasesCountedSince are for the plan's merchant;
@@ -577,13 +581,15 @@ const billingSubscriptionStateColumns = `s.id,s.tier,s.enabled,s.allowance_usd::
  COALESCE((SELECT jsonb_agg(jsonb_build_object('id',e.id,'starts_at',e.starts_at,'ends_at',e.ends_at,'tier',e.tier,'period_days',e.period_days,'allowance_usd',e.allowance_usd::text,'model_ids',e.model_ids,'period_count',e.period_count,'first_period_number',e.first_period_number,'plan',e.plan_snapshot) ORDER BY e.starts_at,e.id) FROM billing_subscription_entitlements e WHERE e.subscription_id=s.id AND e.superseded_at IS NULL AND (e.ends_at IS NULL OR p.starts_at IS NULL OR e.ends_at>p.starts_at)),'[]')`
 const billingSubscriptionStateJoins = ` FROM billing_subscriptions s LEFT JOIN billing_subscription_periods p ON p.id=s.current_period_id LEFT JOIN billing_plans bp ON bp.id=s.plan_id `
 
-// renewalEligibility checks the binding and the current period. Purchase stock
-// is handled by the atomic counter write when a renewal is submitted.
+// renewalEligibility checks the binding and the current period. Limited plans
+// and member plans may renew only after the current period has started and
+// only when no later period is already paid. Purchase stock is handled by the
+// atomic counter write when a renewal is submitted.
 func (s BillingSubscriptionState) renewalEligibility(at time.Time) error {
 	if s.Plan == nil || !s.Enabled || s.ExpiresAt == nil || !s.ExpiresAt.After(at) {
 		return ErrBillingPlanChanged
 	}
-	if s.Plan.MemberPlan {
+	if s.Plan.MemberPlan || s.Plan.PurchaseLimit > 0 {
 		if s.PeriodStartsAt == nil || s.PeriodStartsAt.After(at) || s.PeriodEndsAt == nil || !s.PeriodEndsAt.After(at) {
 			return ErrBillingPlanChanged
 		}
@@ -600,15 +606,20 @@ func (s BillingSubscriptionState) renewalEligibility(at time.Time) error {
 func (s *BillingSubscriptionState) applyRenewalAvailability(at time.Time) {
 	s.CanRenew = false
 	s.RenewalBlockReason = ""
-	switch s.renewalEligibility(at) {
+	err := s.renewalEligibility(at)
+	switch err {
 	case nil:
-		if s.Plan.MemberPlan && s.Plan.PurchasesRemaining != nil && *s.Plan.PurchasesRemaining == 0 {
+		if s.Plan.PurchaseLimit > 0 && s.Plan.PurchasesRemaining != nil && *s.Plan.PurchasesRemaining == 0 {
 			s.RenewalBlockReason = "plan_sold_out"
 			return
 		}
 		s.CanRenew = true
 	case ErrNextPeriodAlreadyPaid:
 		s.RenewalBlockReason = "next_period_already_paid"
+	default:
+		if s.Plan != nil && (s.Plan.MemberPlan || s.Plan.PurchaseLimit > 0) && s.PeriodStartsAt != nil && s.PeriodStartsAt.After(at) {
+			s.RenewalBlockReason = "current_period_not_started"
+		}
 	}
 }
 
@@ -634,7 +645,7 @@ func readPurchasedSubscriptionStateTx(ctx context.Context, tx *sql.Tx, userID, s
 	if err != nil {
 		return value, err
 	}
-	if plan != nil && plan.MemberPlan && value.Plan != nil && value.Plan.ID == plan.ID {
+	if plan != nil && value.Plan != nil && value.Plan.ID == plan.ID {
 		value.Plan.PurchaseLimit, value.Plan.PurchasesRemaining = plan.PurchaseLimit, plan.PurchasesRemaining
 	}
 	value.applyRenewalAvailability(at)
@@ -644,7 +655,7 @@ func readPurchasedSubscriptionStateTx(ctx context.Context, tx *sql.Tx, userID, s
 func loadSubscriptionRenewalAvailabilityTx(ctx context.Context, tx *sql.Tx, values []BillingSubscriptionState, at time.Time) error {
 	var planIDs []string
 	for _, value := range values {
-		if value.Plan != nil && value.Plan.MemberPlan {
+		if value.Plan != nil {
 			planIDs = append(planIDs, value.Plan.ID)
 		}
 	}
@@ -654,7 +665,7 @@ func loadSubscriptionRenewalAvailabilityTx(ctx context.Context, tx *sql.Tx, valu
 	}
 	for i := range values {
 		value := &values[i]
-		if value.Plan != nil && value.Plan.MemberPlan {
+		if value.Plan != nil {
 			value.Plan.applyPurchaseState(purchases[value.Plan.ID])
 			value.Plan.HidePurchasedCount()
 		}
@@ -923,15 +934,20 @@ func (s *Store) transactBillingPlan(ctx context.Context, order PurchaseBillingPl
 		if plan.DeletedAt != nil || (!renew && !plan.Active) || plan.Version != order.PlanVersion {
 			return ErrBillingPlanChanged
 		}
+		purchaseStates, err := readPlanPurchaseStates(ctx, tx, []string{plan.ID})
+		if err != nil {
+			return err
+		}
+		plan.applyPurchaseState(purchaseStates[plan.ID])
 		plan, err = quoteBillingPlanAmount(plan, order.AmountUSD)
 		if err != nil {
 			return err
 		}
 		plan.MemberPlan = seller != ""
-		if plan.MemberPlan && count != 1 {
-			return ErrMemberPlanSinglePeriod
+		if (plan.MemberPlan || plan.PurchaseLimit > 0) && count != 1 {
+			return ErrPlanSinglePeriod
 		}
-		if !plan.MemberPlan && count < plan.MinPeriodCount {
+		if !plan.MemberPlan && plan.PurchaseLimit == 0 && count < plan.MinPeriodCount {
 			return fmt.Errorf("%w: quantity is below the plan minimum", ErrInvalid)
 		}
 		localOnly := false
@@ -1022,13 +1038,15 @@ func (s *Store) transactBillingPlan(ctx context.Context, order PurchaseBillingPl
 			if subscription.Plan == nil || subscription.Plan.ID != plan.ID {
 				return ErrBillingPlanChanged
 			}
+			subscription.Plan.PurchaseLimit = plan.PurchaseLimit
+			subscription.Plan.PurchasesRemaining = plan.PurchasesRemaining
 			if err := subscription.renewalEligibility(params.At); err != nil {
 				return err
 			}
 			if subscription.PeriodCount > math.MaxInt32-count {
 				return fmt.Errorf("%w: subscription period count exceeds supported range", ErrInvalid)
 			}
-			if plan.MemberPlan {
+			if plan.MemberPlan || plan.PurchaseLimit > 0 {
 				if err := countSale(); err != nil {
 					return err
 				}

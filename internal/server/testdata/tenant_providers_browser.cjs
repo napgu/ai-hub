@@ -16,13 +16,13 @@ const node = {id: "44444444-4444-4444-8444-444444444444", name: "家里的出口
 const accounts = [
   {id: "a000000000000001", provider: "codex", credential_kind: "oauth", alias: "主力 Plus", display_name: "", email_masked: "a***@example.test", plan: "plus",
     status: "available", cliproxy_status: "active", gateway_manual_status: "enabled", gateway_quota_status: "available", admin_suspended: false, can_manage: true,
-    concurrent_limit: 2, allocation_weight: 1, egress_server_id: node.id, egress_server_name: node.name, request_count: 128, equivalent_cost_usd: "3.42"},
+    allocation_weight: 1, egress_server_id: node.id, egress_server_name: node.name, request_count: 128, equivalent_cost_usd: "3.42"},
   {id: "a000000000000002", provider: "anthropic", credential_kind: "oauth", alias: "", display_name: "", email_masked: "c***@example.test", plan: "unknown",
     status: "unavailable", cliproxy_status: "active", gateway_manual_status: "manual_disabled", gateway_quota_status: "available", admin_suspended: true, can_manage: true,
     concurrent_limit: 1, allocation_weight: 1, egress_server_id: "", egress_server_name: "", request_count: 0, equivalent_cost_usd: "0"},
   {id: "a000000000000003", provider: "codex", credential_kind: "supplier", alias: "备用 API", display_name: "supplier-a000000000000003", email_masked: "",
     plan: "unknown", status: "available", cliproxy_status: "active", gateway_manual_status: "enabled", gateway_quota_status: "available", admin_suspended: false,
-    can_manage: true, concurrent_limit: 4, allocation_weight: 1, egress_server_id: "", egress_server_name: "", supplier_models: ["gpt-5.4", "gpt-5.4-mini"],
+    can_manage: true, allocation_weight: 1, egress_server_id: "", egress_server_name: "", supplier_models: ["gpt-5.4", "gpt-5.4-mini"],
     request_count: 12, equivalent_cost_usd: "0.31"},
 ];
 const tenantAccounts = [
@@ -93,6 +93,8 @@ function memberAPI(writes) {
       const {page, errors} = await dashboard(browser, viewport, member, "providers", memberAPI(writes));
       await page.locator(".provider-card", {hasText: "主力 Plus"}).waitFor();
       assert.equal(await page.locator(".provider-card").count(), 3);
+      assert.equal(await page.locator(".provider-card", {hasText: "主力 Plus"}).locator('input[name="concurrent_limit"]').inputValue(), "3");
+      assert.equal(await page.locator(".provider-card", {hasText: "备用 API"}).locator('input[name="concurrent_limit"]').inputValue(), "10000");
       await page.locator(".provider-card", {hasText: "管理员已停用"}).waitFor();
       assert.equal(await page.locator(".provider-card", {hasText: "备用 API"}).getByRole("button", {name: "CPA 报错"}).count(), 0);
       await page.locator(".provider-card", {hasText: "主力 Plus"}).getByRole("button", {name: "CPA 报错"}).click();
@@ -121,13 +123,18 @@ function memberAPI(writes) {
       await page.locator("#notice", {hasText: "可用模型已更新"}).waitFor();
       await supplierCard.getByText("gpt-4.1", {exact: false}).waitFor();
       assert.ok(writes.some(write => write.path === "/admin/me/providers/codex/suppliers/a000000000000003/models/refresh" && write.method === "POST" && JSON.stringify(write.body) === "{}"));
+      await page.evaluate(() => hide("notice"));
+      await page.locator(".provider-card", {hasText: "主力 Plus"}).locator("details").evaluate(details => { details.open = true; });
+      await supplierCard.locator("details").evaluate(details => { details.open = true; });
+      assert.equal(await page.locator(".provider-card", {hasText: "主力 Plus"}).locator('input[name="concurrent_limit"]').inputValue(), "3");
+      assert.equal(await supplierCard.locator('input[name="concurrent_limit"]').inputValue(), "10000");
+      await page.screenshot({path: path.join(output, `tenant-providers-member-${name}.png`), fullPage: true});
       await page.getByRole("button", {name: "授权登录", exact: true}).click();
       await page.locator("#provider-oauth").waitFor({state: "visible"});
       assert.deepEqual(writes.find(write => write.path === "/admin/me/providers/codex/oauth"), {path: "/admin/me/providers/codex/oauth", method: "POST", body: {}});
       // Seller pages carry the seller sub-slogan.
       assert.equal(await page.locator('[data-section="providers"] .page-slogan').textContent(), "你出水源，我来汇流");
       assert.ok(await page.locator('[data-section="providers"] .page-slogan').isVisible());
-      await page.screenshot({path: path.join(output, `tenant-providers-member-${name}.png`), fullPage: true});
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await page.evaluate(() => {location.hash = "egress-servers";});
       await page.getByRole("heading", {name: node.name}).waitFor();

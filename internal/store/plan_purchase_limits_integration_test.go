@@ -56,6 +56,13 @@ func TestPlanPurchaseLimitsPostgresIntegration(t *testing.T) {
 	if unlimited.PurchaseLimit != 0 || unlimited.PurchasesRemaining != nil {
 		t.Fatalf("a plan without a limit is limited: %+v", unlimited)
 	}
+	minimumTwo, limitedTwo := 2, 2
+	limitedMinimum, err := f.s.CreateBillingPlan(f.ctx, CreateBillingPlanParams{ModelIDs: billingIntegrationSubscriptionModels(t, f.ctx, f.s),
+		BillingWriteParams: billingIntegrationWrite(t, f.actor.ID, "limited plan ignores multi-period minimum", f.now),
+		Name:               "Limited minimum-two plan", Tier: BillingTierDay, PriceUSD: "2", AllowanceUSD: "10", MinPeriodCount: minimumTwo, Active: true, PurchaseLimit: &limitedTwo})
+	if err != nil {
+		t.Fatal(err)
+	}
 	balance := func() string {
 		t.Helper()
 		var value string
@@ -79,6 +86,15 @@ func TestPlanPurchaseLimitsPostgresIntegration(t *testing.T) {
 		result, err := f.s.PurchaseBillingPlan(f.ctx, params)
 		return params, result, err
 	}
+	limitedMulti := f.purchase(t, plan, 0, 2)
+	if _, err := f.s.PurchaseBillingPlan(f.ctx, limitedMulti); !errors.Is(err, ErrPlanSinglePeriod) {
+		t.Fatalf("multi-period limited purchase: %v", err)
+	}
+	onePeriod := f.purchase(t, limitedMinimum, 0, 1)
+	limitedSingle, err := f.s.PurchaseBillingPlan(f.ctx, onePeriod)
+	if err != nil || limitedSingle.PeriodCount != 1 || limitedSingle.Plan.MinPeriodCount != minimumTwo {
+		t.Fatalf("one-period limited purchase with stored minimum %d = %+v, %v", minimumTwo, limitedSingle, err)
+	}
 
 	// Each subscription counts once; a replay counts nothing again.
 	params, first, err := buy(plan, 2)
@@ -93,6 +109,35 @@ func TestPlanPurchaseLimitsPostgresIntegration(t *testing.T) {
 	assertBillingPlanReplay(t, first, replay)
 	assertPlanPurchases(t, planPurchaseCatalogEntry(t, f, plan.ID), 3, 2, 1)
 
+	// A limited official-plan renewal is available only for the next period
+	// after the current period has started, and consumes one shared slot.
+	renewalParams := f.renewal(t, plan, first.Subscription, 1)
+	renewed, err := f.s.RenewBillingSubscription(f.ctx, renewalParams)
+	if err != nil {
+		t.Fatalf("limited official-plan renewal: %v", err)
+	}
+	assertPlanPurchases(t, planPurchaseCatalogEntry(t, f, plan.ID), 3, 3, 0)
+	renewalReplay, err := f.s.RenewBillingSubscription(f.ctx, renewalParams)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertBillingPlanReplay(t, renewed, renewalReplay)
+	assertPlanPurchases(t, planPurchaseCatalogEntry(t, f, plan.ID), 3, 3, 0)
+	currentFirst, err := readBillingPlanTestState(f, first.Subscription.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.RenewBillingSubscription(f.ctx, f.renewal(t, plan, currentFirst, 1)); !errors.Is(err, ErrNextPeriodAlreadyPaid) {
+		t.Fatalf("renewal before the next period starts: %v", err)
+	}
+	currentSecond, err := readBillingPlanTestState(f, first.Subscriptions[1].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.RenewBillingSubscription(f.ctx, f.renewal(t, plan, currentSecond, 1)); !errors.Is(err, ErrPlanSoldOut) {
+		t.Fatalf("renewal of another copy on a sold-out plan: %v", err)
+	}
+
 	// More than what is left is refused whole, before any money moves.
 	before, held := balance(), subscriptions()
 	if _, _, err := buy(plan, 2); !errors.Is(err, ErrPlanSoldOut) {
@@ -101,18 +146,11 @@ func TestPlanPurchaseLimitsPostgresIntegration(t *testing.T) {
 	if balance() != before || subscriptions() != held {
 		t.Fatal("a refused purchase changed the balance or subscriptions")
 	}
-	if _, last, err := buy(plan, 1); err != nil {
-		t.Fatal(err)
-	} else {
-		assertPlanPurchases(t, last.Plan, 3, 3, 0)
+	if _, _, err := buy(plan, 1); !errors.Is(err, ErrPlanSoldOut) {
+		t.Fatalf("sold-out single-copy purchase: %v", err)
 	}
 	if _, _, err := buy(plan, 1); !errors.Is(err, ErrPlanSoldOut) {
 		t.Fatalf("sold-out purchase: %v", err)
-	}
-
-	// Renewals never count and stay open on a sold-out plan.
-	if _, err := f.s.RenewBillingSubscription(f.ctx, f.renewal(t, plan, first.Subscription, 1)); err != nil {
-		t.Fatalf("renewal of a sold-out plan: %v", err)
 	}
 	assertPlanPurchases(t, planPurchaseCatalogEntry(t, f, plan.ID), 3, 3, 0)
 
@@ -171,10 +209,14 @@ func TestPlanPurchaseLimitsPostgresIntegration(t *testing.T) {
 	assertPlanPurchases(t, planPurchaseCatalogEntry(t, f, plan.ID), 5, 0, 5)
 
 	// A reset never touches another plan, and a limit of 0 lifts the limit.
+	unlimitedMulti := f.purchase(t, unlimited, 0, 3)
+	if transaction, err := f.s.PurchaseBillingPlan(f.ctx, unlimitedMulti); err != nil || transaction.PeriodCount != 3 {
+		t.Fatalf("multi-period unlimited purchase = %+v, %v", transaction, err)
+	}
 	if _, _, err := buy(unlimited, 4); err != nil {
 		t.Fatal(err)
 	}
-	assertPlanPurchases(t, planPurchaseCatalogEntry(t, f, unlimited.ID), 0, 4, 0)
+	assertPlanPurchases(t, planPurchaseCatalogEntry(t, f, unlimited.ID), 0, 5, 0)
 	none := 0
 	edit = f.edit(t, planPurchaseCatalogEntry(t, f, plan.ID))
 	edit.PurchaseLimit = &none

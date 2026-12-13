@@ -1271,7 +1271,7 @@ function selectUpstreamAccountProvider(section) {
   if (provider === "antigravity") {
     byId("upstream-account-control-help").textContent = "账号状态：手动禁用后停止接收新请求，直到 Owner 重新启用；已开始的请求继续执行。上游返回 429 时账号进入约 60 秒的限流冷却，随后自动重试。重新启用只恢复手动开关，不会跳过冷却或修复失效的登录凭据。";
     byId("upstream-allocation-help").textContent = "请求轮换：按近 24 小时已结算费用逐步接近系数比例，默认系数为 1。设为 0 后停止接收新请求，已开始的请求继续执行。参考目标按当前启用账号计算；实际分配会根据当前模型、使用权限和实时可用账号重算。费用包含请求模型倍率，跨用户、跨模型汇总，不计进行中请求。";
-    byId("upstream-concurrency-limit-help").textContent = "并发对话数量：每个账号默认上限为 1。同一 API Key、同一对话的重叠请求在同一账号共享一个名额，最后一个请求结束后立即释放。根据 AGY Gemini 请求中的对话标记识别；标题等无法识别对话的请求各占一个名额。不同 API Key 分别计数。所有可用账号都无法接收新对话时返回 429。降低上限不会中断已开始的请求，活跃对话仍可追加请求；停用账号或将系数设为 0 后停止接收后续请求。Gateway 自身的请求级并发仍按每个请求计数。";
+    byId("upstream-concurrency-limit-help").textContent = "并发对话数量：新 OAuth 登录账号默认上限为 3，API Key 供应商默认上限为 10000。同一 API Key、同一对话的重叠请求在同一账号共享一个名额，最后一个请求结束后立即释放。根据 AGY Gemini 请求中的对话标记识别；标题等无法识别对话的请求各占一个名额。不同 API Key 分别计数。所有可用账号都无法接收新对话时返回 429。降低上限不会中断已开始的请求，活跃对话仍可追加请求；停用账号或将系数设为 0 后停止接收后续请求。Gateway 自身的请求级并发仍按每个请求计数。";
     byId("upstream-quota-warning").textContent = "额度说明：Antigravity 暂不提供精确的剩余额度百分比或额度重置时间，当前不支持即时额度查询。本地请求、Token、费用统计及限流冷却状态仍可查看；限流冷却结束后自动重试，若上游仍限流则再次冷却。";
   }
   if (provider === "anthropic") {
@@ -6091,6 +6091,7 @@ function billingPlanBinding(subscription) {
     let message = "当前订阅不能续费；到期后请重新购买。";
     if (subscription.can_renew === true) message = "套餐绑定有效，仅本人可续费。";
     else if (subscription.renewal_block_reason === "next_period_already_paid") message = "下一期已购买，请在最后一个已购周期内续费。";
+    else if (subscription.renewal_block_reason === "current_period_not_started") message = "当前周期尚未开始，请开始后再续费。";
     else if (subscription.renewal_block_reason === "plan_sold_out") message = "套餐限购已满，暂时无法续费。";
     host.append(element("small", {text: message}));
   }
@@ -6190,7 +6191,7 @@ function billingAmountTierText(plan) {
 /*
  * Purchase limits: a plan's merchant (the Owner for official plans, the seller
  * for member plans) caps purchases; 0 means no limit. Each subscription counts
- * as one, and each member-plan renewal also counts as one. Buyers
+ * as one, and each limited-plan renewal also counts as one. Buyers
  * see the limit and what is left; only the merchant sees how many were bought
  * and can reset that count to 0.
  */
@@ -6290,7 +6291,7 @@ function renderBillingPlans() {
       element("p", {text: `每期 ${billingPeriodDays(plan)} 天 · ${billingPlanModelText(plan)}`}),
       !seller && plan.channel ? element("p", {className: "billing-plan-scope", text: billingChannelText(plan.channel)}) : null,
       custom ? element("p", {text: billingAmountTierText(plan)}) : null,
-      element("p", {text: `${custom ? "" : `每期额度 ${formatUSD(plan.allowance_usd)} · `}${seller ? "每份 1 期" : `${plan.min_period_count} 期起购`}`}),
+      element("p", {text: `${custom ? "" : `每期额度 ${formatUSD(plan.allowance_usd)} · `}${seller || planPurchaseLimit(plan) ? "每份 1 期" : `${plan.min_period_count} 期起购`}`}),
       limitText ? element("p", {className: "billing-plan-limit", text: limitText}) : null,
       seller ? element("p", {className: "billing-plan-scope", text: marketPlanProviderText(plan)}) : null,
       seller && plan.third_party_api ? element("p", {className: "billing-purchase-warning", text: "含第三方 API 供应商：对方能看到经它处理的请求内容。"}) : null,
@@ -6299,7 +6300,9 @@ function renderBillingPlans() {
         ? "卖家能看到你的名称，以及这个订阅的剩余额度、用过的模型、账号和消耗。"
         : "卖家能看到这个订阅的剩余额度、用过的模型、账号和消耗，但只显示买家编号，看不到你的名称。"}) : null,
       !seller && billingPlanScopes ? element("p", {className: "billing-plan-scope", text: billingPlanScopeText(billingPlanScopes[plan.id])}) : null,
-      element("small", {text: seller ? "仅可续费下一期，购买和续费均计入限购。" : "每次购买或续费最多 99 期，续费累计不限 99 期。"}));
+      element("small", {text: seller || planPurchaseLimit(plan)
+        ? `每份固定 1 期，续费只追加当前已开始周期后面的一期。${planPurchaseLimit(plan) ? "购买和续费各计入 1 份限购。" : ""}`
+        : "每次购买或续费最多 99 期，续费累计不限 99 期。"}));
     const actions = element("div", {className: "actions"});
     if (plan.active && !plan.own && !planSoldOut(plan) && selectedBillingUserID() === state?.user?.id) {
       const buy = element("button", {type: "button", text: "购买订阅", dataset: {billingBuy: plan.id}});
@@ -6613,7 +6616,8 @@ const billingPlanDecimalPattern = /^(0|[1-9][0-9]{0,17})(\.[0-9]{1,12})?$/;
 
 function billingPurchaseQuote(draft, form) {
   const plan = draft.plan;
-  const count = billingPlanMember(plan) ? 1 : billingPlanPeriodCount(form.elements.period_count.value, plan.min_period_count);
+  const singlePeriod = billingPlanMember(plan) || planPurchaseLimit(plan) > 0;
+  const count = singlePeriod ? 1 : billingPlanPeriodCount(form.elements.period_count.value, plan.min_period_count);
   const quantity = draft.kind === "purchase" ? billingPlanPeriodCount(form.elements.quantity.value, 1, "购买数量") : 1;
   if (draft.kind === "purchase" && quantity > planPurchasesRemaining(plan)) {
     throw new Error(planSoldOut(plan) ? "套餐已售罄，等待商家重置限购后才能购买。" : `该套餐剩余可购 ${formatInteger(planPurchasesRemaining(plan))} 份，请减少购买数量。`);
@@ -7064,19 +7068,22 @@ function openBillingPurchase(plan, kind = "purchase", subscription = null) {
   rules.textContent = custom ? billingAmountTierText(plan) : "";
   rules.classList.toggle("hidden", !custom);
   const member = billingPlanMember(plan);
-  const minimum = member ? "1" : String(plan.min_period_count);
+  const singlePeriod = member || planPurchaseLimit(plan) > 0;
+  const minimum = singlePeriod ? "1" : String(plan.min_period_count);
   form.elements.period_count.min = minimum;
-  form.elements.period_count.max = member ? "1" : "99";
-  form.elements.period_count.readOnly = member;
+  form.elements.period_count.max = singlePeriod ? "1" : "99";
+  form.elements.period_count.readOnly = singlePeriod;
   form.elements.period_count.value = minimum;
   form.elements.confirmed.checked = false;
   if (form.elements.acknowledge_third_party) form.elements.acknowledge_third_party.checked = false;
   byId("billing-purchase-third-party")?.classList.toggle("hidden", !thirdParty);
   byId("billing-purchase-title").textContent = kind === "renewal" ? "续费当前套餐" : "购买订阅";
   renderBillingPurchasePlan(billingPurchaseDraft);
-  const limited = (member || kind === "purchase") && planPurchaseLimit(plan) ? `${planPurchaseLimitText(plan)}。` : "";
-  const terms = member
-    ? kind === "renewal" ? "本次仅续费下一期，计入限购 1 份。" : "每份固定 1 期，每份计入限购 1 份。"
+  const limited = planPurchaseLimit(plan) ? `${planPurchaseLimitText(plan)}。` : "";
+  const terms = singlePeriod
+    ? kind === "renewal"
+      ? `本次仅续费当前已开始周期后的一期。${limited ? "续费计入限购 1 份。" : ""}`
+      : `每份固定 1 期。${limited ? "每份计入限购 1 份。" : ""}`
     : `每份可选 ${minimum}–99 期。${limited ? "每份订阅计 1 份。" : ""}`;
   byId("billing-purchase-minimum").textContent = `每期 ${billingPeriodDays(plan)} 天。${terms}${limited}${discount ? "总价由服务端按折后单价计算。" : ""}`;
   setLocalMessage(form);
@@ -10302,7 +10309,7 @@ function syncUpstreamAccountControls() {
       summaryState.classList.toggle("hidden", account.allocation_weight !== 0 && finalStatus === "available");
     }
     const summaryLimit = card.querySelector(".upstream-summary-concurrent-limit");
-    if (summaryLimit) summaryLimit.textContent = ` / ${formatInteger(account.concurrent_limit ?? 1)}`;
+    if (summaryLimit) summaryLimit.textContent = ` / ${formatInteger(account.concurrent_limit ?? defaultUpstreamConcurrentLimit(account))}`;
     const limitInput = card.querySelector(".upstream-concurrency-limit-input");
     const limitButton = card.querySelector(".upstream-concurrency-limit-save");
     const savingLimit = upstreamAccountOperation?.id === account.id && upstreamAccountOperation.kind === "limit";
@@ -10652,7 +10659,7 @@ function upstreamAllocationBlock(account) {
     attributes: {inputmode: "numeric", pattern: "[0-9]+", maxlength: "10", required: "",
       "aria-describedby": "upstream-concurrency-limit-help", autocomplete: "off"},
   });
-  limitInput.dataset.savedValue = String(account.concurrent_limit ?? 1);
+  limitInput.dataset.savedValue = String(account.concurrent_limit ?? defaultUpstreamConcurrentLimit(account));
   limitInput.value = upstreamAccountRowState(account.id).drafts.limit ?? limitInput.dataset.savedValue;
   const limitButton = element("button", {type: "submit", className: "secondary upstream-concurrency-limit-save", text: "保存并发上限"});
   const limitForm = element("form", {className: "upstream-concurrency-limit-form", attributes: {novalidate: ""}},
@@ -11914,7 +11921,7 @@ function providerAccountCard(account) {
     runButton(aliasForm.querySelector("button"), () => providerAccountWrite(account, "alias", {alias: alias.value.trim()}, "别名已保存。"), "保存中…");
   });
   const limit = element("input", {type: "number", attributes: {name: "concurrent_limit", min: "1", step: "1", "aria-label": "并发上限"}});
-  limit.value = String(account.concurrent_limit || 1);
+  limit.value = String(account.concurrent_limit ?? defaultUpstreamConcurrentLimit(account));
   const limitForm = element("form", {className: "provider-inline-form"}, element("label", {text: "并发上限"}, limit),
     element("button", {type: "submit", className: "secondary", text: "保存上限"}));
   limitForm.addEventListener("submit", (event) => {
@@ -11934,6 +11941,10 @@ function providerAccountCard(account) {
     element("div", {className: "provider-quota", attributes: {"aria-live": "polite"}}),
     element("p", {className: "form-message hidden", attributes: {role: "alert"}}));
   return card;
+}
+
+function defaultUpstreamConcurrentLimit(account) {
+  return account?.credential_kind === "supplier" ? 10000 : 3;
 }
 
 function providerAccountPath(account, action = "") {
@@ -13007,7 +13018,7 @@ function upstreamAccountCard(account) {
       element("div", {className: "upstream-summary-metrics"},
         element("div", {}, element("span", {text: "并发 / 上限"}), element("strong", {},
           element("span", {className: "upstream-concurrency-count", text: "暂不可用"}),
-          element("span", {className: "upstream-summary-concurrent-limit", text: ` / ${formatInteger(account.concurrent_limit ?? 1)}`}))),
+          element("span", {className: "upstream-summary-concurrent-limit", text: ` / ${formatInteger(account.concurrent_limit ?? defaultUpstreamConcurrentLimit(account))}`}))),
         element("div", {}, element("span", {text: "近 24 小时费用"}), element("strong", {text: formatUSD(account.rolling_cost_usd)})),
       ),
       statusButton,

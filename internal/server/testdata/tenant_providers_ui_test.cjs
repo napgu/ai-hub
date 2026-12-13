@@ -115,6 +115,14 @@ test("the provider list shows the member's accounts, limits and suppliers switch
   assert.equal(ui.node("provider-supplier-open").disabled, true);
 });
 
+test("provider account limit defaults distinguish OAuth accounts from API key suppliers", () => {
+  const ui = dashboard();
+  const oauth = ui.run(`providerAccountCard({...${JSON.stringify(listing.accounts[0])}, concurrent_limit: undefined})`);
+  const supplier = ui.run(`providerAccountCard({...${JSON.stringify(listing.accounts[0])}, credential_kind: "supplier", concurrent_limit: undefined})`);
+  assert.equal(oauth.querySelectorAll("input").find((input) => input.attributes.name === "concurrent_limit").value, "3");
+  assert.equal(supplier.querySelectorAll("input").find((input) => input.attributes.name === "concurrent_limit").value, "10000");
+});
+
 test("a member refreshes a supplier model catalog and sees the updated list", async () => {
   const ui = dashboard();
   ui.run('notice = (message) => { lastNotice = message; };');

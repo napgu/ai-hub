@@ -46,4 +46,13 @@ func TestUpstreamConcurrencyLimitMigration(t *testing.T) {
 			t.Errorf("concurrency migration missing %q", required)
 		}
 	}
+	var defaults string
+	for _, migration := range migrations {
+		if migration.Name == "0068_upstream_concurrency_defaults.sql" {
+			defaults = migration.SQL
+		}
+	}
+	if defaults == "" || !strings.Contains(defaults, "ALTER COLUMN concurrent_limit SET DEFAULT 3") {
+		t.Fatal("0068_upstream_concurrency_defaults.sql must set the new-account default to 3")
+	}
 }

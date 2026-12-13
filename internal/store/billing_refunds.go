@@ -441,6 +441,13 @@ func (s *Store) RefundBillingSubscription(ctx context.Context, params RefundBill
 		if err := cancelRefundedPeriodsTx(ctx, tx, params, state, items[0].first, quote.ExpiresAt); err != nil {
 			return err
 		}
+		returnedPurchaseSlot := false
+		if state.Plan != nil {
+			returnedPurchaseSlot, err = releasePlanPurchaseSlotForRefundTx(ctx, tx, state.Plan.ID, params.At)
+			if err != nil {
+				return err
+			}
+		}
 		stateAfter, err := readBillingSubscriptionStateTx(ctx, tx, params.UserID, params.SubscriptionID, params.At)
 		if err != nil {
 			return err
@@ -495,6 +502,7 @@ func (s *Store) RefundBillingSubscription(ctx context.Context, params RefundBill
 		}
 		return appendBillingAuditTx(ctx, tx, params.BillingWriteParams, "billing.plan_refund", "subscription", state.ID, map[string]any{
 			"operation_id": params.OperationID, "period_count": quote.PeriodCount, "amount_usd": quote.AmountUSD, "seller_clawback_usd": clawback,
+			"purchase_slot_returned": returnedPurchaseSlot,
 		})
 	})
 	return result, err

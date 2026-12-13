@@ -34,6 +34,7 @@ const memberPlan = {id: "member-plan", name: "成员体验日卡", seller_name: 
 const soldOutMember = {...memberPlan, id: "member-sold-out", name: "限量成员日卡", purchases_remaining: 0};
 const memberSubscriptions = [
   {id: "can-renew", plan: memberPlan, can_renew: true},
+  {id: "not-started", plan: memberPlan, renewal_block_reason: "current_period_not_started", period_started_at: "2099-01-03T08:00:00Z"},
   {id: "already-paid", plan: memberPlan, renewal_block_reason: "next_period_already_paid", period_count: 2, expires_at: "2099-01-03T08:00:00Z"},
   {id: "plan-sold-out", plan: soldOutMember, renewal_block_reason: "plan_sold_out"},
 ].map((sub) => ({name: sub.plan.name, tier: "day", period_days: 1, enabled: true, model_ids: ["family:gpt"], priority: 1,
@@ -154,8 +155,11 @@ async function main() {
       await snapshot(page, `member-plans-${name}`);
       await card(page, "plan-few").locator("[data-billing-buy]").click();
       await page.waitForSelector("#billing-purchase-dialog[open]");
+      assert.equal(await page.locator('#billing-purchase-form [name="period_count"]').inputValue(), "1");
+      assert.equal(await page.locator('#billing-purchase-form [name="period_count"]').getAttribute("readonly"), "");
       assert.equal(await page.locator('#billing-purchase-form [name="quantity"]').getAttribute("max"), "2");
       assert.match(await page.locator("#billing-purchase-minimum").textContent(), /剩余 2 份/);
+      await snapshot(page, `official-limited-purchase-${name}`);
       await page.locator('#billing-purchase-form [name="quantity"]').fill("3");
       await page.locator('#billing-purchase-form [name="quantity"]').dispatchEvent("input");
       await page.waitForFunction(() => /剩余可购 2 份/.test(document.getElementById("billing-purchase-summary").textContent));
@@ -167,7 +171,7 @@ async function main() {
     for (const [name, viewport] of [["desktop", {width: 1440, height: 1050}], ["mobile", {width: 390, height: 844}]]) {
       const memberView = await open(browser, member, viewport, true);
       page = memberView.page;
-      assert.match(await card(page, memberPlan.id).textContent(), /每份 1 期.*仅可续费下一期/);
+      assert.match(await card(page, memberPlan.id).textContent(), /每份 1 期.*续费只追加当前已开始周期后面的一期/);
       assert.equal(await card(page, soldOutMember.id).locator("[data-billing-buy]").count(), 0);
       await card(page, memberPlan.id).locator("[data-billing-buy]").click();
       const dialog = page.locator("#billing-purchase-dialog[open]");
@@ -175,11 +179,12 @@ async function main() {
       assert.equal(await periods.inputValue(), "1");
       assert.equal(await periods.getAttribute("readonly"), "");
       assert.equal(await dialog.locator('[name="quantity"]').getAttribute("max"), "2");
-      assert.match(await dialog.locator("#billing-purchase-minimum").textContent(), /每份固定 1 期，每份计入限购 1 份/);
+      assert.match(await dialog.locator("#billing-purchase-minimum").textContent(), /每份固定 1 期。每份计入限购 1 份。/);
       await snapshot(page, `member-single-period-purchase-${name}`);
       await dialog.getByRole("button", {name: "关闭"}).click();
       await page.locator('[data-section="plans"] .section-head a[href="#billing"]').click();
       const subscriptions = page.locator("#billing-subscriptions");
+      await subscriptions.getByText("当前周期尚未开始，请开始后再续费。", {exact: true}).waitFor();
       await subscriptions.getByText("下一期已购买，请在最后一个已购周期内续费。", {exact: true}).waitFor();
       await subscriptions.getByText("套餐限购已满，暂时无法续费。", {exact: true}).waitFor();
       assert.equal(await subscriptions.locator("[data-billing-renew]").count(), 1);
@@ -189,13 +194,13 @@ async function main() {
       await renew.click();
       assert.equal(await periods.inputValue(), "1");
       assert.equal(await periods.getAttribute("readonly"), "");
-      assert.match(await dialog.locator("#billing-purchase-minimum").textContent(), /仅续费下一期，计入限购 1 份/);
+      assert.match(await dialog.locator("#billing-purchase-minimum").textContent(), /仅续费当前已开始周期后的一期。续费计入限购 1 份/);
       await snapshot(page, `member-next-period-renewal-${name}`);
       assert.equal(memberView.writes.length, 0);
       assert.deepEqual(memberView.errors, []);
       await page.close();
     }
-    console.log("plan purchase limits: official purchase cap, member single-period checkout and next-period renewal eligibility");
+      console.log("plan purchase limits: official purchase cap, one-period checkout and renewal eligibility");
   } finally {
     await browser.close();
   }

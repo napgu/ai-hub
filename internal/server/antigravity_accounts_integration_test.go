@@ -171,7 +171,7 @@ func TestAntigravityAccountManagementPostgresIntegration(t *testing.T) {
 		return result
 	}
 	initial := list()
-	if row := initial.Accounts[0]; row.DisplayName != "primary" || row.EmailMasked != "" || !row.CanManage || row.Status != "available" || row.ConcurrentLimit != 1 || row.AllocationWeight != 1 || row.AccessMode != "shared" {
+	if row := initial.Accounts[0]; row.DisplayName != "primary" || row.EmailMasked != "" || !row.CanManage || row.Status != "available" || row.ConcurrentLimit != 3 || row.AllocationWeight != 1 || row.AccessMode != "shared" {
 		t.Fatalf("AGY slot display/default controls = %+v", row)
 	}
 	codex, err := repository.ListUpstreamAccounts(ctx)

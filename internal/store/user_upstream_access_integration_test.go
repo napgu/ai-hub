@@ -28,8 +28,16 @@ func assertUserUpstreamCandidates(t *testing.T, ctx context.Context, s *Store, u
 	limitIDs := make([]string, 0, len(limits))
 	for _, limit := range limits {
 		limitIDs = append(limitIDs, limit.ID)
-		if limit.ConcurrentLimit != 1 {
-			t.Fatalf("unexpected concurrent limit: %+v", limit)
+		var accountExists bool
+		if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM upstream_accounts WHERE id=$1)`, limit.ID).Scan(&accountExists); err != nil {
+			t.Fatal(err)
+		}
+		wantLimit := 1 // Unknown IDs retain the allocation fallback until registered.
+		if accountExists {
+			wantLimit = 3
+		}
+		if limit.ConcurrentLimit != wantLimit {
+			t.Fatalf("unexpected concurrent limit for %s: got %d, want %d", limit.ID, limit.ConcurrentLimit, wantLimit)
 		}
 	}
 	if !reflect.DeepEqual(limitIDs, want) {
@@ -55,13 +63,14 @@ func TestUserUpstreamAccessPostgresIntegration(t *testing.T) {
 	member := usageSummaryUser(t, ctx, s, "user-access-member")
 	other := usageSummaryUser(t, ctx, s, "user-access-other")
 	at := time.Now().UTC()
+	suffix := fmt.Sprintf("%d", at.UnixNano())
 	for _, provider := range []string{UpstreamProviderCodex, UpstreamProviderAntigravity} {
 		t.Run(provider, func(t *testing.T) {
 			repository := s.WithUpstreamProvider(provider)
-			first := upstreamIntegrationAccountID(provider + "-first")
-			second := upstreamIntegrationAccountID(provider + "-second")
-			exclusive := upstreamIntegrationAccountID(provider + "-exclusive")
-			unknown := upstreamIntegrationAccountID(provider + "-unknown")
+			first := upstreamIntegrationAccountID(provider + "-first-" + suffix)
+			second := upstreamIntegrationAccountID(provider + "-second-" + suffix)
+			exclusive := upstreamIntegrationAccountID(provider + "-exclusive-" + suffix)
+			unknown := upstreamIntegrationAccountID(provider + "-unknown-" + suffix)
 			for _, id := range []string{first, second, exclusive} {
 				// Unavailable registered accounts may still be selected by an Owner.
 				if err := repository.EnsureUpstreamAccount(ctx, id, at); err != nil {

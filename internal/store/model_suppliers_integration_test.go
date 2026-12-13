@@ -38,6 +38,10 @@ func TestModelSupplierPostgresLifecycle(t *testing.T) {
 	if err := pool.CreateModelSupplier(ctx, value, node.ID, actor); err != nil {
 		t.Fatal(err)
 	}
+	var concurrentLimit int
+	if err := repo.db.QueryRowContext(ctx, `SELECT concurrent_limit FROM upstream_accounts WHERE id=$1`, value.ID).Scan(&concurrentLimit); err != nil || concurrentLimit != 10000 {
+		t.Fatalf("new API key supplier concurrent limit=%d err=%v, want 10000", concurrentLimit, err)
+	}
 	if err := pool.SyncUpstreamAccounts(ctx, nil, time.Now().UTC().Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}

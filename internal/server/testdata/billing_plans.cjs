@@ -866,6 +866,10 @@ test("buyers see what a limited plan has left and cannot buy more than that", as
   assert.equal(page.controls("[data-billing-buy]").length, 1);
   page.open();
   assert.equal(page.node("billing-purchase-dialog").open, true);
+  assert.equal(page.purchase.elements.period_count.value, "1");
+  assert.equal(page.purchase.elements.period_count.min, "1");
+  assert.equal(page.purchase.elements.period_count.max, "1");
+  assert.equal(page.purchase.elements.period_count.readOnly, true);
   assert.equal(page.purchase.elements.quantity.max, "2");
   assert.match(page.node("billing-purchase-minimum").textContent, /剩余 2 份/);
   page.purchase.elements.quantity.value = "3";
@@ -876,11 +880,12 @@ test("buyers see what a limited plan has left and cannot buy more than that", as
   page.purchase.elements.quantity.value = "2";
   await page.run("submitBillingPurchase()");
   assert.equal(JSON.parse(page.writes[0].body).quantity, 2);
+  assert.equal(JSON.parse(page.writes[0].body).period_count, 1);
 });
 
-test("a sold-out plan offers no purchase but its subscriptions still renew", () => {
+test("a sold-out plan offers no purchase or renewal", () => {
   const page = dashboard("member");
-  page.run("Object.assign(initialPlan, {purchase_limit: 3, purchases_remaining: 0}); renderBillingPlans()");
+  page.run("Object.assign(initialPlan, {purchase_limit: 3, purchases_remaining: 0}); initialSub.plan = initialPlan; initialSub.can_renew = false; initialSub.renewal_block_reason = 'plan_sold_out'; renderBillingPlans()");
   assert.match(page.node("billing-plans").textContent, /已售罄/);
   assert.equal(page.controls("[data-billing-buy]").length, 0);
   page.open();
@@ -889,7 +894,7 @@ test("a sold-out plan offers no purchase but its subscriptions still renew", () 
   assert.equal(page.run('planSoldOut({purchase_limit: 3})'), true);
   assert.equal(page.run('planSoldOut({purchase_limit: 0})'), false);
   page.open("renewal");
-  assert.equal(page.node("billing-purchase-dialog").open, true);
+  assert.notEqual(page.node("billing-purchase-dialog").open, true);
 });
 
 test("member purchases use one period per copy and restore official checkout controls", async () => {
@@ -897,7 +902,7 @@ test("member purchases use one period per copy and restore official checkout con
   page.run(`const memberPlan = ${JSON.stringify({...sellerPlan, purchase_limit: 4, purchases_remaining: 2})};
     billingPlans = [memberPlan]; renderBillingPlans(); openBillingPurchase(memberPlan);`);
   const text = cardFor(page, "seller-plan").textContent;
-  assert.match(text, /每份 1 期.*仅可续费下一期，购买和续费均计入限购/);
+  assert.match(text, /每份 1 期.*续费只追加当前已开始周期后面的一期。购买和续费各计入 1 份限购/);
   assert.doesNotMatch(text, /期起购|99 期/);
   assert.equal(page.purchase.elements.period_count.value, "1");
   assert.equal(page.purchase.elements.period_count.min, "1");
@@ -925,13 +930,13 @@ test("member bindings quote only the next period and explain renewal blocks", as
   page.run("const binding = billingPlanBinding(initialSub); binding.querySelector('[data-billing-renew]').listeners.click()");
   assert.equal(page.purchase.elements.period_count.value, "1");
   assert.equal(page.purchase.elements.period_count.readOnly, true);
-  assert.match(page.node("billing-purchase-minimum").textContent, /仅续费下一期，计入限购 1 份/);
+  assert.match(page.node("billing-purchase-minimum").textContent, /仅续费当前已开始周期后的一期。续费计入限购 1 份/);
   assert.match(page.node("billing-purchase-summary").textContent, /追加 1 期/);
   page.confirm(); await page.run("submitBillingPurchase()");
   assert.equal(page.writes[0].url, "/admin/billing/me/subscriptions/sub-one/renewals");
   assert.equal(JSON.parse(page.writes[0].body).period_count, 1);
   assert.equal(JSON.parse(page.writes[0].body).quantity, undefined);
-  for (const [reason, message] of [["next_period_already_paid", /下一期已购买，请在最后一个已购周期内续费/], ["plan_sold_out", /套餐限购已满，暂时无法续费/]]) {
+  for (const [reason, message] of [["next_period_already_paid", /下一期已购买，请在最后一个已购周期内续费/], ["current_period_not_started", /当前周期尚未开始，请开始后再续费/], ["plan_sold_out", /套餐限购已满，暂时无法续费/]]) {
     page.run(`Object.assign(initialSub, {can_renew: false, renewal_block_reason: "${reason}"});
       byId("billing-subscriptions").replaceChildren(billingPlanBinding(initialSub)); openBillingPurchase(initialSub.plan, "renewal", initialSub);`);
     assert.match(page.node("billing-subscriptions").textContent, message);

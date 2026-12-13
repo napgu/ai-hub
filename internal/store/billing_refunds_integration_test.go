@@ -25,6 +25,76 @@ func (f *billingPlanFixture) refundParams(t *testing.T, quote BillingRefundQuote
 	}
 }
 
+func TestBillingRefundReturnsOneLimitedPlanSlotPostgresIntegration(t *testing.T) {
+	f := newBillingPlanFixture(t)
+	f.fund(t, "20")
+	limit := 2
+	plan, err := f.s.CreateBillingPlan(f.ctx, CreateBillingPlanParams{ModelIDs: billingIntegrationSubscriptionModels(t, f.ctx, f.s),
+		BillingWriteParams: billingIntegrationWrite(t, f.actor.ID, "limited plan for refund", f.now),
+		Name:               "Refundable limited plan", Tier: BillingTierDay, PriceUSD: "2", AllowanceUSD: "10", MinPeriodCount: 1, Active: true, PurchaseLimit: &limit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	purchase := f.purchase(t, plan, 0, 1)
+	purchase.Quantity = 2
+	bought, err := f.s.PurchaseBillingPlan(f.ctx, purchase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refundAt := f.now.Add(time.Hour)
+	quote := f.refundQuote(t, bought.Subscriptions[0].ID, refundAt)
+	params := f.refundParams(t, quote, refundAt)
+	result, err := f.s.RefundBillingSubscription(f.ctx, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readPurchasedCount := func() int64 {
+		t.Helper()
+		var count int64
+		if err := f.s.db.QueryRowContext(f.ctx, `SELECT purchased_count FROM billing_plan_purchase_limits WHERE plan_id=$1`, plan.ID).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	if count := readPurchasedCount(); count != 1 {
+		t.Fatalf("purchase count after refund=%d, want 1", count)
+	}
+	if replay, err := f.s.RefundBillingSubscription(f.ctx, params); err != nil || replay.Ledger.ID != result.Ledger.ID {
+		t.Fatalf("refund replay=%+v err=%v", replay, err)
+	}
+	if count := readPurchasedCount(); count != 1 {
+		t.Fatalf("refund replay changed purchase count to %d, want 1", count)
+	}
+	if _, err := f.s.ResetPlanPurchases(f.ctx, ResetPlanPurchasesParams{
+		BillingWriteParams: billingIntegrationWrite(t, f.actor.ID, "reset before second refund", refundAt), PlanID: plan.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	secondQuote := f.refundQuote(t, bought.Subscriptions[1].ID, refundAt)
+	if _, err := f.s.RefundBillingSubscription(f.ctx, f.refundParams(t, secondQuote, refundAt)); err != nil {
+		t.Fatal(err)
+	}
+	if count := readPurchasedCount(); count != 0 {
+		t.Fatalf("refund decremented zero purchase count to %d", count)
+	}
+	thirdPurchase, err := f.s.PurchaseBillingPlan(f.ctx, f.purchase(t, plan, 0, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inactiveEdit := f.edit(t, plan)
+	inactiveEdit.Active = false
+	if _, err := f.s.UpdateBillingPlan(f.ctx, inactiveEdit); err != nil {
+		t.Fatal(err)
+	}
+	thirdQuote := f.refundQuote(t, thirdPurchase.Subscription.ID, refundAt)
+	if _, err := f.s.RefundBillingSubscription(f.ctx, f.refundParams(t, thirdQuote, refundAt)); err != nil {
+		t.Fatal(err)
+	}
+	if count := readPurchasedCount(); count != 1 {
+		t.Fatalf("refund of an inactive plan changed purchase count to %d, want 1", count)
+	}
+}
+
 func TestBillingRefundDiscountedPurchaseAndRenewalPostgresIntegration(t *testing.T) {
 	f := newBillingPlanFixture(t)
 	f.fund(t, "20")

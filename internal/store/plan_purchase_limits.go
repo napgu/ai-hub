@@ -9,12 +9,12 @@ import (
 )
 
 // Per-plan purchase limits (migration 0062). PurchasedCount counts each new
-// subscription and each member plan renewal until the merchant resets it.
+// subscription and each limited-plan renewal until the merchant resets it.
 
 // MaxPlanPurchaseLimit bounds a plan's purchase limit. 0 means no limit.
 const MaxPlanPurchaseLimit = 1000000
 
-// ErrPlanSoldOut refuses a purchase or member plan renewal exceeding the plan's limit.
+// ErrPlanSoldOut refuses a purchase or limited-plan renewal exceeding the plan's limit.
 var ErrPlanSoldOut = fmt.Errorf("plan purchase limit reached: %w", ErrConflict)
 
 // planPurchaseState is a plan's limit row. A plan without one has no limit
@@ -131,7 +131,7 @@ func savePlanPurchaseLimitTx(ctx context.Context, tx *sql.Tx, planID string, lim
 	return state, mapDBError("save plan purchase limit", err)
 }
 
-// countPlanPurchasesTx counts each new subscription or member plan renewal
+// countPlanPurchasesTx counts each new subscription or limited-plan renewal
 // against the plan's limit. The caller holds the plan row FOR SHARE and the
 // counter row lock serializes concurrent transactions for the plan.
 func countPlanPurchasesTx(ctx context.Context, tx *sql.Tx, planID string, quantity int, at time.Time) (planPurchaseState, error) {
@@ -149,6 +149,50 @@ func countPlanPurchasesTx(ctx context.Context, tx *sql.Tx, planID string, quanti
 		return planPurchaseState{}, ErrPlanSoldOut
 	}
 	return state, mapDBError("count plan purchases", err)
+}
+
+// releasePlanPurchaseSlotForRefundTx returns at most one limited-plan slot for
+// a refunded subscription. A slot is returned only while the plan can still
+// be sold, and the counter never drops below zero.
+func releasePlanPurchaseSlotForRefundTx(ctx context.Context, tx *sql.Tx, planID string, at time.Time) (bool, error) {
+	if planID == "" {
+		return false, nil
+	}
+	present, err := planPurchaseLimitSchema(ctx, tx)
+	if err != nil || !present {
+		return false, err
+	}
+	var seller sql.NullString
+	var active bool
+	var deleted sql.NullTime
+	err = tx.QueryRowContext(ctx, `SELECT seller_user_id,active,deleted_at FROM billing_plans WHERE id=$1 FOR SHARE`, planID).
+		Scan(&seller, &active, &deleted)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, mapDBError("lock refunded plan for slot return", err)
+	}
+	if !active || deleted.Valid {
+		return false, nil
+	}
+	if seller.Valid {
+		state, err := readPlanSaleStateTx(ctx, tx, planID)
+		if err != nil {
+			return false, err
+		}
+		if !state.marketplace || state.status != PlanReviewApproved || state.suspended || !state.sellerOK {
+			return false, nil
+		}
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE billing_plan_purchase_limits
+		SET purchased_count=purchased_count-1,updated_at=$2
+		WHERE plan_id=$1 AND purchase_limit>0 AND purchased_count>0`, planID, at)
+	if err != nil {
+		return false, mapDBError("return refunded plan purchase slot", err)
+	}
+	changed, err := result.RowsAffected()
+	return changed == 1, err
 }
 
 // ResetPlanPurchasesParams resets a plan's purchased count. SellerUserID
