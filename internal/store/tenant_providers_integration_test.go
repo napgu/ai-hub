@@ -124,13 +124,23 @@ func TestTenantProviderLifecyclePostgresIntegration(t *testing.T) {
 	if err := login(aliceStore, aliceActor, nil, shared); err != nil {
 		t.Fatalf("alice login: %v", err)
 	}
+	var concurrentLimit int
+	if err := s.db.QueryRowContext(ctx, `SELECT concurrent_limit FROM upstream_accounts WHERE id=$1`, shared).Scan(&concurrentLimit); err != nil || concurrentLimit != 3 {
+		t.Fatalf("new OAuth account concurrent limit=%d err=%v, want 3", concurrentLimit, err)
+	}
 	checkAlreadyPresent(false)
 	if got := ownership(shared); !got.Exists || got.OwnerUserID != alice.ID || got.CredentialRemoved {
 		t.Fatalf("shared ownership=%+v", got)
 	}
 	// Re-authorizing her own account is fine; anyone else is refused.
+	if _, err := s.db.ExecContext(ctx, `UPDATE upstream_accounts SET concurrent_limit=7 WHERE id=$1`, shared); err != nil {
+		t.Fatal(err)
+	}
 	if err := login(aliceStore, aliceActor, nil, shared); err != nil {
 		t.Fatalf("alice re-login: %v", err)
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT concurrent_limit FROM upstream_accounts WHERE id=$1`, shared).Scan(&concurrentLimit); err != nil || concurrentLimit != 7 {
+		t.Fatalf("OAuth reauthorization changed concurrent limit=%d err=%v, want 7", concurrentLimit, err)
 	}
 	checkAlreadyPresent(true)
 	if err := login(bobStore, bobActor, nil, shared); !errors.Is(err, ErrAccountOwnedElsewhere) {

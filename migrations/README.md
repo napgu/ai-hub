@@ -184,6 +184,7 @@ Current migrations:
 - `internal/store/migrations/0064_negative_balance_and_refunds.sql` permits signed account/ledger balances and tracks cash overdrafts. It snapshots historical purchase and renewal amounts where they can be recovered exactly, and records subscription refunds and seller income reversals.
 - `internal/store/migrations/0066_member_plan_period_limits.sql` sets member plan minimums to one and bumps the affected catalog versions. The constraint applies only to member plans. Listing, review, paid entitlements, transaction history and existing counters are preserved. New member renewals count against the existing limit.
 - `internal/store/migrations/0067_marketplace_seller_trust.sql` adds the Owner-controlled `users.marketplace_trusted` flag. Trusted members' new plan submissions and substantive plan updates bypass manual review. Existing pending plans remain pending.
+- `internal/store/migrations/0068_upstream_concurrency_defaults.sql` changes the default concurrent limit for new upstream account rows to 3. Existing account limits are unchanged; API key supplier creation writes its own default of 10000.
 
 Run migrations through `store.Migrate`; do not execute copied, out-of-band SQL.
 The runner verifies the SHA-256 checksum of every migration that has already

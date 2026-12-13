@@ -60,6 +60,33 @@ func TestBillingPlanTotalExactAndOverflow(t *testing.T) {
 	}
 }
 
+func TestLimitedPlanRenewalWaitsForCurrentPeriodAndOnlyAllowsNextPeriod(t *testing.T) {
+	at := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	starts := at.Add(time.Hour)
+	ends := starts.Add(24 * time.Hour)
+	plan := &BillingPlan{ID: "limited", PurchaseLimit: 3}
+	state := BillingSubscriptionState{Plan: plan, Enabled: true, ExpiresAt: &ends,
+		PeriodStartsAt: &starts, PeriodEndsAt: &ends, PeriodCount: 1, CurrentPeriodNumber: 1}
+	state.applyRenewalAvailability(at)
+	if state.CanRenew || state.RenewalBlockReason != "current_period_not_started" {
+		t.Fatalf("future current period renewal state = can_renew %v, reason %q", state.CanRenew, state.RenewalBlockReason)
+	}
+	starts = at.Add(-time.Hour)
+	ends = at.Add(23 * time.Hour)
+	state.ExpiresAt, state.PeriodStartsAt, state.PeriodEndsAt = &ends, &starts, &ends
+	state.applyRenewalAvailability(at)
+	if !state.CanRenew || state.RenewalBlockReason != "" {
+		t.Fatalf("started current period renewal state = can_renew %v, reason %q", state.CanRenew, state.RenewalBlockReason)
+	}
+	state.PeriodCount = 2
+	nextExpiry := ends.Add(24 * time.Hour)
+	state.ExpiresAt = &nextExpiry
+	state.applyRenewalAvailability(at)
+	if state.CanRenew || state.RenewalBlockReason != "next_period_already_paid" {
+		t.Fatalf("prepaid next period renewal state = can_renew %v, reason %q", state.CanRenew, state.RenewalBlockReason)
+	}
+}
+
 func TestBillingPlanCustomAmountQuotes(t *testing.T) {
 	tiers, err := normalizeBillingPlanAmountTiers([]BillingPlanAmountTier{{"20", "2"}, {"10.00", "1.50"}})
 	if err != nil || tiers[0] != (BillingPlanAmountTier{"10", "1.5"}) {

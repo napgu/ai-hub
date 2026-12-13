@@ -355,8 +355,8 @@ func (s *Server) billingStoreError(w http.ResponseWriter, r *http.Request, opera
 		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "billing_operation_cleaned", "此 operation_id 的历史账务已清理，禁止再次执行；请为新操作使用新的 ID")
 	case errors.Is(err, store.ErrOfficialDiscountChanged):
 		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "official_discount_changed", "官方折扣已变更，请刷新后重新确认价格")
-	case errors.Is(err, store.ErrMemberPlanSinglePeriod):
-		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "member_plan_single_period", "成员套餐每份只能购买 1 期，续费只能追加下一期")
+	case errors.Is(err, store.ErrPlanSinglePeriod):
+		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "member_plan_single_period", "限购套餐每份只能购买 1 期，续费只能追加当前已开始周期后面的一期")
 	case errors.Is(err, store.ErrNextPeriodAlreadyPaid):
 		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "next_period_already_paid", "下一期已购买，请在最后一个已购周期内续费")
 	case errors.Is(err, store.ErrBillingPlanChanged):

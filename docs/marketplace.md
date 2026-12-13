@@ -86,7 +86,8 @@ Owner 可据此联系卖家或下架套餐、人工处理买家余额。见[运�
 ## 限购
 
 - 发布或修改套餐时可填写“限购数量”（`purchase_limit`，0–1,000,000，0 表示不限购，省略时保持原值）。修改限购不改变套餐版本，审核通过的成员套餐也不会因此重新审核。
-- 每购买一份订阅计 1 份（一次买 3 份计 3 份）。成员套餐每次续费也计 1 份，新购和续费共用限购名额。剩余不足时整笔交易返回 `409 plan_sold_out`，不扣款、不新开或延长订阅。官方套餐的续费不占名额。退款不归还名额。
+- 只要 `purchase_limit > 0`，无论是平台套餐还是成员套餐，每份新订阅只能购买 1 期；一次购买 3 份仍可开 3 个独立订阅，并占用 3 个名额。每次续费只能追加当前周期之后的 1 期，且须等当前周期已经开始、当前周期后尚无已购权益；每次成功续费占用 1 个名额。新购与续费共用计数，名额不足时整笔交易返回 `409 plan_sold_out`，不扣款、不新开或延长订阅。成员套餐仍按既有规则每份固定 1 期。
+- 退款时最多释放 1 个名额。只有套餐仍可售且已购计数大于 0 时才减 1；套餐已下架、删除、暂停销售或计数为 0 时不变。退款包含多个权益周期时，也只按一次退款操作处理。
 - 买家在商城看到“限购 N 份 · 剩余 M 份”或“已售罄”，看不到已购数量；卖家和 Owner 在自己的套餐卡片上看到“已购 X / 限购 N 份”和起算时间。
 - 商家随时可以“重置已购”：官方套餐由 Owner 重置，成员套餐只能由卖家本人重置（Owner 和其他成员都得到 404）。重置把已购数量设为 0、起算时间设为当前，限购数量不变，并写入审计 `billing.plan_purchases_reset`（记录重置前的数量）。商城关闭时成员不能重置。
 - 计数与扣款、分账和权益变更在同一事务内。新购和续费并发争抢最后一个名额时，最多成交一次。详见[验证记录](plan-purchase-limits-validation.md)。
@@ -107,8 +108,8 @@ Owner 可据此联系卖家或下架套餐、人工处理买家余额。见[运�
 | `GET /admin/me/plans/{id}/usage` | 套餐用量（按账号） | 成员 |
 | `GET /admin/me/sales?limit=&offset=` | 销售收入（买家编号；Owner 允许时含买家名称） | 成员 |
 | `GET /admin/me/sold-subscriptions` | 已售订阅：剩余额度、累计消耗、按模型和按账号的用量，`archived` 标记归档（买家编号；Owner 允许时含名称） | 成员 |
-| `POST /admin/billing/me/purchases` | 购买，成员套餐的 `period_count` 必须是 `1`，可带 `acknowledge_third_party`、`discount_ratio`（平台套餐的官方折扣，成员套餐忽略） | 已登录（Owner 须近期验证） |
-| `POST /admin/billing/me/subscriptions/{id}/renewals` | 续费，成员套餐的 `period_count` 必须是 `1`，可带 `acknowledge_third_party`、`discount_ratio`（同上） | 已登录（Owner 须近期验证） |
+| `POST /admin/billing/me/purchases` | 购买；限购套餐的 `period_count` 必须是 `1`，成员套餐也固定为 `1`；可带 `acknowledge_third_party`、`discount_ratio`（平台套餐的官方折扣，成员套餐忽略） | 已登录（Owner 须近期验证） |
+| `POST /admin/billing/me/subscriptions/{id}/renewals` | 续费；限购套餐只可在当前周期开始且之后没有已购权益时追加下一期，`period_count` 必须是 `1`；可带 `acknowledge_third_party`、`discount_ratio`（同上） | 已登录（Owner 须近期验证） |
 | `PUT /admin/billing/me/subscriptions/{id}/third-party-consent` | `{"acknowledged": bool}`，确认或撤回卖家 API Key 供应商（只接受本人的成员套餐订阅） | 已登录（Owner 须近期验证） |
 | `GET /admin/market/reviews` | 待审核与全部成员套餐 | Owner |
 | `POST /admin/market/reviews/{id}` | `{"decision": "approve"|"reject", "note", "version"}` | Owner，近期验证 |
@@ -120,7 +121,7 @@ Owner 可据此联系卖家或下架套餐、人工处理买家余额。见[运�
 
 成员访问 Owner 接口得到 403；Owner 访问成员的 `/admin/me/plans`、`/admin/me/sales`、`/admin/me/sold-subscriptions` 也得到 403。读写他人的套餐一律返回 404，不暴露是否存在。
 
-主要错误码：`marketplace_disabled`（404）、`seller_plan_limit`、`plan_not_on_sale`、`third_party_acknowledgement_required`、`seller_plan_suspended`、`plan_review_state`、`billing_plan_changed`、`official_discount_changed`、`plan_sold_out`（均为 409）、`self_purchase`（400）。
+主要错误码：`marketplace_disabled`（404）、`seller_plan_limit`、`plan_not_on_sale`、`third_party_acknowledgement_required`、`seller_plan_suspended`、`plan_review_state`、`billing_plan_changed`、`official_discount_changed`、`plan_sold_out`、`next_period_already_paid`（均为 409）、`member_plan_single_period`（400）、`self_purchase`（400）。
 
 ## 审计
 

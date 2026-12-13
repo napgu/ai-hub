@@ -7,6 +7,8 @@ import (
 	"fmt"
 )
 
+const modelSupplierDefaultConcurrentLimit = 10000
+
 type ModelSupplier struct {
 	OwnQuota   bool     `json:"-"`
 	ID         string   `json:"id"`
@@ -62,8 +64,8 @@ func (s *Store) CreateModelSupplier(ctx context.Context, value ModelSupplier, no
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO upstream_accounts(id, provider, display_name, masked_email, plan, status, created_at, updated_at, last_synced_at, credential_kind, owner_user_id)
-			VALUES($1,$2,$3,'','unknown','available',now(),now(),now(),'supplier',$4::uuid)`, value.ID, s.upstreamProviderName(), "supplier-"+value.ID, s.upstreamOwnerArg()); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO upstream_accounts(id, provider, display_name, masked_email, plan, status, created_at, updated_at, last_synced_at, credential_kind, owner_user_id, concurrent_limit)
+			VALUES($1,$2,$3,'','unknown','available',now(),now(),now(),'supplier',$4::uuid,$5)`, value.ID, s.upstreamProviderName(), "supplier-"+value.ID, s.upstreamOwnerArg(), modelSupplierDefaultConcurrentLimit); err != nil {
 			return mapDBError("create model supplier account", err)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO model_suppliers(account_id, base_url, key_ciphertext, models) VALUES($1,$2,$3,$4::jsonb)`, value.ID, value.BaseURL, value.Ciphertext, string(models)); err != nil {

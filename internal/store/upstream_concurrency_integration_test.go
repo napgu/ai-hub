@@ -34,8 +34,8 @@ func TestUpstreamConcurrencyLimitPostgresIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	var limit int
-	if err := repository.db.QueryRowContext(ctx, `SELECT concurrent_limit FROM upstream_accounts WHERE id=$1`, id).Scan(&limit); err != nil || limit != 1 {
-		t.Fatalf("default concurrent limit=%d err=%v; want 1", limit, err)
+	if err := repository.db.QueryRowContext(ctx, `SELECT concurrent_limit FROM upstream_accounts WHERE id=$1`, id).Scan(&limit); err != nil || limit != 3 {
+		t.Fatalf("default concurrent limit=%d err=%v; want 3", limit, err)
 	}
 	account, err := repository.SetUpstreamAccountConcurrentLimit(ctx, SetUpstreamAccountConcurrentLimitParams{
 		AccountID: id, Limit: 3, ActorUserID: actor.ID, At: at,

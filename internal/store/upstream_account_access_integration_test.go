@@ -50,7 +50,7 @@ func TestUpstreamAccountAccessPostgresIntegration(t *testing.T) {
 			t.Fatalf("eligibility limits %s=%v %v", user, withLimits, err)
 		}
 		for _, item := range withLimits {
-			if item.ConcurrentLimit != 1 {
+			if item.ConcurrentLimit != 3 {
 				t.Fatalf("default concurrent limit for %s = %d", item.ID, item.ConcurrentLimit)
 			}
 		}

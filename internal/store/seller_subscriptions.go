@@ -43,6 +43,7 @@ type SellerSubscription struct {
 	CurrentPeriodNumber int                       `json:"current_period_number"`
 	AllowanceUSD        string                    `json:"allowance_usd"`
 	RemainingUSD        string                    `json:"remaining_usd"`
+	PeriodCloseReason   string                    `json:"-"`
 	PeriodStartsAt      *time.Time                `json:"period_starts_at,omitempty"`
 	PeriodEndsAt        *time.Time                `json:"period_ends_at,omitempty"`
 	ExpiresAt           *time.Time                `json:"expires_at"`
@@ -78,6 +79,8 @@ func sellerSubscriptionStatus(item SellerSubscription, at time.Time) string {
 		return SellerSubscriptionExpired
 	case !item.Enabled && item.DisabledAt != nil && item.ExpiresAt != nil && !item.DisabledAt.Before(*item.ExpiresAt):
 		return SellerSubscriptionExpired
+	case !item.Enabled && item.PeriodCloseReason == "exhausted":
+		return SellerSubscriptionExhausted
 	case !item.Enabled:
 		return SellerSubscriptionDisabled
 	case expired:
@@ -111,7 +114,7 @@ func (s *Store) SellerSubscriptions(ctx context.Context, sellerUserID string) (S
 			COALESCE(NULLIF(u.display_name,''), u.username),
 			s.enabled, s.period_days, s.model_ids, COALESCE(s.period_count,0), COALESCE(s.current_period_number,0),
 			COALESCE(cp.allowance_usd, s.allowance_usd)::text, COALESCE(cp.remaining_usd, 0)::numeric(30,12)::text,
-			cp.starts_at, cp.ends_at, s.expires_at, s.disabled_at, s.created_at
+			cp.starts_at, cp.ends_at, s.expires_at, s.disabled_at, s.created_at, COALESCE(cp.close_reason,'')
 		FROM billing_subscriptions s
 		JOIN billing_plans p ON p.id = s.source_plan_id
 		JOIN users u ON u.id = s.user_id
@@ -130,7 +133,7 @@ func (s *Store) SellerSubscriptions(ctx context.Context, sellerUserID string) (S
 		var starts, ends, expires, disabled sql.NullTime
 		if err := rows.Scan(&item.ID, &item.PlanID, &item.PlanName, &item.Name, &item.BuyerNumber, &buyerName,
 			&item.Enabled, &item.PeriodDays, &models, &item.PeriodCount, &item.CurrentPeriodNumber,
-			&item.AllowanceUSD, &item.RemainingUSD, &starts, &ends, &expires, &disabled, &item.CreatedAt); err != nil {
+			&item.AllowanceUSD, &item.RemainingUSD, &starts, &ends, &expires, &disabled, &item.CreatedAt, &item.PeriodCloseReason); err != nil {
 			_ = rows.Close()
 			return result, fmt.Errorf("scan seller subscription: %w", err)
 		}
