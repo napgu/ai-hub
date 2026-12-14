@@ -48,8 +48,8 @@ func TestBillingRefundMigrationBackfillsHistoricalSalesPostgresIntegration(t *te
 	billingIntegrationModelScopes(t, ctx, s, "billing-priced-model")
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	s.now = func() time.Time { return now }
-	buyer, device, key := billingIntegrationPrincipal(t, ctx, s, "refund-upgrade-buyer")
-	actor := globalUsageIntegrationUser(t, ctx, s, "refund-upgrade-actor", UserRoleMember)
+	buyer, device, key := legacyBillingPrincipal(t, ctx, s, "refund-upgrade-buyer")
+	actor := legacyIntegrationUser(t, ctx, s, "refund-upgrade-actor", UserRoleMember)
 	f := &billingPlanFixture{s: s, ctx: ctx, user: buyer, device: device, key: key, actor: actor, now: now}
 	f.fund(t, "30")
 	plan := f.plan(t, BillingTierDay, 1)
@@ -79,7 +79,7 @@ func TestBillingRefundMigrationBackfillsHistoricalSalesPostgresIntegration(t *te
 	if _, err := s.db.ExecContext(ctx, `UPDATE marketplace_settings SET enabled=true,commission_rate=0.2 WHERE singleton`); err != nil {
 		t.Fatal(err)
 	}
-	seller := globalUsageIntegrationUser(t, ctx, s, "refund-upgrade-seller", UserRoleMember)
+	seller := legacyIntegrationUser(t, ctx, s, "refund-upgrade-seller", UserRoleMember)
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO upstream_accounts(id,provider,status,access_mode,owner_user_id)
 		VALUES('8e61b5ac7203bcde','codex','available','shared',$1)`, seller.ID); err != nil {
 		t.Fatal(err)

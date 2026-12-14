@@ -40,6 +40,11 @@ func profileHTTPMember(t *testing.T, f invitationHTTPFixture, username string) (
 	return user, session, token.Token
 }
 
+func (f invitationHTTPFixture) enableRecentVerification(t *testing.T, cookie string) {
+	t.Helper()
+	f.send(t, "PUT", "/admin/profile/recent-verification", map[string]bool{"enabled": true}, cookie, 200)
+}
+
 func TestProfileHTTPPostgresIntegration(t *testing.T) {
 	f := newInvitationHTTPFixture(t)
 	ctx := context.Background()
@@ -56,8 +61,7 @@ func TestProfileHTTPPostgresIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.send(t, "PATCH", "/admin/profile", map[string]any{"display_name": "  中文显示名称  "}, cookie, 200)
-	// A member changes the username on a signed-in session; only the Owner
-	// needs a recent verification.
+	// Verification is off by default, so the request reaches the name check.
 	conflict := f.send(t, "PATCH", "/admin/profile", map[string]any{"username": strings.ToUpper(other.Username), "display_name": "Must roll back"}, cookie, 409)
 	if !strings.Contains(conflict.Body.String(), "username_taken") {
 		t.Fatalf("wrong conflict: %s", conflict.Body)
@@ -85,6 +89,7 @@ func TestProfileHTTPPostgresIntegration(t *testing.T) {
 		t.Fatalf("original credential followed old name: %v", err)
 	}
 	f.send(t, "PATCH", "/admin/profile", map[string]any{"display_name": "Still same session"}, cookie, 200)
+	f.enableRecentVerification(t, f.cookie)
 	if _, err := f.s.store.DB().ExecContext(ctx, `UPDATE sessions SET recently_verified_at=NULL WHERE user_id=$1`, f.owner.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -134,5 +139,67 @@ func TestRecoveryInvitationIDSurvivesRenamePostgresIntegration(t *testing.T) {
 	}
 	if _, err := f.s.store.GetPasswordCredential(ctx, reused.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("recovery changed reused-name account: %v", err)
+	}
+}
+
+func TestRecentVerificationSettingPostgresIntegration(t *testing.T) {
+	f := newOIDCHTTPFixture(t)
+	ctx := context.Background()
+	member, _, memberCookie := profileHTTPMember(t, f.invitationHTTPFixture, "verification-member")
+	const setting = "/admin/profile/recent-verification"
+	check := func(cookie string, enabled bool) {
+		t.Helper()
+		state := invitationResponse(t, f.send(t, "GET", "/admin/state", nil, cookie, 200))
+		if state["recent_verification_required"] != enabled {
+			t.Fatalf("verification requirement = %v, want %v", state["recent_verification_required"], enabled)
+		}
+	}
+	for _, tc := range []struct {
+		user                 store.User
+		cookie, otherAccount string
+	}{{f.owner, f.cookie, memberCookie}, {member, memberCookie, f.cookie}} {
+		t.Run(tc.user.Role, func(t *testing.T) {
+			if _, err := f.s.store.DB().ExecContext(ctx, `UPDATE sessions SET recently_verified_at=NULL WHERE user_id=$1`, tc.user.ID); err != nil {
+				t.Fatal(err)
+			}
+			check(tc.cookie, false)
+			password := map[string]string{"password": "account-test-password"}
+			f.send(t, "PUT", "/admin/password", password, tc.cookie, 200)
+			// Changing a password may revoke other sessions. Open a second
+			// session and remove its proof before changing the preference.
+			second := f.localSession(t, tc.user.ID)
+			if _, err := f.s.store.DB().ExecContext(ctx, `UPDATE sessions SET recently_verified_at=NULL WHERE user_id=$1`, tc.user.ID); err != nil {
+				t.Fatal(err)
+			}
+			f.enableRecentVerification(t, tc.cookie)
+			check(second, true)
+			check(tc.otherAccount, false)
+			for _, request := range []struct {
+				method, path string
+				body         any
+			}{
+				{"PUT", setting, map[string]bool{"enabled": false}},
+				{"PUT", "/admin/password", password},
+				{"PATCH", "/admin/profile", map[string]string{"username": "changed-" + tc.user.Role}},
+			} {
+				rejected := f.send(t, request.method, request.path, request.body, second, 403)
+				if !strings.Contains(rejected.Body.String(), "recent_identity_verification_required") {
+					t.Fatalf("wrong rejection: %s", rejected.Body)
+				}
+			}
+			check(tc.cookie, true)
+			f.send(t, "POST", "/auth/password/reauth", password, tc.cookie, 200)
+			// A proof belongs to this session, the preference to the account.
+			f.send(t, "PUT", setting, map[string]bool{"enabled": false}, second, 403)
+			result := invitationResponse(t, f.send(t, "PUT", setting, map[string]bool{"enabled": false}, tc.cookie, 200))
+			if result["recent_verification_required"] != false {
+				t.Fatalf("unexpected setting response: %v", result)
+			}
+			check(second, false)
+			f.send(t, "PATCH", "/admin/profile", map[string]string{"username": "changed-" + tc.user.Role}, second, 200)
+			if tc.user.Role == store.UserRoleMember {
+				f.send(t, "POST", "/admin/invitations", map[string]string{"kind": "member"}, second, 403)
+			}
+		})
 	}
 }

@@ -13,7 +13,7 @@
   - 抽成比例：0–1，最多 6 位小数（0.1 即 10%）。每笔成交按当时的比例计算并记入成交记录，之后修改不影响已成交的订单。
   - 每人供应商上限（0–256）、每人套餐上限（0–100，已删除的套餐不计）、每人出口服务器上限（0–32）、是否允许成员添加 API Key 供应商。
   - 允许卖家看到买家名称（`sellers_see_buyer_names`，默认关闭，必填）：开启后卖家在销售收入和已售订阅中看到买家的显示名称（仍带买家编号），买家在商城的成员套餐卡片上会看到这条提示；关闭时只显示买家编号。买家的用户 ID 任何时候都不发给卖家。
-  - 保存需要 5 分钟内验证过身份，并带上当前设置版本；版本不符说明别人刚改过，刷新后再保存。
+  - 保存时需要带上当前设置版本。版本不符说明别人刚改过，刷新后再保存。
 - 侧栏“商城管理”旁的红色数字是待审核的套餐数。
 
 ## 发布套餐（成员）
@@ -58,7 +58,7 @@
 
 ## 审核与处置（Owner）
 
-- **信任成员**：在成员套餐列表中按卖家成员设置信任。接口为 `PUT /admin/market/sellers/{user_id}/trust`，正文为 `{"trusted": true|false}`。仅 Owner 可操作，要求近期身份验证，状态变化写入 `marketplace.seller_trust_changed` 审计事件。信任只影响之后的提交和实质修改，已在审核队列中的套餐保持待审。取消信任后，之后的提交和实质修改恢复人工审核。
+- **信任成员**：在成员套餐列表中按卖家成员设置信任。接口为 `PUT /admin/market/sellers/{user_id}/trust`，正文为 `{"trusted": true|false}`。仅 Owner 可操作，状态变化写入 `marketplace.seller_trust_changed` 审计事件。信任只影响之后的提交和实质修改，已在审核队列中的套餐保持待审。取消信任后，之后的提交和实质修改恢复人工审核。
 - 界面截图：[成员套餐信任开关](screenshots/marketplace-owner-trust-desktop.png)、[成员套餐编辑与全系选择器](screenshots/marketplace-seller-editor-desktop.png)。
 
 “商城管理”页：
@@ -94,30 +94,33 @@ Owner 可据此联系卖家或下架套餐、人工处理买家余额。见[运�
 
 ## 接口
 
+以下写操作均要求同源请求。开启[敏感操作二次验证](profile.md#敏感操作二次验证)后，
+无论 Owner 还是成员，当前会话都必须在最近 5 分钟内验证过身份。
+
 | 方法与路径 | 用途 | 权限 |
 |---|---|---|
 | `GET /admin/market/plans` | 在售套餐（平台与成员） | 已登录 |
 | `GET /admin/me/plans` | 我的套餐、范围与可选账号 | 成员 |
-| `POST /admin/me/plans` | 发布（草稿），`min_period_count` 固定为 `1` | 成员（登录即可） |
-| `PUT /admin/me/plans/{id}` | 修改，提交 `version` 和固定的 `min_period_count: 1` | 成员（登录即可） |
-| `DELETE /admin/me/plans/{id}` | 删除（`operation_id`、`version`） | 成员（登录即可） |
-| `PUT /admin/me/plans/{id}/provider-scope` | 供应商范围 | 成员（登录即可） |
-| `POST /admin/me/plans/{id}/submit` | 提交审核（`version`） | 成员（登录即可） |
-| `PUT /admin/me/plans/{id}/listing` | 上架或下架（`operation_id`、`version`、`active`） | 成员（登录即可） |
-| `POST /admin/me/plans/{id}/purchases/reset` | 把本人套餐的“已购”重设为 0，请求体为 `{}` | 成员（登录即可） |
+| `POST /admin/me/plans` | 发布（草稿），`min_period_count` 固定为 `1` | 成员 |
+| `PUT /admin/me/plans/{id}` | 修改，提交 `version` 和固定的 `min_period_count: 1` | 成员 |
+| `DELETE /admin/me/plans/{id}` | 删除（`operation_id`、`version`） | 成员 |
+| `PUT /admin/me/plans/{id}/provider-scope` | 供应商范围 | 成员 |
+| `POST /admin/me/plans/{id}/submit` | 提交审核（`version`） | 成员 |
+| `PUT /admin/me/plans/{id}/listing` | 上架或下架（`operation_id`、`version`、`active`） | 成员 |
+| `POST /admin/me/plans/{id}/purchases/reset` | 把本人套餐的“已购”重设为 0，请求体为 `{}` | 成员 |
 | `GET /admin/me/plans/{id}/usage` | 套餐用量（按账号） | 成员 |
 | `GET /admin/me/sales?limit=&offset=` | 销售收入（买家编号；Owner 允许时含买家名称） | 成员 |
 | `GET /admin/me/sold-subscriptions` | 已售订阅：剩余额度、累计消耗、按模型和按账号的用量，`archived` 标记归档（买家编号；Owner 允许时含名称） | 成员 |
-| `POST /admin/billing/me/purchases` | 购买；限购套餐的 `period_count` 必须是 `1`，成员套餐也固定为 `1`；可带 `acknowledge_third_party`、`discount_ratio`（平台套餐的官方折扣，成员套餐忽略） | 已登录（Owner 须近期验证） |
-| `POST /admin/billing/me/subscriptions/{id}/renewals` | 续费；限购套餐只可在当前周期开始且之后没有已购权益时追加下一期，`period_count` 必须是 `1`；可带 `acknowledge_third_party`、`discount_ratio`（同上） | 已登录（Owner 须近期验证） |
-| `PUT /admin/billing/me/subscriptions/{id}/third-party-consent` | `{"acknowledged": bool}`，确认或撤回卖家 API Key 供应商（只接受本人的成员套餐订阅） | 已登录（Owner 须近期验证） |
+| `POST /admin/billing/me/purchases` | 购买；限购套餐的 `period_count` 必须是 `1`，成员套餐也固定为 `1`；可带 `acknowledge_third_party`、`discount_ratio`（平台套餐的官方折扣，成员套餐忽略） | 已登录 |
+| `POST /admin/billing/me/subscriptions/{id}/renewals` | 续费；限购套餐只可在当前周期开始且之后没有已购权益时追加下一期，`period_count` 必须是 `1`；可带 `acknowledge_third_party`、`discount_ratio`（同上） | 已登录 |
+| `PUT /admin/billing/me/subscriptions/{id}/third-party-consent` | `{"acknowledged": bool}`，确认或撤回卖家 API Key 供应商（只接受本人的成员套餐订阅） | 已登录 |
 | `GET /admin/market/reviews` | 待审核与全部成员套餐 | Owner |
-| `POST /admin/market/reviews/{id}` | `{"decision": "approve"|"reject", "note", "version"}` | Owner，近期验证 |
-| `PUT /admin/market/sellers/{user_id}/trust` | `{"trusted": boolean}` | Owner，近期验证 |
-| `PUT /admin/market/plans/{id}/suspend` | `{"suspended": bool, "reason"}` | Owner，近期验证 |
+| `POST /admin/market/reviews/{id}` | `{"decision": "approve"|"reject", "note", "version"}` | Owner |
+| `PUT /admin/market/sellers/{user_id}/trust` | `{"trusted": boolean}` | Owner |
+| `PUT /admin/market/plans/{id}/suspend` | `{"suspended": bool, "reason"}` | Owner |
 | `GET /admin/market/sales?limit=&offset=` | 全部成交 | Owner |
-| `POST /admin/billing/plans/{id}/purchases/reset` | 把官方套餐的“已购”重设为 0，请求体为 `{}` | Owner，近期验证 |
-| `PUT /admin/billing/official-discount` | `{"enabled": bool, "ratio", "revision", "operation_id"}`，只作用于平台套餐 | Owner，近期验证 |
+| `POST /admin/billing/plans/{id}/purchases/reset` | 把官方套餐的“已购”重设为 0，请求体为 `{}` | Owner |
+| `PUT /admin/billing/official-discount` | `{"enabled": bool, "ratio", "revision", "operation_id"}`，只作用于平台套餐 | Owner |
 
 成员访问 Owner 接口得到 403；Owner 访问成员的 `/admin/me/plans`、`/admin/me/sales`、`/admin/me/sold-subscriptions` 也得到 403。读写他人的套餐一律返回 404，不暴露是否存在。
 

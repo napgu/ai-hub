@@ -122,8 +122,8 @@ func TestCPAV8ModelMigrationPostgresIntegration(t *testing.T) {
 	if err := s.SyncModelAccessCatalog(ctx, models); err != nil {
 		t.Fatal(err)
 	}
-	user, device, key := billingIntegrationPrincipal(t, ctx, s, "cpa-migration")
-	disabled := globalUsageIntegrationUser(t, ctx, s, "cpa-migration-disabled", UserRoleMember)
+	user, device, key := legacyBillingPrincipal(t, ctx, s, "cpa-migration")
+	disabled := legacyIntegrationUser(t, ctx, s, "cpa-migration-disabled", UserRoleMember)
 	if err := s.DisableUser(ctx, disabled.ID, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func TestCPAV8ModelMigrationPostgresIntegration(t *testing.T) {
 	if err := s.RequireModelAccess(ctx, user.ID, unchangedModel); !errors.Is(err, ErrModelNotAllowed) {
 		t.Fatalf("other Codex permission changed: %v", err)
 	}
-	future := globalUsageIntegrationUser(t, ctx, s, "cpa-migration-future", UserRoleMember)
+	future := legacyIntegrationUser(t, ctx, s, "cpa-migration-future", UserRoleMember)
 	for _, model := range targetModels {
 		if err := s.RequireModelAccess(ctx, future.ID, model); err != nil {
 			t.Fatalf("future user did not inherit target default %s: %v", model, err)

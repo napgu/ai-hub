@@ -69,7 +69,7 @@ func TestGroupPeriodLimitsMigrationPreservesSnapshotsPostgresIntegration(t *test
 	}
 	var snapshots []snapshot
 	for _, state := range []string{"active", "future", "expired", "archived"} {
-		user := globalUsageIntegrationUser(t, ctx, s, "term-upgrade-"+state+"-"+id, UserRoleMember)
+		user := legacyIntegrationUser(t, ctx, s, "term-upgrade-"+state+"-"+id, UserRoleMember)
 		groupID, _ := newUUID()
 		periodID, _ := newUUID()
 		start := now.Add(-time.Hour)

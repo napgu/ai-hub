@@ -114,7 +114,7 @@ func TestUserUpstreamAccessBatchRoutesProtectSessionsAndWrites(t *testing.T) {
 					return &upstreamAuditRows{columns: make([]string, 14), values: []driver.Value{"session-1", userUpstreamAccessTestUser, []byte("hash"), []byte("csrf"), nil, nil, now, now, now.Add(time.Hour), now.Add(time.Hour), verified, nil, "", nil}}, nil
 				}
 				if strings.Contains(query, "FROM users") {
-					return &upstreamAuditRows{columns: make([]string, 10), values: []driver.Value{userUpstreamAccessTestUser, "owner", "Owner", []byte("webauthn-id"), test.role, store.StatusActive, now, now, nil, nil}}, nil
+					return &upstreamAuditRows{columns: make([]string, 11), values: []driver.Value{userUpstreamAccessTestUser, "owner", "Owner", []byte("webauthn-id"), test.role, store.StatusActive, now, now, nil, nil, test.role == store.UserRoleOwner}}, nil
 				}
 				return nil, errors.New("unexpected authentication query")
 			}}})

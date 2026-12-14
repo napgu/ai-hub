@@ -45,6 +45,8 @@ function dashboard(handler = () => ({})) {
   for (const id of ["invitations-filter", "invitation-form"]) {
     for (const name of ["kind", "group_id", "expires_at", "max_uses", "requires_approval"]) node(id).elements[name] = new Element("input");
   }
+  node("invitations-filter").elements.include_expired = node("invitation-include-expired");
+  node("invitations-filter").requestSubmit = () => node("invitations-filter").listeners.submit({preventDefault() {}});
   const context = vm.createContext({URL, URLSearchParams, FormData: class {constructor(form) {this.data = form.mockData || [];} [Symbol.iterator]() {return this.data[Symbol.iterator]();}},
     document: {getElementById: node, createElement: (tag) => new Element(tag), querySelectorAll: () => []},
     window: {confirm: () => true, setTimeout: () => 0, clearTimeout: () => {}},
@@ -129,12 +131,43 @@ test("pagination defaults to 50 and late list responses cannot restore a previou
   ui.node("invitations-filter").elements.kind.value = "group";
   ui.node("invitations-filter").elements.group_id.value = "group-id";
   const work = ui.run("loadInvitations(50)");
-  assert.match(ui.calls[0].pathname, /limit=50&offset=50&kind=group&group_id=group-id/);
+  assert.match(ui.calls[0].pathname, /limit=50&offset=50&kind=group&group_id=group-id&include_expired=false/);
   ui.run("identityGeneration++; state = null; resetInvitationManagement();");
   result.resolve({invitations: [invitation]});
   await assert.rejects(work, (error) => error.code === "stale_request");
   assert.equal(ui.run("invitationList.length"), 0);
   assert.match(ui.node("invitation-list").textContent, /登录后/);
+});
+
+test("collapsed invitation summaries show counts and keep the full ID and expiry in details", async () => {
+  const ui = dashboard(() => ({invitations: [{...invitation, pending_count: 1}]}));
+  await ui.run("loadInvitations()");
+  const [details, button] = ui.node("invitation-list").children[0].children;
+  assert.equal(details.tagName, "details");
+  assert.equal(details.open, false);
+  assert.match(details.children[0].textContent, /成员注册 .*2 \/ 5 人 待审 1 人 可申请/);
+  assert.match(details.children[1].textContent, /编号 invite-one .*到期时间 .*需要审核/);
+  assert.equal(button.textContent, "查看申请");
+  assert.equal(ui.calls.length, 1);
+});
+
+test("the expired filter preserves kind and group, returns to page one and drops late applications", async () => {
+  const result = deferred();
+  const ui = dashboard((pathname) => pathname.includes("/applications?") ? result.promise : {invitations: []});
+  ui.run("bindInvitationUI(); invitationOffset = 50;");
+  ui.node("invitations-filter").elements.kind.value = "group";
+  ui.node("invitations-filter").elements.group_id.value = "group-id";
+  const stale = ui.run(`loadInvitationApplications(${JSON.stringify(invitation)})`);
+  ui.node("invitation-include-expired").checked = true;
+  await ui.node("invitation-include-expired").listeners.change();
+  assert.match(ui.calls.at(-1).pathname, /offset=0&kind=group&group_id=group-id&include_expired=true/);
+  assert.equal(ui.node("invitation-browser").open, true);
+  assert.equal(ui.node("invitation-detail").classList.contains("hidden"), true);
+  result.resolve({applications: [pending()]});
+  await assert.rejects(stale, (error) => error.code === "stale_request");
+  assert.equal(ui.run("selectedInvitation"), null);
+  assert.equal(ui.run("invitationApplications.length"), 0);
+  assert.equal(ui.run("invitationApplicationsLoading"), false);
 });
 
 test("review uses immutable application IDs and refreshes released capacity", async () => {

@@ -67,7 +67,7 @@ func newBillingSourceTestServer(t *testing.T, role string, verified *time.Time) 
 			}
 			return &upstreamAuditRows{columns: []string{"status"}, values: []driver.Value{store.StatusActive}}, nil
 		case strings.Contains(query, "FROM users"):
-			return &upstreamAuditRows{columns: make([]string, 10), values: []driver.Value{"self-1", "self", "Self", []byte("webauthn-id"), role, store.StatusActive, now, now, nil, nil}}, nil
+			return &upstreamAuditRows{columns: make([]string, 11), values: []driver.Value{"self-1", "self", "Self", []byte("webauthn-id"), role, store.StatusActive, now, now, nil, nil, role == store.UserRoleOwner}}, nil
 		case strings.Contains(query, "FROM billing_accounts"):
 			if len(args) != 1 || args[0].Value != "self-1" {
 				return nil, errors.New("only session user may be targeted")

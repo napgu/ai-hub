@@ -236,3 +236,18 @@ func assertGlobalUsageIntegrationTotals(t *testing.T, rows []GlobalUsageRow, req
 		)
 	}
 }
+
+// Migration tests seed schemas that intentionally predate current user columns.
+// Insert just the original fields without depending on the current user scanner.
+func legacyIntegrationUser(t *testing.T, ctx context.Context, s *Store, username, role string) User {
+	t.Helper()
+	p, err := normalizeCreateUser(CreateUserParams{Username: username, DisplayName: username, Role: role})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO users(id, username, display_name, webauthn_user_id, role)
+		VALUES ($1, $2, $3, $4, $5)`, p.ID, p.Username, p.DisplayName, p.WebAuthnUserID, p.Role); err != nil {
+		t.Fatalf("seed legacy user %s: %v", username, err)
+	}
+	return User{ID: p.ID, Username: p.Username, DisplayName: p.DisplayName, Role: p.Role, Status: StatusActive}
+}

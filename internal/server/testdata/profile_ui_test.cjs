@@ -200,3 +200,59 @@ test("changing a recovery selection while verifying identity cannot issue an inv
   await assert.rejects(invitation, {code: "stale_request"});
   assert.equal(ui.calls.length, 0);
 });
+
+test("saving verification overrides older dashboard snapshots and leaves profile drafts untouched", async () => {
+  const pending = deferred();
+  const ui = dashboard((call) => call.pathname === "/admin/state" ? pending.promise : {recent_verification_required: true});
+  ui.run('state.recent_verification_required = false; state.recently_verified = false; renderVerificationPreference();');
+  const control = ui.node("recent-verification");
+  assert.equal(control.checked, false);
+  const read = ui.run('api("/admin/state")');
+  ui.form.elements.display_name.value = "未保存";
+  control.checked = true;
+  await ui.run('saveVerificationPreference({currentTarget: byId("recent-verification")})');
+  assert.deepEqual(ui.calls[1], {pathname: "/admin/profile/recent-verification", method: "PUT", body: {enabled: true}});
+  pending.resolve({user: {id: "member"}, recent_verification_required: false});
+  assert.equal((await read).recent_verification_required, true);
+  assert.equal(control.checked, true);
+  assert.equal(ui.form.elements.display_name.value, "未保存");
+});
+
+test("failed verification setting changes and late writes cannot change the displayed preference", async () => {
+  for (const switched of [false, true]) {
+    const pending = deferred();
+    const ui = dashboard(() => pending.promise);
+    stubStateRendering(ui);
+    ui.run('state.recent_verification_required = false; renderVerificationPreference();');
+    ui.node("recent-verification").checked = true;
+    const write = ui.run('saveVerificationPreference({currentTarget: byId("recent-verification")})');
+    if (switched) ui.run('renderState({user: {id: "next", role: "member"}, recent_verification_required: false})');
+    pending.resolve(switched ? {recent_verification_required: true} : {httpStatus: 500, error: {code: "internal_error"}});
+    await assert.rejects(write, {code: switched ? "stale_request" : "internal_error"});
+    assert.equal(ui.node("recent-verification").checked, false);
+    assert.equal(ui.node("recent-verification").disabled, false);
+    assert.equal(ui.run("state.recent_verification_required"), false);
+  }
+});
+
+test("another session enabling verification makes the current action require proof and updates the switch", async () => {
+  const ui = dashboard();
+  ui.run('state.recent_verification_required = false; state.recently_verified = false; renderVerificationPreference();');
+  ui.run('let proofs = 0, attempts = 0; reauthenticate = async () => {proofs++;};');
+  await ui.run(`sensitiveAction(async () => {
+    if (++attempts === 1) throw Object.assign(new Error("verification required"), {code: "recent_identity_verification_required"});
+  })`);
+  assert.equal(ui.run("proofs"), 1);
+  assert.equal(ui.run("attempts"), 2);
+  assert.equal(ui.node("recent-verification").checked, true);
+});
+
+test("another session disabling verification avoids a stale prompt and preserves the draft", async () => {
+  const ui = dashboard(() => ({user: {id: "member"}, recent_verification_required: false, recently_verified: false}));
+  ui.run('state.recent_verification_required = true; state.recently_verified = false; renderVerificationPreference();');
+  ui.run('reauthenticate = async () => { throw new Error("stale prompt"); };');
+  ui.form.elements.display_name.value = "未保存";
+  assert.equal(await ui.run('sensitiveAction(async () => "done")'), "done");
+  assert.equal(ui.node("recent-verification").checked, false);
+  assert.equal(ui.form.elements.display_name.value, "未保存");
+});

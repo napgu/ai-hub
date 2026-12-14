@@ -185,17 +185,24 @@ func TestProfileConcurrentNamesAndReservedNamesPostgresIntegration(t *testing.T)
 	}
 }
 
+func enableTestVerification(t *testing.T, ctx context.Context, s *Store, userID string) {
+	t.Helper()
+	if _, err := s.db.ExecContext(ctx, `UPDATE users SET recent_verification_enabled=true WHERE id=$1`, userID); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestProfileLegacyNameAndSessionAuthorizationPostgresIntegration(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	s := informationIntegrationStore(t, ctx)
 	at := time.Now().UTC().Truncate(time.Microsecond)
 	s.now = func() time.Time { return at }
-	// Only the Owner renames with a recent verification; the member case follows.
 	user, err := s.CreateUser(ctx, CreateUserParams{Username: "water5_" + strings.Repeat("a", 32), DisplayName: "Old", Role: UserRoleOwner})
 	if err != nil {
 		t.Fatal(err)
 	}
+	enableTestVerification(t, ctx, s, user.ID)
 	session, err := s.CreateSession(ctx, externalIdentityTestSession(t, user.ID, at))
 	if err != nil {
 		t.Fatal(err)
@@ -239,13 +246,16 @@ func TestProfileLegacyNameAndSessionAuthorizationPostgresIntegration(t *testing.
 }
 
 func TestProfileAuthorizationExpiresBeforeCommitPostgresIntegration(t *testing.T) {
+	disable := false
 	for _, test := range []struct {
-		name     string
-		username *string
-		delay    time.Duration
-		want     error
+		name         string
+		username     *string
+		verification *bool
+		delay        time.Duration
+		want         error
 	}{
 		{name: "username proof expires", username: profileString("profile-after-delay"), delay: 5 * time.Minute, want: ErrProfileVerificationRequired},
+		{name: "disable proof expires", verification: &disable, delay: 5 * time.Minute, want: ErrProfileVerificationRequired},
 		{name: "display session expires", delay: time.Hour, want: ErrNotFound},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -257,6 +267,7 @@ func TestProfileAuthorizationExpiresBeforeCommitPostgresIntegration(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
+			enableTestVerification(t, ctx, s, user.ID)
 			session := externalIdentityTestLocalSession(t, ctx, s, user.ID, at)
 			checks := 0
 			s.now = func() time.Time {
@@ -267,12 +278,12 @@ func TestProfileAuthorizationExpiresBeforeCommitPostgresIntegration(t *testing.T
 				return at.Add(test.delay)
 			}
 			_, err = s.UpdateUserProfile(ctx, UpdateUserProfileParams{UserID: user.ID, SessionID: session.ID,
-				Username: test.username, DisplayName: profileString("Must roll back")})
+				Username: test.username, RecentVerificationEnabled: test.verification, DisplayName: profileString("Must roll back")})
 			if !errors.Is(err, test.want) || checks != 2 {
 				t.Fatalf("delayed update error=%v want=%v authorization checks=%d", err, test.want, checks)
 			}
 			after, err := s.GetUser(ctx, user.ID)
-			if err != nil || after.Username != user.Username || after.DisplayName != user.DisplayName {
+			if err != nil || after.Username != user.Username || after.DisplayName != user.DisplayName || !after.RecentVerificationEnabled {
 				t.Fatalf("expired authorization committed profile: %+v, %v", after, err)
 			}
 			events, err := s.ListAuditEvents(ctx, AuditFilter{ActorUserID: user.ID, EventType: "identity.profile_updated", Limit: 10})
@@ -280,5 +291,30 @@ func TestProfileAuthorizationExpiresBeforeCommitPostgresIntegration(t *testing.T
 				t.Fatalf("expired authorization committed audit: %+v, %v", events, err)
 			}
 		})
+	}
+}
+
+func TestRecentVerificationMigrationDefaultsOffPostgresIntegration(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	s := newInformationIntegrationStore(t, ctx)
+	migrations, err := EmbeddedMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations {
+		if m.Name == "0069_recent_verification.sql" {
+			legacyIntegrationUser(t, ctx, s, "existing-owner", UserRoleOwner)
+			legacyIntegrationUser(t, ctx, s, "existing-member", UserRoleMember)
+		}
+		if _, err := s.db.ExecContext(ctx, m.SQL); err != nil {
+			t.Fatalf("apply %s: %v", m.Name, err)
+		}
+	}
+	for _, role := range []string{UserRoleOwner, UserRoleMember} {
+		user, err := s.GetUserByUsername(ctx, "existing-"+role)
+		if err != nil || user.Role != role || user.RequiresRecentVerification() {
+			t.Fatalf("upgrade changed role or protected %s by default: %+v, %v", role, user, err)
+		}
 	}
 }

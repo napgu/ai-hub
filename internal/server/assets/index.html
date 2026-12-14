@@ -115,7 +115,7 @@
         <div class="auth-actions">
           <button id="login" class="secondary" type="button">使用 Passkey 登录</button>
           <button id="oidc-login" class="secondary hidden" type="button">使用吾水阁账号登录</button>
-          <p id="oidc-link-guidance" class="muted hidden">请用本站密码或 Passkey 登录已有账号，再到账号安全完成吾水阁账号绑定。</p>
+          <p id="oidc-link-guidance" class="muted hidden">请用本站密码或 Passkey 登录已有账号，再到账号管理完成吾水阁账号绑定。</p>
         </div>
         <p class="auth-card-footer">无法登录？ <a href="/recover">使用恢复码</a></p>
       </section>
@@ -250,7 +250,7 @@
         </nav>
         <div class="profile">
           <div><strong id="whoami">—</strong><small id="role">—</small></div>
-          <a href="#security" data-view="security">账号安全</a>
+          <a href="#security" data-view="security">账号管理</a>
           <button id="logout" class="quiet" type="button">退出</button>
         </div>
       </aside>
@@ -339,7 +339,7 @@
             </div>
             <div id="resources-keys" class="resources-keys" role="group" aria-labelledby="keys-title">
               <div class="section-head subsection-head">
-                <div><h3 id="keys-title">API Keys</h3><p>每个 Key 绑定设备；新 Key 可在二次验证后安全查看。</p></div>
+                <div><h3 id="keys-title">API Keys</h3><p>每个 Key 绑定一台设备。请妥善保管密钥。</p></div>
                 <button id="new-key" type="button" data-open="key-dialog">创建 API Key</button>
               </div>
               <p id="key-guidance" class="callout hidden" role="status"></p>
@@ -399,7 +399,7 @@
                 <details id="guide-prepare-details" class="guide-prepare-details collapsible">
                   <summary>准备步骤：安装 Node.js、创建 API Key<span id="guide-prepare-meta" class="collapsible-meta"></span></summary>
                   <p>安装 <a href="https://nodejs.org/en/download" target="_blank" rel="noopener noreferrer">Node.js LTS</a>（包含 npm）。Windows 按 <strong>Win+R</strong>，输入 <code>cmd</code> 并回车；macOS / Linux 打开终端。安装后重新打开终端，运行 <code>node --version</code> 和 <code>npm --version</code> 确认安装成功。</p>
-                  <p>为当前设备创建 API Key，并确认账号与 Key 已获得要使用的模型权限。新建 Key 可在二次验证后再次查看；项目可选，设置后会用于请求归属。</p>
+                  <p>为当前设备创建 API Key，并确认账号与 Key 已获得要使用的模型权限。新建 Key 可在控制台再次查看。项目为选填项，用于标记请求归属。</p>
                   <div id="guide-resource-status" class="guide-resource-status" aria-live="polite"></div>
                   <div class="button-group guide-actions">
                     <a class="button secondary" href="#resources">管理设备与项目</a>
@@ -972,7 +972,7 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
               <button id="model-prices-refresh" type="button" class="secondary">刷新价格</button>
             </div>
             <p class="callout" role="note"><strong>仅影响新请求。</strong>覆盖价保存后立即生效，并跨重启、部署保留；进行中的请求和历史账单使用原价格快照。最终费用仍按现有模型倍率计算。</p>
-            <p class="muted model-price-help">单价允许为零，最多 18 位整数、12 位小数。模型名称、上下文阈值、最大输入、缓存计费方式及档位结构只读。内部模型 codex-auto-review 固定零价。恢复配置价后使用当前部署配置；保存和恢复均需填写原因并完成近期身份验证。</p>
+            <p class="muted model-price-help">单价允许为零，最多 18 位整数、12 位小数。模型名称、上下文阈值、最大输入、缓存计费方式及档位结构只读。内部模型 codex-auto-review 固定零价。恢复配置价后使用当前部署配置；保存和恢复均需填写原因。</p>
             <label class="model-price-search">搜索模型<input id="model-prices-search" type="search" placeholder="输入模型名称" autocomplete="off"></label>
             <p id="model-prices-message" class="form-message hidden" role="status" aria-live="polite"></p>
             <div id="model-prices-loading" class="inline-loading hidden" role="status">正在加载模型定价…</div>
@@ -993,14 +993,23 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
 
           <section class="view hidden" data-section="security" aria-labelledby="security-title">
             <div class="section-head">
-              <div><p class="eyebrow">IDENTITY</p><h2 id="security-title">账号安全</h2><p>管理个人资料、登录凭证以及一次性邀请。</p></div>
+              <div><p class="eyebrow">IDENTITY</p><h2 id="security-title">账号管理</h2><p>管理个人资料、登录方式和敏感操作验证。</p></div>
             </div>
             <div class="grid security-grid">
+              <form class="panel verification-setting" id="verification-setting" aria-labelledby="verification-title">
+                <label for="recent-verification">
+                  <strong id="verification-title">敏感操作二次验证</strong>
+                  <span id="verification-status" aria-hidden="true"></span>
+                  <input id="recent-verification" type="checkbox" role="switch" aria-labelledby="verification-title" aria-describedby="verification-help" disabled>
+                </label>
+                <p id="verification-help" class="muted">开启后，修改用户名、查看 API Key 等操作需验证身份。验证后 5 分钟内无需重复验证。关闭此开关也需要验证。</p>
+                <p class="form-message hidden" role="status" aria-live="polite"></p>
+              </form>
               <article class="panel" aria-labelledby="profile-title">
                 <div class="panel-heading"><h3 id="profile-title">个人资料</h3></div>
                 <form id="profile-form">
                   <label>用户名<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required aria-describedby="profile-username-help"></label>
-                  <p id="profile-username-help" class="muted">3–32 位，以英文字母开头，仅含字母、数字、_ 或 -，不区分大小写且不能重名。改名需验证身份；旧名将释放，之后请使用新名登录。</p>
+                  <p id="profile-username-help" class="muted">3–32 位，以英文字母开头，仅含字母、数字、_ 或 -，不区分大小写且不能重名。改名后旧名将释放，请使用新名登录。</p>
                   <label>显示名称<input name="display_name" autocomplete="nickname" required aria-describedby="profile-display-help"></label>
                   <p id="profile-display-help" class="muted">去除首尾空白后为 1–80 个字符，支持中文，可以与他人重名。</p>
                   <p class="form-message hidden" role="status" aria-live="polite"></p>
@@ -1223,14 +1232,19 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
             <form id="invitations-filter" class="filters">
               <label>邀请类型<select name="kind"><option value="">全部类型</option><option value="member">成员注册</option><option value="group">加入群组</option></select></label>
               <label>群组<select name="group_id"><option value="">全部群组</option></select></label>
+              <label class="check-label"><input id="invitation-include-expired" type="checkbox" name="include_expired" aria-controls="invitation-list">显示已过期邀请</label>
               <button type="submit">筛选</button>
               <p class="form-message hidden" role="alert"></p>
             </form>
             <p id="invitations-message" class="form-message hidden" role="status" aria-live="polite"></p>
-            <div id="invitation-list" class="invitation-list" aria-live="polite" aria-busy="false"><p class="empty">打开页面后加载邀请码。</p></div>
-            <div class="billing-pagination"><span id="invitations-page" class="muted"></span><button id="invitations-prev" type="button" class="secondary" disabled>上一页</button><button id="invitations-next" type="button" class="secondary" disabled>下一页</button></div>
+            <details id="invitation-browser" class="collapsible" open>
+              <summary><span class="invitation-list-expand">展开邀请列表</span><span class="invitation-list-collapse">收起邀请列表</span></summary>
+              <div id="invitation-list" class="invitation-list" aria-live="polite" aria-busy="false"><p class="empty">打开页面后加载邀请码。</p></div>
+              <div class="billing-pagination"><span id="invitations-page" class="muted"></span><button id="invitations-prev" type="button" class="secondary" disabled>上一页</button><button id="invitations-next" type="button" class="secondary" disabled>下一页</button></div>
+            </details>
             <article id="invitation-detail" class="panel hidden" aria-labelledby="invitation-detail-title">
-              <div class="panel-heading"><div><h3 id="invitation-detail-title">申请名单</h3><p id="invitation-detail-summary" class="muted"></p></div><button id="invitation-revoke" type="button" class="danger">撤销邀请码</button></div>
+              <div class="panel-heading"><h3 id="invitation-detail-title" tabindex="-1">申请名单</h3><button id="invitation-revoke" type="button" class="danger">撤销邀请码</button></div>
+              <p id="invitation-detail-summary" class="muted"></p>
               <p class="muted">待审与已通过申请均占用名额。拒绝后释放名额；拒绝注册申请会删除待审账号。过期或撤销后，已提交申请仍可审核。</p>
               <div class="invitation-review-toolbar"><label class="check-label"><input id="invitation-select-all" type="checkbox">选择本页待审申请</label><span id="invitation-selected-count">已选 0 条</span><div class="button-group"><button id="invitation-approve" type="button" disabled>批准所选</button><button id="invitation-reject" type="button" class="danger" disabled>拒绝所选</button></div></div>
               <p id="invitation-detail-message" class="form-message hidden" role="status" aria-live="polite"></p>
@@ -2135,7 +2149,7 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
 
   <dialog id="key-dialog" aria-labelledby="key-dialog-title">
     <form id="key-form">
-      <div class="dialog-heading"><p class="eyebrow">CREDENTIAL</p><h2 id="key-dialog-title">创建 API Key</h2><p>创建前会按需要求再次验证 Passkey。</p></div>
+      <div class="dialog-heading"><p class="eyebrow">CREDENTIAL</p><h2 id="key-dialog-title">创建 API Key</h2><p>开启敏感操作二次验证后，创建时会按需验证身份。</p></div>
       <label>名称
         <input name="name" required maxlength="80" autocomplete="off" placeholder="工作电脑默认 Key">
       </label>

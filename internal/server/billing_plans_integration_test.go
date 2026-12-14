@@ -205,7 +205,8 @@ func TestBillingPlansPostgresHTTPIntegration(t *testing.T) {
 		"period_count": 2,
 	}
 	send(http.MethodPost, "/admin/billing/me/purchases", purchase, "", http.StatusUnauthorized)
-	// Only the Owner verifies again; a member buys on a signed-in session.
+	// Only the Owner opts in here. The member can buy on a signed-in session.
+	send(http.MethodPut, "/admin/profile/recent-verification", map[string]bool{"enabled": true}, ownerToken, http.StatusOK)
 	send(http.MethodPost, "/admin/billing/me/purchases", purchase, newSession(owner.ID, false), http.StatusForbidden)
 	purchase["user_id"] = owner.ID
 	send(http.MethodPost, "/admin/billing/me/purchases", purchase, memberToken, http.StatusBadRequest)
@@ -454,6 +455,7 @@ func TestOfficialDiscountPostgresHTTPIntegration(t *testing.T) {
 
 	discountBody := map[string]any{"enabled": true, "ratio": "0.80", "revision": 1, "operation_id": uuid.NewString()}
 	send(http.MethodPut, "/admin/billing/official-discount", discountBody, memberToken, http.StatusForbidden)
+	send(http.MethodPut, "/admin/profile/recent-verification", map[string]bool{"enabled": true}, ownerToken, http.StatusOK)
 	unverified := send(http.MethodPut, "/admin/billing/official-discount", discountBody, newSession(owner.ID, false), http.StatusForbidden)
 	if !strings.Contains(unverified.Body.String(), "recent_identity_verification_required") {
 		t.Fatalf("unverified owner: %s", unverified.Body)

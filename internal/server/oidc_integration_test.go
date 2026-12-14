@@ -97,6 +97,7 @@ func (f oidcHTTPFixture) preview(t *testing.T) (string, string) {
 func TestOIDCHTTPPostgresLifecycle(t *testing.T) {
 	f := newOIDCHTTPFixture(t)
 	f.setLocalPassword(t)
+	f.enableRecentVerification(t, f.cookie)
 	ctx := context.Background()
 	f.request(t, "/auth/oidc/login", "POST", f.cookie, "", nil, 409)
 	loginState, browser := f.begin(t, "login", "")
@@ -190,6 +191,8 @@ func TestOIDCHTTPPostgresRejectsChangedLocalState(t *testing.T) {
 			case "disabled":
 				_, err = f.s.store.DB().ExecContext(ctx, `UPDATE users SET status='disabled',disabled_at=now() WHERE id=$1`, f.owner.ID)
 			case "stale":
+				// Enabling protection after begin must still affect the callback.
+				f.enableRecentVerification(t, f.cookie)
 				_, err = f.s.store.DB().ExecContext(ctx, `UPDATE sessions SET recently_verified_at=$2 WHERE id=$1`, session.ID, time.Now().Add(-6*time.Minute))
 			case "switched":
 				cookie = ""
@@ -278,6 +281,7 @@ func TestOIDCHTTPPostgresConfirmationRequiresOriginalLocalSession(t *testing.T) 
 	for _, change := range []string{"same-user-new-session", "different-user-session", "logout", "disabled", "session-expired", "reauth-expired", "original-proof-expired"} {
 		t.Run(change, func(t *testing.T) {
 			f := newOIDCHTTPFixture(t)
+			f.enableRecentVerification(t, f.cookie)
 			ctx := context.Background()
 			flowID, browser := f.preview(t)
 			session, err := f.s.oidcCurrentSession(cookieRequest(f.cookie))

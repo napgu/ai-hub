@@ -62,15 +62,30 @@ func TestInvitationRoutesRequireOwnerOriginAndRecentVerification(t *testing.T) {
 	}
 }
 
-func TestInvitationPaginationAndPublicMetadata(t *testing.T) {
-	for _, query := range []string{"limit=0", "limit=101", "limit=no", "offset=-1", "offset=no"} {
-		if _, _, err := invitationPagination(httptest.NewRequest("GET", "/?"+query, nil)); err == nil {
-			t.Fatalf("accepted pagination %s", query)
+func TestInvitationListFilter(t *testing.T) {
+	now := time.Now().UTC()
+	for _, query := range []string{
+		"limit=0", "limit=101", "limit=no", "offset=-1", "offset=no",
+		"include_expired=", "include_expired=1", "include_expired=%zz", "include_expired=true&include_expired=false",
+	} {
+		if _, err := invitationListFilter(httptest.NewRequest("GET", "/?"+query, nil), now); err == nil {
+			t.Fatalf("accepted invitation filter %s", query)
 		}
 	}
-	if limit, offset, err := invitationPagination(httptest.NewRequest("GET", "/", nil)); err != nil || limit != 50 || offset != 0 {
-		t.Fatalf("defaults %d %d %v", limit, offset, err)
+	for _, path := range []string{"/", "/?include_expired=true"} {
+		filter, err := invitationListFilter(httptest.NewRequest("GET", path, nil), now)
+		if err != nil || filter.Limit != 50 || filter.Offset != 0 || filter.ExcludeExpiredAt != nil {
+			t.Fatalf("defaults for %s: %+v %v", path, filter, err)
+		}
 	}
+	filter, err := invitationListFilter(httptest.NewRequest("GET", "/?kind=group&group_id=abc&include_expired=false&limit=8&offset=16", nil), now)
+	if err != nil || filter.Kind != "group" || filter.GroupID != "abc" || filter.Limit != 8 || filter.Offset != 16 ||
+		filter.ExcludeExpiredAt == nil || !filter.ExcludeExpiredAt.Equal(now) {
+		t.Fatalf("invitation filters: %+v %v", filter, err)
+	}
+}
+
+func TestInvitationPublicMetadata(t *testing.T) {
 	now := time.Now().UTC()
 	target := "private-user"
 	value := store.Invitation{ID: "invite", Kind: store.InvitationRecovery, MaxUses: 1, TokenHash: []byte("secret-hash"), TargetUserID: &target, ExpiresAt: now.Add(time.Hour)}
@@ -78,7 +93,7 @@ func TestInvitationPaginationAndPublicMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, secret := range []string{"TokenHash", "token_hash", "TargetUserID", "target_user_id", target, "secret-hash"} {
+	for _, secret := range []string{"TokenHash", "token_hash", "TargetUserID", "target_user_id", target, "secret-hash", "pending_count"} {
 		if strings.Contains(string(raw), secret) {
 			t.Fatalf("metadata leaked %s", secret)
 		}

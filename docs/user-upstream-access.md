@@ -19,7 +19,7 @@ Owner 在管理台“账号权限”页面同时勾选多个用户和多个账�
 禁用会把“全部账号”用户改为“仅指定账号”，今后新增账号不会自动加入；禁用某类型
 全部账号会留下空名单，即禁用该类型。页面实时预览将修改的项数、其中由“全部账号”
 转换和被整类禁用的项数，以及已是目标状态而跳过的项数；出现转换或整类禁用时
-提交前再次确认。保存须填写原因并通过近期二次验证，整批在一个事务内完成，
+提交前再次确认。保存须填写原因，并按 Owner 本人的[二次验证设置](profile.md#敏感操作二次验证)校验身份。整批在一个事务内完成，
 只写入并审计实际变化的项；任一目标无效则整批回滚，输入保留。
 
 | 模式 | 行为 |
@@ -58,7 +58,7 @@ Owner 发起普通模型请求时同样受限；既有模型鉴别和内部运�
 }
 ```
 
-`PUT /admin/upstream-access/users` 要求同源、Owner 和近期二次验证。请求必须包含且仅包含：
+`PUT /admin/upstream-access/users` 要求同源请求和 Owner 会话。请求必须包含且仅包含：
 
 ```json
 {"user_ids":["00000000-0000-0000-0000-000000000001"],"action":"disable","account_ids":["0123456789abcdef"],"providers":[],"reason":"停用团队主账号"}
@@ -118,7 +118,7 @@ Owner 发起普通模型请求时同样受限；既有模型鉴别和内部运�
 }
 ```
 
-`PUT /admin/users/{user_id}/upstream-access/{provider}` 要求同源、Owner 和近期二次验证。
+`PUT /admin/users/{user_id}/upstream-access/{provider}` 要求同源请求和 Owner 会话。
 `provider` 仅接受 `codex`、`antigravity`。请求必须包含且仅包含以下字段：
 
 ```json

@@ -14,7 +14,7 @@ const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
 const application = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const cookie = (name, value) => `${name}=${value}; Path=/; Secure; HttpOnly; SameSite=Strict`;
 const initial = () => ({user: {id: "synthetic-user", username: "lin", display_name: "林同学", role: "member", status: "active"},
-  recently_verified: false, login_methods: {password: true}, passkeys: [], devices: [], projects: [], api_keys: [],
+  recent_verification_required: true, recently_verified: false, login_methods: {password: true}, passkeys: [], devices: [], projects: [], api_keys: [],
   external_identity: {enabled: true, linked: false, masked_email: "", linked_at: null}});
 const csp = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'";
 const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
@@ -80,7 +80,7 @@ async function main() {
           return send({error: {code: "username_taken", message: "该用户名已被使用，请选择其他名称。"}, flow_id: "synthetic-registration-retry", expires_at: registrationExpiry}, 409);
         }
         signedIn = true;
-        state = {...initial(), recently_verified: true, login_methods: {password: false, passkey: false, oidc: true},
+        state = {...initial(), recent_verification_required: false, recently_verified: true, login_methods: {password: false, passkey: false, oidc: true},
           external_identity: {enabled: true, linked: true, masked_email: "l***@example.com", linked_at: "2026-10-03T10:00:00Z"}};
         state.user.username = body.username;
         state.user.display_name = body.display_name;
@@ -120,6 +120,13 @@ async function main() {
         if (stateFailure) return send({error: {message: "数据库暂不可用"}}, 500);
         return signedIn ? send(state) : send({error: {code: "session_required", message: "请登录"}}, 401);
       }
+      if (url.pathname === "/admin/profile/recent-verification" && req.method === "PUT") {
+        state.recent_verification_required = body.enabled;
+        return send({recent_verification_required: body.enabled});
+      }
+      if (url.pathname === "/site/community" || url.pathname === "/admin/site") return send({community: null});
+      if (url.pathname === "/admin/model-catalog") return send({models: []});
+      if (url.pathname === "/admin/model-routes") return send({routes: []});
       if (url.pathname === "/admin/billing/me") return send({cash_balance_usd: "48.75", subscriptions: {}});
       if (url.pathname === "/admin/billing/plans") return send({plans: []});
       if (url.pathname === "/admin/usage") return send({summary: {requests: 0, tokens: 0}, requests: []});
@@ -360,6 +367,11 @@ async function main() {
       assert.equal(await page.locator("#set-password").isEnabled(), true);
       assert.equal(await page.locator("#add-passkey").isEnabled(), true);
       await page.screenshot({path: path.join(screenshots, `sso-only-${width}.png`), fullPage: true});
+      const verification = page.getByRole("switch", {name: "敏感操作二次验证"});
+      assert.equal(await verification.isChecked(), false);
+      await verification.click();
+      await page.waitForFunction(() => state.recent_verification_required === true);
+      state.recently_verified = false;
       await page.evaluate(() => {
         state.recently_verified = false;
         history.replaceState(null, "", "/#billing");

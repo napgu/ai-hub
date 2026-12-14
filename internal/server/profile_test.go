@@ -82,3 +82,32 @@ func TestRecoveryInvitationRejectsAmbiguousAndMalformedTargets(t *testing.T) {
 		})
 	}
 }
+
+func TestRecentVerificationSettingRequiresSessionOriginAndBoolean(t *testing.T) {
+	for _, test := range []struct {
+		name, origin, body string
+		cookie             bool
+		status             int
+	}{
+		{"anonymous", "https://gateway.example", `{"enabled":true}`, false, 401},
+		{"cross origin", "https://other.example", `{"enabled":true}`, true, 403},
+		{"missing", "https://gateway.example", `{}`, true, 400},
+		{"null", "https://gateway.example", `{"enabled":null}`, true, 400},
+		{"invalid type", "https://gateway.example", `{"enabled":"false"}`, true, 400},
+		{"foreign account", "https://gateway.example", `{"user_id":"other","enabled":false}`, true, 400},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s, conn := newBillingSourceTestServer(t, store.UserRoleMember, nil)
+			r := billingPlanTestRequest(http.MethodPut, "/admin/profile/recent-verification", test.body)
+			r.Header.Set("Origin", test.origin)
+			if test.cookie {
+				addBillingSourceTestSession(t, r)
+			}
+			w := httptest.NewRecorder()
+			s.Handler().ServeHTTP(w, r)
+			if w.Code != test.status || len(conn.writes) != 0 {
+				t.Fatalf("status=%d body=%s writes=%v", w.Code, w.Body, conn.writes)
+			}
+		})
+	}
+}

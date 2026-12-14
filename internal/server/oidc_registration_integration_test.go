@@ -125,9 +125,11 @@ func TestOIDCHTTPPostgresRegistrationRetainsExchangeTime(t *testing.T) {
 	if err != nil || session.RecentlyVerifiedAt == nil || !session.RecentlyVerifiedAt.Equal(verifiedAt) {
 		t.Fatalf("choice refreshed proof: %+v %v", session, err)
 	}
-	// A member needs no recent verification: the request passes it and the
-	// empty device input is refused instead.
+	// A new account starts with verification off. Opting in does not
+	// refresh the original exchange time.
 	f.request(t, "/admin/api-keys", "POST", cookie, "", nil, 400)
+	f.enableRecentVerification(t, cookie)
+	f.request(t, "/admin/api-keys", "POST", cookie, "", nil, 403)
 	f.request(t, "/auth/oidc/register", "POST", "", browser, map[string]string{"flow_id": flowID}, 400)
 }
 
