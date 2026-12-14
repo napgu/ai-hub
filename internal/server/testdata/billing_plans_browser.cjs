@@ -95,7 +95,7 @@ async function main() {
             // This fixture buys two copies of the 10-day plan at $20 per period.
             issued = Array.from({length: body.quantity}, (_, index) => ({
               ...subscriptions[0], id: `bought-${committed.size}-${index}`, name: plan.name, plan,
-              period_days: plan.period_days, period_count: body.period_count, quota_usd: "30", remaining_usd: "30",
+              period_days: plan.period_days, period_count: body.period_count, quota_usd: "40", remaining_usd: "40",
             }));
             subscriptions.push(...issued);
           } else {
@@ -204,7 +204,7 @@ async function main() {
     await purchase.locator('[name="amount_usd"]').fill("20");
     const quote = await page.locator("#billing-purchase-summary").textContent();
     assert.match(quote, /US\$120/);
-    assert.match(quote, /1\.5 = US\$30/);
+    assert.match(quote, /US\$20\.00 × 2 = US\$40\.00/);
     assert.match(quote, /2 个独立订阅.*3 期/);
     assert.match(quote, /当前现金余额.*本次应付US\$120\.00.*购买后预计余额/);
     await page.setViewportSize({width: 390, height: 844});
@@ -243,10 +243,10 @@ async function main() {
     await snapshot("plan-models-desktop");
     await page.locator('#billing-plan-form [name="pricing_mode"]').selectOption("amount");
     const tierRows = page.locator("#billing-plan-amount-tiers .billing-plan-tier-row");
-    await tierRows.first().getByLabel("金额大于（USD）").fill("10");
+    await tierRows.first().getByLabel("金额达到（USD）").fill("10");
     await tierRows.first().getByLabel("额度倍率").fill("1.5");
     await page.getByRole("button", {name: "添加金额档位"}).click();
-    await tierRows.last().getByLabel("金额大于（USD）").fill("20");
+    await tierRows.last().getByLabel("金额达到（USD）").fill("20");
     await tierRows.last().getByLabel("额度倍率").fill("2");
     await page.getByRole("button", {name: "添加金额档位"}).click();
     await tierRows.last().getByRole("button", {name: "移除此金额档位"}).click();

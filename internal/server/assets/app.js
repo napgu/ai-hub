@@ -6799,8 +6799,8 @@ function billingPlanModelText(plan) {
 }
 
 function billingAmountTierText(plan) {
-  const tiers = plan.amount_tiers.map((tier) => `大于 ${formatUSD(tier.threshold_usd)} 为 ${tier.multiplier} 倍`);
-  return `每份每期的金额决定额度倍率，基础为 1 倍。${tiers.join("，")}。适用已超过的最高门槛。`;
+  const tiers = plan.amount_tiers.map((tier) => `达到 ${formatUSD(tier.threshold_usd)} 为 ${tier.multiplier} 倍`);
+  return `每份每期的金额决定额度倍率，基础为 1 倍。${tiers.join("，")}。达到多个门槛时，取门槛最高的一档。`;
 }
 
 /*
@@ -6815,6 +6815,10 @@ const maxPlanPurchaseLimit = 1000000;
 function planPurchaseLimit(plan) {
   const limit = Number(plan?.purchase_limit || 0);
   return Number.isSafeInteger(limit) && limit > 0 ? limit : 0;
+}
+
+function billingPlanSinglePeriod(plan) {
+  return billingPlanMember(plan) || planPurchaseLimit(plan) > 0;
 }
 
 // What a limited plan has left. A limited plan without a valid figure reads
@@ -6873,6 +6877,7 @@ function renderBillingPlans() {
   const discount = activeOfficialDiscount();
   host.replaceChildren(...billingPlans.map((plan) => {
       const seller = billingPlanMember(plan);
+      const singlePeriod = billingPlanSinglePeriod(plan);
       const custom = Boolean(plan.amount_tiers?.length);
       // Each card quotes on its own: one unusable price shows its list price
       // and never hides the rest of the catalog. A custom-amount plan has no
@@ -6906,7 +6911,7 @@ function renderBillingPlans() {
       element("p", {text: `每期 ${billingPeriodDays(plan)} 天 · ${billingPlanModelText(plan)}`}),
       !seller && plan.channel ? element("p", {className: "billing-plan-scope", text: billingChannelText(plan.channel)}) : null,
       custom ? element("p", {text: billingAmountTierText(plan)}) : null,
-      element("p", {text: `${custom ? "" : `每期额度 ${formatUSD(plan.allowance_usd)} · `}${seller || planPurchaseLimit(plan) ? "每份 1 期" : `${plan.min_period_count} 期起购`}`}),
+      element("p", {text: `${custom ? "" : `每期额度 ${formatUSD(plan.allowance_usd)} · `}${singlePeriod ? "每份 1 期" : `${plan.min_period_count} 期起购`}`}),
       limitText ? element("p", {className: "billing-plan-limit", text: limitText}) : null,
       seller ? element("p", {className: "billing-plan-scope", text: marketPlanProviderText(plan)}) : null,
       seller && plan.third_party_api ? element("p", {className: "billing-purchase-warning", text: "含第三方 API 供应商：对方能看到经它处理的请求内容。"}) : null,
@@ -6915,7 +6920,7 @@ function renderBillingPlans() {
         ? "卖家能看到你的名称，以及这个订阅的剩余额度、用过的模型、账号和消耗。"
         : "卖家能看到这个订阅的剩余额度、用过的模型、账号和消耗，但只显示买家编号，看不到你的名称。"}) : null,
       !seller && billingPlanScopes ? element("p", {className: "billing-plan-scope", text: billingPlanScopeText(billingPlanScopes[plan.id])}) : null,
-      element("small", {text: seller || planPurchaseLimit(plan)
+      element("small", {text: singlePeriod
         ? `每份固定 1 期，续费只追加当前已开始周期后面的一期。${planPurchaseLimit(plan) ? "购买和续费各计入 1 份限购。" : ""}`
         : "每次购买或续费最多 99 期，续费累计不限 99 期。"}));
     const actions = element("div", {className: "actions"});
@@ -7228,8 +7233,7 @@ const billingPlanDecimalPattern = /^(0|[1-9][0-9]{0,17})(\.[0-9]{1,12})?$/;
 
 function billingPurchaseQuote(draft, form) {
   const plan = draft.plan;
-  const singlePeriod = billingPlanMember(plan) || planPurchaseLimit(plan) > 0;
-  const count = singlePeriod ? 1 : billingPlanPeriodCount(form.elements.period_count.value, plan.min_period_count);
+  const count = billingPlanSinglePeriod(plan) ? 1 : billingPlanPeriodCount(form.elements.period_count.value, plan.min_period_count);
   const quantity = draft.kind === "purchase" ? billingPlanPeriodCount(form.elements.quantity.value, 1, "购买数量") : 1;
   if (draft.kind === "purchase" && quantity > planPurchasesRemaining(plan)) {
     throw new Error(planSoldOut(plan) ? "套餐已售罄，等待商家重置限购后才能购买。" : `该套餐剩余可购 ${formatInteger(planPurchasesRemaining(plan))} 份，请减少购买数量。`);
@@ -7245,7 +7249,7 @@ function billingPurchaseQuote(draft, form) {
     let highest = -1n;
     for (const tier of plan.amount_tiers) {
       const threshold = decimalUnits(tier.threshold_usd);
-      if (amount > threshold && threshold > highest) {
+      if (amount >= threshold && threshold > highest) {
         highest = threshold;
         multiplier = tier.multiplier;
       }
@@ -7682,8 +7686,9 @@ function openBillingPurchase(plan, kind = "purchase", subscription = null) {
   const rules = byId("billing-purchase-rules");
   rules.textContent = custom ? billingAmountTierText(plan) : "";
   rules.classList.toggle("hidden", !custom);
-  const member = billingPlanMember(plan);
-  const singlePeriod = member || planPurchaseLimit(plan) > 0;
+  const singlePeriod = billingPlanSinglePeriod(plan);
+  byId("billing-purchase-periods").classList.toggle("hidden", singlePeriod);
+  byId("billing-purchase-counts").classList.toggle("hidden", singlePeriod && kind === "renewal");
   const minimum = singlePeriod ? "1" : String(plan.min_period_count);
   form.elements.period_count.min = minimum;
   form.elements.period_count.max = singlePeriod ? "1" : "99";
@@ -7697,14 +7702,16 @@ function openBillingPurchase(plan, kind = "purchase", subscription = null) {
   const limited = planPurchaseLimit(plan) ? `${planPurchaseLimitText(plan)}。` : "";
   const terms = singlePeriod
     ? kind === "renewal"
-      ? `本次仅续费当前已开始周期后的一期。${limited ? "续费计入限购 1 份。" : ""}`
+      ? `本次续费 1 期，从当前周期结束时生效。${limited ? "续费计入限购 1 份。" : ""}`
       : `每份固定 1 期。${limited ? "每份计入限购 1 份。" : ""}`
-    : `每份可选 ${minimum}–99 期。${limited ? "每份订阅计 1 份。" : ""}`;
+    : `每份可选 ${minimum}–99 期。`;
   byId("billing-purchase-minimum").textContent = `每期 ${billingPeriodDays(plan)} 天。${terms}${limited}${discount ? "总价由服务端按折后单价计算。" : ""}`;
   setLocalMessage(form);
   updateBillingPurchaseSummary();
   syncBillingPlanControls();
-  byId("billing-purchase-dialog").showModal();
+  const dialog = byId("billing-purchase-dialog");
+  dialog.showModal();
+  dialog.scrollTop = 0;
 }
 
 function billingPurchaseBalance(draft, total) {
@@ -7812,7 +7819,7 @@ function addBillingPlanTier(tier = {}) {
   multiplier.value = tier.multiplier ?? "";
   const remove = element("button", {type: "button", className: "secondary", text: "移除", attributes: {"aria-label": "移除此金额档位"}});
   const row = element("div", {className: "billing-plan-tier-row"},
-    element("label", {text: "金额大于（USD）"}, threshold),
+    element("label", {text: "金额达到（USD）"}, threshold),
     element("label", {text: "额度倍率"}, multiplier), remove);
   remove.addEventListener("click", () => {
     row.remove();
@@ -7942,7 +7949,7 @@ function isPlanEditConflict(error) {
 
 function planComparisonValues(plan, seller) {
   const pricing = plan.amount_tiers?.length ? plan.amount_tiers.map((tier) =>
-    `超过 ${editablePlanDecimal(tier.threshold_usd)} USD 为 ${editablePlanDecimal(tier.multiplier)} 倍`).join("，")
+    `达到 ${editablePlanDecimal(tier.threshold_usd)} USD 为 ${editablePlanDecimal(tier.multiplier)} 倍`).join("，")
     : `每期 ${editablePlanDecimal(plan.price_usd)} USD，额度 ${editablePlanDecimal(plan.allowance_usd)} USD`;
   const period = {day: "日 · 24 小时", week: "周 · 7 天", month: "月 · 31 天"}[plan.tier] || `自定义 · ${plan.period_days} 天`;
   const values = {"套餐名称": plan.name, "周期": period, "定价与额度": pricing,

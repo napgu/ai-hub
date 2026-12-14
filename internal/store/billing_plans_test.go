@@ -95,9 +95,11 @@ func TestBillingPlanCustomAmountQuotes(t *testing.T) {
 	plan := BillingPlan{AmountTiers: tiers}
 	for _, tc := range []struct{ amount, allowance string }{
 		{"0.01", "0.010000000000"},
-		{"10", "10.000000000000"},
+		{"9.999999999999", "9.999999999999"},
+		{"10", "15.000000000000"},
 		{"10.000000000001", "15.000000000002"},
-		{"20", "30.000000000000"},
+		{"19.999999999999", "29.999999999999"},
+		{"20", "40.000000000000"},
 		{"20.000000000001", "40.000000000002"},
 	} {
 		quote, err := quoteBillingPlanAmount(plan, tc.amount)

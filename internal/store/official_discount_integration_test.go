@@ -390,7 +390,7 @@ func TestOfficialDiscountCoversCopiesAndCustomAmountsPostgresIntegration(t *test
 	wantRenewal := PlanDiscountApplied{Ratio: "0.8", Revision: discount.Revision, UnitPriceUSD: "8.000000000000", ListTotalUSD: "10.000000000000"}
 	if err != nil || renewed.TotalUSD != "8.000000000000" || renewed.BalanceUSD != "8.000000000000" || renewed.Discount == nil ||
 		*renewed.Discount != wantRenewal || len(renewed.Subscription.Entitlements) != 2 ||
-		!equalAllocationDecimal(renewed.Subscription.Entitlements[1].AllowanceUSD, "10") {
+		!equalAllocationDecimal(renewed.Subscription.Entitlements[1].AllowanceUSD, "15") {
 		t.Fatalf("discounted custom renewal = %+v, %v", renewed, err)
 	}
 	assertOfficialDiscountRecord(t, f, renewed, renew.OperationID, "billing.plan_renewal", wantRenewal)

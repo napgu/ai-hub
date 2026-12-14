@@ -9,7 +9,7 @@ import (
 )
 
 // BillingPlanAmountTier applies to the chosen price of one subscription period
-// when it strictly exceeds ThresholdUSD. The highest matching threshold wins.
+// when it is at least ThresholdUSD. The highest matching threshold wins.
 type BillingPlanAmountTier struct {
 	ThresholdUSD string `json:"threshold_usd"`
 	Multiplier   string `json:"multiplier"`
@@ -59,7 +59,7 @@ func quoteBillingPlanAmount(plan BillingPlan, amountUSD string) (BillingPlan, er
 		if err != nil {
 			return BillingPlan{}, err
 		}
-		if amount.Cmp(threshold) <= 0 {
+		if amount.Cmp(threshold) < 0 {
 			break
 		}
 		multiplier = tier.Multiplier
