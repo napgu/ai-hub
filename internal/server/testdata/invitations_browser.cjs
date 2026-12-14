@@ -20,20 +20,24 @@ async function main() {
   const browser = await chromium.launch({headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});
   try {
     const page = await browser.newPage({viewport: {width: 1440, height: 1080}, locale: "zh-CN"});
-    const errors = [], writes = [];
+    const errors = [], writes = [], inspections = [];
     const invitations = [{...base, id: "invite-member", pending_count: 3}, {...base, id: "invite-group", kind: "group", group_id: group.id, group_name: group.name, used_count: 0}];
     for (let i = 1; i <= 51; i++) {
       invitations.push({...base, id: `old-${i}`, status: "expired", expires_at: "2020-10-01T12:00:00Z", used_count: 1, pending_count: 1});
     }
     let applications = [makeApplication(1), makeApplication(2), makeApplication(3)];
-    let authenticated = false, currentKind = "group", reviewDelay = false, joinDelay = false, releaseReview, releaseJoin;
+    let authenticated = false, currentKind = "group", currentStatus = "active", reviewDelay = false, joinDelay = false, releaseReview, releaseJoin;
     page.on("pageerror", (error) => errors.push(error.message));
+    page.on("console", (event) => { if (/is not focusable/.test(event.text())) errors.push(event.text()); });
     page.on("dialog", (dialog) => dialog.accept());
     await page.route("**/*", async (route) => {
       const request = route.request(), url = new URL(request.url());
       assert.equal(url.origin, "http://127.0.0.1:8765");
       const send = (body, status = 200, contentType = "application/json") => route.fulfill({status, contentType, body: typeof body === "string" ? body : JSON.stringify(body)});
-      if (["/", "/join"].includes(url.pathname)) return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
+      assert.ok(!url.search.includes("cgi_v1_"), "invitation codes never appear in query parameters");
+      if (["/", "/join", "/recover"].includes(url.pathname)) return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
+      if (url.pathname === "/auth/oidc/config") return send({enabled: false});
+      if (url.pathname === "/site/community") return send({community: null});
       if (url.pathname === "/static/style.css") return send(fs.readFileSync(path.join(assets, "style.css"), "utf8"), 200, "text/css");
       if (url.pathname === "/static/theme.js") return send(fs.readFileSync(path.join(assets, "theme.js"), "utf8"), 200, "application/javascript");
       if (url.pathname === "/static/favicon.svg") return send(fs.readFileSync(path.join(assets, "favicon.svg"), "utf8"), 200, "image/svg+xml");
@@ -74,12 +78,20 @@ async function main() {
       }
       if (url.pathname === "/auth/invitations/inspect") {
         assert.ok(request.postDataJSON().invitation_token);
-        return send({...base, kind: currentKind, group_id: currentKind === "group" ? group.id : null, group_name: currentKind === "group" ? group.name : ""});
+        inspections.push(request.postDataJSON().invitation_token);
+        if (currentStatus === "offline") return route.abort("failed");
+        if (currentStatus === "invalid") return send({error: {code: "invitation_invalid", message: "invalid " + inspections.at(-1)}}, 400);
+        return send({...base, status: currentStatus, kind: currentKind, group_id: currentKind === "group" ? group.id : null, group_name: currentKind === "group" ? group.name : ""});
       }
       if (url.pathname === "/auth/password/login" || url.pathname === "/auth/login/finish") {
         writes.push({path: url.pathname, body: request.postDataJSON()}); authenticated = true; return send({ok: true});
       }
       if (url.pathname === "/auth/login/begin" || url.pathname === "/auth/register/begin") return send({flow_id: "fake-passkey-flow"});
+      if (url.pathname === "/auth/recovery/begin") {
+        writes.push({path: url.pathname, body: request.postDataJSON()});
+        return send({flow_id: "fake-recovery-flow"});
+      }
+      if (url.pathname === "/auth/recovery/finish") return send({recovery_codes: ["RECOVERY-FIXTURE"]});
       if (url.pathname === "/auth/password/register" || url.pathname === "/auth/register/finish") {
         writes.push({path: url.pathname, body: request.postDataJSON()});
         return send({status: "pending", requires_approval: true, recovery_codes: ["SAVE-THIS-RECOVERY-CODE"]});
@@ -266,6 +278,106 @@ async function main() {
     await page.waitForTimeout(100);
     assert.equal(await page.evaluate(() => invitationToken), "");
     assert.equal(await page.locator("#group-invitation-view").isVisible(), false);
+
+    // Exercise the real signed-out start path, including the no-token state
+    // reached from the login footer or after reloading a sanitized link.
+    const origin = "http://127.0.0.1:8765";
+    const code = "cgi_v1_" + "A".repeat(43);
+    currentKind = "member";
+    await page.setViewportSize({width: 320, height: 780});
+    await page.evaluate(() => start());
+    await page.getByRole("link", {name: "已有邀请码"}).click();
+    await page.waitForURL(origin + "/join");
+    await page.evaluate(() => start());
+    const input = page.locator("#invitation-input");
+    const join = page.locator("#join-form");
+    const enterCode = async (value) => {
+      await input.fill(value);
+      await input.press("Enter");
+    };
+    assert.equal(await join.isVisible(), false);
+    const previous = inspections.length;
+    await enterCode("https://other.invalid/join#token=" + code);
+    await page.locator("#invitation-input-error").waitFor();
+    assert.equal(inspections.length, previous);
+    assert.equal(await input.inputValue(), "");
+
+    for (const [status, message] of [["expired", "已过期"], ["revoked", "已撤销"], ["full", "名额已满"], ["invalid", "邀请无效"], ["offline", "重新检查"]]) {
+      currentStatus = status;
+      await enterCode(code);
+      await page.locator("#join-help").filter({hasText: message}).waitFor();
+      assert.equal(inspections.at(-1), code);
+      assert.equal(await join.isVisible(), false);
+      assert.equal(await join.locator("button[type=submit]").isDisabled(), true);
+      assert.equal(page.url(), origin + "/join");
+      assert.equal(await input.inputValue(), "");
+      assert.equal(await page.evaluate((value) => [document.documentElement.outerHTML, JSON.stringify(history.state), JSON.stringify(localStorage), JSON.stringify(sessionStorage)].some((text) => text.includes(value)), code), false);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      if (status === "expired") await page.screenshot({path: path.join(screenshots, "invite-expired-mobile.png"), fullPage: true});
+    }
+    currentStatus = "active";
+    await page.locator("#invitation-retry").click();
+    await join.waitFor();
+    assert.equal(inspections.at(-1), code);
+    assert.equal(await input.isVisible(), false);
+    assert.equal(await join.locator("button[type=submit]").isEnabled(), true);
+    currentKind = "recovery";
+    currentStatus = "full";
+    await page.reload();
+    await page.evaluate(() => start());
+    await enterCode(code);
+    await page.locator("#join-help").filter({hasText: "已使用"}).waitFor();
+    assert.equal(await join.isVisible(), false);
+    currentStatus = "active";
+    await enterCode(code);
+    await join.waitFor();
+    await join.locator('[name="login_method"]').selectOption("password");
+    assert.match(await page.locator("#join-title").textContent(), /设置新的登录凭据/);
+    assert.equal(await join.locator('[name="username"]').isDisabled(), true);
+    assert.equal(await join.locator('[name="password"]').isEnabled(), true);
+    currentKind = "member";
+    await page.reload();
+    await page.evaluate(() => start());
+    assert.match(await page.locator("#join-help").innerText(), /重新打开原邀请链接/);
+    assert.equal(await input.inputValue(), "");
+    await enterCode(origin + "/join#token=" + code + "&kind=group");
+    await join.waitFor();
+    assert.equal(inspections.at(-1), code);
+    assert.equal(await input.inputValue(), "");
+    assert.equal(page.url(), origin + "/join");
+    const username = join.locator('[name="username"]');
+    await username.fill("123");
+    assert.equal(await username.getAttribute("aria-invalid"), "true");
+    assert.match(await page.locator("#join-username-error").innerText(), /英文字母开头/);
+    await page.screenshot({path: path.join(screenshots, "invite-username-mobile.png"), fullPage: true});
+    await username.fill(" Test_user ");
+    assert.equal(await username.getAttribute("aria-invalid"), "false");
+    await join.locator('[name="display_name"]').fill("用户");
+
+    // An incomplete password must not make a hidden input block Passkey.
+    for (const form of [join, page.locator("#recover-form")]) {
+      if (form !== join) {
+        await page.goto(origin + "/recover");
+        await page.evaluate(() => start());
+        await form.locator('[name="username"]').fill("test_user");
+        await form.locator('[name="recovery_code"]').fill("synthetic-recovery-code");
+      }
+      await page.evaluate(() => {createPasskey = async () => ({id: "fixture"});});
+      const method = form.locator("select"), password = form.locator('[name="password"]');
+      await method.selectOption("password");
+      await password.pressSequentially("123");
+      assert.equal(await password.evaluate((field) => field.validity.tooShort), true);
+      await method.selectOption("passkey");
+      assert.equal(await password.isDisabled(), true);
+      assert.equal(await password.inputValue(), "");
+      assert.equal(await form.evaluate((target) => target.checkValidity()), true);
+      const begin = page.waitForRequest((request) => request.url() === origin + (form === join ? "/auth/register/begin" : "/auth/recovery/begin"));
+      await form.locator("button[type=submit]").click();
+      const body = (await begin).postDataJSON();
+      assert.equal(body.username, "test_user");
+      assert.equal("password" in body || "password_confirmation" in body, false);
+      await page.locator("#secret-dialog[open]").waitFor();
+    }
     assert.deepEqual(errors, []);
     console.log("Invitation browser regressions passed (desktop, mobile, approval, both authentication methods, and stale responses).");
   } finally { await browser.close(); }

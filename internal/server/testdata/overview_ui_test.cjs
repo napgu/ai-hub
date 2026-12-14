@@ -78,7 +78,8 @@ function dashboard(role = "owner", handler = fixture) {
   });
   vm.runInContext(application, context, {filename: "assets/app.js"});
   const run = (code) => vm.runInContext(code, context);
-  run(`state = {user: {id: "owner", role}, devices: [{id: "device"}], projects: [], api_keys: [{id: "key", last_used_at: "2099-01-01"}]}; api = request;`);
+  run(`state = {user: {id: "owner", role}, devices: [{id: "device", status: "active"}], projects: [],
+    api_keys: [{id: "key", device_id: "device", status: "active", has_successful_request: true, last_used_at: "2099-01-01"}]}; api = request;`);
   return {run, node, calls, context};
 }
 
@@ -189,8 +190,39 @@ test("unlimited subscriptions, missing remaining values and incomplete onboardin
   assert.match(ui.node("overview-next-expiry").textContent, /数据不可用/);
   ui.run("renderOverviewBilling({})");
   assert.doesNotMatch(ui.node("overview-subscriptions").textContent, /未启用/);
-  ui.run(`state.devices = []; state.api_keys = []; overviewSummary = null; renderOnboarding();`);
+  ui.run(`state.devices = []; state.api_keys = []; renderOnboarding();`);
   assert.equal(ui.node("onboarding-complete").classList.contains("hidden"), true);
   assert.equal(ui.node("onboarding").children.length, 3);
   assert.equal(ui.node("onboarding").classList.contains("hidden"), false);
+});
+
+test("onboarding requires an active device and a current, linked key even with historical success", () => {
+  const ui = dashboard();
+  const step = (change) => ui.run(`${change}; renderOnboarding(); onboardingStatus().step`);
+  assert.equal(step('state.devices[0].status = "disabled"'), 0);
+  assert.equal(step('state.devices.push({id: "other", status: "active"})'), 1);
+  assert.equal(step('state.api_keys[0].device_id = "other"; state.api_keys[0].status = "disabled"'), 1);
+  assert.equal(step('state.api_keys[0].status = "active"; state.api_keys[0].expires_at = "2000-01-01"'), 1);
+  assert.equal(step('state.api_keys[0].expires_at = "invalid"'), 1);
+  assert.equal(step('state.api_keys[0].expires_at = "2099-01-01"'), 3);
+  assert.equal(ui.node("overview-onboarding").classList.contains("hidden"), true);
+  assert.equal(step("state.api_keys[0].has_successful_request = false"), 2);
+  assert.match(ui.node("overview-hint").textContent, /已尝试/);
+});
+
+test("counts, failed calls, catalog requests and calls with other keys do not complete setup", () => {
+  const ui = dashboard();
+  ui.run("state.api_keys[0].has_successful_request = false");
+  const show = (rows) => ui.run(`renderOverviewUsage({summary:{requests:500},requests:${JSON.stringify(rows)}})`);
+  const success = {APIKeyID: "key", State: "completed", HTTPStatus: 200, Endpoint: "responses"};
+  for (const overrides of [{State: "cancelled"}, {State: "in_progress"}, {APIKeyID: "other"}, {UserID: "other"},
+    {Endpoint: "models"}, {Endpoint: "messages.count_tokens"}, {HTTPStatus: 429}, {ErrorCode: "stream_error"}]) {
+    show([{...success, ...overrides}]);
+    assert.equal(ui.node("onboarding-progress").textContent, "2 / 3");
+  }
+  const failure = {api_key_id: "key", state: "failed", http_status: 200};
+  show([failure]);
+  assert.equal(ui.node("overview-start").textContent, "查看调用记录");
+  show([failure, {...success, State: "degraded"}]);
+  assert.equal(ui.node("onboarding-progress").textContent, "3 / 3");
 });

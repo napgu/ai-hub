@@ -73,7 +73,9 @@ let inspectedInvitation = null;
 let groupInvitationUser = null;
 let checkingInvitationSession = false;
 let state = null;
-let overviewSummary = null;
+let dashboardEntry = 0;
+let dashboardSequence = 0;
+const dashboardScroll = new Map();
 let overviewRequestSequence = 0;
 let overviewSnapshots = {};
 let overviewBillingSequence = 0;
@@ -1007,7 +1009,7 @@ function inputDate(date) {
 
 function statusLabel(status) {
   return ({
-    active: "活跃", available: "可用", disabled: "已停用", unavailable: "不可用", archived: "已归档", revoked: "已撤销",
+    active: "活跃", expired: "已过期", inactive_device: "设备未启用", available: "可用", disabled: "已停用", unavailable: "不可用", archived: "已归档", revoked: "已撤销",
     completed: "已完成", degraded: "被降智", failed: "失败", cancelled: "已取消", in_progress: "进行中",
     open: "开放", acknowledged: "已确认", resolved: "已解决", stale: "可能已过时",
   })[status] || status || "未知";
@@ -1569,7 +1571,6 @@ function handleUnauthorized() {
   clearUpstreamQuotaTimers();
   resetUpstreamCredentials();
   state = null;
-  overviewSummary = null;
   billingDetail = null;
   billingDetailReceivedAt = null;
   renderBillingFreshness();
@@ -2089,11 +2090,30 @@ function finishWithRecoveryCodes(codes, status = "approved") {
   );
 }
 
+function usernameError(normalized) {
+  if (!/^[a-z]/.test(normalized)) return "用户名须以英文字母开头。";
+  if (/[^a-z0-9_-]/.test(normalized)) return "用户名只能包含英文字母、数字、下划线或短横线。";
+  return normalized.length < 3 || normalized.length > 32 ? "用户名须为 3–32 位。" : "";
+}
+
+function checkJoinUsername(input) {
+  const error = input.value ? usernameError(input.value.trim().toLowerCase()) : "";
+  input.setCustomValidity(error);
+  input.setAttribute("aria-invalid", String(Boolean(error)));
+  byId("join-username-error").textContent = error;
+}
+
 async function register(event) {
   if (!invitationToken) throw new Error("邀请链接缺少令牌，或链接已被浏览器清理。");
   if (invitationKind === "group") throw new Error("群组邀请仅供已有账号申请入群。");
+  if (inspectedInvitation?.status !== "active") throw new Error("请先检查邀请是否可用。");
   const current = invitationRequestCurrent();
   const data = Object.fromEntries(new FormData(event.currentTarget));
+  if (invitationKind !== "recovery") {
+    data.username = (data.username || "").trim().toLowerCase();
+    const error = usernameError(data.username);
+    if (error) throw new Error(error);
+  }
   data.invitation_token = invitationToken;
   if (data.login_method === "password") {
     if (data.password !== data.password_confirmation) throw new Error("两次输入的新密码不一致。");
@@ -2181,6 +2201,7 @@ function renderResourceSummary() {
   const devices = state?.devices || [];
   const projects = state?.projects || [];
   const keys = state?.api_keys || [];
+  const readyKeys = usableAPIKeys().length;
   const passkeys = state?.passkeys || [];
   const container = byId("resource-summary");
   container.classList.remove("loading");
@@ -2188,39 +2209,74 @@ function renderResourceSummary() {
   container.replaceChildren(
     summaryItem("活跃设备", `${devices.filter((item) => item.status === "active").length} / ${devices.length}`),
     summaryItem("活跃项目", `${projects.filter((item) => item.status === "active").length} / ${projects.length}`),
-    summaryItem("活跃 API Keys", `${keys.filter((item) => item.status === "active").length} / ${keys.length}`),
+    summaryItem("活跃 API Keys", `${readyKeys} / ${keys.length}`),
     summaryItem("Passkeys", formatInteger(passkeys.length)),
   );
-  byId("metric-active-keys").textContent = formatInteger(keys.filter((item) => item.status === "active").length);
+  byId("metric-active-keys").textContent = formatInteger(readyKeys);
 }
 
-function renderOnboarding() {
+function keyExpired(key) {
+  return Boolean(key.expires_at) && !(Date.parse(key.expires_at) > Date.now());
+}
+
+function usableAPIKeys() {
+  const devices = new Set((state?.devices || []).filter((device) => device.status === "active").map((device) => device.id));
+  return (state?.api_keys || []).filter((key) =>
+    key.status === "active" && devices.has(key.device_id) && !keyExpired(key));
+}
+
+function onboardingStatus(requests = overviewSnapshots.usage?.requests) {
+  if (!state?.devices?.some((device) => device.status === "active")) return {step: 0};
+  const keys = usableAPIKeys();
+  if (!keys.length) return {step: 1};
+  if (keys.some((key) => key.has_successful_request === true)) return {step: 3};
+
+  // A first call can arrive after the state snapshot. Only inspect this user's usable keys.
+  const ids = new Set(keys.map((key) => key.id));
+  let failedKey = "";
+  let attempted = keys.some((key) => key.last_used_at);
+  for (const request of Array.isArray(requests) ? requests : []) {
+    const key = field(request, "api_key_id", "APIKeyID");
+    const user = field(request, "user_id", "UserID");
+    if (user && user !== state.user.id) continue;
+    if (!ids.has(key) || ["models", "messages.count_tokens"].includes(field(request, "endpoint", "Endpoint"))) continue;
+    attempted = true;
+    const result = field(request, "state", "State");
+    const http = Number(field(request, "http_status", "HTTPStatus"));
+    const error = field(request, "error_code", "ErrorCode");
+    if (["completed", "degraded"].includes(result) && http >= 200 && http < 300 && !error) return {step: 3};
+    if (!failedKey && (result === "failed" || http >= 400 || error)) failedKey = key;
+  }
+  return {step: 2, failedKey, attempted};
+}
+
+function renderOnboarding(requests) {
+  const {step, failedKey, attempted} = onboardingStatus(requests);
   const steps = [
-    {done: Boolean(state?.devices?.length), title: "添加一台设备", detail: "为 API Key 建立清晰归属", section: "resources"},
-    {done: Boolean(state?.api_keys?.length), title: "创建 API Key", detail: "创建后可再次查看", section: "keys"},
-    {
-      done: Number(overviewSummary?.requests || 0) > 0 || Boolean(state?.api_keys?.some((key) => key.last_used_at)),
-      title: "配置 Codex 并完成首次请求", detail: "按使用指导接入 Gateway", section: "guide",
-    },
+    {title: "添加设备", headline: "先添加一台设备", hint: "为设备取个好记的名字，方便管理它的 API Key。", action: "添加设备"},
+    {title: "创建 API Key", headline: "为设备创建凭证", hint: "创建后，将 API Key 复制到你要使用的客户端。", action: "创建 API Key"},
+    {title: "配置客户端并成功调用", headline: failedKey ? "检查调用失败的原因" : "发出第一条消息",
+      hint: failedKey ? "最近的调用未成功，请查看错误详情。" :
+        attempted ? "已尝试接入，尚未检测到成功调用。" : "按下方指南配置客户端，发送消息后刷新概览。",
+      action: failedKey ? "查看调用记录" : "查看配置步骤"},
   ];
+  const complete = step === steps.length;
+  byId("overview-headline").textContent = complete ? "灵感汇流，从这里开始。" : steps[step].headline;
+  byId("overview-hint").textContent = complete ? "你的模型、凭证与用量，都在这一处。" : steps[step].hint;
+  const start = byId("overview-start");
+  start.textContent = complete ? "查看使用指导" : steps[step].action;
+  start.dataset.failedKey = failedKey || "";
+  byId("overview-onboarding").classList.toggle("hidden", complete);
+  byId("onboarding-complete").classList.toggle("hidden", !complete);
+  byId("onboarding-progress").textContent = `${step} / ${steps.length}`;
   const list = byId("onboarding");
-  const nodes = steps.map((step) => {
-    const details = element("div", {}, element("strong", {text: step.title}), element("small", {text: step.detail}));
-    const item = element("li", {className: step.done ? "done" : ""}, details);
-    if (!step.done) {
-      const button = element("button", {type: "button", className: "text-button", text: "前往"});
-      button.addEventListener("click", () => { location.hash = step.section; });
-      item.append(button);
-    }
+  list.classList.toggle("hidden", complete);
+  list.replaceChildren(...steps.map(({title}, index) => {
+    const item = element("li", {className: index < step ? "done" : ""}, element("strong", {text: title}));
+    if (index === step) item.setAttribute("aria-current", "step");
+    if (index < step) item.append(element("span", {className: "sr-only", text: "已完成"}));
     return item;
-  });
-  list.replaceChildren(...nodes);
-  const completed = steps.filter((step) => step.done).length;
-  byId("onboarding-progress").textContent = `${completed} / ${steps.length}`;
-  byId("onboarding-heading").classList.toggle("hidden", completed === steps.length);
-  list.classList.toggle("hidden", completed === steps.length);
-  byId("onboarding-complete").classList.toggle("hidden", completed !== steps.length);
-  byId("overview-onboarding").classList.toggle("is-complete", completed === steps.length);
+  }));
 }
 
 function overviewPeriod(month = false) {
@@ -2241,7 +2297,8 @@ function overviewUpdated(at = new Date()) {
 
 function resetOverview() {
   overviewRequestSequence++;
-  overviewSummary = null;
+  dashboardEntry = 0;
+  dashboardScroll.clear();
   overviewSnapshots = {};
   for (const id of ["overview-cash", "metric-requests", "metric-tokens", "metric-errors", "metric-global-tokens", "metric-global-cost"]) {
     byId(id).textContent = "—";
@@ -2301,7 +2358,6 @@ async function loadOverviewBilling() {
 
 function renderOverviewUsage(result) {
   const summary = result.summary || {};
-  overviewSummary = summary;
   byId("metric-requests").textContent = summary.requests == null ? "数据不可用" : formatInteger(summary.requests);
   byId("metric-tokens").textContent = summary.tokens == null ? "—" : formatInteger(summary.tokens);
   byId("metric-errors").textContent = summary.error_rate == null ? "数据不可用" : formatPercent(summary.error_rate);
@@ -2319,7 +2375,7 @@ function renderOverviewUsage(result) {
   });
   byId("overview-recent-requests").replaceChildren(...(rows.length ? rows : [emptyState("本人最近 7 天还没有请求记录。", "查看使用指导", () => { location.hash = "guide"; })]));
   byId("overview-usage-updated").textContent = `本人最近 7 天 · 最近 5 条 · ${overviewUpdated()}`;
-  renderOnboarding();
+  renderOnboarding(result.requests);
 }
 
 function renderOverviewAccounts(provider, result) {
@@ -2374,7 +2430,7 @@ async function loadOverview() {
   const tasks = [
     loadOverviewBilling(),
     snapshot("usage", `/admin/usage?${overviewPeriodQuery()}`, "overview-recent-requests", renderOverviewUsage, (error) => {
-      overviewSummary = null;
+      renderOnboarding();
       byId("metric-requests").textContent = "加载失败";
       byId("metric-tokens").textContent = "—";
       byId("metric-errors").textContent = "—";
@@ -2409,7 +2465,7 @@ async function loadOverview() {
   await Promise.allSettled(tasks);
 }
 
-async function openOverviewUsage(model = "") {
+async function openOverviewUsage(model = "", keyID = "") {
   if (!state?.user?.id || loggingOut) return;
   location.hash = "usage";
   showUsageTab("personal");
@@ -2419,6 +2475,7 @@ async function openOverviewUsage(model = "") {
   form.elements.from.value = period.from;
   form.elements.until.value = period.until;
   form.elements.model.value = model;
+  form.elements.api_key_id.value = keyID;
   form.elements.state.value = "";
   form.elements.status.value = "";
   updateCSVLink();
@@ -2427,7 +2484,31 @@ async function openOverviewUsage(model = "") {
 }
 
 function bindOverview() {
-  byId("overview-refresh").addEventListener("click", (event) => runButton(event.currentTarget, loadOverview, "刷新中…"));
+  byId("overview-start").addEventListener("click", (event) => {
+    const {step} = onboardingStatus();
+    if (step === 0) return openDialog("device-dialog");
+    if (step === 1) return openDialog("key-dialog");
+    const failedKey = event.currentTarget.dataset.failedKey;
+    if (failedKey) return runButton(event.currentTarget, () => openOverviewUsage("", failedKey), "加载中…");
+    location.hash = "guide";
+  });
+  all("[data-setup-client]").forEach((button) => button.addEventListener("click", () => {
+    showGuideProvider(button.dataset.setupClient);
+    location.hash = "guide";
+  }));
+  // Refresh device and key status too, including changes from another tab.
+  // Rendering the new state already starts a single round of overview reads.
+  byId("overview-refresh").addEventListener("click", (event) => runButton(event.currentTarget, async () => {
+    const current = modelSelectionIdentityCurrent();
+    try {
+      await refreshState({waitForOverview: true});
+    } catch (error) {
+      if (!current() || error.code === "stale_request") return;
+      setConnection("同步失败", "error");
+      if (location.hash === "#overview") await loadOverview();
+      if (current()) throw new Error(`设备与 API Key 状态未更新：${friendlyError(error)}`);
+    }
+  }, "刷新中…"));
   all("[data-overview-billing-refresh]").forEach((button) => button.addEventListener("click", () => runButton(button, loadOverviewBilling, "刷新中…")));
   all("[data-overview-usage]").forEach((button) => button.addEventListener("click", () => runButton(button, () => openOverviewUsage(), "加载中…")));
   all("[data-overview-billing]").forEach((button) => button.addEventListener("click", () => runButton(button, async () => {
@@ -2502,9 +2583,12 @@ function renderAPIKeys() {
     ));
     return;
   }
+  const usable = new Set(usableAPIKeys());
   container.replaceChildren(...keys.map((key) => {
+    const expired = keyExpired(key);
+    const badge = expired ? "expired" : key.status === "active" && !usable.has(key) ? "inactive_device" : key.status;
     const title = element("div", {className: "list-title"},
-      element("strong", {text: key.name}), element("code", {text: key.key_prefix}), statusBadge(key.status),
+      element("strong", {text: key.name}), element("code", {text: key.key_prefix}), statusBadge(badge),
     );
     const actions = element("div", {className: "list-actions"});
     if (key.secret_available) {
@@ -2516,10 +2600,12 @@ function renderAPIKeys() {
     const status = element("button", {
       type: "button", className: "secondary", text: nextStatus === "active" ? "启用" : "停用",
     });
+    status.disabled = expired && nextStatus === "active";
     status.addEventListener("click", () => runButton(status, () => changeKeyStatus(key, nextStatus), nextStatus === "active" ? "启用中…" : "停用中…"));
     const remove = element("button", {type: "button", className: "danger", text: "删除"});
     remove.addEventListener("click", () => runButton(remove, () => deleteKey(key), "删除中…"));
     actions.append(status, remove);
+    if (expired) title.append(element("small", {text: "请创建新 Key 并更新客户端配置。"}));
     const allowlist = Array.isArray(key.model_allowlist) && key.model_allowlist.length ? key.model_allowlist.join(", ") : "不额外限制模型";
     const detail = element("div", {className: "list-detail"},
       element("span", {text: `设备：${devices.get(key.device_id) || key.device_id}`}),
@@ -2569,7 +2655,6 @@ function renderLoginMethods() {
 function renderSelects() {
   const activeDevices = state.devices.filter((item) => item.status === "active");
   const activeProjects = state.projects.filter((item) => item.status === "active");
-  const activeKeys = state.api_keys.filter((item) => item.status === "active");
   const keyDevice = byId("key-device");
   keyDevice.replaceChildren(...activeDevices.map((item) => option(item.id, item.name)));
   const keyProject = byId("key-project");
@@ -2595,9 +2680,7 @@ function renderSelects() {
 }
 
 function browserHandoffKeys() {
-  const devices = new Set((state?.devices || []).filter((item) => item.status === "active").map((item) => item.id));
-  return (state?.api_keys || []).filter((key) => key.status === "active" && key.secret_available === true &&
-    devices.has(key.device_id) && (!key.expires_at || new Date(key.expires_at).getTime() > Date.now()));
+  return usableAPIKeys().filter((key) => key.secret_available === true);
 }
 
 function browserHandoffDevices() {
@@ -2901,7 +2984,6 @@ function showGuideProvider(name) {
   selectGuideTab(all("[data-guide-provider-tab]"), "guideProviderTab", name);
   all("[data-guide-provider-panel]").forEach((panel) => panel.classList.toggle("hidden", panel.dataset.guideProviderPanel !== name));
   byId("guide-prepare").classList.toggle("hidden", name === "opencode");
-  byId("guide-os-switcher").classList.toggle("hidden", name === "opencode");
 }
 
 function showGuideOS(name) {
@@ -2938,7 +3020,7 @@ function renderGuide() {
   if (!state) return;
   const activeDevices = state.devices.filter((item) => item.status === "active").length;
   const activeProjects = state.projects.filter((item) => item.status === "active").length;
-  const activeKeys = state.api_keys.filter((item) => item.status === "active").length;
+  const activeKeys = usableAPIKeys().length;
   const ready = activeDevices > 0 && activeKeys > 0;
   const badge = byId("guide-resource-badge");
   badge.textContent = ready ? "可以开始配置" : "需要准备资源";
@@ -3156,7 +3238,10 @@ async function saveProfile(event) {
   const changes = {};
   for (const field of ["username", "display_name"]) if (normalized[field] !== state.user[field]) changes[field] = normalized[field];
   if (!Object.keys(changes).length) { setLocalMessage(form, "资料没有变化。", "ok"); return; }
-  if (Object.hasOwn(changes, "username") && !/^[a-z][a-z0-9_-]{2,31}$/.test(changes.username)) throw new Error("用户名须为 3–32 位，以英文字母开头，仅含字母、数字、_ 或 -。");
+  if (Object.hasOwn(changes, "username")) {
+    const error = usernameError(changes.username);
+    if (error) throw new Error(error);
+  }
   if (Object.hasOwn(changes, "display_name") && (!changes.display_name || [...changes.display_name].length > 80)) throw new Error("显示名称去除首尾空白后须为 1–80 个字符。");
   const operation = {};
   profileOperation = operation;
@@ -3247,18 +3332,19 @@ function renderState(value) {
   renderBrowserHandoff();
   renderResourceSummary();
   renderOnboarding();
-  routeFromHash(false);
+  return routeFromHash(false);
 }
 
-async function refreshState() {
+async function refreshState({waitForOverview = false} = {}) {
   const generation = identityGeneration;
   const sequence = ++stateRequestSequence;
   const current = () => !loggingOut && generation === identityGeneration && sequence === stateRequestSequence;
   setConnection("正在同步", "loading");
   const value = await api("/admin/state", {}, current);
   requireCurrentRequest(current);
-  renderState(value);
+  const overview = renderState(value);
   setConnection("已连接", "ok");
+  if (waitForOverview) await overview;
 }
 
 async function refreshAfterMutation() {
@@ -14778,7 +14864,21 @@ function routeFromHash(focusContent = true) {
   const owner = state.user.role === "owner";
   const section = known && sectionAllowed(requested) ? requested : "overview";
   if (cpaErrorView && cpaErrorView.section !== section) resetCPAErrors();
-  if (fragment !== section) history.replaceState(null, "", `#${section}`);
+  // Keep positions per history entry, so a new visit starts at the top even
+  // if the same view appears elsewhere in Back / Forward history.
+  const navigating = focusContent || !dashboardEntry;
+  let restore = 0;
+  if (navigating) {
+    history.scrollRestoration = "manual";
+    if (dashboardEntry) {
+      dashboardScroll.set(dashboardEntry, window.scrollY);
+      if (dashboardScroll.size > 100) dashboardScroll.delete(dashboardScroll.keys().next().value);
+    }
+    const previous = history.state?.dashboardEntry;
+    dashboardEntry = dashboardScroll.has(previous) ? previous : ++dashboardSequence;
+    restore = dashboardScroll.get(dashboardEntry) || 0;
+  }
+  if (navigating || fragment !== section) history.replaceState({dashboardEntry}, "", `#${section}`);
   all(".view").forEach((view) => view.classList.toggle("hidden", view.dataset.section !== section));
   all("#sidebar [data-view]").forEach((link) => {
     const active = link.dataset.view === section || (link.dataset.view === "upstream-accounts" && ["antigravity-accounts", "anthropic-accounts"].includes(section));
@@ -14793,6 +14893,7 @@ function routeFromHash(focusContent = true) {
     byId("content").focus({preventScroll: true});
   }
   if (alias && section === alias.section) byId(alias.anchor)?.scrollIntoView({block: "start"});
+  else if (navigating) window.scrollTo({top: restore, behavior: "instant"});
   const providerChanged = selectUpstreamAccountProvider(section);
   if (providerChanged || (["upstream-accounts", "antigravity-accounts", "anthropic-accounts"].includes(section) && !upstreamAccounts.length && !upstreamAccountListLoading)) {
     loadUpstreamAccounts(upstreamAccountQueryFromForm()).catch((error) => {
@@ -14807,7 +14908,15 @@ function routeFromHash(focusContent = true) {
   if (section === "tenant-providers") loadTenantProviders().catch((error) => tenantProvidersMessage(friendlyError(error)));
   if (section === "my-plans") loadMySellerPlans().catch((error) => mySellerPlansMessage(friendlyError(error)));
   if (section === "market") loadMarketAdmin().catch((error) => marketAdminMessage(friendlyError(error)));
-  if (section === "overview") loadOverview();
+  if (focusContent && section === "guide") renderGuide();
+  if (focusContent && section === "resources") renderAPIKeys();
+  if (section === "overview") {
+    if (focusContent) {
+      renderResourceSummary();
+      renderOnboarding();
+    }
+    return loadOverview();
+  }
   // Errors are shown inside the panel, next to its data time.
   if (section === "usage") loadUsageModels().catch(() => {});
   if (section === "plans") {
@@ -14867,11 +14976,63 @@ async function loadDashboard() {
   await Promise.allSettled(tasks);
 }
 
-async function configureInvitationView() {
+function invitationFragmentToken(hash) {
+  const fragment = hash.slice(1);
+  if (!fragment.includes("=")) return fragment;
+  const tokens = new URLSearchParams(fragment).getAll("token");
+  return tokens.length === 1 ? tokens[0] : "";
+}
+
+function parseInvitationInput(value) {
+  // The Owner's copy button includes both the link and the code. A single-line
+  // input strips the intervening line breaks, so check that both codes agree.
+  const parts = value.trim().split(/\s*邀请码[：:]\s*/);
+  if (parts.length > 2) return "";
+  let token = parts[0] || parts[1] || "";
+  if (!/^[\w-]+$/.test(token)) {
+    let url;
+    try { url = new URL(token); } catch (_) { return ""; }
+    if (url.origin !== location.origin || url.username || url.password || url.pathname !== "/join" || url.search) return "";
+    token = invitationFragmentToken(url.hash);
+  }
+  if (parts.length === 2 && token !== parts[1]) return "";
+  return /^[\w-]{1,256}$/.test(token) ? token : "";
+}
+
+function showInvitationEntry(message, retry = false) {
+  hide("join-form");
+  show("invitation-entry");
+  byId("join-help").textContent = message;
+  byId("invitation-retry").classList.toggle("hidden", !retry);
+  if (!retry) clearInvitationContext();
+}
+
+async function checkEnteredInvitation(event) {
+  const input = byId("invitation-input");
+  const token = event.currentTarget.id === "invitation-retry" ? invitationToken : parseInvitationInput(input.value);
+  input.value = "";
+  if (!token) {
+    input.focus();
+    throw new Error("请检查邀请码，或粘贴本站完整的邀请链接。");
+  }
+  await configureInvitationView(token);
+  applyWebAuthnSupport();
+  if (invitationKind !== "group") byId("join-title").focus();
+}
+
+function syncPasswordFields(form, password) {
+  const fields = form.querySelector(".password-fields");
+  fields.classList.toggle("hidden", !password);
+  all("input", fields).forEach((input) => {
+    input.disabled = !password;
+    input.required = password;
+    if (!password) input.value = "";
+  });
+}
+
+async function configureInvitationView(token = invitationFragmentToken(location.hash)) {
   clearInvitationContext();
-  const rawFragment = location.hash.slice(1);
-  const parameters = new URLSearchParams(rawFragment);
-  invitationToken = parameters.get("token") || (rawFragment.includes("=") ? "" : rawFragment);
+  invitationToken = token;
   invitationKind = "member";
   history.replaceState(null, "", "/join");
   clearSensitiveDOM();
@@ -14882,12 +15043,17 @@ async function configureInvitationView() {
   hide("login-view");
   hide("recover-view");
   show("join-view");
+  hide("invitation-entry");
+  hide("invitation-retry");
+  byId("invitation-input").value = "";
+  setLocalMessage(byId("invitation-entry"));
   const form = byId("join-form");
+  hide(form);
   form.reset();
-  const passwordFields = form.querySelector(".password-fields");
-  passwordFields.classList.add("hidden");
-  all("input", passwordFields).forEach((input) => { input.required = false; });
+  checkJoinUsername(form.elements.username);
+  syncPasswordFields(form, false);
   setBusy(form, false);
+  setLocalMessage(form);
   for (const id of ["group-invitation-join", "group-invitation-logout", "login"]) setBusy(byId(id), false);
   setBusy(byId("password-login-form"), false);
   byId("group-invitation-title").textContent = "申请加入群组";
@@ -14896,7 +15062,7 @@ async function configureInvitationView() {
   setLocalMessage(byId("group-invitation-view"));
   byId("join-eyebrow").textContent = "接受邀请";
   byId("join-title").textContent = `加入${brandName}`;
-  byId("join-help").textContent = "设置资料后，选择 Passkey 或密码作为首个登录方式。";
+  byId("join-help").textContent = "正在检查邀请…";
   for (const id of ["join-username", "join-display"]) {
     show(id);
     const input = byId(id).querySelector("input");
@@ -14907,20 +15073,24 @@ async function configureInvitationView() {
   submit.textContent = "完成注册";
   submit.disabled = true;
   if (!invitationToken) {
-    setLocalMessage(form, "邀请链接缺少令牌，无法继续。请向 Owner 重新索取链接。");
+    showInvitationEntry("请粘贴邀请码或完整链接。如果刚刚刷新了页面，也可以重新打开原邀请链接。");
     return;
   }
   const current = invitationRequestCurrent();
-  setLocalMessage(form, "正在检查邀请…", "ok");
   try {
     const invitation = await api("/auth/invitations/inspect", {method: "POST", body: JSON.stringify({invitation_token: invitationToken})}, current);
     requireCurrentRequest(current);
+    if (!["owner_bootstrap", "member", "group", "recovery"].includes(invitation.kind) ||
+        !["active", "expired", "revoked", "full"].includes(invitation.status)) {
+      showInvitationEntry("暂时无法确认邀请状态。请稍后重新检查。", true);
+      return;
+    }
     inspectedInvitation = invitation;
     invitationKind = inspectedInvitation.kind;
-    if (!["owner_bootstrap", "member", "group", "recovery"].includes(invitationKind)) throw new Error("不支持的邀请类型。");
-    setLocalMessage(form);
   } catch (error) {
-    if (current()) setLocalMessage(form, friendlyError(error));
+    if (!current()) return;
+    if (error.code === "invitation_invalid") showInvitationEntry("邀请无效。请检查原链接是否完整，或向邀请人索取新邀请。");
+    else showInvitationEntry("暂时无法检查邀请。请确认网络连接后重新检查，无需再次粘贴。", true);
     return;
   }
   if (invitationKind === "group") {
@@ -14940,9 +15110,20 @@ async function configureInvitationView() {
     if (current()) renderGroupInvitation();
     return;
   }
+  // Group links above can still report an earlier application after expiry.
+  if (inspectedInvitation.status !== "active") {
+    if (inspectedInvitation.status === "full" && invitationKind === "member") {
+      showInvitationEntry("邀请名额已满。可以稍后重新检查，或联系邀请人获取新邀请。", true);
+    } else {
+      const reason = {expired: "已过期", revoked: "已撤销", full: "已使用"}[inspectedInvitation.status];
+      showInvitationEntry("此邀请" + reason + "。请联系邀请人获取新邀请。");
+    }
+    return;
+  }
+  byId("join-help").textContent = "设置资料后，选择 Passkey 或密码作为首个登录方式。";
   if (invitationKind === "recovery") {
     byId("join-eyebrow").textContent = "账号恢复邀请";
-    byId("join-title").textContent = "为账号创建新的 Passkey";
+    byId("join-title").textContent = "设置新的登录凭据";
     byId("join-help").textContent = "此一次性链接已绑定到待恢复账号；无需填写用户名或显示名称。成功后旧会话和旧恢复码将失效。";
     for (const id of ["join-username", "join-display"]) {
       hide(id);
@@ -14953,13 +15134,14 @@ async function configureInvitationView() {
     form.querySelector("button[type=submit]").textContent = "恢复账号";
   }
   if (invitationKind === "member" && inspectedInvitation.requires_approval) byId("join-help").textContent = "设置资料与登录凭证后提交申请。请保存恢复码，等待 Owner 批准后再登录。";
+  show(form);
   submit.disabled = false;
 }
 
 function applyWebAuthnSupport() {
   if (webAuthnSupported()) return;
   const message = "此浏览器不支持 WebAuthn Passkey。请使用支持 Passkey 的现代浏览器，并确认站点通过 HTTPS 访问。";
-  const visibleAuth = all("#login-view, #join-view, #recover-view").find((view) => !view.classList.contains("hidden"));
+  const visibleAuth = all("#login-view, #join-form, #recover-view").find((view) => !view.closest(".hidden"));
   if (visibleAuth) notice(message + "你仍可使用密码。", "info");
   byId("webauthn-warning").textContent = message;
   show("webauthn-warning");
@@ -15641,8 +15823,10 @@ function bindUI() {
   bindAsync("identity-link-unlink", "click", unlinkIdentity, "正在解绑…", identityLinkCurrent);
   bindAsync("login", "click", login, "等待 Passkey…", loginRequestCurrent);
   bindAsync("password-login-form", "submit", passwordLogin, "登录中…", loginRequestCurrent);
+  bindAsync("invitation-entry", "submit", checkEnteredInvitation, "检查中…");
+  bindAsync("invitation-retry", "click", checkEnteredInvitation, "检查中…");
   bindAsync("join-form", "submit", register, "提交中…", invitationRequestCurrent);
-  bindAsync("recover-form", "submit", recover, "等待 Passkey…");
+  bindAsync("recover-form", "submit", recover, "恢复中…");
   bindAsync("logout", "click", async () => {
     loggingOut = true;
     resetUserUpstreamAccess();
@@ -15778,13 +15962,14 @@ function bindUI() {
     if (!reauthReject) return;
     cancelReauthentication();
   });
+  window.addEventListener("pagehide", () => { byId("invitation-input").value = ""; });
+  const joinUsername = byId("join-form").elements.username;
+  joinUsername.addEventListener("input", (event) => {
+    if (!event.isComposing) checkJoinUsername(joinUsername);
+  });
+  joinUsername.addEventListener("compositionend", () => checkJoinUsername(joinUsername));
   all("#join-form select[name=login_method], #recover-form select[name=login_method]").forEach((select) => {
-    select.addEventListener("change", () => {
-      const fields = select.closest("form").querySelector(".password-fields");
-      const password = select.value === "password";
-      fields.classList.toggle("hidden", !password);
-      all("input", fields).forEach((input) => { input.required = password; });
-    });
+    select.addEventListener("change", () => syncPasswordFields(select.form, select.value === "password"));
   });
   byId("personal-tab").addEventListener("click", () => showUsageTab("personal"));
   byId("global-tab").addEventListener("click", () => showUsageTab("global"));

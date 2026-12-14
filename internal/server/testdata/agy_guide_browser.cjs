@@ -117,9 +117,11 @@ async function main() {
     assert.equal(await page.locator(`#guide-os-${detected}`).getAttribute("aria-selected"), "true");
     assert.equal(await page.locator("#guide-tab-opencode").getAttribute("aria-selected"), "true");
     assert.equal(await page.locator("#guide-prepare").isVisible(), false);
-    assert.equal(await page.locator("#guide-os-switcher").isVisible(), false);
+    assert.equal(await page.locator("#guide-os-switcher").isVisible(), true);
     assert.equal(await page.locator("#guide-opencode-base-url").textContent(), origin + "/v1");
     const openSetup = page.locator("#guide-opencode-download");
+    assert.equal(await openSetup.isVisible(), detected === "windows");
+    await page.locator("#guide-os-windows").click();
     const setupDialog = page.locator("#opencode-download-dialog");
     const confirmSetup = page.locator("#opencode-download-confirm");
     const retrySetup = page.locator("#opencode-download-retry");
@@ -187,8 +189,9 @@ async function main() {
     assert.ok(!guideText.includes("本机 AGY"));
     assert.ok(!guideText.includes("configure-codex.bat"));
 
-    const cards = {codex: ["#guide-codex", "#guide-codex-desktop", "#guide-codex-ide"], claude: ["#guide-claude", "#guide-claude-desktop", "#guide-claude-ide"], agy: ["#guide-agy"]};
+    const cards = {opencode: ["#guide-opencode-cli"], codex: ["#guide-codex", "#guide-codex-desktop", "#guide-codex-ide"], claude: ["#guide-claude", "#guide-claude-desktop", "#guide-claude-ide"], agy: ["#guide-agy"]};
     const osCode = {
+      opencode: {windows: ["#guide-opencode-desktop", "#guide-opencode-run-code"], unix: ["#guide-opencode-cli details"]},
       codex: {windows: ["#guide-codex-desktop-install-windows-code"], unix: []},
       claude: {windows: ["#guide-claude-install-windows-code"], unix: ["#guide-claude-install-unix-code"]},
       agy: {windows: ["#guide-agy-install-windows-code"], unix: ["#guide-agy-install-unix-code"]},
@@ -205,6 +208,19 @@ async function main() {
         const windows = platform === "windows";
         for (const id of osCode[provider].windows) assert.equal(await page.locator(id).isVisible(), windows, `${id} on ${platform}`);
         for (const id of osCode[provider].unix) assert.equal(await page.locator(id).isVisible(), !windows, `${id} on ${platform}`);
+        if (provider === "opencode") {
+          const cli = page.locator("#guide-opencode-cli");
+          const label = await page.locator(`#guide-os-${platform}`).innerText();
+          assert.deepEqual(await cli.locator("h4:visible").allInnerTexts(), windows ? ["Windows CLI", "VS Code"] : [`${label} CLI`, "配置 Gateway", "VS Code"]);
+          assert.equal(await cli.locator("kbd:visible").innerText(), platform === "macos" ? "⇧⌘X" : "Ctrl+Shift+X");
+          assert.equal(await cli.locator("#guide-opencode-linux-install-code").isVisible(), platform === "linux");
+          assert.equal(await openSetup.isVisible(), windows);
+          if (!windows) {
+            await cli.locator("summary").click();
+            assert.equal(await page.locator("#guide-opencode-base-url").isVisible(), true);
+            await cli.locator("summary").click();
+          }
+        }
         for (const button of await guide.locator("[data-copy-target]:visible").all()) {
           const target = await button.getAttribute("data-copy-target");
           await button.click();
@@ -245,6 +261,10 @@ async function main() {
       await page.evaluate(() => document.activeElement?.blur());
     };
     await page.locator("#guide-tab-opencode").click();
+    assert.equal(await page.locator("#guide-os-macos").getAttribute("aria-selected"), "true");
+    assert.equal(await openSetup.isVisible(), false);
+    await guide.screenshot({path: path.join(screenshots, "opencode-guide-macos.png"), style: screenshotStyle});
+    await select("opencode", "windows");
     await guide.screenshot({path: path.join(screenshots, "opencode-guide-desktop.png"), style: screenshotStyle});
     await select("codex", "windows");
     await guide.screenshot({path: path.join(screenshots, "usage-guide-desktop.png"), style: screenshotStyle});
@@ -257,8 +277,14 @@ async function main() {
       await select(provider, "windows");
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `mobile ${provider} guide must not overflow horizontally`);
     }
-    await page.locator("#guide-tab-opencode").click();
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "mobile OpenCode guide must not overflow horizontally");
+    for (const platform of ["macos", "linux"]) {
+      await select("opencode", platform);
+      const example = page.locator("#guide-opencode-cli summary");
+      await example.click();
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `mobile OpenCode ${platform} guide must not overflow horizontally`);
+      await example.click();
+    }
+    await select("opencode", "windows");
     await guide.screenshot({path: path.join(screenshots, "opencode-guide-mobile.png"), style: screenshotStyle});
     await openSetup.click();
     await planModel.locator('option[value="gpt-6.2-astra"]').waitFor({state: "attached"});

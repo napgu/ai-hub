@@ -99,7 +99,18 @@ test("initial markup already shows the default OpenCode panel", () => {
   assert.deepEqual(ui.elements["data-guide-os"].map((block) => block.hidden), before.blocks);
   assert.deepEqual(visiblePanels(ui), ["opencode"]);
   assert.equal(ui.node("guide-prepare").hidden, true);
-  assert.equal(ui.node("guide-os-switcher").hidden, true);
+  assert.equal(ui.node("guide-os-switcher").hidden, false);
+});
+
+test("OpenCode follows the detected system and keeps a manual choice across clients and data refreshes", () => {
+  const ui = dashboard({platform: "MacIntel"});
+  ui.run("state = null; renderGuide();");
+  assert.equal(ui.run("guideOS"), "macos");
+  assert.equal(ui.node("guide-opencode-desktop").hidden, true);
+  ui.run('showGuideOS("windows"); showGuideProvider("codex"); showGuideProvider("opencode"); renderGuide();');
+  assert.equal(ui.run("guideOS"), "windows");
+  assert.equal(ui.node("guide-opencode-desktop").hidden, false);
+  assert.equal(ui.node("guide-prepare").hidden, true);
 });
 
 test("provider tabs switch panels and ignore unknown names", () => {

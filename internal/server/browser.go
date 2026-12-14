@@ -587,17 +587,18 @@ type adminProject struct {
 }
 
 type adminAPIKey struct {
-	ID               string     `json:"id"`
-	Name             string     `json:"name"`
-	KeyPrefix        string     `json:"key_prefix"`
-	DeviceID         string     `json:"device_id"`
-	DefaultProjectID *string    `json:"default_project_id"`
-	Status           string     `json:"status"`
-	SecretAvailable  bool       `json:"secret_available"`
-	ModelAllowlist   []string   `json:"model_allowlist"`
-	CreatedAt        time.Time  `json:"created_at"`
-	ExpiresAt        time.Time  `json:"expires_at"`
-	LastUsedAt       *time.Time `json:"last_used_at"`
+	ID                   string     `json:"id"`
+	Name                 string     `json:"name"`
+	KeyPrefix            string     `json:"key_prefix"`
+	DeviceID             string     `json:"device_id"`
+	DefaultProjectID     *string    `json:"default_project_id"`
+	Status               string     `json:"status"`
+	SecretAvailable      bool       `json:"secret_available"`
+	ModelAllowlist       []string   `json:"model_allowlist"`
+	CreatedAt            time.Time  `json:"created_at"`
+	ExpiresAt            time.Time  `json:"expires_at"`
+	LastUsedAt           *time.Time `json:"last_used_at"`
+	HasSuccessfulRequest bool       `json:"has_successful_request"`
 }
 
 type adminPasskey struct {
@@ -649,6 +650,7 @@ func newAdminStateResponse(
 			Status: value.Status, SecretAvailable: value.SecretAvailable,
 			ModelAllowlist: models, CreatedAt: value.CreatedAt,
 			ExpiresAt: value.ExpiresAt, LastUsedAt: value.LastUsedAt,
+			HasSuccessfulRequest: value.HasSuccessfulRequest,
 		})
 	}
 	for _, value := range credentials {

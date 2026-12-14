@@ -117,17 +117,29 @@
           <button id="oidc-login" class="secondary hidden" type="button">使用吾水阁账号登录</button>
           <p id="oidc-link-guidance" class="muted hidden">请用本站密码或 Passkey 登录已有账号，再到账号管理完成吾水阁账号绑定。</p>
         </div>
-        <p class="auth-card-footer">无法登录？ <a href="/recover">使用恢复码</a></p>
+        <p class="auth-card-footer"><a href="/join">已有邀请码</a><span>无法登录？ <a href="/recover">使用恢复码</a></span></p>
       </section>
 
       <section id="join-view" class="panel auth-card hidden">
         <p class="eyebrow" id="join-eyebrow">接受邀请</p>
-        <h1 id="join-title">加入百川阁</h1>
-        <p id="join-help">设置资料后，选择 Passkey 或密码作为首个登录方式。</p>
-        <form id="join-form">
-          <label id="join-username">用户名
-            <input name="username" required minlength="3" maxlength="32" autocomplete="username" placeholder="例如：lin">
+        <h1 id="join-title" tabindex="-1" aria-describedby="join-help">加入百川阁</h1>
+        <p id="join-help" role="status" aria-live="polite"></p>
+        <button id="invitation-retry" type="button" class="secondary hidden">重新检查</button>
+        <form id="invitation-entry" class="hidden" autocomplete="off" method="post">
+          <label for="invitation-input">邀请码或邀请链接
+            <input id="invitation-input" type="text" required autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="粘贴邀请码或本站邀请链接" aria-describedby="invitation-input-error">
           </label>
+          <p id="invitation-input-error" class="form-message hidden" role="alert"></p>
+          <button type="submit">检查邀请</button>
+        </form>
+        <form id="join-form" class="hidden">
+          <div id="join-username">
+            <label>用户名
+              <input name="username" required autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="例如：lin" aria-describedby="join-username-help join-username-error">
+            </label>
+            <small id="join-username-help" class="muted">3–32 位，以英文字母开头，只能使用英文字母、数字、下划线或短横线，不区分大小写。</small>
+            <small id="join-username-error" role="status" aria-live="polite"></small>
+          </div>
           <label id="join-display">显示名称
             <input name="display_name" required maxlength="80" autocomplete="name" placeholder="例如：林舟">
           </label>
@@ -136,15 +148,16 @@
           </label>
           <div class="password-fields hidden">
             <label>新密码
-              <input name="password" type="password" minlength="8" maxlength="512" autocomplete="new-password">
+              <input name="password" type="password" minlength="8" maxlength="512" autocomplete="new-password" disabled>
             </label>
             <label>再次输入新密码
-              <input name="password_confirmation" type="password" minlength="8" maxlength="512" autocomplete="new-password">
+              <input name="password_confirmation" type="password" minlength="8" maxlength="512" autocomplete="new-password" disabled>
             </label>
           </div>
           <p class="form-message hidden" role="alert"></p>
-          <button type="submit">完成注册</button>
+          <button type="submit" disabled>完成注册</button>
         </form>
+        <a class="back-link" href="/">返回登录</a>
       </section>
 
       <section id="group-invitation-view" class="panel auth-card hidden" aria-labelledby="group-invitation-title">
@@ -184,10 +197,10 @@
           </label>
           <div class="password-fields hidden">
             <label>新密码
-              <input name="password" type="password" minlength="8" maxlength="512" autocomplete="new-password">
+              <input name="password" type="password" minlength="8" maxlength="512" autocomplete="new-password" disabled>
             </label>
             <label>再次输入新密码
-              <input name="password_confirmation" type="password" minlength="8" maxlength="512" autocomplete="new-password">
+              <input name="password_confirmation" type="password" minlength="8" maxlength="512" autocomplete="new-password" disabled>
             </label>
           </div>
           <p class="form-message hidden" role="alert"></p>
@@ -282,11 +295,25 @@
               <svg class="overview-landscape river-art" viewBox="0 55 760 363" preserveAspectRatio="xMaxYMax meet" aria-hidden="true" focusable="false"><use href="#river-landscape" width="760" height="470"/></svg>
               <div class="overview-welcome-copy">
                 <p class="eyebrow">YOUR AI WORKSPACE</p>
-                <h2>灵感汇流，从这里开始。</h2>
-                <p>你的模型、凭证与用量，都在这一处。</p>
-                <a class="button secondary" href="#guide">开始接入 <span aria-hidden="true">↗</span></a>
+                <h2 id="overview-headline">灵感汇流，从这里开始。</h2>
+                <p id="overview-hint">你的模型、凭证与用量，都在这一处。</p>
+                <button id="overview-start" type="button" class="button secondary">查看使用指导</button>
               </div>
             </div>
+            <article id="overview-onboarding" class="panel overview-onboarding hidden" aria-labelledby="onboarding-heading">
+              <div class="panel-heading">
+                <h2 id="onboarding-heading">首次接入</h2>
+                <span id="onboarding-progress" class="badge" aria-live="polite">0 / 3</span>
+              </div>
+              <ol id="onboarding" class="checklist"></ol>
+              <div class="setup-clients" role="group" aria-label="按客户端查看配置步骤">
+                <span>配置指南</span>
+                <button type="button" class="secondary" data-setup-client="opencode">OpenCode</button>
+                <button type="button" class="secondary" data-setup-client="codex">Codex</button>
+                <button type="button" class="secondary" data-setup-client="claude">Claude Code</button>
+                <button type="button" class="secondary" data-setup-client="agy">Antigravity</button>
+              </div>
+            </article>
             <div class="overview-scope"><p>我的账户与最近 7 天</p><div class="browser-handoff-entry"><span class="muted" data-browser-handoff-status>网页工作台接入未启用</span><button type="button" data-browser-handoff-open disabled>一键使用</button><button id="overview-refresh" type="button" class="text-button">刷新概览</button></div></div>
             <div class="metrics overview-personal-metrics">
               <article><span class="overview-metric-label"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M15 10h6m-6 4h6m-6-4a2 2 0 0 0 0 4m1-2h.01"/></svg>现金余额</span><strong id="overview-cash">—</strong><div class="quota-freshness"><small id="overview-billing-updated">正在加载本人账务…</small><button class="text-button quota-refresh" type="button" data-overview-billing-refresh aria-label="刷新现金余额与订阅额度">刷新</button></div><button class="text-button" type="button" data-overview-billing>查看账务</button></article>
@@ -311,11 +338,7 @@
                 <article class="panel"><div class="panel-heading"><h3>开放告警</h3><a href="#security" class="subtle-link">安全工具</a></div><div id="alert-summary" class="summary-list" aria-live="polite" aria-busy="true">正在加载告警…</div><p id="overview-alerts-updated" class="overview-updated"></p></article>
               </div>
             </section>
-            <article id="overview-onboarding" class="panel overview-onboarding">
-              <div id="onboarding-heading" class="panel-heading"><h2>首次接入</h2><span id="onboarding-progress" class="badge">0 / 3</span></div>
-              <ol id="onboarding" class="checklist"></ol>
-              <div id="onboarding-complete" class="overview-complete hidden"><span>接入已完成</span><a href="#guide" class="subtle-link">查看使用指导</a></div>
-            </article>
+            <div id="onboarding-complete" class="panel overview-onboarding is-complete overview-complete hidden"><span>接入已完成</span><a href="#guide" class="subtle-link">查看使用指导</a></div>
             <details class="overview-resources"><summary>设备与凭证 · <span id="metric-active-keys">—</span> 个活跃 API Keys</summary><div id="resource-summary" class="summary-list" aria-live="polite" aria-busy="true">正在加载资源…</div><a href="#resources" class="subtle-link">管理设备与 API Keys</a></details>
           </section>
 
@@ -379,7 +402,7 @@
                   <button id="guide-tab-agy" type="button" role="tab" aria-selected="false" aria-controls="guide-panel-agy" tabindex="-1" data-guide-provider-tab="agy">Google Antigravity</button>
                 </div>
               </div>
-              <div id="guide-os-switcher" class="guide-switcher-group hidden">
+              <div id="guide-os-switcher" class="guide-switcher-group">
                 <span id="guide-os-label" class="guide-switcher-label">操作系统</span>
                 <div class="guide-os-tabs" role="tablist" aria-labelledby="guide-os-label">
                   <button id="guide-os-windows" type="button" role="tab" aria-selected="true" aria-controls="guide-panels" class="active" data-guide-os-tab="windows">Windows</button>
@@ -412,7 +435,7 @@
 
             <div id="guide-panels" class="guide-panels">
               <div id="guide-panel-opencode" class="guide-panel" role="tabpanel" aria-labelledby="guide-tab-opencode" data-guide-provider-panel="opencode">
-                <article id="guide-opencode-desktop" class="guide-client panel" aria-labelledby="guide-opencode-desktop-title">
+                <article id="guide-opencode-desktop" class="guide-client panel" aria-labelledby="guide-opencode-desktop-title" data-guide-os="windows">
                   <div class="guide-step-body">
                     <div class="guide-step-title"><h3 id="guide-opencode-desktop-title">OpenCode 桌面端 · Windows 快速开始</h3><a href="https://opencode.ai/download" target="_blank" rel="noopener noreferrer">官方下载页 ↗</a></div>
                     <ol class="guide-steps guide-client-steps">
@@ -447,25 +470,27 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
                   <div class="guide-step-body">
                     <div class="guide-step-title"><h3 id="guide-opencode-cli-title">OpenCode CLI 与 VS Code</h3><a href="https://opencode.ai/docs/" target="_blank" rel="noopener noreferrer">官方文档 ↗</a></div>
                     <ol class="guide-steps guide-client-steps">
-                      <li>
+                      <li data-guide-os="windows">
                         <h4>Windows CLI</h4>
                         <p>安装 <a href="https://nodejs.org/en/download" target="_blank" rel="noopener noreferrer">Node.js LTS</a>，在新终端执行 <code>npm install -g @opencode/cli</code>。运行上方配置脚本后，在项目目录执行 <code>opencode</code>。</p>
                       </li>
-                      <li>
-                        <h4>VS Code</h4>
-                        <p>安装 OpenCode CLI 并完成对应系统的配置。在 VS Code 中打开项目目录，在集成终端运行 <code>opencode</code>。</p>
-                        <p>也可以按 <kbd>Ctrl+Shift+X</kbd> 打开扩展，搜索 <code>sst-dev.opencode</code> 并安装。安装后可从编辑器启动 OpenCode 会话。<a href="https://marketplace.visualstudio.com/items?itemName=sst-dev.opencode" target="_blank" rel="noopener noreferrer">OpenCode 扩展 ↗</a></p>
+                      <li class="hidden" data-guide-os="macos">
+                        <h4>macOS CLI</h4>
+                        <p>请按 <a href="https://opencode.ai/download" target="_blank" rel="noopener noreferrer">OpenCode 官方下载页 ↗</a> 的说明安装命令行工具，然后打开终端。</p>
                       </li>
-                      <li>
+                      <li class="hidden" data-guide-os="linux">
                         <h4>Linux CLI</h4>
-                        <p>运行官方安装命令，在 <code>~/.config/opencode/opencode.jsonc</code> 中按下方示例配置，再运行 <code>opencode</code>。</p>
                         <div class="code-card">
                           <div class="code-toolbar"><span>Linux 终端</span><button type="button" class="secondary copy-button" data-copy-target="guide-opencode-linux-install-code">复制安装命令</button></div>
                           <pre><code id="guide-opencode-linux-install-code">curl -fsSL https://opencode.ai/v2/install | bash</code></pre>
                         </div>
+                      </li>
+                      <li class="hidden" data-guide-os="macos linux">
+                        <h4>配置 Gateway</h4>
+                        <p>在 <a href="#keys">API Keys</a> 页面创建或查看当前设备的 Key。在启动 OpenCode 的环境中设置 <code>GATEWAY_API_KEY</code>，按下方示例配置 <code>~/.config/opencode/opencode.jsonc</code>。</p>
                         <details class="guide-platform">
-                          <summary>查看 Linux 配置示例</summary>
-                          <p>在启动 OpenCode 的环境中设置 <code>GATEWAY_API_KEY</code>，并把示例模型 ID 换成当前 Key 可以使用的 GPT 模型。已有配置时，合并相应字段。<a href="https://opencode.ai/docs/providers/#custom" target="_blank" rel="noopener noreferrer">官方自定义提供商说明 ↗</a></p>
+                          <summary>查看配置示例</summary>
+                          <p>把示例模型 ID 换成当前 Key 可以使用的 GPT 模型。已有配置时，合并相应字段。<a href="https://opencode.ai/docs/providers/#custom" target="_blank" rel="noopener noreferrer">官方自定义提供商说明 ↗</a></p>
                           <div class="code-card">
                             <div class="code-toolbar"><span>opencode.jsonc</span></div>
                             <pre><code>{
@@ -490,6 +515,12 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
 }</code></pre>
                           </div>
                         </details>
+                        <p>在项目目录运行 <code>opencode</code>，发送“请回复 OK”，再到 <a href="#usage">使用统计</a> 核对。</p>
+                      </li>
+                      <li>
+                        <h4>VS Code</h4>
+                        <p>安装 OpenCode CLI 并完成对应系统的配置。在 VS Code 中打开项目目录，在集成终端运行 <code>opencode</code>。</p>
+                        <p>也可以按 <kbd data-guide-os="windows linux">Ctrl+Shift+X</kbd><kbd class="hidden" data-guide-os="macos">⇧⌘X</kbd> 打开扩展，搜索 <code>sst-dev.opencode</code> 并安装。安装后可从编辑器启动 OpenCode 会话。<a href="https://marketplace.visualstudio.com/items?itemName=sst-dev.opencode" target="_blank" rel="noopener noreferrer">OpenCode 扩展 ↗</a></p>
                       </li>
                     </ol>
                   </div>
@@ -1049,7 +1080,7 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
                 </div>
                 <form id="recovery-invite-form" class="tool-block">
                   <h4>恢复邀请</h4>
-                  <p>为指定账号签发一次性 Passkey 恢复入口。</p>
+                  <p>为指定账号签发一次性恢复入口，可设置新密码或 Passkey。</p>
                   <label for="recovery-user-search">待恢复用户</label>
                   <div class="user-search">
                     <div class="user-search-control">

@@ -213,16 +213,17 @@ const apiKeyCoreColumns = `id, public_id, key_prefix, key_hash, user_id, device_
 	rpm_limit, concurrent_limit, daily_request_limit, daily_token_limit,
 	created_at, expires_at, last_used_at, secret_ciphertext IS NOT NULL, rotated_from_id`
 
-func scanAPIKeyCore(row rowScanner) (APIKey, error) {
+func scanAPIKeyCore(row rowScanner, extra ...any) (APIKey, error) {
 	var key APIKey
 	var allowlist []byte
-	err := row.Scan(
+	fields := []any{
 		&key.ID, &key.PublicID, &key.KeyPrefix, &key.KeyHash, &key.UserID, &key.DeviceID,
 		&key.DefaultProjectID, &key.Name, &key.Status, &allowlist, &key.RPMLimit,
 		&key.ConcurrentLimit, &key.DailyRequestLimit, &key.DailyTokenLimit,
 		&key.CreatedAt, &key.ExpiresAt, &key.LastUsedAt, &key.SecretAvailable,
 		&key.RotatedFromID,
-	)
+	}
+	err := row.Scan(append(fields, extra...)...)
 	if err == nil {
 		err = unmarshalStringArray(allowlist, &key.ModelAllowlist)
 	}
@@ -338,9 +339,23 @@ func (s *Store) GetAPIKey(ctx context.Context, userID, keyID string) (APIKey, er
 }
 
 func (s *Store) ListAPIKeys(ctx context.Context, userID string) ([]APIKey, error) {
+	// last_used_at includes failed attempts. Catalog discovery and token
+	// counting also do not prove the client completed a model call.
+	// Daily aggregates preserve this evidence after detail retention expires.
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT `+apiKeyCoreColumns+` FROM api_keys
-		WHERE user_id = $1 ORDER BY created_at DESC`, userID,
+		SELECT `+apiKeyCoreColumns+`, EXISTS (
+			SELECT 1 FROM usage_requests u
+			WHERE u.user_id = $1 AND u.api_key_id = k.id
+			  AND u.endpoint NOT IN ('models', 'messages.count_tokens')
+			  AND u.state IN ('completed', 'degraded')
+			  AND u.http_status BETWEEN 200 AND 299 AND u.error_code IS NULL
+		) OR k.id IN (
+			SELECT d.api_key_id FROM usage_daily d
+			WHERE d.user_id = $1 AND d.status_class = 2 AND d.error_code IS NULL
+			  AND d.endpoint NOT IN ('models', 'messages.count_tokens')
+			  AND d.request_count > d.error_count
+		) FROM api_keys k
+		WHERE k.user_id = $1 ORDER BY k.created_at DESC`, userID,
 	)
 	if err != nil {
 		return nil, mapDBError("list API keys", err)
@@ -348,10 +363,12 @@ func (s *Store) ListAPIKeys(ctx context.Context, userID string) ([]APIKey, error
 	defer rows.Close()
 	result := make([]APIKey, 0)
 	for rows.Next() {
-		key, err := scanAPIKeyCore(rows)
+		var successful bool
+		key, err := scanAPIKeyCore(rows, &successful)
 		if err != nil {
 			return nil, fmt.Errorf("scan API key: %w", err)
 		}
+		key.HasSuccessfulRequest = successful
 		result = append(result, key)
 	}
 	if err := rows.Err(); err != nil {

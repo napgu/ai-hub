@@ -13,7 +13,7 @@ const owner = {id: "owner", username: "owner", display_name: "团队管理员", 
 const member = {id: "member", username: "lin", display_name: "林同学", role: "member", status: "active"};
 const initial = (user) => ({user, recently_verified: true, login_methods: {password: true}, passkeys: [], projects: [],
   devices: [{id: "device", name: "开发工作站", status: "active"}],
-  api_keys: [{id: "key", device_id: "device", name: "工作凭证", key_prefix: "gw_test", status: "active", last_used_at: "2026-09-29T08:00:00Z"}]});
+  api_keys: [{id: "key", device_id: "device", name: "工作凭证", key_prefix: "gw_test", status: "active", has_successful_request: true, last_used_at: "2026-09-29T08:00:00Z"}]});
 const request = {requested_at: "2026-09-29T08:15:00Z", completed_at: "2026-09-29T08:16:00Z", request_id: "request-1", user_id: "member", username: "lin", display_name: "林同学",
   model: "gpt-6-astra", state: "completed", http_status: 200, device_id: "device", api_key_id: "key", input_tokens: 4200, output_tokens: 760,
   upstream_account_id: "codex-1", upstream_masked_email: "de***@example.test", conversation_hash: "conv-abcdefghijklmnopqrstuv"};
@@ -48,6 +48,7 @@ async function main() {
       if (url.pathname === "/static/favicon.svg") return send(fs.readFileSync(path.join(assets, "favicon.svg"), "utf8"), 200, "image/svg+xml");
       if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
       reads.push(url.pathname);
+      if (url.pathname === "/admin/state") return send(initial(identity));
       if (url.pathname === "/admin/billing/me") return send(billing(identity));
       if (url.pathname === "/admin/billing/users") return send({users: [owner, member]});
       if (url.pathname === "/admin/usage") return send(usage);

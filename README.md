@@ -704,15 +704,25 @@ Gateway；登录后的生成冒烟会等待 Gateway 就绪。回调或数据库�
 
 ## 客户端配置
 
-管理界面「使用指导」默认展示 OpenCode 的 Windows 桌面端官方下载与配置脚本。
+新用户可直接从概览添加设备、创建 API Key，并选择所用客户端的配置指南。
+发送测试消息后刷新概览。若最近有失败记录，点击“查看调用记录”可定位到对应
+Key 的近 7 天记录。进入新页面时从顶部开始，浏览器后退或前进会恢复原阅读位置。
+
+接入完成要求有未过期、已启用且绑定活跃设备的 Key，并能在该 Key 的请求明细或
+日汇总中查到成功调用。仅计入无错误的 HTTP 2xx 已完成请求（含降级成功），
+列出模型和统计令牌不计入。停用设备、Key 过期或清除全部相关记录后，可能再次
+显示接入引导。
+
+管理界面「使用指导」默认展示 OpenCode，按浏览器平台选择 Windows、macOS 或 Linux。
+切换客户端和刷新数据时会保留本页的系统选择。Windows 下提供桌面端官方下载与配置脚本。
 选择 Plan 规划和 Build 写代码的模型后下载脚本，在 Windows PowerShell 运行并输入
 Gateway Key。脚本会写入下载时的本站模型目录和两个默认模型，实际调用权限由 Gateway 检查。
-页面也提供 OpenCode 的 VS Code 扩展、Windows CLI 和 Linux 指导。
+三个系统都有 CLI 和 VS Code 扩展指南，macOS 和 Linux 共用用户级配置示例。
 
 OpenAI Codex、Claude 和 Google Antigravity 各有标签页，展示公共准备及 Windows、
 macOS、Linux 的安装、配置和启动步骤。Codex 有 CLI、桌面端和 IDE 扩展，Claude 有 Claude Code、桌面端（推荐第三方
-工具 CC Switch）和 IDE 扩展，Antigravity 只有 agy CLI。系统标签按浏览器平台自动选择，
-只保存在页面内存中。先安装 [Node.js LTS](https://nodejs.org/en/download)；Windows 按
+工具 CC Switch）和 IDE 扩展，Antigravity 只有 agy CLI。先安装
+[Node.js LTS](https://nodejs.org/en/download)；Windows 按
 Win+R，输入 `cmd` 打开命令提示符。Codex 使用 `npm install -g @openai/codex`，Claude
 Code 和 agy 使用页面列出的官方 Windows CMD 或 macOS / Linux 安装命令。
 

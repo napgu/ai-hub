@@ -768,6 +768,7 @@ nav a.active {
 
 .checklist {
   display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: .75rem;
   margin: 0;
   padding: 0;
@@ -778,9 +779,11 @@ nav a.active {
 .checklist li {
   position: relative;
   display: grid;
-  grid-template-columns: 2rem minmax(0, 1fr) auto;
+  grid-template-columns: 2rem minmax(0, 1fr);
   align-items: center;
   gap: .7rem;
+  color: var(--muted);
+  font-size: .9rem;
   counter-increment: onboarding;
 }
 
@@ -804,9 +807,27 @@ nav a.active {
   content: "✓";
 }
 
-.checklist small {
-  display: block;
-  color: var(--muted);
+.checklist li[aria-current] { color: var(--accent-text); }
+.checklist li[aria-current]::before { border: 2px solid var(--accent); color: var(--accent-text); }
+.setup-clients {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  margin-top: 1rem;
+  padding-top: .9rem;
+}
+.setup-clients > span { color: var(--muted); font-size: .85rem; margin-right: .6rem; }
+.setup-clients button { min-height: 44px; padding-inline: .75rem; }
+@media (max-width: 850px) {
+  #resources-keys { scroll-margin-top: 5rem; }
+}
+@media (max-width: 680px) {
+  .checklist { grid-template-columns: 1fr; gap: .55rem; }
+  .setup-clients { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .setup-clients > span { grid-column: 1 / -1; }
+  .setup-clients button.secondary { padding-inline: .25rem; min-width: 0; font-size: .82rem; }
 }
 
 .subtle-link {
@@ -3284,14 +3305,6 @@ dialog form {
     padding: 1rem;
   }
 
-  .checklist li {
-    grid-template-columns: 2rem minmax(0, 1fr);
-  }
-
-  .checklist li .text-button {
-    grid-column: 2;
-    justify-self: start;
-  }
 }
 
 .groups-layout {
@@ -3461,6 +3474,7 @@ dialog form {
 .overview-provider p { margin: .45rem 0 0; font-size: .9rem; }
 .overview-snapshot-error { color: var(--danger); }
 .overview-onboarding { margin-top: 1rem; }
+#overview-onboarding { margin-bottom: 1.25rem; }
 .overview-onboarding.is-complete { padding-block: .9rem; }
 .overview-complete > span { color: var(--accent-text); font-weight: 650; }
 .overview-resources { margin-top: 1rem; color: var(--muted); }
@@ -4092,6 +4106,10 @@ button:hover, .button:hover, nav a:hover { text-decoration: none; }
 .auth-actions { display: grid; gap: .55rem; margin: 0; }
 .auth-actions p { margin: 0; }
 .auth-card .auth-card-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .4rem 1rem;
   margin: 1.25rem 0 0;
   border-top: 1px solid var(--line);
   padding-top: 1rem;
@@ -4099,6 +4117,9 @@ button:hover, .button:hover, nav a:hover { text-decoration: none; }
   text-align: center;
   font-size: .83rem;
 }
+#join-username small { display: block; margin-top: .35rem; font-weight: 400; line-height: 1.5; }
+#join-username-error { color: var(--danger); }
+#join-username input[aria-invalid="true"] { border-color: var(--danger); }
 .auth-footer {
   display: flex;
   flex-wrap: wrap;
