@@ -36,7 +36,7 @@ func TestBrandNameAndMainSloganAreConsistent(t *testing.T) {
 		`<title>` + testBrandName + ` · ` + testBrandSlogan + `</title>`,
 		`<meta name="description" content="` + testBrandName + `：` + testBrandSlogan + `。`,
 		`aria-label="` + testBrandName + `首页"`,
-		`<span><strong>` + testBrandName + `</strong><small>BAICHUAN GE</small></span>`,
+		`<span><strong>` + testBrandName + `</strong><small>ai-hub</small></span>`,
 		`<p class="eyebrow">BAICHUAN GE · AI GATEWAY</p>`,
 		`<h2>众源成流，<br><span>聚流成渊。</span></h2>`,
 		`<h1>欢迎回到` + testBrandName + `</h1>`,
@@ -63,7 +63,7 @@ func TestBrandNameAndMainSloganAreConsistent(t *testing.T) {
 	callback := string(oidcCallbackHTML)
 	for _, required := range []string{
 		`<title>账号授权 · ` + testBrandName + `</title>`,
-		`<span><strong>` + testBrandName + `</strong><small>BAICHUAN GE</small></span>`,
+		`<span><strong>` + testBrandName + `</strong><small>ai-hub</small></span>`,
 		`<p class="eyebrow">BAICHUAN GE</p>`,
 		`<footer class="auth-footer">` + testBrandName + ` · ` + testBrandSlogan + `</footer>`,
 	} {
@@ -81,6 +81,20 @@ func TestBrandNameAndMainSloganAreConsistent(t *testing.T) {
 			if strings.Contains(content, retired) {
 				t.Fatalf("%s still contains retired brand wording %q", name, retired)
 			}
+		}
+	}
+}
+
+func TestBrandIconViews(t *testing.T) {
+	t.Parallel()
+
+	svg := string(faviconSVG)
+	if strings.Contains(svg, "WaterMiao") {
+		t.Fatal("favicon still contains the retired WaterMiao brand")
+	}
+	for _, view := range []string{"mark", "logo"} {
+		if !strings.Contains(svg, `<view id="`+view+`"`) {
+			t.Errorf("favicon is missing the %q view", view)
 		}
 	}
 }

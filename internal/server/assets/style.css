@@ -4084,11 +4084,11 @@ button:hover, .button:hover, nav a:hover { text-decoration: none; }
 }
 .auth-brand small {
   display: block;
-  margin-top: .2rem;
+  margin-top: .1rem;
   color: var(--muted);
-  font-size: .63rem;
+  font-size: .77rem;
   font-weight: 650;
-  letter-spacing: .13em;
+  letter-spacing: .21em;
 }
 .auth-header-actions { display: flex; align-items: center; gap: 1.2rem; }
 .account-center-link { font-size: .82rem; color: var(--muted); }
@@ -4107,7 +4107,7 @@ button:hover, .button:hover, nav a:hover { text-decoration: none; }
   isolation: isolate;
   display: flex;
   min-width: 0;
-  min-height: clamp(34rem, 65svh, 46rem);
+  min-height: clamp(34rem, max(44vw, 65svh), 46rem);
   flex-direction: column;
   justify-content: space-between;
   align-self: stretch;
@@ -4120,18 +4120,37 @@ button:hover, .button:hover, nav a:hover { text-decoration: none; }
 .story-landscape {
   position: absolute;
   z-index: -2;
-  inset: auto 0 0;
-  width: 100%;
-  height: 74%;
+  /* Let the irregular ink edges bleed past the panel. */
+  inset: auto -6px -6px;
+  width: calc(100% + 12px);
+  height: 62%;
 }
-.story-copy { max-width: 29rem; }
+.story-copy {
+  display: grid;
+  grid-template-columns: 57% 43%;
+  container-type: inline-size;
+}
+.story-logo {
+  grid-area: 1 / 2 / 3 / 3;
+  align-self: center;
+  width: 100%;
+  height: auto;
+  /* Blend the paper into the sky while keeping the ink legible in both themes. */
+  mix-blend-mode: multiply;
+  filter: brightness(1.12);
+}
+:root[data-theme="dark"] .story-logo {
+  mix-blend-mode: screen;
+  filter: brightness(1.12) invert(1) hue-rotate(180deg);
+}
 .brand-story .eyebrow {
   display: flex;
+  align-self: end;
   align-items: center;
   gap: .6rem;
   margin-bottom: 1.4rem;
   color: var(--accent-text);
-  font-size: .69rem;
+  font-size: clamp(.55rem, 1.68cqi, .69rem);
   font-weight: 650;
   letter-spacing: .15em;
 }
@@ -4143,13 +4162,15 @@ button:hover, .button:hover, nav a:hover { text-decoration: none; }
 .brand-story h2 {
   margin: 0;
   font-family: var(--serif);
-  font-size: clamp(2.8rem, 4.25vw, 4.55rem);
+  font-size: min(10.7cqi, 4.55rem);
   font-weight: 600;
   line-height: 1.27;
   letter-spacing: .035em;
 }
 .brand-story h2 span { color: var(--accent-text); }
 .story-intro {
+  grid-column: 1 / -1;
+  text-wrap: balance;
   margin: 1.2rem 0 0;
   color: var(--muted);
   font-size: .96rem;
@@ -4355,7 +4376,6 @@ body:has(#auth:not(.hidden)) #site-footer { border: 0; padding-top: 0; }
 @media (max-width: 900px) {
   .auth-layout { gap: 1.45rem; grid-template-columns: minmax(0, 1.12fr) minmax(19rem, 1fr); }
   .brand-story { --story-inset: 1.55rem; }
-  .brand-story h2 { font-size: clamp(2.3rem, 5.6vw, 3.1rem); }
 }
 @media (max-width: 850px) {
   .theme-switcher button { min-width: 44px; min-height: 44px; }
@@ -4369,7 +4389,7 @@ body:has(#auth:not(.hidden)) #site-footer { border: 0; padding-top: 0; }
   .auth-brand { gap: .5rem; }
   .auth-brand img { width: 36px; height: 36px; border-radius: 9px; }
   .auth-brand strong { font-size: 1.35rem; }
-  .auth-brand small { font-size: .55rem; }
+  .auth-brand small { font-size: .67rem; }
   .account-center-link { display: none; }
   .auth-layout {
     flex: 0 0 auto;
@@ -4380,7 +4400,10 @@ body:has(#auth:not(.hidden)) #site-footer { border: 0; padding-top: 0; }
     margin-block: .9rem 1.45rem;
   }
   .brand-story { --story-inset: 1rem; min-height: 10.3rem; }
-  .story-landscape { width: 100%; height: 100%; opacity: .64; }
+  .story-landscape {
+    height: 100%;
+    mask-image: linear-gradient(transparent 38%, rgb(0 0 0 / 50%));
+  }
   .brand-story::before {
     position: absolute;
     z-index: -1;
@@ -4388,11 +4411,9 @@ body:has(#auth:not(.hidden)) #site-footer { border: 0; padding-top: 0; }
     background: linear-gradient(90deg, var(--story-sky) 12%, transparent 92%);
     content: "";
   }
-  .brand-story .eyebrow { margin-bottom: .5rem; font-size: .57rem; letter-spacing: .1em; }
-  .brand-story .eyebrow::before { width: 1rem; }
-  .brand-story h2 { font-size: clamp(1.55rem, 6.1vw, 2.23rem); line-height: 1.4; }
-  .brand-story h2 br, .story-caption { display: none; }
-  .brand-story h2 span { display: inline-block; }
+  .brand-story .eyebrow { margin-bottom: .5rem; }
+  .brand-story h2 { font-size: min(10cqi, 2.35rem); line-height: 1.35; }
+  .story-caption { display: none; }
   .story-intro { max-width: 23em; margin-top: .5rem; font-size: .83rem; font-weight: 500; }
   .auth-page .auth-card { padding: 1.4rem; }
   .auth-footer { padding-block: .85rem; font-size: .72rem; }
@@ -4404,6 +4425,10 @@ body:has(#auth:not(.hidden)) #site-footer { border: 0; padding-top: 0; }
   .overview-welcome::before { background: linear-gradient(90deg, #173e35 10%, rgb(23 62 53 / 90%) 29%, rgb(23 62 53 / 30%) 100%); }
   .overview-welcome h2 { font-size: clamp(1.4rem, 6.3vw, 2rem); }
   .overview-welcome .button { min-height: 44px; }
+}
+@container (max-width: 22rem) {
+  .brand-story .eyebrow { letter-spacing: .06em; }
+  .brand-story .eyebrow::before { display: none; }
 }
 @media (max-width: 360px) {
   .auth-header .theme-switcher { gap: 0; }
