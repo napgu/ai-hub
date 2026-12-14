@@ -25,24 +25,43 @@ import (
 func TestMixedRoutingReachesSupplierBehindFullOfficialAccounts(t *testing.T) {
 	t.Run("full official accounts do not use up attempts", func(t *testing.T) {
 		// CPA refuses each pinned account at once: every slot is taken.
-		code, tried := runMixedSupplierOrdering(t, 6, http.StatusTooManyRequests, "upstream_concurrency_exceeded")
+		code, tried := runMixedSupplierOrdering(t, "/v1/responses", 6, http.StatusTooManyRequests, "upstream_concurrency_exceeded")
 		if code != "supplier_egress_unavailable" || len(tried) != 6 {
 			t.Fatalf("got %s after %d official accounts; want every full account offered and then the supplier", code, len(tried))
 		}
 	})
 	t.Run("upstream failures keep the attempt limit", func(t *testing.T) {
 		// These accounts reached the upstream and failed: each is a real attempt.
-		code, tried := runMixedSupplierOrdering(t, 6, http.StatusInternalServerError, "server_error")
+		code, tried := runMixedSupplierOrdering(t, "/v1/responses", 6, http.StatusInternalServerError, "server_error")
 		if code != "server_error" || len(tried) != mixedDispatchAttempts {
 			t.Fatalf("got %s after %d official accounts; want the upstream failure after %d attempts", code, len(tried), mixedDispatchAttempts)
 		}
 	})
 }
 
+func TestAlphaSearchMixedRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason, want string
+		status, attempts   int
+	}{
+		{"busy accounts yield to supplier", "upstream_concurrency_exceeded", "supplier_egress_unavailable", 429, 6},
+		{"old CPA yields to supplier", "missing_capability", "supplier_egress_unavailable", 503, 0},
+		{"no repeat after ambiguous server error", "server_error", "server_error", 500, 1},
+		{"no repeat after invalid success", "bad_search_response", "upstream_invalid_search_response", 200, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, tried := runMixedSupplierOrdering(t, gatewayproxy.AlphaSearchPath, 6, tc.status, tc.reason)
+			if code != tc.want || len(tried) != tc.attempts {
+				t.Fatalf("got %s after %d attempts, want %s after %d", code, len(tried), tc.want, tc.attempts)
+			}
+		})
+	}
+}
+
 // runMixedSupplierOrdering sends one new-conversation request while every
 // official account answers with status and code. It returns the request's
 // error code and the official accounts CPA was asked to use, in order.
-func runMixedSupplierOrdering(t *testing.T, officialCount, status int, code string) (string, []string) {
+func runMixedSupplierOrdering(t *testing.T, path string, officialCount, status int, code string) (string, []string) {
 	t.Helper()
 	f := newInvitationHTTPFixture(t)
 	s, ctx := f.s, t.Context()
@@ -132,7 +151,15 @@ func runMixedSupplierOrdering(t *testing.T, officialCount, status int, code stri
 			writeJSON(w, 200, map[string]string{"protocol": gatewayproxy.AccountAccessProtocolV1, "group_upstream_account_scope": gatewayproxy.GroupUpstreamAccountScopeV1})
 		case pluginPath("upstream-accounts/funding-layers"):
 			writeJSON(w, 200, map[string]string{"protocol": gatewayproxy.GroupUpstreamAccountLayersV1})
-		case "/v1/responses":
+		case pluginPath("upstream-accounts/alpha-search"):
+			if code == "missing_capability" {
+				http.NotFound(w, r)
+				return
+			}
+			writeJSON(w, 200, map[string]string{"protocol": "alpha_search_v1"})
+		case pluginPath("upstream-accounts/alpha-search/complete"):
+			writeJSON(w, 200, map[string]string{"status": "ok"})
+		case path:
 			var groups []struct {
 				AccountIDs []string `json:"account_ids"`
 			}
@@ -153,7 +180,11 @@ func runMixedSupplierOrdering(t *testing.T, officialCount, status int, code stri
 	useLedger(s, s.upstream)
 	s.anthropic, s.antigravity = nil, nil
 
-	r := httptest.NewRequest("POST", "/v1/responses", strings.NewReader(`{"model":"`+model+`","input":"hello","prompt_cache_key":"new-chat"}`))
+	bodyJSON := `{"model":"` + model + `","input":"hello","prompt_cache_key":"new-chat"}`
+	if path == gatewayproxy.AlphaSearchPath {
+		bodyJSON = `{"model":"` + model + `","id":"new-chat","commands":{"search_query":[{"q":"test"}]}}`
+	}
+	r := httptest.NewRequest("POST", path, strings.NewReader(bodyJSON))
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Authorization", "Bearer "+key.Token)
 	w := httptest.NewRecorder()

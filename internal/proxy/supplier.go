@@ -9,16 +9,54 @@ import (
 	"mime"
 	"net/http"
 	"net/http/httptrace"
+	"path"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/wsw/codex-gateway/internal/config"
 	"github.com/wsw/codex-gateway/internal/cpaprotocol"
 )
 
+// SupplierBaseURL has already validated the configured prefix. A search
+// must use the native route below that prefix with a supplier bearer.
+func validSupplierSearch(r *http.Request, provider, model, account string) bool {
+	u := r.URL
+	key, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	return provider == "codex" && config.ModelFamilyOf(model) == config.ModelFamilyGPT &&
+		upstreamAccountPattern.MatchString(account) && r.Method == http.MethodPost &&
+		u.User == nil && u.Opaque == "" && u.EscapedPath() == u.Path && path.Clean(u.Path) == u.Path &&
+		!u.ForceQuery && u.RawQuery == "" && u.Fragment == "" &&
+		len(r.Header.Values("Authorization")) == 1 && bearer && strings.TrimSpace(key) != ""
+}
+
 func ForwardSupplier(ctx context.Context, w http.ResponseWriter, outgoing *http.Request, client *http.Client, provider, path, model, account, conversation string) (Result, *Failure) {
-	if path == AlphaSearchPath {
+	// Match the logical search route and the actual request target in both
+	// directions. The supplier may be mounted under a custom base prefix.
+	if outgoing == nil || outgoing.URL == nil || (path == AlphaSearchPath) != strings.HasSuffix(outgoing.URL.Path, AlphaSearchPath) {
 		return Result{}, unsupportedAdapterRoute()
+	}
+	if path == AlphaSearchPath {
+		if !validSupplierSearch(outgoing, provider, model, account) {
+			return Result{}, unsupportedAdapterRoute()
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(outgoing.Context(), AlphaSearchTimeout)
+		defer cancel()
+		// Keep CPA's credentials and caller/session hints off supplier requests.
+		outgoing = outgoing.WithContext(ctx)
+		outgoing.Header = http.Header{
+			"Authorization": {outgoing.Header.Get("Authorization")},
+			"Accept":        {"application/json"},
+			"Content-Type":  {"application/json"},
+		}
+		outgoing.Trailer = nil
+		// Reuse the selected egress transport, but never follow a supplier
+		// redirect or attach cookies to the authenticated native endpoint.
+		client = &http.Client{
+			Transport: client.Transport, Timeout: client.Timeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
 	}
 	parser := &Client{}
 	var tools map[string]struct{}
@@ -39,7 +77,8 @@ func ForwardSupplier(ctx context.Context, w http.ResponseWriter, outgoing *http.
 		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
 		// In-process suppliers deliver the request without acquiring a connection.
 		WroteRequest: func(info httptrace.WroteRequestInfo) {
-			if info.Err == nil {
+			// Even a partial write is too late to safely replay a paid search.
+			if info.Err == nil || path == AlphaSearchPath {
 				connected.Store(true)
 			}
 		},
@@ -59,6 +98,9 @@ func ForwardSupplier(ctx context.Context, w http.ResponseWriter, outgoing *http.
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		result.CompletedAt = time.Now()
 		return result, sanitizeSupplierFailure(response)
+	}
+	if path == AlphaSearchPath {
+		return forwardAlphaSearchResponse(ctx, w, response, result)
 	}
 	media, _, err := mime.ParseMediaType(result.ContentType)
 	if response.StatusCode != http.StatusOK || err != nil || (media != "application/json" && media != "text/event-stream") {

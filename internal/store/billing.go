@@ -210,7 +210,7 @@ type BillingReservationParams struct {
 	// UpstreamProvider selects the account-pool namespace of every funding
 	// layer. Empty means Codex.
 	UpstreamProvider string
-	// OmitSellerQuota excludes Gateway-only routes on endpoints without local supplier dispatch.
+	// OmitSellerQuota excludes virtual seller-quota routes, not API key suppliers.
 	OmitSellerQuota bool
 	Now             time.Time
 }
@@ -556,6 +556,7 @@ func reserveBillingTx(ctx context.Context, tx *sql.Tx, params BillingReservation
 				return BillingReservation{}, err
 			}
 			params.PricingCatalogAsOf = ""
+			// Search accepts OAuth and real API keys, including local ones.
 			params.OmitSellerQuota = true
 			break
 		}

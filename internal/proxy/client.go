@@ -543,7 +543,7 @@ func (c *Client) ForwardWithOptions(ctx context.Context, w http.ResponseWriter, 
 		}
 		// The plugin's fallback slot lifetime must outlive the whole dispatch.
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, 2*time.Minute)
+		ctx, cancel = context.WithTimeout(ctx, AlphaSearchTimeout)
 		defer cancel()
 	}
 	requestBody := incoming.Body

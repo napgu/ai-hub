@@ -19,16 +19,25 @@ import (
 	"github.com/wsw/codex-gateway/internal/store"
 )
 
-// Use the real mux, model route, authorization, funding and quota tables.
-// Only the CPA plugin and its upstream search response are simulated.
-func TestAlphaSearchPostgresIntegration(t *testing.T) {
-	const model, account = "gpt-6-astra", "1122334455667788"
-	const request = `{"model":"alias","id":"session","commands":{"search_query":[{"q":"test"}]},"settings":{"model":"alias"},"stream":false}`
-	const result = `{"output":"ok","encrypted_output":"opaque","results":[{"future":true}]}`
+const (
+	searchTestModel       = "gpt-6-astra"
+	searchTestDeniedModel = "gpt-6.1-sol"
+	searchTestRequest     = `{"model":"alias","id":"session","commands":{"search_query":[{"q":"test"}]},"settings":{"model":"alias"},"stream":false}`
+	searchTestResult      = `{"output":"ok","encrypted_output":"opaque","results":[{"future":true}],"usage":{"input_tokens":100,"output_tokens":50}}`
+)
+
+type alphaSearchHTTPFixture struct {
+	invitationHTTPFixture
+	keyID, token, projectID string
+}
+
+func newAlphaSearchHTTPFixture(t *testing.T) alphaSearchHTTPFixture {
+	t.Helper()
 	f := newInvitationHTTPFixture(t)
 	s, repo, ctx := f.s, f.s.store, t.Context()
 	h := newResponsesWebSocketTestHarness(t)
 	s.config.KeyPepper = h.server.config.KeyPepper
+	s.config.APIKeyEncryptionKey = h.server.config.APIKeyEncryptionKey
 	s.config.BodyLimit = 64 << 20
 	s.config.SuppliersEnabled = true
 	s.config.Limits = config.Limits{KeyRPM: 100, UserRPM: 100, KeyConcurrent: 1, UserConcurrent: 1, GlobalConcurrent: 10, KeyRequestsPerDay: 3}
@@ -40,15 +49,12 @@ func TestAlphaSearchPostgresIntegration(t *testing.T) {
 	if err := repo.SyncModelAccessCatalog(ctx, pricing.ManageableModelNames()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.DB().ExecContext(ctx, `INSERT INTO upstream_accounts(id,provider,status,credential_kind) VALUES($1,'codex','available','oauth')`, account); err != nil {
-		t.Fatal(err)
-	}
 	device, err := repo.CreateDevice(ctx, store.CreateDeviceParams{UserID: f.owner.ID, Name: "Codex"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	key, err := repo.CreateAPIKey(ctx, store.CreateAPIKeyParams{
-		UserID: f.owner.ID, DeviceID: device.ID, Name: "Codex", ModelAllowlist: []string{model},
+		UserID: f.owner.ID, DeviceID: device.ID, Name: "Codex", ModelAllowlist: []string{searchTestModel},
 		PublicID: h.database.publicID, KeyPrefix: h.database.keyPrefix, KeyHash: h.database.keyHash,
 		SecretCiphertext: h.database.secretCiphertext, ExpiresAt: time.Now().Add(time.Hour),
 	})
@@ -59,8 +65,34 @@ func TestAlphaSearchPostgresIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.send(t, "PUT", "/admin/model-routes", map[string]any{"routes": []map[string]string{{"source_model": "alias", "target_model": model}}}, f.cookie, 200)
+	f.send(t, "PUT", "/admin/model-routes", map[string]any{"routes": []map[string]string{{"source_model": "alias", "target_model": searchTestModel}}}, f.cookie, 200)
 
+	return alphaSearchHTTPFixture{invitationHTTPFixture: f, keyID: key.ID, token: h.apiKey, projectID: project.ID}
+}
+
+// The supplier and CPA paths must preserve the same payload and only bill
+// the two valid responses. The third call is a malformed HTTP 200.
+func writeSearchTestResponse(t *testing.T, w http.ResponseWriter, r *http.Request, calls *atomic.Int32) {
+	t.Helper()
+	got, err := io.ReadAll(r.Body)
+	if err != nil || string(got) != strings.Replace(searchTestRequest, "alias", searchTestModel, 1) {
+		t.Errorf("wrong routed search payload: %s %v", got, err)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if calls.Add(1) == 3 {
+		_, _ = io.WriteString(w, `{"error":"failed"}`)
+		return
+	}
+	_, _ = io.WriteString(w, searchTestResult)
+}
+
+func TestAlphaSearchPostgresIntegration(t *testing.T) {
+	const account = "1122334455667788"
+	f := newAlphaSearchHTTPFixture(t)
+	s, repo, ctx := f.s, f.s.store, t.Context()
+	if _, err := repo.DB().ExecContext(ctx, `INSERT INTO upstream_accounts(id,provider,status,credential_kind) VALUES($1,'codex','available','oauth')`, account); err != nil {
+		t.Fatal(err)
+	}
 	var calls, releases atomic.Int32
 	cpa := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -76,21 +108,11 @@ func TestAlphaSearchPostgresIntegration(t *testing.T) {
 			writeJSON(w, 200, map[string]string{"status": "ok"})
 		case "/v1/alpha/search":
 			if r.Method != http.MethodPost || r.Header.Get("Authorization") != "Bearer internal" || r.Header.Get("X-Codex-Gateway-User") != f.owner.ID ||
-				r.Header.Get("X-Codex-Gateway-Affinity") != upstreamAffinityScope(s.config.KeyPepper, key.ID) {
+				r.Header.Get("X-Codex-Gateway-Affinity") != upstreamAffinityScope(s.config.KeyPepper, f.keyID) {
 				t.Error("missing search credentials or caller identity")
 			}
-			got, err := io.ReadAll(r.Body)
-			if err != nil || string(got) != strings.Replace(request, "alias", model, 1) {
-				t.Errorf("wrong routed search payload: %s %v", got, err)
-			}
 			reportAllocation(t, s, store.UpstreamProviderCodex, r, account)
-			w.Header().Set("Content-Type", "application/json")
-			if calls.Add(1) == 3 {
-				// A 200 with an invalid result is not a billable success.
-				_, _ = io.WriteString(w, `{"error":"failed"}`)
-				return
-			}
-			_, _ = io.WriteString(w, result)
+			writeSearchTestResponse(t, w, r, &calls)
 		default:
 			t.Errorf("unexpected CPA route %s", r.URL.Path)
 			http.NotFound(w, r)
@@ -101,15 +123,29 @@ func TestAlphaSearchPostgresIntegration(t *testing.T) {
 	s.upstream = withManagement(gatewayproxy.New(base, "internal"))
 	useLedger(s, s.upstream)
 
-	send := func(status int, want string) string {
+	f.checkSearchAccounting(t, account)
+	if calls.Load() != 3 || releases.Load() != 3 {
+		t.Fatalf("CPA calls=%d releases=%d", calls.Load(), releases.Load())
+	}
+}
+
+// Use the real mux, model route, authorization, funding and quota tables.
+func (f alphaSearchHTTPFixture) checkSearchAccounting(t *testing.T, account string) {
+	t.Helper()
+	s, repo, ctx := f.s, f.s.store, t.Context()
+	send := func(request string, status int, want string) string {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodPost, "/v1/alpha/search", strings.NewReader(request))
-		r.Header.Set("Authorization", "Bearer "+h.apiKey)
+		r.Header.Set("Authorization", "Bearer "+f.token)
 		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set("X-Codex-Project", project.Slug)
+		r.Header.Set("X-Codex-Project", "search")
+		r.Header.Set("Session_id", "private-session")
+		r.Header.Set("Cookie", "session=private")
+		r.Header.Set("OpenAI-Beta", "private-beta")
+		r.Header.Set("X-Client-Request-Id", "private-request")
 		w := httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, r)
-		if w.Code != status || !strings.Contains(w.Body.String(), want) {
+		if w.Code != status || !strings.Contains(w.Body.String(), want) || status == 200 && w.Body.String() != want {
 			t.Fatalf("got %d %s, want %d %s", w.Code, w.Body, status, want)
 		}
 		return w.Header().Get(httpx.RequestIDHeader)
@@ -126,26 +162,24 @@ func TestAlphaSearchPostgresIntegration(t *testing.T) {
 			AND NOT EXISTS(SELECT 1 FROM concurrency_leases WHERE request_id=$1)
 			FROM usage_requests u JOIN billing_reservations b USING(request_id)
 			JOIN quota_reservations q USING(request_id) WHERE request_id=$1`,
-			requestID, model, project.ID, account, key.ID, state, cost).Scan(&ok)
+			requestID, searchTestModel, f.projectID, account, f.keyID, state, cost).Scan(&ok)
 		if err != nil || !ok {
 			t.Fatalf("search %s did not settle as %s for %s USD: %v", requestID, state, cost, err)
 		}
 	}
+	send(`{"model":"`+searchTestDeniedModel+`"}`, 403, "model_not_allowed")
 	// A zero price still exercises permission, allocation, usage and quota.
-	check(send(200, result), "completed", "0")
+	check(send(searchTestRequest, 200, searchTestResult), "completed", "0")
 	price := invitationResponse(t, f.send(t, "GET", alphaSearchPricePath, nil, f.cookie, 200))
 	f.send(t, "PUT", alphaSearchPricePath, map[string]any{"usd_per_request": "0.0123", "revision": price["revision"], "operation_id": uuid.NewString(), "reason": "search integration test"}, f.cookie, 200)
-	send(429, "insufficient_quota")
+	send(searchTestRequest, 429, "insufficient_quota")
 	if _, err := repo.PutSubscription(ctx, store.PutSubscriptionParams{
 		BillingWriteParams: store.BillingWriteParams{OperationID: uuid.NewString(), ActorUserID: f.owner.ID, Reason: "test searches"},
-		UserID:             f.owner.ID, Name: "Search test", ModelIDs: []string{model}, Tier: store.BillingTierDay, AllowanceUSD: "1",
+		UserID:             f.owner.ID, Name: "Search test", ModelIDs: []string{searchTestModel}, Tier: store.BillingTierDay, AllowanceUSD: "1",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	check(send(200, result), "completed", "0.0123")
-	check(send(502, "upstream_invalid_search_response"), "failed", "0")
-	send(429, "quota_daily_requests_exceeded")
-	if calls.Load() != 3 || releases.Load() != 3 {
-		t.Fatalf("CPA calls=%d releases=%d", calls.Load(), releases.Load())
-	}
+	check(send(searchTestRequest, 200, searchTestResult), "completed", "0.0123")
+	check(send(searchTestRequest, 502, "upstream_invalid_search_response"), "failed", "0")
+	send(searchTestRequest, 429, "quota_daily_requests_exceeded")
 }

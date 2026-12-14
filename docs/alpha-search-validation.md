@@ -15,8 +15,9 @@
 如需回滚请按[运维手册](operations.md)恢复与目标版本匹配的数据库备份。
 
 CPA 仍锁定为 v8.1.22。插件代码随镜像构建，只有 CPA 版本号相同不能说明插件已更新。
-网关在发送搜索正文前检查插件的 `alpha_search_v1` 能力，缺失时返回
-`503 upstream_search_protocol_unavailable`，该检查只影响搜索。
+网关在向 CPA 发送搜索正文前检查插件的 `alpha_search_v1` 能力。缺失时可转给其他合格的 API Key
+供应商。仅有 OAuth 路径时，缺少该能力会返回 `503 upstream_search_protocol_unavailable`。
+已部署 `0070_alpha_search.sql` 和搜索插件的站点，只需更新网关即可获得供应商转发支持。
 
 ## 单价和结算
 
@@ -43,8 +44,10 @@ Owner 在“模型定价 → Alpha Search 联网搜索”设置全站单价并�
 ## 转发和隔离
 
 仅开放 `POST /v1/alpha/search`。网关拒绝超过 16 MiB 的请求，校验顶层模型和会话字段。
-用户路由命中后只替换顶层模型，按目标 Codex 模型验证权限。请求由 CPA 的独立搜索接口执行，
-使用授权的 Codex OAuth 账号、该账号的出口和会话并发限制。没有合格账号时不会切换到 API Key 供应商。
+用户路由命中后只替换顶层模型，按目标 Codex 模型验证权限。OAuth 账号经 CPA 的独立搜索接口执行。
+启用 `SUPPLIERS_ENABLED=true` 后，网关也会按资金来源、账号授权、模型范围、权重和并发上限
+选择 [Codex API Key 供应商](model-suppliers.md#codex-联网搜索)，通过该账号配置的出口转发。
+两条路径均验证完整的 JSON 响应，按成功请求计费。供应商路径不依赖 CPA 的搜索插件能力。
 
 CPA 的独立搜索路径没有常规生成请求的完整调度元数据和完成回调。插件依据网关认证后的
 API Key 作用域隔离会话，在选号后报告账号归因。网关在请求结束时用管理凭据和一次性请求标识
@@ -60,11 +63,14 @@ API Key 作用域隔离会话，在选号后报告账号归因。网关在请求
   和本地 HTTPS 上游，验证了指定账号出口、账号归因、不同 Key 的会话隔离与并发释放。
   未使用真实供应商账号。
 - 通过 Chromium 检查了桌面和手机定价页、保存单价、恢复免费以及搜索用量标识。
+- 使用本地 HTTPS 供应商和带认证的 CONNECT 代理，验证了自定义路径前缀、凭据隔离、模型权限、
+  CPA 账号列表不可用时的供应商转发、按次结算和配额释放。本站供应商测试覆盖商家授权、撤回同意、
+  自用免扣费和逐跳账号归属。混合调度测试覆盖官方账号并发已满、旧插件以及异常响应不重放。
 
 可在配置了独立测试库的环境中复测网关。请将 `TEST_DATABASE_URL` 指向可丢弃的测试库。
 
 ```sh
-go test -count=1 -tags=integration -run 'AlphaSearch|TestEmbeddedMigrationsCoverRequiredSchema' \
+go test -count=1 -tags=integration -run 'AlphaSearch|TestLocalSupplierGatewayIntegration|TestEmbeddedMigrationsCoverRequiredSchema' \
   ./internal/store ./internal/server ./internal/proxy
 ```
 

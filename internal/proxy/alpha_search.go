@@ -15,10 +15,12 @@ import (
 	"github.com/wsw/codex-gateway/internal/cpaprotocol"
 )
 
-// AlphaSearchPath is CPA's standalone, non-streaming Codex search route.
-const AlphaSearchPath = "/v1/alpha/search"
-
 const (
+	// AlphaSearchPath is the standalone, non-streaming Codex search route.
+	AlphaSearchPath = "/v1/alpha/search"
+	// AlphaSearchTimeout bounds dispatch and response reads on both transports.
+	AlphaSearchTimeout = 2 * time.Minute
+
 	alphaSearchHeader           = "X-Codex-Gateway-Alpha-Search"
 	alphaSearchProtocol         = "alpha_search_v1"
 	maxAlphaSearchResponseBytes = 32 << 20
@@ -90,7 +92,14 @@ func forwardAlphaSearchResponse(ctx context.Context, w http.ResponseWriter, resp
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, maxAlphaSearchResponseBytes+1))
 	if err != nil {
-		return result, transportFailure(ctx, err)
+		// Never retain errors that could carry raw supplier response data.
+		if ctx.Err() != nil {
+			return result, transportFailure(ctx, ctx.Err())
+		}
+		if isTimeout(err) {
+			return result, transportFailure(ctx, context.DeadlineExceeded)
+		}
+		return result, invalidSearchResponse()
 	}
 	if len(data) > maxAlphaSearchResponseBytes || !validAlphaSearchResponse(data) {
 		return result, invalidSearchResponse()

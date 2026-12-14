@@ -9,11 +9,14 @@ import (
 
 	"github.com/wsw/codex-gateway/internal/config"
 	"github.com/wsw/codex-gateway/internal/httpx"
+	gatewayproxy "github.com/wsw/codex-gateway/internal/proxy"
 )
 
+const maxSearchIDBytes = 4096
+
 // Only inspect the controls used for session selection or transport. Keep the
-// original input, commands, settings and any future fields intact for CPA.
-func validateAlphaSearch(w http.ResponseWriter, r *http.Request, prepared preparedAPIRequest, limit int64) bool {
+// original input, commands, settings and any future fields intact upstream.
+func validateAlphaSearch(w http.ResponseWriter, r *http.Request, prepared *preparedAPIRequest, limit int64) bool {
 	// A model route can increase the length after the incoming size check.
 	if prepared.body.replayBytes > limit {
 		badJSON(w, r, &http.MaxBytesError{Limit: limit})
@@ -39,15 +42,47 @@ func validateAlphaSearch(w http.ResponseWriter, r *http.Request, prepared prepar
 		badJSON(w, r, err)
 		return false
 	}
-	if id := controls.ID.value; id != nil && (len(*id) > 4096 || strings.IndexFunc(*id, unicode.IsControl) >= 0) {
-		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid_search_id", "搜索会话 ID 无效")
-		return false
+	if id := controls.ID.value; id != nil {
+		if len(*id) > maxSearchIDBytes || strings.IndexFunc(*id, unicode.IsControl) >= 0 {
+			httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid_search_id", "搜索会话 ID 无效")
+			return false
+		}
+		prepared.searchID = strings.TrimSpace(*id)
 	}
 	if stream := controls.Stream.value; stream != nil && *stream {
 		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "stream_not_supported", "Alpha Search 不支持流式响应")
 		return false
 	}
 	return true
+}
+
+// Only Codex session hints and the validated search id participate. The
+// caller-scoped hash stays local to the Gateway, including for large bodies.
+func alphaSearchConversation(header http.Header, id, scope string) string {
+	for _, name := range []string{"X-Codex-Parent-Thread-Id", "Thread-Id", "Thread_id", "Session-Id", "Session_id"} {
+		value := strings.TrimSpace(header.Get(name))
+		if value != "" && len(value) <= maxSearchIDBytes && strings.IndexFunc(value, unicode.IsControl) < 0 {
+			return mixedConversationHash(scope, value)
+		}
+	}
+	return mixedConversationHash(scope, id)
+}
+
+// Only retry a search when the previous account could not have served it.
+// A broken connection, malformed 200 or ambiguous 5xx may follow a billable
+// search. Never send a second copy in those cases.
+func alphaSearchRetryable(result gatewayproxy.Result, failure *gatewayproxy.Failure) bool {
+	switch result.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusMethodNotAllowed,
+		http.StatusTooManyRequests, http.StatusNotImplemented:
+		return true
+	case 0:
+		switch failure.Code {
+		case "supplier_egress_unavailable", "upstream_access_protocol_unavailable", "upstream_search_protocol_unavailable":
+			return true
+		}
+	}
+	return result.UpstreamAccountID == "" && (failure.Code == "upstream_allocation_unavailable" || failure.Code == "upstream_concurrency_exceeded")
 }
 
 // A control may be omitted, but must have one unambiguous, non-null value

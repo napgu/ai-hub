@@ -75,6 +75,7 @@ type preparedAPIRequest struct {
 	endpoint     string
 	model        string
 	serviceTier  string
+	searchID     string
 	body         *countingBody
 	gemini       bool
 	// anthropic marks the native Messages routes; claude marks every claude-*
@@ -127,7 +128,7 @@ func (s *Server) proxyCodex(w http.ResponseWriter, r *http.Request, upstreamPath
 			return
 		}
 		prepared.model, prepared.serviceTier, prepared.body = routing.Model, routing.ServiceTier, parsedBody
-		if upstreamPath == gatewayproxy.AlphaSearchPath && !validateAlphaSearch(w, r, prepared, limit) {
+		if upstreamPath == gatewayproxy.AlphaSearchPath && !validateAlphaSearch(w, r, &prepared, limit) {
 			_ = parsedBody.Close()
 			return
 		}
