@@ -14,6 +14,73 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
+func TestListAPIKeysSuccessfulRequest(t *testing.T) {
+	ctx := context.Background()
+	s := informationIntegrationStore(t, ctx)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	user := usageSummaryUser(t, ctx, s, "onboarding")
+	device := usageSummaryDevice(t, ctx, s, user.ID, "test")
+	want := make(map[string]bool)
+	for _, tc := range []struct {
+		name, endpoint, state string
+		status                int
+		errorCode             string
+		success               bool
+	}{
+		{"completed", "responses", "completed", 200, "", true},
+		{"degraded", "messages", "degraded", 200, "", true},
+		{"failed", "responses", "failed", 200, "", false},
+		{"cancelled", "responses", "cancelled", 200, "", false},
+		{"pending", "responses", "in_progress", 0, "", false},
+		{"http", "responses", "completed", 429, "", false},
+		{"error", "responses", "completed", 200, "stream_error", false},
+		{"catalog", "models", "completed", 200, "", false},
+		{"tokens", "messages.count_tokens", "completed", 200, "", false},
+	} {
+		key := usageSummaryKey(t, ctx, s, user.ID, device.ID, tc.name, now)
+		want[key.ID] = tc.success
+		requestID := "onboarding-request-" + tc.name
+		if _, err := s.BeginUsageRequest(ctx, BeginUsageRequestParams{
+			RequestID: requestID, UserID: user.ID, DeviceID: device.ID, APIKeyID: key.ID,
+			Model: "example", Endpoint: tc.endpoint, RequestedAt: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if tc.state == "in_progress" {
+			continue
+		}
+		if _, err := s.CompleteUsageRequest(ctx, CompleteUsageRequestParams{
+			RequestID: requestID, State: tc.state, HTTPStatus: tc.status,
+			ErrorCode: tc.errorCode, CompletedAt: now.Add(time.Second),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.RecordAPIKeyUse(ctx, key.ID, device.ID, now.Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkKeys := func() {
+		t.Helper()
+		keys, err := s.ListAPIKeys(ctx, user.ID)
+		if err != nil || len(keys) != len(want) {
+			t.Fatalf("ListAPIKeys returned %d keys, want %d, err %v", len(keys), len(want), err)
+		}
+		for _, key := range keys {
+			if key.HasSuccessfulRequest != want[key.ID] {
+				t.Errorf("%s: has_successful_request = %v, want %v", key.Name, key.HasSuccessfulRequest, want[key.ID])
+			}
+		}
+	}
+	checkKeys()
+	if err := s.AggregateUsageDay(ctx, now, "UTC"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DeleteUsageRequestsBefore(ctx, now.Add(time.Minute), 100); err != nil {
+		t.Fatal(err)
+	}
+	checkKeys()
+}
+
 func TestAPIKeyLifecyclePostgresIntegration(t *testing.T) {
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {

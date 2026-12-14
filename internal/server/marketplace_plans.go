@@ -138,19 +138,20 @@ func (s *Server) mySellerPlans(w http.ResponseWriter, r *http.Request) {
 }
 
 type sellerPlanInput struct {
-	UseOwnQuota    *bool
-	OperationID    string
-	Name           string
-	Description    string
-	PriceUSD       string
-	Tier           string
-	PeriodDays     int
-	AllowanceUSD   string
-	ModelIDs       []string
-	MinPeriodCount *int
-	Active         *bool
-	Version        *int64
-	PurchaseLimit  *int
+	UseOwnQuota           *bool
+	OperationID           string
+	Name                  string
+	Description           string
+	PriceUSD              string
+	Tier                  string
+	PeriodDays            int
+	AllowanceUSD          string
+	ModelIDs              []string
+	MinPeriodCount        *int
+	Active                *bool
+	Version               *int64
+	PurchaseLimit         *int
+	ExpectedPurchaseLimit *int
 }
 
 func (s *Server) decodeSellerPlan(w http.ResponseWriter, r *http.Request, updating bool) (sellerPlanInput, bool) {
@@ -164,12 +165,13 @@ func (s *Server) decodeSellerPlan(w http.ResponseWriter, r *http.Request, updati
 	}
 	if updating {
 		fields["version"] = &input.Version
+		fields["expected_purchase_limit"] = &input.ExpectedPurchaseLimit
 	}
 	if !s.decodeBillingPlanFields(w, r, fields) {
 		return input, false
 	}
 	if validateBillingOperation(input.OperationID, "卖家套餐") != nil || input.MinPeriodCount == nil || input.Active == nil ||
-		!validPlanPurchaseLimit(input.PurchaseLimit) ||
+		!validPlanPurchaseLimit(input.PurchaseLimit, input.ExpectedPurchaseLimit) ||
 		*input.MinPeriodCount < 1 || *input.MinPeriodCount > 99 || (updating && (input.Version == nil || *input.Version < 1)) ||
 		!validBillingPeriod(input.Tier, input.PeriodDays) || !s.validBillingModels(input.ModelIDs) {
 		s.billingInputError(w, r)
@@ -181,7 +183,8 @@ func (s *Server) decodeSellerPlan(w http.ResponseWriter, r *http.Request, updati
 func (input sellerPlanInput) params(write store.BillingWriteParams, planID string) store.SellerPlanParams {
 	params := store.SellerPlanParams{BillingWriteParams: write, UseOwnQuota: input.UseOwnQuota, PlanID: planID, Name: input.Name, Description: input.Description,
 		PriceUSD: input.PriceUSD, Tier: input.Tier, PeriodDays: input.PeriodDays, AllowanceUSD: input.AllowanceUSD,
-		ModelIDs: input.ModelIDs, MinPeriodCount: *input.MinPeriodCount, Active: *input.Active, PurchaseLimit: input.PurchaseLimit}
+		ModelIDs: input.ModelIDs, MinPeriodCount: *input.MinPeriodCount, Active: *input.Active,
+		PurchaseLimit: input.PurchaseLimit, ExpectedPurchaseLimit: input.ExpectedPurchaseLimit}
 	if input.Version != nil {
 		params.Version = *input.Version
 	}

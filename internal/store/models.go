@@ -164,6 +164,8 @@ type APIKey struct {
 	UserStatus         string
 	DeviceStatus       string
 	DefaultProjectSlug *string
+	// Populated by ListAPIKeys from retained request history only.
+	HasSuccessfulRequest bool
 }
 
 // APIKeyHistory is the non-secret durable identity retained after an active

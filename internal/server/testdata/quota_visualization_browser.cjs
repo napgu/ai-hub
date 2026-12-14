@@ -286,7 +286,11 @@ async function main() {
     await page.waitForFunction(() => document.getElementById("usage-models-time").dataset.state === "ready");
     assert.equal(await page.locator("#usage-details").isVisible(), false, "request list starts collapsed");
     assert.equal(reads.slice(usageStart).includes("/admin/usage"), false, "the request list is not read until expanded");
-    assert.equal(await page.locator("#usage-models-charged").textContent(), "US$6.4182");
+    assert.equal(await page.locator("#usage-models-charged").textContent(), "≈US$6.42");
+    assert.match(await page.locator("#usage-models-charged button").getAttribute("title"), /US\$6\.4182/);
+    await page.locator("#usage-models-charged button").click();
+    assert.equal(await page.locator("#money-value").textContent(), "6.418200000000", "the dialog preserves trailing zeros");
+    await page.keyboard.press("Escape");
     assert.equal(await page.locator("#usage-models-share .share-bar-segment").count(), 4, "models without charges get no segment");
     const widths = await page.locator("#usage-models-share .share-bar-segment").evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().width)));
     assert.ok(widths[0] > widths[1] && widths[1] > widths[2], `segment widths follow charges: ${widths}`);

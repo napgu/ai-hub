@@ -37,7 +37,8 @@ class Element {
 // Build stub elements from the real guide markup so the test also checks the
 // initial HTML state.
 function guideElements() {
-  const byAttribute = {"data-guide-provider-tab": [], "data-guide-provider-panel": [], "data-guide-os-tab": [], "data-guide-os": []};
+  const byAttribute = {"data-guide-provider-tab": [], "data-guide-provider-panel": [], "data-guide-os-tab": [], "data-guide-os": [],
+    "data-guide-mode-tab": [], "data-guide-mode": []};
   for (const [tag] of guideHTML.matchAll(/<[a-z][^>]*\sdata-guide-[a-z-]+="[^"]*"[^>]*>/g)) {
     const attributes = {};
     for (const [, name, value] of tag.matchAll(/\s([a-z-]+)="([^"]*)"/g)) attributes[name] = value;
@@ -99,7 +100,42 @@ test("initial markup already shows the default OpenCode panel", () => {
   assert.deepEqual(ui.elements["data-guide-os"].map((block) => block.hidden), before.blocks);
   assert.deepEqual(visiblePanels(ui), ["opencode"]);
   assert.equal(ui.node("guide-prepare").hidden, true);
-  assert.equal(ui.node("guide-os-switcher").hidden, true);
+  assert.equal(ui.node("guide-os-switcher").hidden, false);
+});
+
+test("OpenCode follows the detected system and keeps a manual choice across clients and data refreshes", () => {
+  const ui = dashboard({platform: "MacIntel"});
+  ui.run("state = null; renderGuide();");
+  assert.equal(ui.run("guideOS"), "macos");
+  assert.equal(ui.node("guide-opencode-desktop").hidden, true);
+  ui.run('showGuideOS("windows"); showGuideProvider("codex"); showGuideProvider("opencode"); renderGuide();');
+  assert.equal(ui.run("guideOS"), "windows");
+  assert.equal(ui.node("guide-opencode-desktop").hidden, false);
+  assert.equal(ui.node("guide-prepare").hidden, true);
+});
+
+test("quick setup is the default and manual mode persists independently of the client and system", () => {
+  const ui = dashboard();
+  const checkMode = (mode) => {
+    assert.equal(ui.run("guideMode"), mode);
+    const tabs = ui.elements["data-guide-mode-tab"];
+    assert.equal(tabs.length, 2);
+    assert.deepEqual(tabs.filter((tab) => tab.tabIndex === 0 && tab.getAttribute("aria-selected") === "true").map((tab) => tab.dataset.guideModeTab), [mode]);
+    for (const block of ui.elements["data-guide-mode"]) assert.equal(block.hidden, block.dataset.guideMode !== mode);
+  };
+  checkMode("quick");
+  ui.run('showGuideOS("windows"); showGuideMode("quick")');
+  assert.equal(ui.node("guide-opencode-fields").hidden, true);
+  ui.run('showGuideMode("manual"); showGuideMode("unknown"); showGuideProvider("claude"); state = null; renderGuide()');
+  checkMode("manual");
+  assert.equal(ui.node("guide-opencode-fields").hidden, false);
+  assert.equal(ui.node("guide-node-install").hidden, true);
+  ui.run('showGuideProvider("codex"); showGuideOS("macos"); renderGuide()');
+  checkMode("manual");
+  assert.equal(ui.node("guide-node-install").hidden, false);
+  ui.run('showGuideMode("quick"); showGuideProvider("opencode")');
+  checkMode("quick");
+  assert.equal(ui.node("guide-opencode-fields").hidden, false);
 });
 
 test("provider tabs switch panels and ignore unknown names", () => {
@@ -158,6 +194,9 @@ test("renderGuide keeps the selection and fills every configure command", () => 
   assert.deepEqual(visiblePanels(ui), ["agy"]);
   assert.equal(ui.node("guide-base-url").textContent, "https://gateway.example.test");
   assert.equal(ui.node("guide-opencode-base-url").textContent, "https://gateway.example.test/v1");
+  assert.equal(ui.node("guide-codex-base-url").textContent, "https://gateway.example.test/v1");
+  assert.equal(ui.node("guide-claude-base-url").textContent, "https://gateway.example.test");
+  assert.equal(ui.node("guide-agy-base-url").textContent, "https://gateway.example.test");
   for (const client of ["codex", "claude", "agy"]) {
     const command = ui.node(`guide-${client}-configure-code`).textContent;
     assert.ok(command.startsWith('node -e "'), client);

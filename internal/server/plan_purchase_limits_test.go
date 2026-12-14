@@ -80,6 +80,79 @@ func TestPlanPurchaseLimitIsOptionalAndBounded(t *testing.T) {
 	}
 }
 
+type sellerLimitTestRepository struct {
+	marketPlanRepository
+	updates []store.SellerPlanParams
+	err     error
+}
+
+func (r *sellerLimitTestRepository) UpdateSellerPlan(_ context.Context, p store.SellerPlanParams) (store.SellerPlan, error) {
+	r.updates = append(r.updates, p)
+	return store.SellerPlan{}, r.err
+}
+
+func TestPlanPurchaseLimitPreconditionOnUpdatesOnly(t *testing.T) {
+	for _, tc := range []struct{ role, path, base string }{
+		{store.UserRoleOwner, "/admin/billing/plans", strings.TrimSuffix(planTestCreate, "}")},
+		{store.UserRoleMember, "/admin/me/plans", `{"operation_id":"` + planTestOperationID + `","name":"Mine","price_usd":"1","tier":"day","period_days":1,"allowance_usd":"2","model_ids":["gpt-test"]`},
+	} {
+		t.Run(tc.role, func(t *testing.T) {
+			now := time.Now()
+			s, _ := newBillingSourceTestServer(t, tc.role, &now)
+			platform, seller := &billingPlanTestRepository{}, &sellerLimitTestRepository{}
+			s.billingPlanRepo, s.marketPlanRepo = platform, seller
+			s.marketplaceRepo = planPurchaseTestMarketplace{enabled: true}
+			base := tc.base + `,"min_period_count":1,"active":true`
+			put := func(fields string) *httptest.ResponseRecorder {
+				r := billingPlanTestRequest(http.MethodPut, tc.path+"/"+planPurchaseTestPlanID, base+`,"version":2,`+fields+`}`)
+				addBillingSourceTestSession(t, r)
+				w := httptest.NewRecorder()
+				s.mux.ServeHTTP(w, r)
+				return w
+			}
+			create := billingPlanTestRequest(http.MethodPost, tc.path, base+`,"purchase_limit":7,"expected_purchase_limit":0}`)
+			w := httptest.NewRecorder()
+			var ok bool
+			if tc.role == store.UserRoleOwner {
+				_, ok = s.decodeBillingPlan(w, create, false)
+			} else {
+				_, ok = s.decodeSellerPlan(w, create, false)
+			}
+			if ok || w.Code != http.StatusBadRequest {
+				t.Fatalf("creation accepted a precondition: %d %s", w.Code, w.Body)
+			}
+			for _, invalid := range []string{`"expected_purchase_limit":0`, `"purchase_limit":7,"expected_purchase_limit":-1`,
+				`"purchase_limit":7,"expected_purchase_limit":1000001`, `"purchase_limit":7,"expected_purchase_limit":null`,
+				`"purchase_limit":7,"expected_purchase_limit":"0"`, `"purchase_limit":7,"expected_purchase_limit":1.5`} {
+				if w := put(invalid); w.Code != http.StatusBadRequest {
+					t.Fatalf("invalid %s: %d %s", invalid, w.Code, w.Body)
+				}
+			}
+			if len(platform.updates)+len(seller.updates) != 0 {
+				t.Fatal("invalid update reached storage")
+			}
+			for i, fields := range []string{`"purchase_limit":7`, `"purchase_limit":7,"expected_purchase_limit":0`, `"purchase_limit":7,"expected_purchase_limit":1000000`} {
+				if w := put(fields); w.Code != http.StatusOK {
+					t.Fatalf("update %s: %d %s", fields, w.Code, w.Body)
+				}
+				var limit, expected *int
+				if tc.role == store.UserRoleOwner {
+					limit, expected = platform.updates[i].PurchaseLimit, platform.updates[i].ExpectedPurchaseLimit
+				} else {
+					limit, expected = seller.updates[i].PurchaseLimit, seller.updates[i].ExpectedPurchaseLimit
+				}
+				if limit == nil || *limit != 7 || (i == 0 && expected != nil) || (i > 0 && (expected == nil || *expected != (i-1)*store.MaxPlanPurchaseLimit)) {
+					t.Fatalf("incorrect limit or expected value for %s", fields)
+				}
+			}
+			platform.err, seller.err = store.ErrBillingPlanChanged, store.ErrBillingPlanChanged
+			if w := put(`"purchase_limit":5,"expected_purchase_limit":7`); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"billing_plan_changed"`) {
+				t.Fatalf("stale limit: %d %s", w.Code, w.Body)
+			}
+		})
+	}
+}
+
 func TestPlanPurchaseResetRoutesBelongToEachPlansMerchant(t *testing.T) {
 	ownerPath := "/admin/billing/plans/" + planPurchaseTestPlanID + "/purchases/reset"
 	sellerPath := "/admin/me/plans/" + planPurchaseTestPlanID + "/purchases/reset"

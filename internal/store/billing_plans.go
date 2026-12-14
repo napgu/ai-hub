@@ -81,6 +81,7 @@ type UpdateBillingPlanParams struct {
 	MinPeriodCount                     int
 	Active                             bool
 	PurchaseLimit                      *int // nil keeps the current limit
+	ExpectedPurchaseLimit              *int // optional precondition for a limit change
 }
 
 const MaxBillingPlanQuantity = 99
@@ -294,14 +295,14 @@ func (s *Store) CreateBillingPlan(ctx context.Context, params CreateBillingPlanP
 	if params.MinPeriodCount == 0 {
 		params.MinPeriodCount = 1
 	}
-	return s.writeBillingPlan(ctx, params.BillingWriteParams, BillingPlan{AmountTiers: params.AmountTiers, PeriodDays: params.PeriodDays, ModelIDs: params.ModelIDs, ChannelID: params.ChannelID, Name: params.Name, PriceUSD: params.PriceUSD, Tier: params.Tier, AllowanceUSD: params.AllowanceUSD, MinPeriodCount: params.MinPeriodCount, Active: params.Active}, params.PurchaseLimit, true, nil)
+	return s.writeBillingPlan(ctx, params.BillingWriteParams, BillingPlan{AmountTiers: params.AmountTiers, PeriodDays: params.PeriodDays, ModelIDs: params.ModelIDs, ChannelID: params.ChannelID, Name: params.Name, PriceUSD: params.PriceUSD, Tier: params.Tier, AllowanceUSD: params.AllowanceUSD, MinPeriodCount: params.MinPeriodCount, Active: params.Active}, params.PurchaseLimit, nil, true, nil)
 }
 
 func (s *Store) UpdateBillingPlan(ctx context.Context, params UpdateBillingPlanParams) (BillingPlan, error) {
 	if params.PlanID == "" || params.Version < 1 {
 		return BillingPlan{}, fmt.Errorf("%w: plan and version are required", ErrInvalid)
 	}
-	return s.writeBillingPlan(ctx, params.BillingWriteParams, BillingPlan{AmountTiers: params.AmountTiers, PeriodDays: params.PeriodDays, ModelIDs: params.ModelIDs, ChannelID: params.ChannelID, ID: params.PlanID, Version: params.Version, Name: params.Name, PriceUSD: params.PriceUSD, Tier: params.Tier, AllowanceUSD: params.AllowanceUSD, MinPeriodCount: params.MinPeriodCount, Active: params.Active}, params.PurchaseLimit, false, nil)
+	return s.writeBillingPlan(ctx, params.BillingWriteParams, BillingPlan{AmountTiers: params.AmountTiers, PeriodDays: params.PeriodDays, ModelIDs: params.ModelIDs, ChannelID: params.ChannelID, ID: params.PlanID, Version: params.Version, Name: params.Name, PriceUSD: params.PriceUSD, Tier: params.Tier, AllowanceUSD: params.AllowanceUSD, MinPeriodCount: params.MinPeriodCount, Active: params.Active}, params.PurchaseLimit, params.ExpectedPurchaseLimit, false, nil)
 }
 
 // sellerPlanWrite carries the seller side of a plan write (stage 4). A nil
@@ -315,13 +316,16 @@ type sellerPlanWrite struct {
 // writeBillingPlan creates or edits a plan. A nil purchaseLimit keeps the
 // current limit, or none for a new plan; the limit never changes the plan's
 // version or returns a seller plan to review.
-func (s *Store) writeBillingPlan(ctx context.Context, params BillingWriteParams, plan BillingPlan, purchaseLimit *int, create bool, seller *sellerPlanWrite) (BillingPlan, error) {
+func (s *Store) writeBillingPlan(ctx context.Context, params BillingWriteParams, plan BillingPlan, purchaseLimit, expectedPurchaseLimit *int, create bool, seller *sellerPlanWrite) (BillingPlan, error) {
 	var result BillingPlan
 	if err := validateBillingWrite(params); err != nil {
 		return result, err
 	}
 	if purchaseLimit != nil && (*purchaseLimit < 0 || *purchaseLimit > MaxPlanPurchaseLimit) {
 		return result, fmt.Errorf("%w: purchase limit must be between 0 and %d", ErrInvalid, MaxPlanPurchaseLimit)
+	}
+	if expectedPurchaseLimit != nil && (create || purchaseLimit == nil || *expectedPurchaseLimit < 0 || *expectedPurchaseLimit > MaxPlanPurchaseLimit) {
+		return result, fmt.Errorf("%w: invalid expected purchase limit", ErrInvalid)
 	}
 	if err := normalizeBillingPlan(&plan); err != nil {
 		return result, err
@@ -362,6 +366,9 @@ func (s *Store) writeBillingPlan(ctx context.Context, params BillingWriteParams,
 	}
 	if purchaseLimit != nil {
 		fingerprintParts = append(fingerprintParts, "purchase_limit", strconv.Itoa(*purchaseLimit))
+	}
+	if expectedPurchaseLimit != nil {
+		fingerprintParts = append(fingerprintParts, "expected_purchase_limit", strconv.Itoa(*expectedPurchaseLimit))
 	}
 	fingerprint := billingOperationFingerprint(fingerprintParts...)
 	err := s.withTx(ctx, nil, func(tx *sql.Tx) error {
@@ -419,6 +426,18 @@ func (s *Store) writeBillingPlan(ctx context.Context, params BillingWriteParams,
 		}
 		if err != nil {
 			return mapDBError("save billing plan", err)
+		}
+		// Both update paths hold the plan row FOR UPDATE. Check the separate
+		// limit now, after replay handling and before replacing its value. A
+		// conflict rolls back the plan edit and the operation claim together.
+		if expectedPurchaseLimit != nil {
+			current, err := savePlanPurchaseLimitTx(ctx, tx, result.ID, nil, params.At)
+			if err != nil {
+				return err
+			}
+			if current.limit != *expectedPurchaseLimit {
+				return ErrBillingPlanChanged
+			}
 		}
 		result.MemberPlan = seller != nil
 		if seller != nil && (create || seller.UseOwnQuota != nil) {

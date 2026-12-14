@@ -40,7 +40,7 @@ func TestBrandNameAndMainSloganAreConsistent(t *testing.T) {
 		`<p class="eyebrow">BAICHUAN GE · AI GATEWAY</p>`,
 		`<h2>众源成流，<br><span>聚流成渊。</span></h2>`,
 		`<h1>欢迎回到` + testBrandName + `</h1>`,
-		`<h1 id="join-title">加入` + testBrandName + `</h1>`,
+		`<h1 id="join-title" tabindex="-1" aria-describedby="join-help">加入` + testBrandName + `</h1>`,
 		`<footer class="auth-footer"><span>` + testBrandName + ` · ` + testBrandSlogan + `</span>`,
 		`aria-label="` + testBrandName + `控制台"`,
 		`<div><strong>` + testBrandName + `</strong><small>` + testBrandSlogan + `</small></div>`,

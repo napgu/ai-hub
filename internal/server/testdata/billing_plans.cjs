@@ -161,6 +161,23 @@ test("manual, same-plan and other-plan purchases create independent subscription
   }
 });
 
+test("purchase balance preview uses exact current-user amounts, including debt and unavailable cash", () => {
+  const page = dashboard();
+  page.open();
+  const result = () => page.node("billing-purchase-summary").textContent;
+  assert.match(result(), /当前现金余额 US\$100.00.*本次应付 US\$0\.200000000002.*购买后预计余额 US\$99\.799999999998/);
+  page.run('billingDetail.cash_balance_usd = "0.200000000001"; updateBillingPurchaseSummary()');
+  assert.match(result(), /余额不足，还差 US\$0\.000000000001/);
+  page.run('billingDetail.cash_balance_usd = "-1"; updateBillingPurchaseSummary()');
+  assert.match(result(), /余额不足，还差 US\$1\.200000000002/);
+  page.run('billingDetail.cash_balance_usd = "0.200000000002"; updateBillingPurchaseSummary()');
+  assert.match(result(), /预计余额 US\$0\.00/);
+  page.run('billingDetail.user = {id:"other"}; billingDetail.cash_balance_usd = "500"; updateBillingPurchaseSummary()');
+  assert.match(result(), /余额 暂不可用/);
+  assert.doesNotMatch(result(), /500/);
+  assert.equal(page.writes.length, 0);
+});
+
 test("two copies of a three-period fixed plan are quoted and submitted separately", async () => {
   const page = dashboard();
   page.open();
@@ -280,6 +297,72 @@ test("unknown response locks the exact original payload until retry succeeds", a
   assert.equal(page.run("billingPlanOperation"), null);
 });
 
+test("an uncertain renewal stays on its card or panel and only resumes the original order", async () => {
+  const page = dashboard("owner");
+  page.run('billingDetail.subscriptions.push({...initialSub, id:"sub-two"}); renderBillingSubscriptions(billingDetail)');
+  page.open("renewal"); page.confirm();
+  page.context.response = async () => { throw Object.assign(new Error("timeout"), {network: true}); };
+  await page.run("submitBillingPurchase()");
+  const original = page.writes[0];
+  const dialog = page.node("billing-purchase-dialog");
+  dialog.close();
+  const button = page.controls("[data-renewal-resume]")[0];
+  assert.equal(button.textContent, "查看并重试原操作");
+  assert.equal(button.parentElement.dataset.renewalFor, "sub-one");
+  assert.match(button.parentElement.textContent, /日常订阅.*结果待确认.*无法连接/);
+  assert.equal(page.node("billing-plan-pending").classList.contains("hidden"), false);
+  assert.equal(page.controls("[data-renewal-resume]").length, 1);
+  assert.ok(page.controls("[data-billing-renew]").every((control) => control.disabled));
+  page.open();
+  await page.run("openBillingRefund(initialSub)");
+  page.run('openBillingPurchase(initialPlan, "renewal", billingDetail.subscriptions[1])');
+  assert.equal(dialog.open, false);
+  assert.equal(page.node("billing-refund-dialog").open, undefined);
+  page.run('billingDetail.subscriptions = []; renderBillingSubscriptions(billingDetail); syncBillingPlanControls()');
+  const fallback = page.node("billing-renewal-message");
+  assert.match(fallback.textContent, /结果待确认.*查看并重试原操作/);
+  assert.equal(page.controls("[data-renewal-resume]").length, 1);
+  fallback.querySelector("button").listeners.click();
+  assert.equal(dialog.open, true);
+  assert.equal(page.writes.length, 1);
+  assert.match(page.message(), /沿用原订单/);
+  assert.equal(page.purchase.elements.period_count.disabled, true);
+  page.context.response = null;
+  page.purchase.elements.period_count.value = "99";
+  await page.run("submitBillingPurchase()");
+  assert.deepEqual(page.writes, [original, original]);
+  assert.match(fallback.textContent, /续费成功/);
+  assert.equal(page.controls("[data-renewal-resume]").length, 0);
+  button.listeners.click();
+  assert.equal(dialog.open, false);
+});
+
+test("a renewal with a mismatched receipt cannot be retried across account or verification changes", async () => {
+  const page = dashboard("owner");
+  page.open("renewal"); page.confirm();
+  page.context.response = async () => ({plan, subscription: {...subscription, id: "wrong"}, total_usd: "1", balance_usd: "9"});
+  await page.run("submitBillingPurchase()");
+  page.node("billing-purchase-dialog").close();
+  assert.match(page.node("billing-renewal-message").textContent, /无法核对续费/);
+  const stale = page.controls("[data-renewal-resume]")[0];
+  page.run("billingUserID = 'other'; syncBillingPlanControls()");
+  assert.equal(page.node("billing-renewal-message").textContent, "");
+  assert.equal(page.node("billing-plan-pending").classList.contains("hidden"), true);
+  stale.listeners.click();
+  assert.equal(page.node("billing-purchase-dialog").open, false);
+  page.run(`billingUserID = "self"; syncBillingPlanControls(); resumeBillingPlanOperation();
+    sensitiveAction = async (operation) => { resetBillingSourceState(); return operation(); };`);
+  assert.equal(page.node("billing-purchase-dialog").open, true);
+  await page.run("submitBillingPurchase()");
+  assert.equal(page.writes.length, 1);
+  assert.equal(page.run("billingPlanOperation.uncertain"), true);
+  page.run("identityGeneration++; resetBillingPlans(); state.user = {id:'new-user',role:'owner'}");
+  stale.listeners.click();
+  assert.equal(page.node("billing-purchase-dialog").open, false);
+  assert.equal(page.run("billingPlanOperation"), null);
+  assert.equal(page.node("billing-renewal-message").textContent, "");
+});
+
 test("unknown retry retains the operation after later permission failures or malformed success", async () => {
   const page = dashboard(); page.open(); page.confirm();
   page.context.response = async () => ({});
@@ -307,6 +390,28 @@ test("stale confirmation refreshes, closes the dialog and requires a new confirm
   page.confirm(); await page.run("submitBillingPurchase()");
   assert.equal(JSON.parse(page.writes[1].body).subscription_config_version, undefined);
   assert.notEqual(JSON.parse(page.writes[0].body).operation_id, JSON.parse(page.writes[1].body).operation_id);
+});
+
+test("renewal conflict stays on the subscription panel when the refreshed card is gone", async () => {
+  const page = dashboard("owner");
+  page.open("renewal"); page.confirm();
+  page.context.response = async () => { throw Object.assign(new Error("订阅已停用"), {status: 409}); };
+  await page.run("submitBillingPurchase()");
+  assert.equal(page.node("billing-purchase-dialog").open, false);
+  assert.match(page.node("billing-renewal-message").textContent, /日常订阅.*订阅已停用.*重新选择并确认/);
+  assert.equal(page.node("billing-plan-message").textContent, "");
+  page.run("billingUserID = 'other'; syncBillingPlanControls()");
+  assert.equal(page.node("billing-renewal-message").textContent, "");
+});
+
+test("lost refresh does not turn a paid renewal into another order", async () => {
+  const page = dashboard();
+  page.open("renewal"); page.confirm();
+  page.run("refreshBillingPlanData = async () => false");
+  await page.run("submitBillingPurchase()");
+  assert.match(page.node("billing-renewal-message").textContent, /续费成功.*新到期时间.*刷新失败.*无需重复提交/);
+  assert.equal(page.writes.length, 1);
+  assert.equal(page.run("billingPlanOperation"), null);
 });
 
 test("insufficient balance is a definitive failure with no success refresh", async () => {
@@ -510,14 +615,124 @@ test("Owner cannot submit empty, ambiguous or out-of-range amount tiers", async 
   assert.equal(page.writes.length, 0);
 });
 
+test("plan drafts ignore loaded defaults and reverted fields but include channels, tiers and the raw reason", async () => {
+  const page = dashboard("owner");
+  await page.run('bindPlanDraftGuard("billing"); openBillingPlanEditor(initialPlan)');
+  const dirty = () => page.run("hasUnsavedPlanEdits()");
+  assert.equal(dirty(), false);
+  page.editor.elements.channel_id.value = channel.id;
+  assert.equal(dirty(), true);
+  page.editor.elements.channel_id.value = customChannel.id;
+  page.editor.elements.reason.value = "输入中";
+  assert.equal(dirty(), true);
+  page.editor.elements.reason.value = "";
+  assert.equal(dirty(), false);
+  page.run("addBillingPlanTier()");
+  assert.equal(dirty(), true);
+  page.run("resetBillingPlans()");
+  assert.equal(dirty(), false);
+  assert.equal(page.editor.planDraft, null);
+});
+
+test("a rejected edit keeps the draft, reads the same plan and requires explicit reload before saving", async () => {
+  const page = dashboard("owner");
+  await page.run("openBillingPlanEditor(initialPlan)");
+  const latest = {...plan, version: 5, name: "服务器改名", purchase_limit: 7};
+  page.context.latest = latest;
+  page.editor.elements.name.value = "本地输入";
+  page.editor.elements.reason.value = "原因不应出现在差异中";
+  page.context.response = async () => { throw Object.assign(new Error("changed"), {status: 409, code: "billing_plan_changed"}); };
+  page.run(`let readCount = 0; api = async (url, options) => {
+    if (options?.method || url === "/admin/billing/channels") return request(url, options);
+    if (!readCount++) throw new Error("catalog unavailable");
+    return {plans: [{...latest, id: "other", name: "另一套餐"}, latest]};
+  }`);
+  await page.run("submitBillingPlan()");
+  const panel = page.node("billing-plan-conflict");
+  assert.equal(page.node("billing-plan-dialog").open, true);
+  assert.equal(page.node("billing-plan-submit").disabled, true);
+  assert.match(panel.textContent, /读取最新版本失败/);
+  assert.equal(page.editor.elements.name.value, "本地输入");
+  assert.equal(page.editor.elements.reason.value, "原因不应出现在差异中");
+  assert.equal(page.run("hasUnsavedPlanEdits()"), true);
+  await panel.querySelector("button").listeners.click();
+  assert.match(panel.textContent, /本地输入.*服务器改名.*7 份/);
+  assert.doesNotMatch(panel.textContent, /另一套餐|原因不应出现/);
+  await page.run("submitBillingPlan()");
+  assert.equal(page.writes.length, 1);
+  assert.equal(page.run("billingPlanEdit.version"), 4);
+  assert.equal("purchase_limit" in JSON.parse(page.writes[0].body), false);
+  page.context.window.confirm = () => false;
+  panel.querySelectorAll("button").at(-1).listeners.click();
+  assert.equal(page.editor.elements.name.value, "本地输入");
+  page.context.window.confirm = () => true;
+  panel.querySelectorAll("button").at(-1).listeners.click();
+  assert.equal(page.run("billingPlanEdit.version"), 5);
+  assert.equal(page.editor.elements.name.value, latest.name);
+  assert.equal(page.editor.elements.purchase_limit.value, "7");
+  assert.equal(page.writes.length, 1);
+});
+
+test("cancelling a required verification leaves an editable plan without a pending write", async () => {
+  const page = dashboard("owner");
+  await page.run("openBillingPlanEditor(initialPlan)");
+  page.editor.elements.reason.value = "调整套餐";
+  page.context.response = async () => { throw Object.assign(new Error("需要验证"), {status: 403, code: "recent_identity_verification_required"}); };
+  page.run('reauthenticate = async () => { throw new Error("已取消验证"); };');
+  await page.run("submitBillingPlan()");
+  assert.equal(page.run("billingPlanOperation"), null);
+  assert.equal(page.node("billing-plan-submit").disabled, false);
+  assert.equal(page.editor.elements.reason.value, "调整套餐");
+  assert.match(page.message(page.editor), /已取消验证/);
+});
+
+test("limit-only conflicts compare the values even when the plan version is unchanged", async () => {
+  const page = dashboard("owner");
+  await page.run("openBillingPlanEditor(initialPlan)");
+  page.editor.elements.purchase_limit.value = "12";
+  page.editor.elements.reason.value = "修改限购";
+  page.context.response = async () => { throw Object.assign(new Error("changed"), {status: 409, code: "billing_plan_changed"}); };
+  page.run('api = (url, options) => url.includes("include_inactive") ? {plans: [{...initialPlan, purchase_limit: 7}]} : request(url, options)');
+  await page.run("submitBillingPlan()");
+  assert.equal(JSON.parse(page.writes[0].body).expected_purchase_limit, 0);
+  assert.match(page.node("billing-plan-conflict").textContent, /限购数已变化.*12 份.*7 份/);
+  assert.equal(page.node("billing-plan-submit").disabled, true);
+  assert.equal(page.editor.elements.purchase_limit.value, "12");
+});
+
+test("a stale conflict lookup cannot populate a different draft", async () => {
+  const page = dashboard("owner");
+  await page.run("openBillingPlanEditor(initialPlan)");
+  page.editor.elements.reason.value = "改名";
+  page.context.response = async () => { throw Object.assign(new Error("gone"), {status: 404}); };
+  let finish;
+  const lookup = new Promise((resolve) => { finish = resolve; });
+  page.context.lookup = lookup;
+  page.run('api = (url, options) => url.includes("include_inactive") ? lookup : request(url, options)');
+  const pending = page.run("submitBillingPlan()");
+  while (!page.editor.planDraft.conflict) await new Promise((resolve) => setImmediate(resolve));
+  page.run("resetBillingPlans(); identityGeneration++; state.user.id = 'next'");
+  await page.run("openBillingPlanEditor()");
+  page.editor.elements.name.value = "新操作员输入";
+  finish({plans: [{...plan, version: 5, name: "上一身份的数据"}]});
+  await pending;
+  assert.equal(page.editor.elements.name.value, "新操作员输入");
+  assert.equal(page.node("billing-plan-conflict").textContent, "");
+  assert.equal(page.node("billing-plan-submit").disabled, false);
+});
+
 test("uncertain Owner edits retry the original frozen fields", async () => {
   const page = dashboard("owner"); await page.run("openBillingPlanEditor(initialPlan)");
   page.editor.elements.reason.value = "更新价格";
   page.context.response = async () => { throw Object.assign(new Error("timeout"), {status: 503}); };
   await page.run("submitBillingPlan()");
   assert.equal(page.editor.elements.price_usd.disabled, true);
+  page.run('byId("billing-plan-dialog").close()');
+  assert.equal(page.run("hasUnsavedPlanEdits()"), true);
+  page.run("resumeBillingPlanOperation()");
   page.editor.elements.price_usd.value = "999";
   page.context.response = null; await page.run("submitBillingPlan()");
+  assert.equal(page.run("hasUnsavedPlanEdits()"), false);
   assert.equal(page.writes[0].body, page.writes[1].body);
   assert.equal(page.confirmations.length, 0);
 });
@@ -622,7 +837,7 @@ test("purchase and renewal confirm the frozen discounted quote and send its rati
     assert.equal(body.discount_ratio, "0.8");
     assert.equal(body.period_count, 3);
     assert.equal(page.writes[0].url, kind === "purchase" ? "/admin/billing/me/purchases" : "/admin/billing/me/subscriptions/sub-one/renewals");
-    assert.match(page.node("billing-plan-message").textContent, /(?:续费成功|已购买 1 个独立订阅)，已扣款 US\$24\.00（原价 US\$30\.00，官方 8 折），现金余额 US\$76\.00。/);
+    assert.match(page.node(kind === "renewal" ? "billing-renewal-message" : "billing-plan-message").textContent, /(?:续费成功|已购买 1 个独立订阅)，已扣款 US\$24\.00（原价 US\$30\.00，官方 8 折），现金余额 US\$76\.00。/);
   }
 });
 
@@ -927,6 +1142,7 @@ test("member bindings quote only the next period and explain renewal blocks", as
   const current = {...subscription, plan: {...boundPlan, member_plan: true, purchase_limit: 2, purchases_remaining: 1},
     period_count: 4, expires_at: subscription.period_ends_at};
   const page = dashboard("member", current);
+  page.context.response = async () => ({plan: current.plan, subscription: current, total_usd: current.plan.price_usd, balance_usd: "80"});
   page.run("const binding = billingPlanBinding(initialSub); binding.querySelector('[data-billing-renew]').listeners.click()");
   assert.equal(page.purchase.elements.period_count.value, "1");
   assert.equal(page.purchase.elements.period_count.readOnly, true);
@@ -966,4 +1182,5 @@ test("the Owner sees the purchased count, sets a limit and resets the count", as
   const body = JSON.parse(page.writes.at(-1).body);
   assert.equal(page.writes.at(-1).method, "PUT");
   assert.equal(body.purchase_limit, 20);
+  assert.equal(body.expected_purchase_limit, 5);
 });

@@ -32,7 +32,7 @@ class Element {
     };
   }
   set textContent(value) { this.text = value; this.children = []; }
-  get textContent() { return this.text || ""; }
+  get textContent() { return (this.text || "") + this.children.map((child) => child.textContent).join(""); }
   append(...children) { for (const child of children) { child.parent = this; this.children.push(child); } }
   replaceChildren(...children) { this.text = ""; this.children = []; this.append(...children); }
   setAttribute(name, value) { this.attributes[name] = value; }
@@ -479,7 +479,9 @@ test("subscription cards separate validity from charging permission and preserve
   const ui = dashboard("member", input);
   assert.equal(ui.card("day").querySelector(".status-badge").textContent, "订阅有效");
   assert.equal(ui.label("day").textContent, "已禁用扣费");
-  assert.equal(ui.card("day").querySelector(".subscription-remaining").textContent, "US$999,999,999,999,999,998.123456789012");
+  const remaining = ui.card("day").querySelector(".subscription-remaining");
+  assert.equal(remaining.textContent, "≈US$999,999,999,999,999,998.12");
+  assert.match(remaining.querySelector("button").attributes.title, /US\$999,999,999,999,999,998\.123456789012/);
   assert.equal(ui.card("day").querySelector("details").open, undefined, "period details start collapsed");
   assert.equal(ui.node("billing-subscriptions").children.length, 3, "one card per independent subscription");
 });

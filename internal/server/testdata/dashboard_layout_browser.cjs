@@ -13,7 +13,7 @@ const owner = {id: "owner", username: "owner", display_name: "团队管理员", 
 const member = {id: "member", username: "lin", display_name: "林同学", role: "member", status: "active"};
 const initial = (user) => ({user, recently_verified: true, login_methods: {password: true}, passkeys: [], projects: [],
   devices: [{id: "device", name: "开发工作站", status: "active"}],
-  api_keys: [{id: "key", device_id: "device", name: "工作凭证", key_prefix: "gw_test", status: "active", last_used_at: "2026-09-29T08:00:00Z"}]});
+  api_keys: [{id: "key", device_id: "device", name: "工作凭证", key_prefix: "gw_test", status: "active", has_successful_request: true, last_used_at: "2026-09-29T08:00:00Z"}]});
 const request = {requested_at: "2026-09-29T08:15:00Z", completed_at: "2026-09-29T08:16:00Z", request_id: "request-1", user_id: "member", username: "lin", display_name: "林同学",
   model: "gpt-6-astra", state: "completed", http_status: 200, device_id: "device", api_key_id: "key", input_tokens: 4200, output_tokens: 760,
   upstream_account_id: "codex-1", upstream_masked_email: "de***@example.test", conversation_hash: "conv-abcdefghijklmnopqrstuv"};
@@ -48,9 +48,10 @@ async function main() {
       if (url.pathname === "/static/favicon.svg") return send(fs.readFileSync(path.join(assets, "favicon.svg"), "utf8"), 200, "image/svg+xml");
       if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
       reads.push(url.pathname);
+      if (url.pathname === "/admin/state") return send(initial(identity));
       if (url.pathname === "/admin/billing/me") return send(billing(identity));
       if (url.pathname === "/admin/billing/users") return send({users: [owner, member]});
-      if (url.pathname === "/admin/usage") return send(usage);
+      if (url.pathname === "/admin/usage") return send({...usage, requests: requests.map((row) => ({...row, user_id: identity.id}))});
       if (url.pathname === "/admin/usage/models") return send({models: [], total: {requests: 0, tokens: 0, charged_usd: "0"}});
       if (url.pathname === "/admin/usage/global") return send({summary: {usage: {tokens: 87654321, requests: 21456, actual_cost_usd: "246.12345", unpriced_tokens: 1200}, pricing_coverage: 0.987, active_users: 12, total_users: 16}});
       if (url.pathname === "/admin/alerts") return send({alerts: [{severity: "warning"}]});
@@ -71,13 +72,41 @@ async function main() {
     const navigate = async (hash) => { await page.evaluate((value) => { location.hash = value; }, hash); await page.waitForFunction((value) => document.querySelector(`[data-section="${value}"]`)?.classList.contains("hidden") === false, hash); };
     await page.goto(`${origin}/#overview`); await initialize(); await overviewSettled();
     assert.equal(await page.locator(".overview-request-row").count(), 5);
-    assert.match(await page.locator("#overview-cash").textContent(), /123\.456789/);
+    assert.match(await page.locator("#overview-cash button").getAttribute("title"), /123\.456789/);
     assert.match(await page.locator("#overview-codex-accounts").textContent(), /1 可用/);
     assert.equal(await page.locator("#onboarding").isVisible(), false);
     await noOverflow("desktop overview");
     await capture({path: path.join(screenshots, "overview-owner-desktop.png"), fullPage: true});
+    const search = page.locator("#nav-search");
+    assert.deepEqual(await page.locator(".nav-group-title:visible").allTextContents(),
+      ["工作台", "用量与账务", "用户管理", "模型与供应商", "定价与商城", "系统运维"]);
+    await page.click("#nav-management");
+    const invitations = page.locator('#nav-sections [data-view="invitations"]');
+    assert.equal(await invitations.isVisible(), false);
+    await search.fill("审核");
+    assert.equal(await invitations.isVisible(), true);
+    await page.keyboard.press("Escape");
+    assert.equal(await invitations.isVisible(), false);
+    await page.click("#nav-fold");
+    assert.equal(await page.locator("#nav-sections a:visible").count(), 0);
+    await search.fill("出口服务器");
+    await search.press("Enter");
+    await page.locator('#nav-sections [data-view="egress-servers"].active:visible').waitFor();
+    await page.click("#nav-fold");
+    await page.click("#nav-fold");
+    await search.fill("账号管理");
+    await search.press("Enter");
+    await page.locator('[data-section="security"]').waitFor();
+    await search.fill("API Key");
+    await search.press("Enter");
+    await page.locator("#resources-keys").waitFor();
+    assert.equal(await search.inputValue(), "");
+    await page.click('[data-shortcut="monitoring"]');
+    await page.locator('[data-section="monitoring"]').waitFor();
+    await navigate("overview");
+    await overviewSettled();
     await page.evaluate((value) => { billingUserID = value.user.id; renderBillingDetail(value); upstreamAccountProvider = "antigravity"; }, billing(member));
-    assert.match(await page.locator("#overview-cash").textContent(), /123\.456789/);
+    assert.match(await page.locator("#overview-cash button").getAttribute("title"), /123\.456789/);
     failAGY = true; await page.locator("#overview-refresh").click(); await overviewSettled();
     assert.match(await page.locator("#overview-antigravity-accounts").textContent(), /加载失败/);
     assert.match(await page.locator("#overview-codex-accounts").textContent(), /1 可用/);
@@ -93,6 +122,10 @@ async function main() {
     assert.equal(await page.evaluate(() => document.activeElement.id), "navigation-close");
     await noOverflow("drawer");
     await capture({path: path.join(screenshots, "navigation-mobile.png")});
+    await search.fill("不存在的菜单");
+    assert.equal(await page.locator("#nav-empty").isVisible(), true);
+    await page.keyboard.press("Escape");
+    assert.equal(await page.evaluate(() => navigationDrawerOpen), true);
     await page.keyboard.press("Escape");
     assert.equal(await page.evaluate(() => document.activeElement.id), "navigation-toggle");
     assert.equal(await page.evaluate(() => document.querySelector(".workspace").inert), false);
@@ -156,11 +189,35 @@ async function main() {
     assert.equal(await page.evaluate(() => navigationDrawerOpen || document.querySelector(".workspace").inert || document.body.classList.contains("navigation-open")), false);
     identity = member;
     await page.evaluate((value) => { history.replaceState(null, "", "#overview"); renderState(value); }, initial(member)); await overviewSettled();
-    assert.match(await page.locator("#overview-cash").textContent(), /9\.876543/);
+    assert.match(await page.locator("#overview-cash button").getAttribute("title"), /9\.876543/);
     assert.equal(await page.locator('[aria-labelledby="nav-management"]').isVisible(), false);
+    await search.fill("模型权限");
+    assert.equal(await page.locator("#nav-empty").isVisible(), true);
+    assert.equal(await page.locator('[data-shortcut="monitoring"]').count(), 0);
+    await search.press("Escape");
     await page.setViewportSize({width: 390, height: 844});
     await noOverflow("member overview mobile");
     await capture({path: path.join(screenshots, "overview-member-mobile.png"), fullPage: true});
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await page.locator("#page-tools").waitFor();
+    assert.equal(await page.evaluate(() => document.querySelector("#page-tools").getBoundingClientRect().bottom <=
+      document.querySelector(".workspace-header").getBoundingClientRect().bottom), true);
+    await noOverflow("mobile header shortcuts");
+    await page.click("#page-menu");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "nav-search");
+    await page.keyboard.press("Escape");
+    await page.click("#page-top");
+    assert.equal(await page.evaluate(() => window.scrollY), 0);
+    await page.locator(".workspace-header .theme-switcher").waitFor();
+    const action = page.locator("#overview-start");
+    await action.evaluate((button) => runButton(button, () => { throw new Error("模拟操作失败"); }));
+    await page.locator(".action-feedback").waitFor();
+    await page.click(".action-feedback button");
+    assert.equal(await page.locator(".action-feedback").count(), 0);
+    await page.click("#navigation-toggle");
+    await page.click('[data-shortcut="resources"]');
+    await page.locator("#resources-keys").waitFor();
+    assert.ok(await page.evaluate(() => window.scrollY > 0));
     await navigate("billing"); await page.evaluate(async () => { billingUserID = state.user.id; await loadBillingDetail(); });
     await capture({path: path.join(screenshots, "billing-mobile.png"), fullPage: true});
     await page.locator("#navigation-toggle").click(); await page.evaluate(() => handleUnauthorized());

@@ -73,7 +73,9 @@ let inspectedInvitation = null;
 let groupInvitationUser = null;
 let checkingInvitationSession = false;
 let state = null;
-let overviewSummary = null;
+let dashboardEntry = 0;
+let dashboardSequence = 0;
+const dashboardScroll = new Map();
 let overviewRequestSequence = 0;
 let overviewSnapshots = {};
 let overviewBillingSequence = 0;
@@ -81,6 +83,9 @@ let noticeTimer = 0;
 let secretAfterClose = null;
 let secretDismissible = false;
 let personalRequestSequence = 0;
+let appliedUsage = null;
+let usagePending = false;
+let usageExporting = false;
 let usageModelsSequence = 0;
 // The request list stays collapsed until asked for; it loads on first expand
 // and again whenever its scope changed while it was hidden.
@@ -157,6 +162,9 @@ let billingDetailLoading = false;
 let billingSourceOperation = null;
 let billingSourceGeneration = 0;
 let billingUserSearch = null;
+// Single-user writes live in this login only. Keep an uncertain write even
+// when its target is no longer selected, but never reuse an editable draft.
+const billingCashOperations = new Map();
 let billingBatch = null;
 let billingBatchSelectedIDs = new Set();
 let billingBatchUsersReady = false;
@@ -170,11 +178,14 @@ let userUpstreamSequence = 0;
 let userUpstreamLoading = false;
 let userUpstreamSnapshot = null;
 let userUpstreamSaving = null;
+let userUpstreamConflict = false;
 const userUpstreamSelectedUsers = new Set();
 const userUpstreamSelectedAccounts = new Set();
 let modelAccessModels = [];
-let modelAccessUsers = [];
-let modelAccessUserEntries = [];
+let modelAccessSnapshot = null;
+let modelAccessSaving = null;
+let modelAccessDefaultDraft = null;
+let modelAccessConflict = false;
 let modelAccessSelectedModels = new Set();
 let modelAccessSelectedUsers = new Set();
 let modelAccessSelectionInitialized = false;
@@ -225,6 +236,7 @@ let siteSettingsRevision = 0;
 let siteSettingsSequence = 0;
 let siteSettingsOperation = null;
 let siteSettingsLoaded = false;
+let siteSettingsReview = false;
 let upstreamAccountRequestSequence = 0;
 let upstreamAccounts = [];
 let upstreamAccountSyncHealthy = false;
@@ -371,7 +383,8 @@ function renderModelPicker(host, candidates, options = {}) {
   const models = [...new Map(candidates.filter((item) => item && typeof item.id === "string" && item.id)
     .map((item) => [item.id, item])).values()]
     .filter((item) => !modelHiddenFromPickers(item.id) || chosen.has(item.id));
-  const available = new Set(models.map((item) => item.id));
+  const catalogIDs = models.map((item) => item.id);
+  const available = new Set(catalogIDs);
   const selected = new Set((options.selected || []).filter((id) => available.has(id)).slice(0, single ? 1 : undefined));
   const families = new Set(familyMode ? (options.selected || []).filter((id) => modelFamilyScopes.some((family) => family.token === id)) : []);
   const familyOf = (brand) => modelFamilyScopes.find((family) => family.group === brand) || null;
@@ -379,46 +392,92 @@ function renderModelPicker(host, candidates, options = {}) {
   const name = `_model_picker_${++modelPickerCounter}`;
   const search = element("input", {type: "search", className: "model-picker-search", attributes: {placeholder: "搜索模型", "aria-label": "搜索候选模型", autocomplete: "off"}});
   const count = element("small", {className: "model-picker-count", attributes: {"aria-live": "polite"}});
-  const clear = element("button", {type: "button", className: "secondary", text: single ? "清除选择" : "清空"});
-  const selectAll = element("input", {type: "checkbox", attributes: {"aria-label": "全选当前目录模型"}});
+  const clear = element("button", {type: "button", className: "secondary"});
+  const resetSearch = element("button", {type: "button", className: "text-button model-picker-reset", text: "清除搜索，查看全部"});
+  const selectAll = element("input", {type: "checkbox"});
+  const selectAllLabel = element("span");
   const rows = [], groups = [], pendingRows = [];
   const brandOf = new Map();
+  // A null filter targets the catalog. An empty set targets nothing. Family
+  // tokens cover future models too, so a search must never edit their scope.
+  let matches = null;
+  const inScope = (ids) => matches ? ids.filter((id) => matches.has(id) && !familyCovers(brandOf.get(id))) : ids;
   const isCovered = (id) => selected.has(id) || familyCovers(brandOf.get(id));
   const values = () => [
     ...modelFamilyScopes.filter((family) => families.has(family.token)).map((family) => family.token),
     ...[...selected].filter((id) => !familyCovers(brandOf.get(id))),
   ];
+  const syncToggle = (input, label, ids, brand = "") => {
+    const scope = inScope(ids);
+    const checked = scope.filter(isCovered).length;
+    const lockedByFamily = matches && !scope.length && ids.some((id) => matches.has(id));
+    input.checked = lockedByFamily || (scope.length > 0 && checked === scope.length);
+    input.indeterminate = checked > 0 && checked < scope.length;
+    input.disabled = !scope.length || familyCovers(brand);
+    input.setAttribute("aria-checked", input.indeterminate ? "mixed" : String(input.checked));
+    if (lockedByFamily) {
+      label.textContent = "全系已包含匹配项";
+      input.setAttribute("aria-label", label.textContent);
+    } else if (matches) {
+      const suffix = scope.length ? `匹配的 ${scope.length} 项` : "匹配项";
+      label.textContent = brand ? `全选 ${brand} ${suffix}` : `全选${suffix}`;
+      input.setAttribute("aria-label", label.textContent);
+    } else {
+      label.textContent = brand ? `全选 ${brand} 模型` : "全选当前目录";
+      input.setAttribute("aria-label", brand ? `全选 ${brand} 模型` : "全选当前目录模型");
+    }
+  };
   const sync = () => {
-    const covered = models.filter((item) => isCovered(item.id)).length;
+    const covered = catalogIDs.filter(isCovered);
     const labels = modelFamilyScopes.filter((family) => families.has(family.token)).map((family) => family.label);
-    count.textContent = `已选 ${covered} / ${models.length}${labels.length ? ` · ${labels.join("、")}（含以后新增）` : ""}`;
-    selectAll.checked = models.length > 0 && covered === models.length;
-    selectAll.indeterminate = covered > 0 && covered < models.length;
-    selectAll.disabled = models.length === 0;
-    selectAll.setAttribute("aria-checked", selectAll.indeterminate ? "mixed" : String(selectAll.checked));
+    const summary = [`已选 ${covered.length} / ${models.length}`];
+    if (labels.length) summary.push(`${labels.join("、")}（含以后新增）`);
+    if (matches) {
+      const hidden = covered.filter((id) => !matches.has(id)).length;
+      if (hidden) summary.push(`其中 ${hidden} 项已隐藏`);
+      if (!matches.size) summary.push(pendingRows.some((row) => !row.label.hidden) ? "匹配的模型均待定价" : "没有匹配的模型");
+      if (familyMode) summary.push("清除搜索后可调整全系");
+    }
+    count.textContent = summary.join(" · ");
+    resetSearch.hidden = !matches;
+    clear.textContent = single ? "清除选择" : matches ? "清空匹配项" : "清空";
+    clear.disabled = matches ? !inScope(covered).length : !covered.length && !families.size;
+    syncToggle(selectAll, selectAllLabel, catalogIDs);
     for (const row of rows) {
       row.input.checked = isCovered(row.id);
       row.input.disabled = familyCovers(row.brand);
     }
     for (const group of groups) {
-      const n = group.ids.filter((id) => isCovered(id)).length;
-      group.toggle.checked = n > 0 && n === group.ids.length;
-      group.toggle.indeterminate = n > 0 && n < group.ids.length;
-      group.toggle.disabled = group.ids.length === 0 || familyCovers(group.brand);
-      group.toggle.setAttribute("aria-checked", group.toggle.indeterminate ? "mixed" : String(group.toggle.checked));
-      group.meta.textContent = familyCovers(group.brand) ? `全系 · ${group.ids.length} 个`
-        : single ? `${group.ids.length} 个${n ? " · 已选" : ""}` : `已选 ${n} / ${group.ids.length}`;
+      syncToggle(group.toggle, group.toggleLabel, group.ids, group.brand);
+      const visible = matches ? group.ids.filter((id) => matches.has(id)) : group.ids;
+      const n = visible.filter(isCovered).length;
+      group.meta.textContent = familyCovers(group.brand) ? `全系 · ${visible.length} 个`
+        : single ? `${visible.length} 个${n ? " · 已选" : ""}` : `已选 ${n} / ${visible.length}`;
       if (group.family) {
+        group.family.disabled = Boolean(matches);
         group.family.checked = familyCovers(group.brand);
         group.family.setAttribute("aria-checked", String(group.family.checked));
       }
     }
   };
   const changed = () => { sync(); options.onChange?.(values()); };
+  const selectRange = (ids, checked) => {
+    for (const id of inScope(ids)) {
+      if (checked) selected.add(id); else selected.delete(id);
+    }
+    changed();
+  };
   const controls = element("div", {className: "model-picker-toolbar"}, search,
-    single ? null : element("label", {className: "model-picker-select-all"}, selectAll, element("span", {text: "全选"})), clear, count);
-  clear.addEventListener("click", () => { selected.clear(); families.clear(); changed(); });
-  selectAll.addEventListener("change", () => { selected.clear(); if (selectAll.checked) models.forEach((item) => selected.add(item.id)); else families.clear(); changed(); });
+    single ? null : element("label", {className: "model-picker-select-all"}, selectAll, selectAllLabel), clear, count, resetSearch);
+  const selectCatalog = (checked) => {
+    if (!matches) {
+      selected.clear();
+      if (!checked) families.clear();
+    }
+    selectRange(catalogIDs, checked);
+  };
+  clear.addEventListener("click", () => selectCatalog(false));
+  selectAll.addEventListener("change", () => selectCatalog(selectAll.checked));
   const groupNames = ["GPT", "Gemini", "Claude"];
   if (models.some((item) => !groupNames.includes(item.group))) groupNames.push("其他");
   const sections = groupNames.map((brand) => {
@@ -426,7 +485,8 @@ function renderModelPicker(host, candidates, options = {}) {
     const members = models.filter((item) => (groupNames.includes(item.group) ? item.group : "其他") === brand)
       .sort((a, b) => compareModels(a.id, b.id));
     members.forEach((item) => brandOf.set(item.id, brand));
-    const toggle = element("input", {type: "checkbox", attributes: {"aria-label": `全选 ${brand} 模型`}});
+    const toggle = element("input", {type: "checkbox"});
+    const toggleLabel = element("span");
     const family = familyMode ? familyOf(brand) : null;
     const familyToggle = family ? element("input", {type: "checkbox", attributes: {"aria-label": family.label, value: family.token}}) : null;
     const children = members.map((item) => {
@@ -452,14 +512,15 @@ function renderModelPicker(host, candidates, options = {}) {
     // The family-wide scope stays visible above its collapsed model group.
     const section = element("details", {className: "model-picker-brand", dataset: {brand}},
       element("summary", {}, element("span", {className: "model-picker-brand-name", text: brand}), meta),
-      single ? null : element("label", {className: "model-picker-select-all model-picker-brand-all"}, toggle, element("span", {text: "全选"})),
+      single ? null : element("label", {className: "model-picker-select-all model-picker-brand-all"}, toggle, toggleLabel),
       element("div", {className: "model-picker-options", attributes: {role: single ? "radiogroup" : "group", "aria-label": `${brand} 模型`}}, ...children, ...pending));
     const familyChoice = familyToggle ? element("label", {className: "model-picker-select-all model-picker-family"}, familyToggle,
       element("span", {text: `${family.label}（自动包含以后新增的 ${brand} 模型）`})) : null;
     const familyGroup = element("div", {className: "model-picker-family-group"}, familyChoice, section);
     // Groups start closed so long catalogs stay short; the summary shows what is selected.
     section.open = false;
-    toggle.addEventListener("change", () => { members.forEach((item) => { if (toggle.checked) selected.add(item.id); else selected.delete(item.id); }); changed(); });
+    const ids = members.map((item) => item.id);
+    toggle.addEventListener("change", () => selectRange(ids, toggle.checked));
     // Leaving a family keeps today's models selected one by one, so the scope
     // never shrinks by surprise; the Owner removes models explicitly.
     familyToggle?.addEventListener("change", () => {
@@ -467,22 +528,35 @@ function renderModelPicker(host, candidates, options = {}) {
       else { families.delete(family.token); members.forEach((item) => selected.add(item.id)); }
       changed();
     });
-    groups.push({ids: members.map((item) => item.id), toggle, section, familyGroup, brand, family: familyToggle, meta});
+    groups.push({ids, toggle, toggleLabel, section, familyGroup, brand, family: familyToggle, meta});
     return familyGroup;
   });
   search.addEventListener("input", () => {
     const query = search.value.trim().toLowerCase();
-    const matches = (row) => [row.id, row.name, row.brand].some((text) => text.toLowerCase().includes(query));
-    [...rows, ...pendingRows].forEach((row) => { row.label.hidden = !matches(row); });
+    const matchesSearch = (row) => [row.id, row.name, row.brand].some((text) => text.toLowerCase().includes(query));
+    [...rows, ...pendingRows].forEach((row) => { row.label.hidden = !matchesSearch(row); });
+    matches = query ? new Set(rows.filter((row) => !row.label.hidden).map((row) => row.id)) : null;
     groups.forEach((group) => {
       group.familyGroup.hidden = Boolean(query) && ![...rows, ...pendingRows].some((row) => row.brand === group.brand && !row.label.hidden);
       if (query && !group.familyGroup.hidden) group.section.open = true;
     });
+    sync();
+  });
+  const clearSearch = () => { host.modelPicker.filter(""); search.focus(); };
+  resetSearch.addEventListener("click", clearSearch);
+  search.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
+    // Searching inside a form must not create a key or submit a billing change.
+    if (event.key === "Enter") event.preventDefault();
+    if (event.key === "Escape" && search.value) {
+      event.preventDefault();
+      clearSearch();
+    }
   });
   host.classList.add("model-picker");
   host.setAttribute("aria-busy", "false");
   host.replaceChildren(controls, ...sections, ...(models.length ? [] : [element("p", {text: "没有可选模型。"})]));
-  host.modelPicker = {values, set: (ids) => {
+  host.modelPicker = {values, initialValues: values().sort(), set: (ids) => {
     selected.clear(); families.clear();
     ids.filter((id) => available.has(id)).slice(0, single ? 1 : undefined).forEach((id) => selected.add(id));
     if (familyMode) ids.filter((id) => modelFamilyScopes.some((family) => family.token === id)).forEach((id) => families.add(id));
@@ -735,6 +809,55 @@ function formatUSD(value, fallback = "—") {
   return formatMoney(String(value), "USD");
 }
 
+// Only for dashboard summaries. Keep quotes, receipts and ledger amounts exact.
+// Round the decimal digits directly, including carries above Number.MAX_SAFE_INTEGER.
+function moneyPreview(raw, currency) {
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(raw);
+  if (!match) return null;
+  const [, sign, whole, fraction = ""] = match;
+  const places = /^0+$/.test(whole) ? 4 : 2;
+  if (!/[1-9]/.test(fraction.slice(places))) return formatMoney(raw, currency);
+  const units = BigInt(whole + fraction.slice(0, places));
+  if (units === 0n) {
+    return sign ? `> ${formatMoney("-0.0001", currency)}` : `< ${formatMoney("0.0001", currency)}`;
+  }
+  const rounded = (units + (fraction[places] >= "5" ? 1n : 0n)).toString().padStart(places + 1, "0");
+  return `≈${formatMoney(sign + rounded.slice(0, -places) + "." + rounded.slice(-places), currency)}`;
+}
+
+function moneySummary(value, currency = "USD", fallback = "—") {
+  const raw = String(value ?? "").trim();
+  const preview = moneyPreview(raw, currency);
+  if (!preview) return element("span", {text: fallback});
+  const button = element("button", {type: "button", className: "money-summary", text: preview, attributes: {
+    "aria-haspopup": "dialog", "aria-label": `${preview}，查看并复制完整金额`,
+    title: `${formatMoney(raw, currency)} · 查看并复制完整金额`,
+  }});
+  button.addEventListener("click", () => {
+    byId("money-currency").textContent = currency;
+    byId("money-value").textContent = raw;
+    openDialog("money-dialog");
+  });
+  return button;
+}
+
+function bindMoneyDialog() {
+  const dialog = byId("money-dialog");
+  const amount = byId("money-value");
+  dialog.addEventListener("close", () => { amount.textContent = ""; });
+  byId("money-copy").addEventListener("click", async () => {
+    const raw = amount.textContent;
+    if (!dialog.open || !raw) return;
+    const current = () => dialog.open && amount.textContent === raw;
+    try {
+      await copyText(raw);
+      if (current()) setLocalMessage(dialog, "已复制完整数值。", "ok");
+    } catch {
+      if (current()) setLocalMessage(dialog, "复制失败，请手动选择并复制金额。");
+    }
+  });
+}
+
 function formatDateTime(value, fallback = "从未使用") {
   if (!value) return fallback;
   // Date-only API values represent a calendar date, not midnight UTC. Parse
@@ -942,7 +1065,7 @@ function inputDate(date) {
 
 function statusLabel(status) {
   return ({
-    active: "活跃", available: "可用", disabled: "已停用", unavailable: "不可用", archived: "已归档", revoked: "已撤销",
+    active: "活跃", expired: "已过期", inactive_device: "设备未启用", available: "可用", disabled: "已停用", unavailable: "不可用", archived: "已归档", revoked: "已撤销",
     completed: "已完成", degraded: "被降智", failed: "失败", cancelled: "已取消", in_progress: "进行中",
     open: "开放", acknowledged: "已确认", resolved: "已解决", stale: "可能已过时",
   })[status] || status || "未知";
@@ -1340,12 +1463,33 @@ function friendlyError(error) {
   return error.message || "操作失败，请重试。";
 }
 
+// Controls outside a form still need feedback that survives the temporary notice.
+function reportActionError(control, error) {
+  const message = friendlyError(error);
+  // The subscription and ledger panels already retain this load error.
+  if (control.matches?.("[data-billing-refresh]")) return notice(message, "error");
+  if (setLocalMessage(control, message)) return;
+  const scope = control.isConnected && control.closest("dialog, .list-row, .panel, .view");
+  if (!scope || scope.closest(".hidden")) return notice(message, "error");
+  const feedback = element("div", {className: "action-feedback form-message", dataset: {kind: "error"}, attributes: {role: "alert"}});
+  const dismiss = element("button", {type: "button", className: "text-button", text: "关闭提示"});
+  dismiss.addEventListener("click", () => {
+    feedback.remove();
+    control.focus({preventScroll: true});
+  });
+  feedback.append(element("span", {text: message}), dismiss);
+  control.actionFeedback = feedback;
+  const anchor = control.closest(".actions, .button-group, .panel-heading, .section-head, .list-actions") || control;
+  anchor.after(feedback);
+  feedback.scrollIntoView({block: "nearest"});
+}
+
 function setLocalMessage(host, message = "", kind = "error") {
   if (!host) return false;
   if (message && kind === "error") {
     for (let details = host.closest?.("details"); details; details = details.parentElement?.closest("details")) details.open = true;
   }
-  let scope = host.matches?.("form") ? host : host.closest?.("form, .tool-block, .auth-card, dialog");
+  let scope = host.matches?.("form") ? host : host.closest?.("form, .tool-block, .auth-card, dialog, #invitation-detail, .market-review");
   if (!scope && host.querySelector) scope = host;
   const target = scope?.querySelector?.(".form-message");
   if (!target) return false;
@@ -1389,14 +1533,14 @@ function bindAsync(id, eventName, handler, busyLabel = "处理中…", requestCu
     if (host.dataset.busy === "true") return;
     const current = requestCurrent?.();
     if (eventName === "submit") event.preventDefault();
+    host.actionFeedback?.remove();
     setLocalMessage(host);
     setBusy(host, true, busyLabel);
     try {
       await handler(event);
     } catch (error) {
       if (current && !current()) return;
-      const message = friendlyError(error);
-      if (!setLocalMessage(host, message)) notice(message, "error");
+      reportActionError(host, error);
     } finally {
       if (!current || current()) setBusy(host, false);
     }
@@ -1405,12 +1549,12 @@ function bindAsync(id, eventName, handler, busyLabel = "处理中…", requestCu
 
 async function runButton(button, handler, busyLabel = "处理中…") {
   if (button.dataset.busy === "true") return;
+  button.actionFeedback?.remove();
   setBusy(button, true, busyLabel);
   try {
     await handler();
   } catch (error) {
-    const message = friendlyError(error);
-    if (!setLocalMessage(button, message)) notice(message, "error");
+    reportActionError(button, error);
   } finally {
     setBusy(button, false);
   }
@@ -1434,6 +1578,7 @@ async function copyText(value) {
 }
 
 function clearSensitiveDOM() {
+  resetMySellerPlans();
   resetVersions();
   resetCPAErrors();
   resetEgressServers();
@@ -1486,7 +1631,6 @@ function handleUnauthorized() {
   cancelReauthentication();
   if (!preserveGroupInvitation) clearInvitationContext();
   secretAfterClose = null;
-  personalRequestSequence++;
   globalRequestSequence++;
   billingRequestSequence++;
   billingUsersRequestSequence++;
@@ -1504,7 +1648,6 @@ function handleUnauthorized() {
   clearUpstreamQuotaTimers();
   resetUpstreamCredentials();
   state = null;
-  overviewSummary = null;
   billingDetail = null;
   billingDetailReceivedAt = null;
   renderBillingFreshness();
@@ -1512,12 +1655,7 @@ function handleUnauthorized() {
   billingSettings = null;
   billingLedgerOffset = 0;
   billingLedgerNextOffset = 0;
-  modelAccessModels = [];
-  modelAccessUsers = [];
-  modelAccessUserEntries = [];
-  modelAccessSelectedModels.clear();
-  modelAccessSelectedUsers.clear();
-  modelAccessSelectionInitialized = false;
+  resetModelAccess();
   all("dialog[open]").forEach((dialog) => dialog.close());
   clearSensitiveDOM();
   hide("dashboard");
@@ -1563,16 +1701,7 @@ function handleUnauthorized() {
   byId("model-access-user-rows").replaceChildren(tableMessage(5, "登录后加载用户权限。"));
   byId("model-access-select-all").checked = false;
   byId("model-access-selected-count").textContent = "已选 0";
-  hide("personal-scope");
-  resetPersonalUsageSummary();
-  hide("personal-loading");
-  byId("usage-rows").replaceChildren(tableMessage(8, "登录后加载使用明细。"));
-  usageModelsSequence++;
-  usageDetailsStale = true;
-  setUsageDetailsOpen(false);
-  resetUsageModels("登录后加载模型用量。");
-  setQuotaFreshness("usage-models-time", null);
-  byId("global-rows").replaceChildren(tableMessage(6, "登录后加载全员汇总。"));
+  resetUsageIdentity();
   hide("upstream-account-loading");
   byId("upstream-account-period").textContent = "—";
   byId("upstream-allocation-period").textContent = "近 24 小时费用独立于历史统计筛选；费用占比以所有已归因账号费用为分母。";
@@ -1744,8 +1873,16 @@ function takeOIDCRequest(name) {
 
 async function loginOIDC() {
   const current = loginRequestCurrent();
-  const result = await api("/auth/oidc/login", {method: "POST", body: "{}"}, current);
+  const group = invitationKind === "group" && invitationToken && inspectedInvitation?.kind === "group";
+  const path = group ? "/auth/oidc/group/login" : "/auth/oidc/login";
+  const body = group ? {invitation_token: invitationToken} : {};
+  const result = await api(path, {method: "POST", body: JSON.stringify(body)}, current);
   requireCurrentRequest(current);
+  if (group) {
+    clearInvitationContext();
+    location.replace(result.authorization_url);
+    return;
+  }
   location.assign(result.authorization_url);
 }
 
@@ -2015,11 +2152,30 @@ function finishWithRecoveryCodes(codes, status = "approved") {
   );
 }
 
+function usernameError(normalized) {
+  if (!/^[a-z]/.test(normalized)) return "用户名须以英文字母开头。";
+  if (/[^a-z0-9_-]/.test(normalized)) return "用户名只能包含英文字母、数字、下划线或短横线。";
+  return normalized.length < 3 || normalized.length > 32 ? "用户名须为 3–32 位。" : "";
+}
+
+function checkJoinUsername(input) {
+  const error = input.value ? usernameError(input.value.trim().toLowerCase()) : "";
+  input.setCustomValidity(error);
+  input.setAttribute("aria-invalid", String(Boolean(error)));
+  byId("join-username-error").textContent = error;
+}
+
 async function register(event) {
   if (!invitationToken) throw new Error("邀请链接缺少令牌，或链接已被浏览器清理。");
   if (invitationKind === "group") throw new Error("群组邀请仅供已有账号申请入群。");
+  if (inspectedInvitation?.status !== "active") throw new Error("请先检查邀请是否可用。");
   const current = invitationRequestCurrent();
   const data = Object.fromEntries(new FormData(event.currentTarget));
+  if (invitationKind !== "recovery") {
+    data.username = (data.username || "").trim().toLowerCase();
+    const error = usernameError(data.username);
+    if (error) throw new Error(error);
+  }
   data.invitation_token = invitationToken;
   if (data.login_method === "password") {
     if (data.password !== data.password_confirmation) throw new Error("两次输入的新密码不一致。");
@@ -2107,6 +2263,7 @@ function renderResourceSummary() {
   const devices = state?.devices || [];
   const projects = state?.projects || [];
   const keys = state?.api_keys || [];
+  const readyKeys = usableAPIKeys().length;
   const passkeys = state?.passkeys || [];
   const container = byId("resource-summary");
   container.classList.remove("loading");
@@ -2114,39 +2271,74 @@ function renderResourceSummary() {
   container.replaceChildren(
     summaryItem("活跃设备", `${devices.filter((item) => item.status === "active").length} / ${devices.length}`),
     summaryItem("活跃项目", `${projects.filter((item) => item.status === "active").length} / ${projects.length}`),
-    summaryItem("活跃 API Keys", `${keys.filter((item) => item.status === "active").length} / ${keys.length}`),
+    summaryItem("活跃 API Keys", `${readyKeys} / ${keys.length}`),
     summaryItem("Passkeys", formatInteger(passkeys.length)),
   );
-  byId("metric-active-keys").textContent = formatInteger(keys.filter((item) => item.status === "active").length);
+  byId("metric-active-keys").textContent = formatInteger(readyKeys);
 }
 
-function renderOnboarding() {
+function keyExpired(key) {
+  return Boolean(key.expires_at) && !(Date.parse(key.expires_at) > Date.now());
+}
+
+function usableAPIKeys() {
+  const devices = new Set((state?.devices || []).filter((device) => device.status === "active").map((device) => device.id));
+  return (state?.api_keys || []).filter((key) =>
+    key.status === "active" && devices.has(key.device_id) && !keyExpired(key));
+}
+
+function onboardingStatus(requests = overviewSnapshots.usage?.requests) {
+  if (!state?.devices?.some((device) => device.status === "active")) return {step: 0};
+  const keys = usableAPIKeys();
+  if (!keys.length) return {step: 1};
+  if (keys.some((key) => key.has_successful_request === true)) return {step: 3};
+
+  // A first call can arrive after the state snapshot. Only inspect this user's usable keys.
+  const ids = new Set(keys.map((key) => key.id));
+  let failedKey = "";
+  let attempted = keys.some((key) => key.last_used_at);
+  for (const request of Array.isArray(requests) ? requests : []) {
+    const key = field(request, "api_key_id", "APIKeyID");
+    const user = field(request, "user_id", "UserID");
+    if (user && user !== state.user.id) continue;
+    if (!ids.has(key) || ["models", "messages.count_tokens"].includes(field(request, "endpoint", "Endpoint"))) continue;
+    attempted = true;
+    const result = field(request, "state", "State");
+    const http = Number(field(request, "http_status", "HTTPStatus"));
+    const error = field(request, "error_code", "ErrorCode");
+    if (["completed", "degraded"].includes(result) && http >= 200 && http < 300 && !error) return {step: 3};
+    if (!failedKey && (result === "failed" || http >= 400 || error)) failedKey = key;
+  }
+  return {step: 2, failedKey, attempted};
+}
+
+function renderOnboarding(requests) {
+  const {step, failedKey, attempted} = onboardingStatus(requests);
   const steps = [
-    {done: Boolean(state?.devices?.length), title: "添加一台设备", detail: "为 API Key 建立清晰归属", section: "resources"},
-    {done: Boolean(state?.api_keys?.length), title: "创建 API Key", detail: "创建后可再次查看", section: "keys"},
-    {
-      done: Number(overviewSummary?.requests || 0) > 0 || Boolean(state?.api_keys?.some((key) => key.last_used_at)),
-      title: "配置 Codex 并完成首次请求", detail: "按使用指导接入 Gateway", section: "guide",
-    },
+    {title: "添加设备", headline: "先添加一台设备", hint: "为设备取个好记的名字，方便管理它的 API Key。", action: "添加设备"},
+    {title: "创建 API Key", headline: "为设备创建凭证", hint: "创建后，将 API Key 复制到你要使用的客户端。", action: "创建 API Key"},
+    {title: "配置客户端并成功调用", headline: failedKey ? "检查调用失败的原因" : "发出第一条消息",
+      hint: failedKey ? "最近的调用未成功，请查看错误详情。" :
+        attempted ? "已尝试接入，尚未检测到成功调用。" : "按下方指南配置客户端，发送消息后刷新概览。",
+      action: failedKey ? "查看调用记录" : "查看配置步骤"},
   ];
+  const complete = step === steps.length;
+  byId("overview-headline").textContent = complete ? "灵感汇流，从这里开始。" : steps[step].headline;
+  byId("overview-hint").textContent = complete ? "你的模型、凭证与用量，都在这一处。" : steps[step].hint;
+  const start = byId("overview-start");
+  start.textContent = complete ? "查看使用指导" : steps[step].action;
+  start.dataset.failedKey = failedKey || "";
+  byId("overview-onboarding").classList.toggle("hidden", complete);
+  byId("onboarding-complete").classList.toggle("hidden", !complete);
+  byId("onboarding-progress").textContent = `${step} / ${steps.length}`;
   const list = byId("onboarding");
-  const nodes = steps.map((step) => {
-    const details = element("div", {}, element("strong", {text: step.title}), element("small", {text: step.detail}));
-    const item = element("li", {className: step.done ? "done" : ""}, details);
-    if (!step.done) {
-      const button = element("button", {type: "button", className: "text-button", text: "前往"});
-      button.addEventListener("click", () => { location.hash = step.section; });
-      item.append(button);
-    }
+  list.classList.toggle("hidden", complete);
+  list.replaceChildren(...steps.map(({title}, index) => {
+    const item = element("li", {className: index < step ? "done" : ""}, element("strong", {text: title}));
+    if (index === step) item.setAttribute("aria-current", "step");
+    if (index < step) item.append(element("span", {className: "sr-only", text: "已完成"}));
     return item;
-  });
-  list.replaceChildren(...nodes);
-  const completed = steps.filter((step) => step.done).length;
-  byId("onboarding-progress").textContent = `${completed} / ${steps.length}`;
-  byId("onboarding-heading").classList.toggle("hidden", completed === steps.length);
-  list.classList.toggle("hidden", completed === steps.length);
-  byId("onboarding-complete").classList.toggle("hidden", completed !== steps.length);
-  byId("overview-onboarding").classList.toggle("is-complete", completed === steps.length);
+  }));
 }
 
 function overviewPeriod(month = false) {
@@ -2166,8 +2358,16 @@ function overviewUpdated(at = new Date()) {
 }
 
 function resetOverview() {
+  if (navigationMedia) {
+    byId("nav-search").value = "";
+    foldedMenus.clear();
+    byId("nav-shortcuts").replaceChildren();
+    all(".action-feedback").forEach((message) => message.remove());
+  }
+  if (byId("money-dialog")?.open) byId("money-dialog").close();
   overviewRequestSequence++;
-  overviewSummary = null;
+  dashboardEntry = 0;
+  dashboardScroll.clear();
   overviewSnapshots = {};
   for (const id of ["overview-cash", "metric-requests", "metric-tokens", "metric-errors", "metric-global-tokens", "metric-global-cost"]) {
     byId(id).textContent = "—";
@@ -2183,10 +2383,10 @@ function resetOverview() {
 }
 
 function renderOverviewBilling(detail, receivedAt = new Date()) {
-  byId("overview-cash").textContent = formatUSD(detail?.cash_balance_usd ?? detail?.account?.cash_balance_usd);
+  byId("overview-cash").replaceChildren(moneySummary(detail?.cash_balance_usd ?? detail?.account?.cash_balance_usd));
   const active = billingSubscriptions(detail).filter(billingSubscriptionEnabled);
   byId("overview-subscriptions").replaceChildren(...(active.length ? active.map((subscription) =>
-    element("div", {}, element("span", {text: subscription.name || "订阅"}), element("b", {text: formatUSD(subscription.remaining_usd, "数据不可用")}))) : [element("small", {text: "当前没有有效订阅"})]));
+    element("div", {}, element("span", {text: subscription.name || "订阅"}), element("b", {}, moneySummary(subscription.remaining_usd, "USD", "数据不可用")))) : [element("small", {text: "当前没有有效订阅"})]));
   const expiries = active.map((subscription) => subscription.expires_at).filter(Boolean).sort((a, b) => new Date(a) - new Date(b));
   byId("overview-next-expiry").textContent = expiries.length ? `最近到期：${formatDateTime(expiries[0])}` : active.some((subscription) => subscription.period_count !== 0 && !subscription.expires_at) ? "到期时间：数据不可用" : active.length ? "有效订阅均为无限期" : "可在套餐页面购买订阅";
   const freshness = `数据时间：${formatDataTime(receivedAt)}`;
@@ -2227,7 +2427,6 @@ async function loadOverviewBilling() {
 
 function renderOverviewUsage(result) {
   const summary = result.summary || {};
-  overviewSummary = summary;
   byId("metric-requests").textContent = summary.requests == null ? "数据不可用" : formatInteger(summary.requests);
   byId("metric-tokens").textContent = summary.tokens == null ? "—" : formatInteger(summary.tokens);
   byId("metric-errors").textContent = summary.error_rate == null ? "数据不可用" : formatPercent(summary.error_rate);
@@ -2241,11 +2440,12 @@ function renderOverviewUsage(result) {
       element("time", {text: formatDateTime(field(request, "requested_at", "RequestedAt"), "—")}),
       element("div", {className: "overview-request-model"}, usageModelCell(request, requestState)),
       element("div", {className: "overview-request-result"}, statusBadge(requestState), element("small", {text: `HTTP ${field(request, "http_status", "HTTPStatus") ?? "—"}`})), button,
+      usageFailureHelp(request),
     );
   });
   byId("overview-recent-requests").replaceChildren(...(rows.length ? rows : [emptyState("本人最近 7 天还没有请求记录。", "查看使用指导", () => { location.hash = "guide"; })]));
   byId("overview-usage-updated").textContent = `本人最近 7 天 · 最近 5 条 · ${overviewUpdated()}`;
-  renderOnboarding();
+  renderOnboarding(result.requests);
 }
 
 function renderOverviewAccounts(provider, result) {
@@ -2300,7 +2500,7 @@ async function loadOverview() {
   const tasks = [
     loadOverviewBilling(),
     snapshot("usage", `/admin/usage?${overviewPeriodQuery()}`, "overview-recent-requests", renderOverviewUsage, (error) => {
-      overviewSummary = null;
+      renderOnboarding();
       byId("metric-requests").textContent = "加载失败";
       byId("metric-tokens").textContent = "—";
       byId("metric-errors").textContent = "—";
@@ -2335,7 +2535,7 @@ async function loadOverview() {
   await Promise.allSettled(tasks);
 }
 
-async function openOverviewUsage(model = "") {
+async function openOverviewUsage(model = "", keyID = "") {
   if (!state?.user?.id || loggingOut) return;
   location.hash = "usage";
   showUsageTab("personal");
@@ -2345,15 +2545,39 @@ async function openOverviewUsage(model = "") {
   form.elements.from.value = period.from;
   form.elements.until.value = period.until;
   form.elements.model.value = model;
+  form.elements.api_key_id.value = keyID;
   form.elements.state.value = "";
   form.elements.status.value = "";
-  updateCSVLink();
   setUsageDetailsOpen(true);
   await loadPersonalUsage(queryFromForm(form));
 }
 
 function bindOverview() {
-  byId("overview-refresh").addEventListener("click", (event) => runButton(event.currentTarget, loadOverview, "刷新中…"));
+  byId("overview-start").addEventListener("click", (event) => {
+    const {step} = onboardingStatus();
+    if (step === 0) return openDialog("device-dialog");
+    if (step === 1) return openDialog("key-dialog");
+    const failedKey = event.currentTarget.dataset.failedKey;
+    if (failedKey) return runButton(event.currentTarget, () => openOverviewUsage("", failedKey), "加载中…");
+    location.hash = "guide";
+  });
+  all("[data-setup-client]").forEach((button) => button.addEventListener("click", () => {
+    showGuideProvider(button.dataset.setupClient);
+    location.hash = "guide";
+  }));
+  // Refresh device and key status too, including changes from another tab.
+  // Rendering the new state already starts a single round of overview reads.
+  byId("overview-refresh").addEventListener("click", (event) => runButton(event.currentTarget, async () => {
+    const current = modelSelectionIdentityCurrent();
+    try {
+      await refreshState({waitForOverview: true});
+    } catch (error) {
+      if (!current() || error.code === "stale_request") return;
+      setConnection("同步失败", "error");
+      if (location.hash === "#overview") await loadOverview();
+      if (current()) throw new Error(`设备与 API Key 状态未更新：${friendlyError(error)}`);
+    }
+  }, "刷新中…"));
   all("[data-overview-billing-refresh]").forEach((button) => button.addEventListener("click", () => runButton(button, loadOverviewBilling, "刷新中…")));
   all("[data-overview-usage]").forEach((button) => button.addEventListener("click", () => runButton(button, () => openOverviewUsage(), "加载中…")));
   all("[data-overview-billing]").forEach((button) => button.addEventListener("click", () => runButton(button, async () => {
@@ -2428,9 +2652,13 @@ function renderAPIKeys() {
     ));
     return;
   }
+  const usable = new Set(usableAPIKeys());
+  const expanded = new Set(all("details[open][data-key-details]", container).map((item) => item.dataset.keyDetails));
   container.replaceChildren(...keys.map((key) => {
+    const expired = keyExpired(key);
+    const badge = expired ? "expired" : key.status === "active" && !usable.has(key) ? "inactive_device" : key.status;
     const title = element("div", {className: "list-title"},
-      element("strong", {text: key.name}), element("code", {text: key.key_prefix}), statusBadge(key.status),
+      element("strong", {text: key.name}), statusBadge(badge), element("code", {text: key.key_prefix}),
     );
     const actions = element("div", {className: "list-actions"});
     if (key.secret_available) {
@@ -2442,21 +2670,28 @@ function renderAPIKeys() {
     const status = element("button", {
       type: "button", className: "secondary", text: nextStatus === "active" ? "启用" : "停用",
     });
+    status.disabled = expired && nextStatus === "active";
     status.addEventListener("click", () => runButton(status, () => changeKeyStatus(key, nextStatus), nextStatus === "active" ? "启用中…" : "停用中…"));
     const remove = element("button", {type: "button", className: "danger", text: "删除"});
     remove.addEventListener("click", () => runButton(remove, () => deleteKey(key), "删除中…"));
-    actions.append(status, remove);
+    actions.append(status);
+    const main = element("div", {className: "key-main"}, title,
+      element("span", {text: `到期：${formatDateTime(key.expires_at, "—")}`}));
+    if (expired) main.append(element("small", {text: "请创建新 Key 并更新客户端配置。"}));
+    if (!key.secret_available) main.append(element("small", {text: "历史 Key 无法查看完整值。"}));
     const allowlist = Array.isArray(key.model_allowlist) && key.model_allowlist.length ? key.model_allowlist.join(", ") : "不额外限制模型";
     const detail = element("div", {className: "list-detail"},
       element("span", {text: `设备：${devices.get(key.device_id) || key.device_id}`}),
       element("span", {text: `默认项目：${key.default_project_id ? (projects.get(key.default_project_id) || key.default_project_id) : "未分配"}`}),
       element("span", {text: `模型：${allowlist}`}),
-      element("span", {text: `到期：${formatDateTime(key.expires_at, "—")}`}),
       element("span", {text: `最后使用：${formatDateTime(key.last_used_at)}`}),
       element("span", {text: `创建：${formatDateTime(key.created_at, "—")}`}),
-      ...(!key.secret_available ? [element("span", {text: "完整值：历史 Key 无法查看"})] : []),
     );
-    return element("div", {className: "list-row"}, title, actions, detail);
+    const more = element("details", {className: "key-details", dataset: {keyDetails: key.id}},
+      element("summary", {text: "设备、项目与模型范围", attributes: {"aria-label": `查看 ${key.name} 的设备、项目与模型范围及删除操作`}}),
+      detail, remove);
+    more.open = expanded.has(key.id);
+    return element("div", {className: "list-row key-card", attributes: {role: "group", "aria-label": key.name}}, main, actions, more);
   }));
 }
 
@@ -2495,7 +2730,6 @@ function renderLoginMethods() {
 function renderSelects() {
   const activeDevices = state.devices.filter((item) => item.status === "active");
   const activeProjects = state.projects.filter((item) => item.status === "active");
-  const activeKeys = state.api_keys.filter((item) => item.status === "active");
   const keyDevice = byId("key-device");
   keyDevice.replaceChildren(...activeDevices.map((item) => option(item.id, item.name)));
   const keyProject = byId("key-project");
@@ -2505,6 +2739,7 @@ function renderSelects() {
   fillSelect(usageForm.elements.device_id, "全部设备", state.devices, (item) => item.name);
   fillSelect(usageForm.elements.api_key_id, "全部 Keys", state.api_keys, (item) => `${item.name} · ${item.key_prefix}`);
   fillSelect(usageForm.elements.project_id, "全部项目", state.projects, (item) => `${item.name} (${item.slug})`);
+  updateCSVLink();
 
   const canCreateKey = activeDevices.length > 0;
   byId("new-key").disabled = !canCreateKey;
@@ -2521,9 +2756,7 @@ function renderSelects() {
 }
 
 function browserHandoffKeys() {
-  const devices = new Set((state?.devices || []).filter((item) => item.status === "active").map((item) => item.id));
-  return (state?.api_keys || []).filter((key) => key.status === "active" && key.secret_available === true &&
-    devices.has(key.device_id) && (!key.expires_at || new Date(key.expires_at).getTime() > Date.now()));
+  return usableAPIKeys().filter((key) => key.secret_available === true);
 }
 
 function browserHandoffDevices() {
@@ -2797,6 +3030,7 @@ function clientSetupCommand(client) {
 
 const guideProviders = ["opencode", "codex", "claude", "agy"];
 const guideOSes = ["windows", "macos", "linux"];
+const guideModes = ["quick", "manual"];
 
 // Choose the initial OS tab from the browser. Match "windows"/"win32"/"win64"
 // rather than "win", which would also match "Darwin".
@@ -2811,6 +3045,7 @@ function detectGuideOS(nav = typeof navigator === "undefined" ? undefined : navi
 // The selection lives in memory only; a state refresh re-applies it.
 let guideProvider = "opencode";
 let guideOS = detectGuideOS();
+let guideMode = "quick";
 
 function selectGuideTab(tabs, key, value) {
   for (const tab of tabs) {
@@ -2827,7 +3062,7 @@ function showGuideProvider(name) {
   selectGuideTab(all("[data-guide-provider-tab]"), "guideProviderTab", name);
   all("[data-guide-provider-panel]").forEach((panel) => panel.classList.toggle("hidden", panel.dataset.guideProviderPanel !== name));
   byId("guide-prepare").classList.toggle("hidden", name === "opencode");
-  byId("guide-os-switcher").classList.toggle("hidden", name === "opencode");
+  syncGuideRequirements();
 }
 
 function showGuideOS(name) {
@@ -2835,6 +3070,25 @@ function showGuideOS(name) {
   guideOS = name;
   selectGuideTab(all("[data-guide-os-tab]"), "guideOsTab", name);
   all("[data-guide-os]").forEach((block) => block.classList.toggle("hidden", !block.dataset.guideOs.split(" ").includes(name)));
+  syncGuideRequirements();
+}
+
+function showGuideMode(name) {
+  if (!guideModes.includes(name)) return;
+  if (guideMode !== name) byId("guide-opencode-example").open = name === "manual";
+  guideMode = name;
+  selectGuideTab(all("[data-guide-mode-tab]"), "guideModeTab", name);
+  all("[data-guide-mode]").forEach((block) => block.classList.toggle("hidden", block.dataset.guideMode !== name));
+  syncGuideRequirements();
+}
+
+function syncGuideRequirements() {
+  // Only Windows has an OpenCode setup script. Other platforms share the
+  // credential-free example in both modes.
+  byId("guide-opencode-fields").classList.toggle("hidden", guideOS === "windows" && guideMode === "quick");
+  const needsNode = guideMode === "quick" || guideProvider === "codex";
+  byId("guide-node-install").classList.toggle("hidden", !needsNode);
+  byId("guide-node-label").classList.toggle("hidden", !needsNode);
 }
 
 function moveGuideTab(event, selector, key, select) {
@@ -2855,8 +3109,12 @@ function moveGuideTab(event, selector, key, select) {
 function renderGuide() {
   showGuideProvider(guideProvider);
   showGuideOS(guideOS);
+  showGuideMode(guideMode);
   byId("guide-base-url").textContent = location.origin;
   byId("guide-opencode-base-url").textContent = `${location.origin}/v1`;
+  byId("guide-codex-base-url").textContent = `${location.origin}/v1`;
+  byId("guide-claude-base-url").textContent = location.origin;
+  byId("guide-agy-base-url").textContent = location.origin;
   byId("guide-codex-configure-code").textContent = clientSetupCommand("codex");
   byId("guide-agy-configure-code").textContent = clientSetupCommand("agy");
   byId("guide-claude-configure-code").textContent = clientSetupCommand("claude");
@@ -2864,7 +3122,7 @@ function renderGuide() {
   if (!state) return;
   const activeDevices = state.devices.filter((item) => item.status === "active").length;
   const activeProjects = state.projects.filter((item) => item.status === "active").length;
-  const activeKeys = state.api_keys.filter((item) => item.status === "active").length;
+  const activeKeys = usableAPIKeys().length;
   const ready = activeDevices > 0 && activeKeys > 0;
   const badge = byId("guide-resource-badge");
   badge.textContent = ready ? "可以开始配置" : "需要准备资源";
@@ -3082,7 +3340,10 @@ async function saveProfile(event) {
   const changes = {};
   for (const field of ["username", "display_name"]) if (normalized[field] !== state.user[field]) changes[field] = normalized[field];
   if (!Object.keys(changes).length) { setLocalMessage(form, "资料没有变化。", "ok"); return; }
-  if (Object.hasOwn(changes, "username") && !/^[a-z][a-z0-9_-]{2,31}$/.test(changes.username)) throw new Error("用户名须为 3–32 位，以英文字母开头，仅含字母、数字、_ 或 -。");
+  if (Object.hasOwn(changes, "username")) {
+    const error = usernameError(changes.username);
+    if (error) throw new Error(error);
+  }
   if (Object.hasOwn(changes, "display_name") && (!changes.display_name || [...changes.display_name].length > 80)) throw new Error("显示名称去除首尾空白后须为 1–80 个字符。");
   const operation = {};
   profileOperation = operation;
@@ -3118,9 +3379,11 @@ function renderState(value) {
   if (!state.user) throw new Error("管理台状态缺少当前用户信息。");
   const owner = state.user.role === "owner";
   if (previousUser && (previousUser.id !== state.user.id || previousUser.role !== state.user.role)) {
+    resetSiteSettings();
     resetVersions();
     resetCPAErrors();
     resetUserUpstreamAccess();
+    resetModelAccess();
     resetBrowserHandoff();
     closeNavigationDrawer(false);
     resetOverview();
@@ -3139,6 +3402,7 @@ function renderState(value) {
     billingRequestSequence++;
     billingUsersRequestSequence++;
     globalRequestSequence++;
+    resetUsageIdentity();
     resetBillingUserSearch();
     resetBillingChannels();
     resetPromotions();
@@ -3153,6 +3417,7 @@ function renderState(value) {
     recoveryUserSearch?.reset();
   }
   all(".owner-only").forEach((node) => node.classList.toggle("hidden", !owner));
+  if (!marketplaceMember() && (mySellerPlans || sellerPlanOperation || byId("seller-plan-dialog")?.open)) resetMySellerPlans();
   all(".member-market").forEach((node) => node.classList.toggle("hidden", !marketplaceMember()));
   adoptPromotions(value.promotions);
   renderMarketReviewBadge();
@@ -3173,18 +3438,19 @@ function renderState(value) {
   renderBrowserHandoff();
   renderResourceSummary();
   renderOnboarding();
-  routeFromHash(false);
+  return routeFromHash(false);
 }
 
-async function refreshState() {
+async function refreshState({waitForOverview = false} = {}) {
   const generation = identityGeneration;
   const sequence = ++stateRequestSequence;
   const current = () => !loggingOut && generation === identityGeneration && sequence === stateRequestSequence;
   setConnection("正在同步", "loading");
   const value = await api("/admin/state", {}, current);
   requireCurrentRequest(current);
-  renderState(value);
+  const overview = renderState(value);
   setConnection("已连接", "ok");
+  if (waitForOverview) await overview;
 }
 
 async function refreshAfterMutation() {
@@ -3468,6 +3734,8 @@ let selectedInvitation = null;
 let invitationApplications = [];
 let invitationSelectedApplications = new Set();
 let invitationOffset = 0;
+let invitationBrowseOffset = 0;
+let invitationPendingOnly = false;
 let invitationApplicationOffset = 0;
 let invitationListLoading = false;
 let invitationApplicationsLoading = false;
@@ -3507,7 +3775,9 @@ function resetInvitationManagement() {
   invitationGroupsSequence++;
   invitationList = [];
   invitationGroups = [];
-  invitationOffset = 0;
+  invitationOffset = invitationBrowseOffset = 0;
+  invitationPendingOnly = false;
+  byId("invitations-pending-count").textContent = "—";
   invitationListLoading = invitationOperation = false;
   clearInvitationSelection();
   byId("invitation-list").replaceChildren(emptyState("登录后加载邀请码。"));
@@ -3543,6 +3813,13 @@ function invitationDescription(invitation) {
 
 function syncInvitationControls() {
   const unavailable = invitationOperation || loggingOut || state?.user?.role !== "owner";
+  byId("invitations-filter").classList.toggle("hidden", invitationPendingOnly);
+  for (const [id, active] of [["invitations-browse", !invitationPendingOnly], ["invitations-pending", invitationPendingOnly]]) {
+    const button = byId(id);
+    button.disabled = unavailable || invitationListLoading;
+    button.setAttribute("aria-pressed", String(active));
+    button.classList.toggle("secondary", !active);
+  }
   all("input, select, button", byId("invitations-filter")).forEach((control) => { control.disabled = unavailable || invitationListLoading; });
   all("button", byId("invitation-list")).forEach((control) => { control.disabled = unavailable || invitationListLoading; });
   byId("invitation-create").disabled = unavailable;
@@ -3579,7 +3856,8 @@ function renderInvitationList() {
     const name = invitationTypeLabel(invitation);
     const pending = invitation.pending_count || 0;
     const label = invitation.group_name ? `${name} · ${invitation.group_name}` : name;
-    const detail = element("button", {type: "button", className: "secondary", text: "查看申请", attributes: {"aria-label": `查看 ${label} ${invitation.id} 的申请`, "aria-controls": "invitation-detail"}});
+    const target = invitationPendingOnly ? "待审申请" : "申请";
+    const detail = element("button", {type: "button", className: "secondary", text: `查看${target}`, attributes: {"aria-label": `查看 ${label} ${invitation.id} 的${target}`, "aria-controls": "invitation-detail"}});
     detail.addEventListener("click", () => {
       const current = invitationOwnerCurrent();
       loadInvitationApplications(invitation, 0, {focus: true}).catch((error) => {
@@ -3600,9 +3878,27 @@ function renderInvitationList() {
           element("div", {}, element("dt", {text: "到期时间"}), element("dd", {text: formatDateTime(invitation.expires_at)})),
           element("div", {}, element("dt", {text: "审核"}), element("dd", {text: invitation.requires_approval ? "需要审核" : "免审核"})))),
       detail);
-  }) : [emptyState("没有符合筛选条件的邀请码。") ]));
+  }) : [emptyState(invitationPendingOnly ? "暂无待审核申请。" : "没有符合筛选条件的邀请码。")]));
   byId("invitations-page").textContent = `第 ${Math.floor(invitationOffset / invitationPageSize) + 1} 页 · 每页 ${invitationPageSize} 条`;
   syncInvitationControls();
+}
+
+async function switchInvitationView(pendingOnly) {
+  const current = invitationOwnerCurrent();
+  if (!current() || invitationOperation || invitationListLoading || invitationPendingOnly === pendingOnly) return;
+  if (pendingOnly) invitationBrowseOffset = invitationOffset;
+  invitationPendingOnly = pendingOnly;
+  invitationOffset = pendingOnly ? 0 : invitationBrowseOffset;
+  invitationList = [];
+  clearInvitationSelection();
+  invitationMessage("invitations-message");
+  byId("invitation-list").replaceChildren(emptyState("正在加载邀请…"));
+  byId("invitations-page").textContent = "";
+  try {
+    await loadInvitations(invitationOffset);
+  } catch (error) {
+    if (current() && error.code !== "stale_request") invitationMessage("invitations-message", friendlyError(error), true);
+  }
 }
 
 async function loadInvitations(offset = 0) {
@@ -3612,14 +3908,20 @@ async function loadInvitations(offset = 0) {
   const current = () => identityCurrent() && sequence === invitationListSequence;
   const form = byId("invitations-filter");
   const query = new URLSearchParams({limit: String(invitationPageSize), offset: String(offset)});
-  for (const name of ["kind", "group_id"]) if (form.elements[name].value) query.set(name, form.elements[name].value);
-  query.set("include_expired", String(form.elements.include_expired.checked));
+  if (invitationPendingOnly) {
+    query.set("pending_only", "true");
+    query.set("include_expired", "true");
+  } else {
+    for (const name of ["kind", "group_id"]) if (form.elements[name].value) query.set(name, form.elements[name].value);
+    query.set("include_expired", String(form.elements.include_expired.checked));
+  }
   invitationListLoading = true;
   syncInvitationControls();
   try {
     const result = await api(`/admin/invitations?${query}`, {}, current);
     requireCurrentRequest(current);
     invitationList = Array.isArray(result.invitations) ? result.invitations : [];
+    byId("invitations-pending-count").textContent = Number.isSafeInteger(result.pending_total) ? `${result.pending_total} 条` : "—";
     invitationOffset = offset;
     if (selectedInvitation) {
       const updated = invitationList.find((item) => item.id === selectedInvitation.id);
@@ -3627,6 +3929,14 @@ async function loadInvitations(offset = 0) {
     }
     renderInvitationList();
     invitationMessage("invitations-message");
+  } catch (error) {
+    if (current()) {
+      byId("invitations-pending-count").textContent = "—";
+      invitationList = [];
+      byId("invitation-list").replaceChildren(emptyState("邀请列表加载失败，请点击刷新重试。"));
+      byId("invitations-page").textContent = "";
+    }
+    throw error;
   } finally {
     if (current()) { invitationListLoading = false; syncInvitationControls(); }
   }
@@ -3657,7 +3967,7 @@ function renderInvitationApplications() {
         element("div", {}, element("dt", {text: "申请时间"}), element("dd", {text: formatDateTime(application.applied_at)})),
         element("div", {}, element("dt", {text: pending ? "状态" : "审批时间"}), element("dd", {text: pending ? "等待审核" : formatDateTime(application.reviewed_at)}))),
       element("div", {className: "invitation-card-actions"}, element("span", {className: "badge", text: pending ? "待审核" : "已通过"}), actions));
-  }) : [emptyState("暂无申请。") ]));
+  }) : [emptyState(invitationPendingOnly ? "此邀请暂无待审核申请。" : "暂无申请。")]));
   byId("invitation-applications-page").textContent = `第 ${Math.floor(invitationApplicationOffset / invitationPageSize) + 1} 页 · 每页 ${invitationPageSize} 条`;
   syncInvitationControls();
 }
@@ -3671,7 +3981,7 @@ async function loadInvitationApplications(invitation, offset = 0, {focus = false
   invitationApplications = [];
   invitationSelectedApplications.clear();
   invitationApplicationsLoading = true;
-  byId("invitation-detail-title").textContent = `${invitationTypeLabel(invitation)} · 申请名单`;
+  byId("invitation-detail-title").textContent = `${invitationTypeLabel(invitation)} · ${invitationPendingOnly ? "待审核申请" : "申请名单"}`;
   byId("invitation-detail-summary").textContent = invitationDescription(invitation);
   byId("invitation-applications").replaceChildren(emptyState("正在加载申请…"));
   invitationMessage("invitation-detail-message");
@@ -3685,11 +3995,18 @@ async function loadInvitationApplications(invitation, offset = 0, {focus = false
   syncInvitationControls();
   try {
     const query = new URLSearchParams({limit: String(invitationPageSize), offset: String(offset)});
+    if (invitationPendingOnly) query.set("pending_only", "true");
     const result = await api(`/admin/invitations/${encodeURIComponent(invitation.id)}/applications?${query}`, {}, current);
     requireCurrentRequest(current);
     invitationApplications = Array.isArray(result.applications) ? result.applications : [];
     invitationApplicationOffset = offset;
     renderInvitationApplications();
+  } catch (error) {
+    if (current()) {
+      byId("invitation-applications").replaceChildren(emptyState("申请加载失败，请点击刷新重试。"));
+      byId("invitation-applications-page").textContent = "";
+    }
+    throw error;
   } finally {
     if (current()) { invitationApplicationsLoading = false; syncInvitationControls(); }
   }
@@ -3778,10 +4095,26 @@ async function reviewInvitationApplications(decision, ids) {
     if (identityCurrent()) { invitationOperation = false; syncInvitationControls(); }
   }
   requireCurrentRequest(current);
-  const offset = invitationApplications.length <= applicationIDs.length && decision === "reject" ? Math.max(0, invitationApplicationOffset - invitationPageSize) : invitationApplicationOffset;
-  await Promise.all([loadInvitations(invitationOffset), loadInvitationApplications(invitation, offset)]);
+  const pageEmptied = invitationApplications.length <= applicationIDs.length && (invitationPendingOnly || decision === "reject");
+  const offset = pageEmptied ? Math.max(0, invitationApplicationOffset - invitationPageSize) : invitationApplicationOffset;
+  const lastOnPage = invitationPendingOnly && invitationList.length === 1 && invitationList[0].id === invitation.id && invitation.pending_count === applicationIDs.length;
+  const listOffset = lastOnPage ? Math.max(0, invitationOffset - invitationPageSize) : invitationOffset;
+  const message = decision === "approve" ? "所选申请已批准。" : "所选申请已拒绝，名额已释放。";
+  try {
+    await Promise.all([loadInvitations(listOffset), loadInvitationApplications(invitation, offset)]);
+  } catch (error) {
+    if (current() && error.code !== "stale_request") invitationMessage("invitation-detail-message", `${message}刷新失败，请点击刷新重试。`, true);
+    return;
+  }
   requireCurrentRequest(current);
-  invitationMessage("invitation-detail-message", decision === "approve" ? "所选申请已批准。" : "所选申请已拒绝，名额已释放。");
+  if (invitationPendingOnly && offset === 0 && !invitationApplications.length) {
+    clearInvitationSelection();
+    syncInvitationControls();
+    invitationMessage("invitations-message", `${message}此邀请的待审申请已处理完毕。`);
+    byId("invitations-pending").focus();
+    return;
+  }
+  invitationMessage("invitation-detail-message", message);
 }
 
 function runInvitationReview(decision, ids = [...invitationSelectedApplications]) {
@@ -3814,6 +4147,8 @@ async function revokeInvitation() {
 
 function bindInvitationUI() {
   const owner = invitationOwnerCurrent;
+  byId("invitations-browse").addEventListener("click", () => switchInvitationView(false));
+  byId("invitations-pending").addEventListener("click", () => switchInvitationView(true));
   bindAsync("invitation-create", "click", () => openInvitationEditor(), "加载中…", owner);
   bindAsync("group-invitation-create", "click", () => openInvitationEditor(managedGroup), "加载中…", owner);
   bindAsync("invitation-form", "submit", createInvitation, "创建中…", owner);
@@ -3944,9 +4279,62 @@ function querySuffix(query) {
   return encoded ? `?${encoded}` : "";
 }
 
+function usageScopeID() {
+  return state?.user?.role === "owner" ? byId("usage-filter").elements.user_id.value : "";
+}
+
+function usageFilters(query) {
+  const params = new URLSearchParams(query);
+  const userID = usageScopeID();
+  params.delete("user_id");
+  if (userID) params.set("user_id", userID);
+  const draft = params.toString();
+  // Empty date controls otherwise cause the server's rolling seven-day
+  // defaults to move between the request list and CSV download.
+  const until = Date.now() + 1000;
+  if (!params.has("from")) params.set("from", new Date(until - 7 * 86400000).toISOString());
+  if (!params.has("until")) params.set("until", new Date(until).toISOString());
+  return {userID, draft, suffix: querySuffix(params)};
+}
+
 function updateCSVLink() {
-  const query = queryFromForm(byId("usage-filter"));
-  byId("csv-link").href = `/admin/usage.csv${querySuffix(query)}`;
+  const link = byId("csv-link");
+  const ready = appliedUsage && !loggingOut && appliedUsage.userID === usageScopeID();
+  const dirty = ready && usageFilters(queryFromForm(byId("usage-filter"))).draft !== appliedUsage.draft;
+  const enabled = ready && !usagePending && !usageExporting;
+  link.setAttribute("aria-disabled", String(!enabled));
+  if (enabled) link.setAttribute("href", `/admin/usage.csv${appliedUsage.suffix}`);
+  else link.removeAttribute("href");
+  link.textContent = usageExporting ? "导出中…" : "导出 CSV";
+  byId("usage-filter-status").textContent = dirty ? "筛选条件尚未应用。表格和 CSV 仍使用上次成功的筛选条件。" : "";
+}
+
+async function exportUsageCSV(event) {
+  event.preventDefault();
+  const snapshot = appliedUsage;
+  if (!snapshot || usagePending || usageExporting || loggingOut || snapshot.userID !== usageScopeID()) return;
+  const form = byId("usage-filter");
+  const current = () => !loggingOut && snapshot === appliedUsage && snapshot.userID === usageScopeID();
+  usageExporting = true;
+  setLocalMessage(form);
+  updateCSVLink();
+  try {
+    const response = await fetch(`/admin/usage.csv${snapshot.suffix}`, {credentials: "same-origin", cache: "no-store"});
+    if (!current()) return;
+    if (response.status === 401) return handleUnauthorized();
+    if (!response.ok || response.headers.get("Content-Type")?.split(";")[0] !== "text/csv") throw new Error();
+    const csv = await response.text();
+    if (!current()) return;
+    downloadTextFile("codex-gateway-usage.csv", csv, "text/csv;charset=utf-8");
+    announce("已开始下载使用明细。");
+  } catch {
+    if (current()) setLocalMessage(form, "导出失败，请检查网络或稍后重试。");
+  } finally {
+    if (current()) {
+      usageExporting = false;
+      updateCSVLink();
+    }
+  }
 }
 
 function tableMessage(columns, message) {
@@ -4224,14 +4612,16 @@ function renderBillingSubscriptions(detail) {
     const name = subscription.name || "订阅";
     const card = element("article", {className: "subscription-card", dataset: {subscriptionId: subscription.id}},
       element("header", {}, element("strong", {text: name}), element("span", {className: "status-badge", text: "订阅有效", dataset: {status: "active"}})),
-      element("small", {text: "本周期剩余额度"}), element("strong", {className: "subscription-remaining", text: display.remaining}),
-      element("small", {text: `每 ${billingPeriodDays(subscription)} 天 · 周期额度 ${display.quota}`}),
+      element("small", {text: "本周期剩余额度"}), element("strong", {className: "subscription-remaining"}, moneySummary(subscription.remaining_usd, "USD", display.remaining)),
+      element("small", {text: `每 ${billingPeriodDays(subscription)} 天 · 周期额度 `}, moneySummary(subscription.quota_usd, "USD", display.quota)),
       ratio == null ? null : element("progress", {className: "subscription-progress", attributes: {value: ratio, max: 100, "aria-label": `${name}剩余额度比例`}}),
       element("small", {text: `${billingPeriodEndLabel(subscription)}：${display.ends}`}),
       element("small", {text: `最终到期：${display.expires}`}),
       element("small", {className: "subscription-models", text: `适用模型：${billingModelText(billingModels(subscription)) || "无"}`}),
       subscription.provider_scope ? element("small", {className: "subscription-scope", text: billingSubscriptionScopeText(subscription.provider_scope)}) : null,
       billingThirdPartyConsentBlock(detail, subscription),
+      element("p", {className: "form-message renewal-receipt hidden", dataset: {renewalFor: subscription.id},
+        attributes: {role: "status", "aria-live": "polite"}}),
       billingPlanBinding(subscription), billingSourceControl(subscription.id),
       element("details", {className: "subscription-period-details"}, element("summary", {text: "已购权益详情"}),
         element("small", {text: `${billingPeriodProgress(subscription)} · 额度不结转`}),
@@ -4437,7 +4827,7 @@ function renderBillingDetail(detail, receivedAt = new Date()) {
   renderBillingGroup(detail?.group, detail);
   const user = billingUserForDetail(detail);
   const cash = detail?.cash_balance_usd ?? detail?.account?.cash_balance_usd;
-  byId("billing-cash-balance").textContent = formatUSD(cash, "数据不可用");
+  byId("billing-cash-balance").replaceChildren(moneySummary(cash, "USD", "数据不可用"));
   byId("billing-cash-source").replaceChildren(billingSourceControl("cash"));
   if (state?.user?.role === "owner") {
     byId("billing-scope-name").textContent = user.id === state.user.id
@@ -4745,6 +5135,42 @@ function syncUpstreamScopeForm(form, disabled, saving) {
   form.setAttribute("aria-busy", String(saving));
 }
 
+// Review and removal must use the same search result as "select all".
+function hiddenAccessIDs(selected, visible) {
+  const ids = new Set(visible);
+  return [...selected].filter((id) => !ids.has(id));
+}
+
+function syncAccessReview(prefix, selected, visible, labels, locked, ignored = false) {
+  const host = byId(`${prefix}-review`);
+  if (!host) return;
+  const hidden = new Set(hiddenAccessIDs(selected, visible));
+  host.classList.toggle("hidden", !selected.size);
+  host.dataset.hidden = String(hidden.size > 0);
+  const note = ignored ? "（按类型恢复时忽略账号勾选）" : hidden.size ? "（仍计入操作）" : "";
+  byId(`${prefix}-visibility`).textContent = `已选范围 · 可见 ${selected.size - hidden.size}，隐藏 ${hidden.size}${note}`;
+  byId(`${prefix}-remove-hidden`).disabled = locked || !hidden.size;
+  const clear = byId(`${prefix}-clear`);
+  if (clear) clear.disabled = locked || !selected.size;
+  const details = host.querySelector("details");
+  if (details && !selected.size) details.open = false;
+  const names = byId(`${prefix}-names`);
+  names.textContent = [...selected].map((id) => `${labels.get(id) || id}${hidden.has(id) ? "（已隐藏）" : ""}`).join("\n");
+}
+
+function accessUserLabel(user) {
+  return user.display_name && user.username ? `${user.display_name}（${user.username}）` : user.display_name || user.username || user.user_id || user.id;
+}
+
+function hasUnsavedAccessChanges() {
+  if (loggingOut || state?.user?.role !== "owner") return false;
+  if (modelAccessDefaultDraft !== null || byId("model-access-default-form")?.elements?.reason?.value.trim() ||
+      byId("model-access-users-form")?.elements?.reason?.value.trim() || byId("user-upstream-reason")?.value.trim()) return true;
+  if (!userUpstreamReady || !userUpstreamSnapshot) return false;
+  const draft = userUpstreamDraft();
+  return userUpstreamBatchPlan(userUpstreamSnapshot, draft.userIDs, draft.action, draft.accountIDs, draft.providers).changes.length > 0;
+}
+
 function userUpstreamMessage(message = "", kind = "error") {
   const node = byId("user-upstream-message");
   if (!node) return;
@@ -4760,6 +5186,7 @@ function resetUserUpstreamAccess() {
   userUpstreamUsers = [];
   userUpstreamSnapshot = null;
   userUpstreamSaving = null;
+  userUpstreamConflict = false;
   userUpstreamSelectedUsers.clear();
   userUpstreamSelectedAccounts.clear();
   for (const id of ["user-upstream-user-search", "user-upstream-account-search", "user-upstream-reason"]) {
@@ -4825,7 +5252,7 @@ function userUpstreamBatchPlan(snapshot, userIDs, action, accountIDs, providers)
     }
   }
   const targets = upstreamScopeProviders.filter((provider) => action === "all" ? providers.includes(provider) : selected.has(provider));
-  const plan = {providers: targets, changes: [], unchanged: 0, converted: 0, emptied: 0};
+  const plan = {providers: targets, changes: [], unchanged: 0, converted: 0, emptied: 0, changedPairs: 0};
   for (const userID of userIDs) {
     for (const provider of targets) {
       const previous = userUpstreamRule(snapshot, userID, provider);
@@ -4844,6 +5271,10 @@ function userUpstreamBatchPlan(snapshot, userIDs, action, accountIDs, providers)
         continue;
       }
       plan.changes.push({user_id: userID, provider, previous, next});
+      const total = snapshot.providers.find((row) => row.provider === provider).accounts.length;
+      const before = previous.mode === "all" ? total : previous.account_ids.length;
+      const after = next.mode === "all" ? total : next.account_ids.length;
+      plan.changedPairs += Math.abs(after - before);
       if (previous.mode === "all" && next.mode === "selected") plan.converted++;
       if (next.mode === "selected" && !next.account_ids.length) plan.emptied++;
     }
@@ -4876,6 +5307,16 @@ function userUpstreamPreviewText(draft, plan) {
 
 function userUpstreamUserMatches() {
   return matchingUsers(byId("user-upstream-user-search")?.value || "", userUpstreamUsers);
+}
+
+function userUpstreamImpact(draft, plan) {
+  if (!plan?.changes.length) return "";
+  const hiddenUsers = hiddenAccessIDs(draft.userIDs, userUpstreamUserMatches().map((user) => user.id)).length;
+  const hiddenAccounts = hiddenAccessIDs(draft.accountIDs, userUpstreamAccountMatches().map((account) => account.id)).length;
+  const types = plan.providers.map((provider) => upstreamScopeProviderNames[provider]).join("、");
+  const scope = draft.action === "all" ? `恢复 ${types} 全部账号，忽略账号勾选` : `${draft.accountIDs.length} 个账号（${types}）`;
+  const hidden = hiddenUsers || hiddenAccounts ? `，含搜索隐藏的 ${hiddenUsers} 人${draft.action === "all" ? "" : `、${hiddenAccounts} 个账号`}` : "";
+  return `范围为 ${draft.userIDs.length} 人，${scope}${hidden}。预计${draft.action === "disable" ? "禁用" : "启用"} ${plan.changedPairs} 项用户与账号权限。`;
 }
 
 function userUpstreamAccountMatches() {
@@ -4920,6 +5361,11 @@ function syncUserUpstreamControls() {
   }
   const userMatches = userUpstreamReady ? userUpstreamUserMatches() : [];
   const accountMatches = userUpstreamReady ? userUpstreamAccountMatches() : [];
+  syncAccessReview("user-upstream-user", userUpstreamSelectedUsers, userMatches.map((user) => user.id),
+    new Map(userUpstreamUsers.map((user) => [user.id, accessUserLabel(user)])), locked);
+  syncAccessReview("user-upstream-account", userUpstreamSelectedAccounts, accountMatches.map((account) => account.id),
+    new Map((userUpstreamSnapshot?.providers || []).flatMap((row) => row.accounts.map((account) =>
+      [account.id, `${upstreamScopeProviderNames[row.provider]} · ${upstreamAccountLabel(account)} · ${account.email_masked || account.id}`]))), locked, draft.action === "all");
   syncUserUpstreamSelectAll("user-upstream-user-select-all", userMatches, userUpstreamSelectedUsers);
   syncUserUpstreamSelectAll("user-upstream-account-select-all", accountMatches, userUpstreamSelectedAccounts);
   if (byId("user-upstream-user-select-all")) byId("user-upstream-user-select-all").disabled = locked || !userMatches.length;
@@ -4935,10 +5381,12 @@ function syncUserUpstreamControls() {
     preview.dataset.warning = String(Boolean(plan?.converted || plan?.emptied));
   }
   const refresh = byId("user-upstream-refresh");
+  const impact = byId("user-upstream-impact");
+  if (impact) impact.textContent = userUpstreamConflict ? "当前权限已变化。请先刷新账号与设置，再核对预计变更。" : userUpstreamImpact(draft, plan);
   if (refresh) refresh.disabled = !owner || userUpstreamLoading || Boolean(userUpstreamSaving);
   const submit = byId("user-upstream-submit");
   if (submit) {
-    submit.disabled = locked || !plan?.changes.length;
+    submit.disabled = locked || userUpstreamConflict || !plan?.changes.length;
     submit.textContent = userUpstreamSaving ? "保存中…" : "执行批量操作";
   }
   byId("user-upstream-batch-form")?.setAttribute("aria-busy", String(Boolean(userUpstreamSaving)));
@@ -5056,6 +5504,8 @@ async function loadUserUpstreamAccess() {
     userUpstreamUsers = users.users.filter((user) => user.status !== "pending");
     userUpstreamSnapshot = snapshot;
     userUpstreamReady = true;
+    const recheck = userUpstreamConflict || Boolean(byId("user-upstream-reason")?.value.trim());
+    userUpstreamConflict = false;
     // Selections survive a refresh unless their user or account is gone.
     const userIDs = new Set(userUpstreamUsers.map((user) => user.id));
     const accountIDs = userUpstreamAccountProviders(snapshot);
@@ -5063,6 +5513,7 @@ async function loadUserUpstreamAccess() {
     for (const id of userUpstreamSelectedUsers) if (!userIDs.has(id)) { userUpstreamSelectedUsers.delete(id); pruned = true; }
     for (const id of userUpstreamSelectedAccounts) if (!accountIDs.has(id)) { userUpstreamSelectedAccounts.delete(id); pruned = true; }
     userUpstreamMessage(pruned ? "部分已选用户或账号已不存在，已从选择中移除。" : "", "ok");
+    if (recheck) setLocalMessage(byId("user-upstream-batch-form"), "已加载最新权限并保留操作原因，请核对当前权限和预计变更后再提交。", "ok");
     renderUserUpstreamAccess();
   } catch (error) {
     if (current()) userUpstreamMessage(`账号权限加载失败：${friendlyError(error)}${userUpstreamReady ? "；已保留上次加载的数据和选择。" : ""}`);
@@ -5076,14 +5527,16 @@ async function loadUserUpstreamAccess() {
 
 async function saveUserUpstreamBatch(form) {
   const identityCurrent = groupIdentityCurrent();
-  if (!identityCurrent() || !userUpstreamReady || userUpstreamLoading || userUpstreamSaving) return;
+  if (!identityCurrent() || !userUpstreamReady || userUpstreamLoading || userUpstreamSaving || userUpstreamConflict) return;
   const draft = userUpstreamDraft();
   if (!["enable", "disable", "all"].includes(draft.action)) { setLocalMessage(form, "请选择有效的批量操作。"); return; }
   const reason = byId("user-upstream-reason").value.trim();
   const plan = userUpstreamBatchPlan(userUpstreamSnapshot, draft.userIDs, draft.action, draft.accountIDs, draft.providers);
   if (!plan.changes.length) { setLocalMessage(form, userUpstreamPreviewText(draft, plan)); return; }
   if (!reason) { setLocalMessage(form, "必须填写操作原因。"); return; }
-  if ((plan.converted || plan.emptied) && !window.confirm(`${userUpstreamPreviewText(draft, plan)}\n确定继续？`)) return;
+  const hidden = hiddenAccessIDs(draft.userIDs, userUpstreamUserMatches().map((user) => user.id)).length ||
+    hiddenAccessIDs(draft.accountIDs, userUpstreamAccountMatches().map((account) => account.id)).length;
+  if ((plan.converted || plan.emptied || hidden) && !window.confirm(`${userUpstreamImpact(draft, plan)}\n${userUpstreamPreviewText(draft, plan)}\n确定继续？`)) return;
   const payload = {user_ids: draft.userIDs, action: draft.action, account_ids: draft.accountIDs, providers: draft.providers, reason};
   const operation = {payload};
   const sequence = userUpstreamSequence;
@@ -5108,7 +5561,8 @@ async function saveUserUpstreamBatch(form) {
     setLocalMessage(form, `已更新 ${Number(result.changed_count) || 0} 项设置；已有会话的下一次请求使用新权限，正在执行的请求继续完成。`, "ok");
   } catch (error) {
     if (current()) {
-      setLocalMessage(form, error.status === 409
+      userUpstreamConflict = error.status === 409;
+      setLocalMessage(form, userUpstreamConflict
         ? "用户或账号已变化，请刷新后重试；输入已保留。"
         : `保存未确认：${friendlyError(error)}；输入已保留，请核对后重试。`);
     }
@@ -5129,6 +5583,13 @@ function selectUserUpstreamMatches(selected, matches, checked) {
 }
 
 function bindUserUpstreamAccess() {
+  for (const [prefix, selected, matches] of [["user-upstream-user", userUpstreamSelectedUsers, userUpstreamUserMatches],
+    ["user-upstream-account", userUpstreamSelectedAccounts, userUpstreamAccountMatches]]) {
+    byId(`${prefix}-remove-hidden`)?.addEventListener("click", () => {
+      const hidden = hiddenAccessIDs(selected, matches().map((item) => item.id));
+      selectUserUpstreamMatches(selected, hidden.map((id) => ({id})), false);
+    });
+  }
   byId("user-upstream-refresh")?.addEventListener("click", () => loadUserUpstreamAccess());
   byId("user-upstream-user-search")?.addEventListener("input", () => { renderUserUpstreamUsers(); syncUserUpstreamControls(); });
   byId("user-upstream-account-search")?.addEventListener("input", () => { renderUserUpstreamAccounts(); syncUserUpstreamControls(); });
@@ -5299,6 +5760,9 @@ function renderBillingUsers(result) {
 }
 
 function resetBillingUserSearch() {
+  billingCashOperations.clear();
+  billingSettings = null;
+  resetBillingCashForms();
   resetBillingPlans();
   resetBillingSourceState();
   billingUserID = "";
@@ -5322,7 +5786,8 @@ function syncBillingUserControls() {
   syncBillingPlanControls();
   const ready = billingUserReady();
   if (byId("billing-subscription-create")) byId("billing-subscription-create").disabled = !ready;
-  all("#billing-recharge-form, #billing-adjustment-form, .billing-subscription-form").forEach((form) => {
+  syncBillingCashForms();
+  all(".billing-subscription-form").forEach((form) => {
     const busy = form.dataset.busy === "true";
     all("input, button", form).forEach((control) => {
       const tier = control.dataset.disableSubscription;
@@ -5337,12 +5802,18 @@ function syncBillingUserControls() {
 }
 
 function billingWriteUserID() {
-  if (!billingUserReady()) throw new Error("请等待所选用户的额度加载成功后再操作。");
+  if (loggingOut || !billingUserReady()) throw new Error("请等待所选用户的额度加载成功后再操作。");
   return selectedBillingUserID();
 }
 
 async function selectBillingUser(user) {
-  if (user.id !== selectedBillingUserID()) { resetBillingSourceState(); billingSubscriptionEdit = null; if (byId("billing-subscription-models")) byId("billing-subscription-models").modelPickerRequest = null; if (byId("billing-subscription-dialog")?.open) byId("billing-subscription-dialog").close(); }
+  if (user.id !== selectedBillingUserID()) {
+    resetBillingCashForms();
+    resetBillingSourceState();
+    billingSubscriptionEdit = null;
+    if (byId("billing-subscription-models")) byId("billing-subscription-models").modelPickerRequest = null;
+    if (byId("billing-subscription-dialog")?.open) byId("billing-subscription-dialog").close();
+  }
   if (user.id !== state?.user?.id && byId("billing-purchase-dialog")?.open) byId("billing-purchase-dialog").close();
   if (user.id !== state?.user?.id && byId("billing-refund-dialog")?.open) byId("billing-refund-dialog").close();
   billingUserID = user.id;
@@ -5354,6 +5825,7 @@ async function selectBillingUser(user) {
 function renderBillingSettings(result) {
   const previousModels = Array.isArray(billingSettings?.model_ids) ? billingSettings.model_ids : null;
   billingSettings = result?.settings || result || {};
+  syncBillingCashForms();
   const rate = billingSettings.usd_per_cny;
   byId("billing-current-rate").textContent = rate == null ? "—" : String(rate);
   const input = byId("billing-rate-form").elements.usd_per_cny;
@@ -6141,6 +6613,57 @@ function billingRefundMessage(message = "", error = true) {
   node.classList.toggle("hidden", !message || selectedBillingUserID() !== state?.user?.id);
 }
 
+// Keep the receipt in the subscription the member acted on. If refreshing
+// failed or a conflicting change removed it, use the panel's live region.
+function billingRenewalMessage(subscription, message = "", error = true) {
+  const fallback = byId("billing-renewal-message");
+  if (!fallback) return;
+  const slots = all("[data-renewal-for]");
+  const target = slots.find((slot) => slot.dataset.renewalFor === subscription?.id) || fallback;
+  for (const slot of [...slots, fallback]) {
+    slot.classList.add("hidden");
+    slot.textContent = "";
+  }
+  if (!message || selectedBillingUserID() !== state?.user?.id) return;
+  target.dataset.kind = error ? "error" : "ok";
+  target.classList.remove("hidden");
+  target.textContent = `「${subscription.name || "当前订阅"}」${message}`;
+  target.scrollIntoView?.({block: "nearest"});
+}
+
+// Keep the recovery action on the original subscription, including after
+// a quota refresh has replaced its card or moved it out of the active list.
+function syncPendingRenewal() {
+  const operation = billingPlanOperation;
+  const subscription = operation?.kind === "renewal" && operation.uncertain &&
+    billingPlanOperationCurrent(operation) && selectedBillingUserID() === operation.userID
+    ? operation.renewal?.subscription : null;
+  const slots = all("[data-renewal-for]");
+  const fallback = byId("billing-renewal-message");
+  const target = subscription && (slots.find((slot) => slot.dataset.renewalFor === subscription.id) || fallback);
+  for (const slot of [...slots, fallback]) {
+    if (slot !== target && slot?.dataset.kind === "pending") {
+      slot.textContent = "";
+      slot.classList.add("hidden");
+      delete slot.dataset.kind;
+    }
+  }
+  if (!target) return;
+  let button = target.querySelector("[data-renewal-resume]");
+  if (!button) {
+    target.dataset.kind = "pending";
+    target.classList.remove("hidden");
+    target.textContent = `「${subscription.name || "当前订阅"}」续费结果待确认。${operation.reason} 请保留本页，重试时将沿用原订单。`;
+    button = element("button", {type: "button", className: "secondary", text: "查看并重试原操作",
+      dataset: {renewalResume: subscription.id}, attributes: {"aria-controls": "billing-purchase-dialog"}});
+    button.addEventListener("click", () => {
+      if (billingPlanOperationCurrent(operation)) resumeBillingPlanOperation();
+    });
+    target.append(button);
+  }
+  button.disabled = operation.busy;
+}
+
 function resetBillingPlans() {
   billingPlansSequence++;
   billingPlanChannelSequence++;
@@ -6153,6 +6676,7 @@ function resetBillingPlans() {
   billingRefundDraft = null;
   billingPlanEdit = null;
   billingPlanOperation = null;
+  clearPlanDraft("billing");
   billingPlanScopes = null;
   billingPlanScopeCandidates = [];
   billingPlanScopeEdit = null;
@@ -6162,6 +6686,7 @@ function resetBillingPlans() {
   byId("billing-plans")?.replaceChildren(element("p", {className: "muted", text: "登录后加载套餐。"}));
   billingPlanMessage();
   billingRefundMessage();
+  billingRenewalMessage();
   syncBillingPlanControls();
 }
 
@@ -6199,6 +6724,7 @@ function syncBillingPlanControls() {
   const self = Boolean(state?.user?.id) && selectedBillingUserID() === state.user.id;
   const owner = !loggingOut && state?.user?.role === "owner";
   const pending = billingPlanOperation;
+  all(".purchase-balance button").forEach((button) => { button.disabled = Boolean(pending) || billingDetailLoading; });
   all("[data-billing-buy], [data-billing-renew], [data-billing-refund]").forEach((button) => {
     button.classList.toggle("hidden", !self);
     button.disabled = !billingSourceReady() || Boolean(pending) || billingPlansLoading;
@@ -6207,11 +6733,13 @@ function syncBillingPlanControls() {
   const create = byId("billing-plan-create");
   if (create) create.disabled = !owner || Boolean(pending) || billingPlansLoading;
   byId("billing-plan-readonly")?.classList.toggle("hidden", self || !state);
-  const visiblePending = pending && pending.userID === state?.user?.id && (pending.kind === "plan" ? owner : self);
+  const visiblePending = pending && billingPlanOperationCurrent(pending) && (pending.kind === "plan" ? owner : self);
   byId("billing-plan-pending")?.classList.toggle("hidden", !visiblePending);
   byId("billing-refund-pending")?.classList.toggle("hidden", !visiblePending || pending?.kind !== "refund");
   const refundMessage = byId("billing-refund-message");
   if (refundMessage) refundMessage.classList.toggle("hidden", !self || !refundMessage.textContent);
+  if (!self) billingRenewalMessage();
+  syncPendingRenewal();
   const resume = byId("billing-plan-resume");
   if (resume) resume.disabled = Boolean(pending?.busy);
   const refundResume = byId("billing-refund-resume");
@@ -6231,7 +6759,7 @@ function syncBillingPlanControls() {
     const button = byId("billing-" + kind + "-submit");
     if (!button) continue;
     button.disabled = Boolean(pending?.busy) || Boolean(pending && !matches) || (kind === "plan"
-      ? !owner || !matches && !billingPlanEdit?.delete && !billingPlanChannelsReady : !billingSourceReady() || kind === "refund" && !matches && !billingRefundDraft?.quote);
+      ? !owner || Boolean(form.planDraft?.conflict) || !matches && !billingPlanEdit?.delete && !billingPlanChannelsReady : !billingSourceReady() || kind === "refund" && !matches && !billingRefundDraft?.quote);
     button.textContent = matches ? pending.busy ? "正在确认结果…" : "重试原操作" : kind === "plan"
       ? billingPlanEdit?.delete ? "确认删除" : billingPlanEdit ? "保存套餐" : "创建套餐"
       : kind === "refund" ? "确认退款" : billingPurchaseDraft?.kind === "renewal" ? "确认续费" : "确认购买";
@@ -6525,7 +7053,7 @@ function billingSubscriptionScopeText(scope) {
 // The scope dialog serves the Owner's platform plans and, with seller set,
 // a member's own plans (stage 4), whose candidates are the member's accounts.
 function openBillingPlanScope(plan, seller = false) {
-  const allowed = seller ? marketplaceMember() && mySellerPlans : billingPlanScopesAllowed() && billingPlanScopes;
+  const allowed = seller ? marketplaceMember() && mySellerPlans && !sellerPlanOperation : billingPlanScopesAllowed() && billingPlanScopes;
   if (!allowed || billingPlanOperation) return;
   const scopes = seller ? mySellerPlans.scopes : billingPlanScopes;
   const pool = seller ? mySellerPlans.candidates : billingPlanScopeCandidates;
@@ -6626,21 +7154,18 @@ async function submitBillingPlanScope() {
   const allowed = () => edit?.seller ? marketplaceMember() : billingPlanScopesAllowed();
   if (!edit || !allowed() || edit.userID !== state.user.id || edit.generation !== identityGeneration) throw new Error("登录身份已变化，请刷新后重试。");
   const form = byId("billing-plan-scope-form");
+  if (edit.seller && sellerPlanOperation) return;
   const payload = billingPlanScopePayload(form, edit);
+  const message = `已保存「${edit.plan.name}」的供应商范围，从下一次请求起生效。`;
+  if (edit.seller) {
+    return startSellerPlanOperation("scope", edit.plan, `/admin/me/plans/${encodeURIComponent(edit.plan.id)}/provider-scope`, "PUT", payload, message);
+  }
   const current = () => billingPlanScopeEdit === edit && allowed();
-  const path = edit.seller ? `/admin/me/plans/${encodeURIComponent(edit.plan.id)}/provider-scope`
-    : `/admin/billing/plans/${encodeURIComponent(edit.plan.id)}/provider-scope`;
+  const path = `/admin/billing/plans/${encodeURIComponent(edit.plan.id)}/provider-scope`;
   const saved = await sensitiveAction(() => api(path, {method: "PUT", body: JSON.stringify(payload)}, current), current);
   if (!current()) return;
   billingPlanScopeEdit = null;
   byId("billing-plan-scope-dialog").close();
-  const message = `已保存「${edit.plan.name}」的供应商范围，从下一次请求起生效。`;
-  if (edit.seller) {
-    if (mySellerPlans) mySellerPlans.scopes = {...mySellerPlans.scopes, [edit.plan.id]: saved};
-    mySellerPlansMessage(message, false);
-    renderMySellerPlans();
-    return;
-  }
   billingPlanScopes = {...billingPlanScopes, [edit.plan.id]: saved};
   billingPlanMessage(message, false);
   renderBillingPlans();
@@ -7128,8 +7653,11 @@ function openBillingPurchase(plan, kind = "purchase", subscription = null) {
   if (!billingSourceReady() || billingPlanOperation || !plan || kind === "purchase" && (!plan.active || planSoldOut(plan))) return;
   if (kind === "renewal" && (!subscription?.can_renew || subscription.plan?.id !== plan.id)) return;
   const version = subscription?.config_version ?? 0;
+  if (kind === "renewal") billingRenewalMessage();
   if (!Number.isSafeInteger(version) || !Number.isSafeInteger(plan.version)) {
-    billingPlanMessage("订阅或套餐版本不可用，请刷新后重试。");
+    const message = "订阅或套餐版本不可用，请刷新后重试。";
+    if (kind === "renewal") billingRenewalMessage(subscription, message);
+    else billingPlanMessage(message);
     return;
   }
   // A seller plan a member's API supplier may serve needs the buyer's consent;
@@ -7179,6 +7707,41 @@ function openBillingPurchase(plan, kind = "purchase", subscription = null) {
   byId("billing-purchase-dialog").showModal();
 }
 
+function billingPurchaseBalance(draft, total) {
+  const cash = billingDetail?.cash_balance_usd ?? billingDetail?.account?.cash_balance_usd;
+  const ready = billingSourceReady() && draft.userID === state.user.id && draft.generation === identityGeneration;
+  const balance = ready && /^-?\d+(?:\.\d{1,12})?$/.test(cash) ? decimalUnits(cash) : null;
+  const after = balance == null ? null : balance - decimalUnits(total);
+  const row = (label, value, warning = false) => element("div", {className: warning ? "balance-shortfall" : ""},
+    element("span", {text: label}), element("strong", {text: value}));
+  const refresh = element("button", {type: "button", className: "text-button", text: "更新余额"});
+  refresh.addEventListener("click", () => runButton(refresh, async () => {
+    if (billingPlanOperation || draft !== billingPurchaseDraft || draft.userID !== selectedBillingUserID()) return;
+    const form = byId("billing-purchase-form");
+    form.elements.confirmed.checked = false;
+    try {
+      await refreshBillingQuota();
+    } catch (error) {
+      if (draft === billingPurchaseDraft && !billingPlanOperation) {
+        updateBillingPurchaseSummary();
+        setLocalMessage(form, `余额更新失败：${friendlyError(error)}`);
+      }
+      return;
+    }
+    if (draft !== billingPurchaseDraft || billingPlanOperation || !billingSourceReady()) return;
+    setLocalMessage(form);
+    updateBillingPurchaseSummary();
+  }, "更新中…"));
+  return element("div", {className: "purchase-balance"},
+    row("当前现金余额", balance == null ? "暂不可用" : formatUSD(cash)),
+    row("本次应付", formatUSD(total)),
+    after == null ? element("span", {text: "更新余额后可查看预计余额。"})
+      : after < 0n ? row("余额不足，还差", formatUSD(decimalString(-after)), true)
+      : row(draft.kind === "renewal" ? "续费后预计余额" : "购买后预计余额", formatUSD(decimalString(after))),
+    element("div", {}, element("small", {text: billingDetailReceivedAt
+      ? `余额更新于 ${formatDateTime(billingDetailReceivedAt)}，以实际扣款时为准。` : "余额以实际扣款时为准。"}), refresh));
+}
+
 function updateBillingPurchaseSummary() {
   const draft = billingPurchaseDraft;
   if (!draft || billingPlanOperation) return;
@@ -7204,7 +7767,7 @@ function updateBillingPurchaseSummary() {
         element("del", {className: "price-original", text: formatUSD(listTotal)}),
         element("span", {text: `· 官方 ${discountZheText(discount.ratio)} · 节省 ${formatUSD(decimalString(decimalUnits(listTotal) - decimalUnits(total)))}`})));
     }
-    host.replaceChildren(...nodes);
+    host.replaceChildren(billingPurchaseBalance(draft, total), ...nodes);
   } catch (error) { host.replaceChildren(element("p", {text: friendlyError(error)})); }
   byId("billing-purchase-warning").textContent = kind === "renewal"
     ? billingPlanMember(plan) ? "续费权益从下一期开始。当前周期保持不变，每期额度不结转。"
@@ -7217,7 +7780,8 @@ async function loadBillingPlanChannels(plan) {
   const sequence = ++billingPlanChannelSequence;
   const dialog = byId("billing-plan-dialog");
   const current = () => identity() && sequence === billingPlanChannelSequence && dialog.open;
-  const select = byId("billing-plan-form").elements.channel_id;
+  const form = byId("billing-plan-form");
+  const select = form.elements.channel_id;
   billingPlanChannelsReady = false;
   hide("billing-plan-channel-retry");
   select.replaceChildren(element("option", {text: "正在加载渠道…", attributes: {value: ""}}));
@@ -7228,6 +7792,7 @@ async function loadBillingPlanChannels(plan) {
     select.replaceChildren(element("option", {text: "请选择渠道", attributes: {value: ""}}), ...channels.map((channel) =>
       element("option", {text: channel.name, attributes: {value: channel.id}})));
     select.value = plan ? plan.channel_id || plan.channel?.id || "" : channels.find((channel) => channel.is_default)?.id || "";
+    if (form.planDraft) form.planDraft.channel = select.value;
     billingPlanChannelsReady = channels.length > 0;
     if (!billingPlanChannelsReady) throw new Error("渠道列表为空。");
   } catch (error) {
@@ -7283,6 +7848,168 @@ function readBillingPlanAmountTiers() {
   return tiers.sort((left, right) => decimalUnits(left.threshold_usd) < decimalUnits(right.threshold_usd) ? -1 : 1);
 }
 
+// Keep the baseline on this editor only. Channels and model pickers load
+// separately, so their arrival must not mark the form dirty or erase typing.
+function planEditorFields(prefix) {
+  const fields = byId(`${prefix}-plan-form`).elements;
+  const values = ["name", "price_usd", "allowance_usd", "tier", "period_days", "active", "purchase_limit", "description",
+    "pricing_mode", "min_period_count", "reason"].map((name) => fields[name]?.value);
+  if (prefix === "seller") values.push(fields.use_own_quota.checked);
+  else values.push(all(".billing-plan-tier-row", byId("billing-plan-amount-tiers")).map((row) =>
+    [row.querySelector(".tier-threshold").value, row.querySelector(".tier-multiplier").value]));
+  return JSON.stringify(values);
+}
+
+function beginPlanDraft(prefix) {
+  const userID = state.user.id;
+  const identity = prefix === "billing" ? billingOwnerCurrent() : mySellerPlansCurrent();
+  byId(`${prefix}-plan-form`).planDraft = {
+    current: () => identity() && userID === state?.user?.id,
+    fields: planEditorFields(prefix),
+  };
+  const panel = byId(`${prefix}-plan-conflict`);
+  panel.replaceChildren();
+  panel.classList.add("hidden");
+  byId(`${prefix}-plan-submit`).disabled = false;
+}
+
+function clearPlanDraft(prefix) {
+  const form = byId(`${prefix}-plan-form`);
+  if (!form?.planDraft) return;
+  form.planDraft = null;
+  form.reset();
+  const models = byId(`${prefix}-plan-models`);
+  models.modelPickerRequest = null;
+  models.modelPicker = null;
+  models.replaceChildren();
+  byId(`${prefix}-plan-conflict`).replaceChildren();
+  byId(`${prefix}-plan-conflict`).classList.add("hidden");
+}
+
+function planDraftChanged(prefix) {
+  const form = byId(`${prefix}-plan-form`), draft = form?.planDraft;
+  if (!draft?.current() || !byId(`${prefix}-plan-dialog`).open) return false;
+  if (draft.fields !== planEditorFields(prefix)) return true;
+  if (prefix === "billing" && billingPlanChannelsReady && form.elements.channel_id.value !== draft.channel) return true;
+  const picker = byId(`${prefix}-plan-models`).modelPicker;
+  return Boolean(picker?.initialValues && JSON.stringify(picker.values().sort()) !== JSON.stringify(picker.initialValues));
+}
+
+function planDraftOperation(prefix) {
+  if (prefix === "billing") return billingPlanOperation?.kind === "plan" && billingPlanOperation.method !== "DELETE" ? billingPlanOperation : null;
+  return sellerPlanOperation?.editor ? sellerPlanOperation : null;
+}
+
+function hasUnsavedPlanEdits() {
+  return ["billing", "seller"].some((prefix) => {
+    const operation = planDraftOperation(prefix);
+    return planDraftChanged(prefix) || Boolean(operation && !loggingOut && operation.userID === state?.user?.id &&
+      operation.generation === identityGeneration);
+  });
+}
+
+function bindPlanDraftGuard(prefix) {
+  const dialog = byId(`${prefix}-plan-dialog`);
+  const guard = (event) => {
+    const operation = planDraftOperation(prefix);
+    // An uncertain write can be resumed after closing this dialog.
+    if (operation) {
+      if (operation.uncertain && !operation.busy) return;
+    } else if (!planDraftChanged(prefix) || window.confirm("套餐有未保存的修改，关闭后将丢失。确定放弃修改并关闭？")) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  dialog.addEventListener("cancel", guard);
+  dialog.addEventListener("click", (event) => {
+    if (event.target.closest("[data-close]")) guard(event);
+  }, true);
+  dialog.addEventListener("close", () => {
+    if (!dialog.open && !planDraftOperation(prefix)?.uncertain) clearPlanDraft(prefix);
+  });
+}
+
+function applyPlanEditVersion(payload, edit) {
+  payload.version = edit.version;
+  // Limit-only changes do not advance version. Compare only when editing it.
+  const originalLimit = planPurchaseLimit(edit);
+  if (payload.purchase_limit === originalLimit) delete payload.purchase_limit;
+  else payload.expected_purchase_limit = originalLimit;
+}
+
+function isPlanEditConflict(error) {
+  return error.status === 404 || error.status === 409 && (!error.code || error.code === "billing_plan_changed");
+}
+
+function planComparisonValues(plan, seller) {
+  const pricing = plan.amount_tiers?.length ? plan.amount_tiers.map((tier) =>
+    `超过 ${editablePlanDecimal(tier.threshold_usd)} USD 为 ${editablePlanDecimal(tier.multiplier)} 倍`).join("，")
+    : `每期 ${editablePlanDecimal(plan.price_usd)} USD，额度 ${editablePlanDecimal(plan.allowance_usd)} USD`;
+  const period = {day: "日 · 24 小时", week: "周 · 7 天", month: "月 · 31 天"}[plan.tier] || `自定义 · ${plan.period_days} 天`;
+  const values = {"套餐名称": plan.name, "周期": period, "定价与额度": pricing,
+    "适用模型": billingModelText([...billingModels(plan)].sort()), "限购": planPurchaseLimit(plan) ? `${planPurchaseLimit(plan)} 份` : "不限购",
+    [seller ? "上架意向" : "上架状态"]: plan.active ? "上架" : "下架"};
+  if (seller) return {...values, "套餐说明": plan.description || "无", "使用自己的额度": plan.use_own_quota ? "是" : "否"};
+  const channelID = plan.channel_id || plan.channel?.id;
+  const channelName = plan.channel?.name || all("option", byId("billing-plan-form").elements.channel_id).find((option) => option.value === channelID)?.textContent;
+  return {...values, "渠道": channelName || channelID, "最低购买周期数": `${plan.min_period_count || 1} 期`};
+}
+
+async function showPlanEditConflict(prefix, edit, operation) {
+  const form = byId(`${prefix}-plan-form`), draft = form.planDraft;
+  const seller = prefix === "seller";
+  const current = () => draft && form.planDraft === draft && draft.current() && byId(`${prefix}-plan-dialog`).open;
+  if (!edit || !current()) return;
+  draft.conflict = true;
+  byId(`${prefix}-plan-submit`).disabled = true;
+  const panel = byId(`${prefix}-plan-conflict`);
+  panel.classList.remove("hidden");
+  panel.replaceChildren(element("strong", {text: "套餐已变化，修改未保存。正在读取最新版本…"}));
+  panel.focus?.();
+  const retry = element("button", {type: "button", className: "secondary", text: "重新读取"});
+  retry.addEventListener("click", () => showPlanEditConflict(prefix, edit, operation));
+  const actions = element("div", {className: "actions"}, retry);
+  try {
+    const result = await api(seller ? "/admin/me/plans" : "/admin/billing/plans?include_inactive=true", undefined, current);
+    if (!current()) return;
+    if (!Array.isArray(result?.plans)) throw new Error("套餐列表格式异常。");
+    const latest = result.plans.find((plan) => plan.id === edit.id);
+    if (!latest) {
+      panel.replaceChildren(element("p", {text: "此套餐已被删除或不可见。草稿保留在本页，请复制需要的内容后再关闭。"}), actions);
+      return;
+    }
+    const limitChanged = planPurchaseLimit(latest) !== planPurchaseLimit(edit);
+    if (!Number.isSafeInteger(latest.version) || latest.version < edit.version ||
+        (latest.version === edit.version && !limitChanged)) throw new Error("暂未读到更新的套餐版本。");
+    const original = planComparisonValues({purchase_limit: edit.purchase_limit, ...JSON.parse(operation.body)}, seller);
+    const updated = planComparisonValues(latest, seller);
+    const differences = element("dl");
+    for (const [label, value] of Object.entries(updated)) {
+      if (original[label] === value) continue;
+      differences.append(element("dt", {text: label}),
+        element("dd", {}, element("small", {text: "本次提交"}), element("span", {text: original[label]})),
+        element("dd", {}, element("small", {text: "最新版本"}), element("span", {text: value})));
+    }
+    const reload = element("button", {type: "button", text: "载入最新版本"});
+    reload.addEventListener("click", () => {
+      if (!current() || !window.confirm("载入最新版本会放弃当前草稿。确定继续？")) return;
+      if (seller) openSellerPlanEditor(latest);
+      else openBillingPlanEditor(latest);
+      if (differences.children.length) {
+        panel.replaceChildren(element("details", {}, element("summary", {text: "查看上次提交与当前版本的差异"}), differences));
+        panel.classList.remove("hidden");
+      }
+      form.elements.name.focus?.();
+    });
+    actions.append(reload);
+    const title = latest.version === edit.version ? "套餐限购数已变化，修改未保存。" : `套餐已从版本 ${edit.version} 更新到 ${latest.version}，修改未保存。`;
+    panel.replaceChildren(element("strong", {text: title}),
+      element("p", {text: "草稿仍在上方。载入最新版本后，可参考本次提交的差异重新编辑。"}),
+      differences.children.length ? differences : element("p", {text: "本次提交的配置与最新版本一致。"}), actions);
+  } catch (error) {
+    if (current()) panel.replaceChildren(element("p", {text: `修改未保存，草稿已保留。读取最新版本失败：${friendlyError(error)}`}), actions);
+  }
+}
+
 function openBillingPlanEditor(plan = null, deleting = false) {
   if (loggingOut || state?.user?.role !== "owner" || billingPlanOperation) return;
   billingPlanEdit = plan ? {...plan, delete: deleting} : null;
@@ -7304,6 +8031,7 @@ function openBillingPlanEditor(plan = null, deleting = false) {
   hide("billing-plan-channel-retry");
   byId("billing-plan-channel-help").classList.toggle("hidden", deleting);
   setLocalMessage(form);
+  if (!deleting) beginPlanDraft("billing");
   syncBillingPlanControls();
   byId("billing-plan-dialog").showModal();
   loadFormModelPicker("billing-plan-models", "manageable", billingModels(plan), {families: true});
@@ -7411,6 +8139,7 @@ async function submitBillingPurchase() {
   } else payload.subscription_config_version = draft.configVersion;
   const path = draft.kind === "purchase" ? "/admin/billing/me/purchases" : `/admin/billing/me/subscriptions/${encodeURIComponent(draft.subscription.id)}/renewals`;
   billingPlanOperation = makeBillingPlanOperation(draft.kind, path, "POST", payload);
+  if (draft.kind === "renewal") billingPlanOperation.renewal = draft;
   await executeBillingPlanOperation(billingPlanOperation);
 }
 
@@ -7421,6 +8150,7 @@ async function submitBillingPlan() {
   }
   if (state?.user?.role !== "owner" || loggingOut) return;
   const form = byId("billing-plan-form"), data = new FormData(form);
+  if (form.planDraft?.conflict || form.planDraft && !form.planDraft.current()) return;
   if (billingPlanEdit?.delete) {
     billingPlanOperation = makeBillingPlanOperation("plan", `/admin/billing/plans/${encodeURIComponent(billingPlanEdit.id)}`, "DELETE", {version: billingPlanEdit.version, reason: billingReason(form)});
     await executeBillingPlanOperation(billingPlanOperation);
@@ -7441,7 +8171,7 @@ async function submitBillingPlan() {
     billingPlanTotal(payload.allowance_usd, 1);
   }
 
-  if (billingPlanEdit) payload.version = billingPlanEdit.version;
+  if (billingPlanEdit) applyPlanEditVersion(payload, billingPlanEdit);
   billingPlanOperation = makeBillingPlanOperation("plan", `/admin/billing/plans${billingPlanEdit ? `/${encodeURIComponent(billingPlanEdit.id)}` : ""}`,
     billingPlanEdit ? "PUT" : "POST", payload);
   await executeBillingPlanOperation(billingPlanOperation);
@@ -7458,21 +8188,38 @@ async function executeBillingPlanOperation(operation) {
   const kind = billingPlanOperationKind(operation.kind);
   const form = byId(`billing-${kind}-form`);
   const dialog = byId(`billing-${kind}-dialog`);
-  const messageForOperation = kind === "refund" ? billingRefundMessage : billingPlanMessage;
+  const renewal = operation.renewal;
+  const messageForOperation = (message, error = true) => {
+    if (loggingOut || state?.user?.id !== operation.userID || identityGeneration !== operation.generation) return;
+    if (renewal) {
+      if (renewal === billingPurchaseDraft) billingRenewalMessage(renewal.subscription, message, error);
+    } else if (kind === "refund") billingRefundMessage(message, error);
+    else billingPlanMessage(message, error);
+  };
   const current = () => billingPlanOperationCurrent(operation);
-  const allowed = () => current() && (operation.kind === "plan" ? state.user.role === "owner" : selectedBillingUserID() === operation.userID);
+  const selection = billingSourceGeneration;
+  const allowed = () => current() && (operation.kind === "plan" ? state.user.role === "owner" : selectedBillingUserID() === operation.userID) &&
+    (!renewal || (renewal === billingPurchaseDraft && billingSourceGeneration === selection));
   if (!allowed()) throw new Error("请回到本人账务后重试原操作。");
   operation.busy = true;
   setLocalMessage(form);
   syncBillingPlanControls();
   try {
-    const result = await sensitiveAction(() => {
+    const result = await sensitiveAction(async () => {
       if (!allowed()) throw new Error("登录身份或查看的用户已变化，操作已停止。");
       operation.sent = true;
-      return api(operation.path, {method: operation.method, body: operation.body}, current);
+      try {
+        return await api(operation.path, {method: operation.method, body: operation.body}, current);
+      } catch (error) {
+        if (error.code === "recent_identity_verification_required" && allowed()) operation.sent = false;
+        throw error;
+      }
     }, allowed);
     if (!billingPlanOperationCurrent(operation)) return;
     const plan = result?.plan || (kind === "plan" ? result : null);
+    if (renewal && (result?.subscription?.id !== renewal.subscription.id || plan?.id !== renewal.plan.id)) {
+      throw new Error("无法核对续费后的订阅和套餐。");
+    }
     if (kind === "refund" && (result?.subscription_id !== billingRefundDraft?.subscriptionID ||
       result?.quote_token !== JSON.parse(operation.body).quote_token || typeof result.amount_usd !== "string" ||
       typeof result.balance_usd !== "string" || !result.subscription)) {
@@ -7489,16 +8236,21 @@ async function executeBillingPlanOperation(operation) {
       : kind === "plan" ? "套餐已保存。已有订阅权益保持有效。"
       : `${operation.kind === "renewal" ? "续费成功" : `已购买 ${quantity} 个独立订阅`}，已扣款 ${formatUSD(result.total_usd)}${billingDiscountNote(result.discount)}，现金余额 ${formatUSD(result.balance_usd)}。`;
     const refreshed = await refreshBillingPlanData();
-    if (state?.user?.id === operation.userID && identityGeneration === operation.generation) messageForOperation(message + (refreshed ? "" : " 部分数据刷新失败，请刷新核对，已完成的操作无需重复提交。"), !refreshed);
+    const expiry = renewal && result.subscription.expires_at ? `新到期时间：${formatDateTime(result.subscription.expires_at)}。` : "";
+    messageForOperation(message + expiry + (refreshed ? "" : " 部分数据刷新失败，请刷新核对，已完成的操作无需重复提交。"), !refreshed);
   } catch (error) {
     if (!billingPlanOperationCurrent(operation)) return;
     const uncertain = operation.uncertain || operation.sent && (error.network || !error.status || error.status >= 500 || error.status === 408);
     if (uncertain) {
       operation.uncertain = true;
-      setLocalMessage(form, `结果尚未确认：${friendlyError(error)} 原请求和操作 ID 已保留，仅可重试原操作。请勿刷新或关闭整个页面。`);
+      if (renewal) operation.reason ||= friendlyError(error);
+      setLocalMessage(form, `结果尚未确认：${friendlyError(error)} 原请求和操作 ID 已保留，仅可重试原操作。请勿刷新或关闭整个页面。`, "pending");
     } else {
       billingPlanOperation = null;
-      if (error.status === 409 || error.status === 404) {
+      if (kind === "plan" && operation.method !== "DELETE") {
+        if (operation.method === "PUT" && isPlanEditConflict(error)) await showPlanEditConflict("billing", billingPlanEdit, operation);
+        else setLocalMessage(form, friendlyError(error));
+      } else if (error.status === 409 || error.status === 404) {
         dialog.close();
         await refreshBillingPlanData();
         messageForOperation(kind === "refund" ? `退款未执行：${friendlyError(error)} 请重新获取报价并确认。`
@@ -7517,11 +8269,16 @@ function resumeBillingPlanOperation() {
   const operation = billingPlanOperation;
   if (!billingPlanOperationCurrent(operation) || (operation.kind !== "plan" && selectedBillingUserID() !== operation.userID)) return;
   const dialog = byId(`billing-${billingPlanOperationKind(operation.kind)}-dialog`);
+  if (operation.renewal && operation.uncertain) {
+    setLocalMessage(byId("billing-purchase-form"), `续费结果待确认。${operation.reason} 重试将沿用原订单，已入账的续费不会重复扣款。`, "pending");
+  }
   if (!dialog.open) dialog.showModal();
   syncBillingPlanControls();
 }
 
 function bindBillingPlanUI() {
+  bindPlanDraftGuard("billing");
+  bindPlanDraftGuard("seller");
   byId("billing-plan-create")?.addEventListener("click", () => openBillingPlanEditor());
   byId("billing-plan-channel-retry")?.addEventListener("click", () => loadBillingPlanChannels(billingPlanEdit));
   byId("billing-plan-form")?.elements.pricing_mode.addEventListener("change", (event) => {
@@ -7532,6 +8289,9 @@ function bindBillingPlanUI() {
   byId("billing-plan-add-tier")?.addEventListener("click", () => addBillingPlanTier().focus());
   byId("billing-plan-resume")?.addEventListener("click", resumeBillingPlanOperation);
   byId("billing-refund-resume")?.addEventListener("click", resumeBillingPlanOperation);
+  byId("billing-purchase-dialog")?.addEventListener("close", () => {
+    if (!byId("billing-purchase-dialog").open) all("[data-renewal-resume]")[0]?.focus?.();
+  });
   all("[data-billing-refresh]").forEach((button) => button.addEventListener("click", () => runButton(button, refreshBillingQuota, "刷新中…")));
   byId("billing-plans-refresh")?.addEventListener("click", () => runButton(byId("billing-plans-refresh"), async () => {
     billingPlanMessage();
@@ -7575,6 +8335,30 @@ function billingBatchMatches() {
   return matchingUsers(byId("billing-batch-search").value, billingUsers);
 }
 
+// A search only changes the rows on screen. Keep the complete selection
+// available for review before either a membership change or a billing batch.
+function renderUserSelection(prefix, selected, visibleIDs, locked, members = null) {
+  const hidden = selected.filter((user) => !visibleIDs.has(user.id)).length;
+  const count = byId(`${prefix}-selected-count`);
+  count.textContent = `已选 ${selected.length} 人 · 当前可见 ${selected.length - hidden} 人 · 隐藏 ${hidden} 人`;
+  count.dataset.hidden = String(hidden > 0);
+  const clear = byId(`${prefix}-clear-hidden`);
+  clear.classList.toggle("hidden", !hidden);
+  clear.disabled = locked || !hidden;
+  const review = byId(`${prefix}-selected`);
+  if (!selected.length) review.open = false;
+  review.classList.toggle("hidden", !selected.length);
+  byId(`${prefix}-selected-users`).replaceChildren(...selected.map((user) =>
+    element("li", {}, element("span", {text: billingCashName(user)}),
+      members ? element("span", {text: members.has(user.id) ? " · 可移除" : " · 可加入"}) : null,
+      visibleIDs.has(user.id) ? null : element("strong", {text: " · 已隐藏"}))));
+}
+
+function removeHiddenUsers(selectedIDs, matches) {
+  const visible = new Set(matches.map((user) => user.id));
+  for (const id of selectedIDs) if (!visible.has(id)) selectedIDs.delete(id);
+}
+
 function syncBillingBatchControls() {
   const owner = !loggingOut && state?.user?.role === "owner";
   const locked = !owner || !billingBatchUsersReady || Boolean(billingBatch);
@@ -7582,7 +8366,12 @@ function syncBillingBatchControls() {
   const selectedMatches = matches.filter((user) => billingBatchSelectedIDs.has(user.id)).length;
   const selectAll = byId("billing-batch-select-all");
   const panel = byId("billing-batch-panel");
-  all("input, select", panel).forEach((control) => { control.disabled = locked; });
+  // Lock the picker as a fieldset so changing users cannot unlock pending
+  // models or the family controls disabled while searching.
+  byId("billing-batch-models").disabled = locked;
+  all("input, select", panel).forEach((control) => {
+    if (!control.closest("#billing-batch-models")) control.disabled = locked;
+  });
   all("button[type=submit]", panel).forEach((control) => {
     control.disabled = locked || billingBatchSelectedIDs.size === 0;
   });
@@ -7592,7 +8381,8 @@ function syncBillingBatchControls() {
   byId("billing-batch-clear-selection").disabled = locked || billingBatchSelectedIDs.size === 0;
   byId("billing-batch-refresh-users").disabled = !owner || billingBatchRefreshing || Boolean(billingBatch?.running);
   byId("billing-batch-refresh-users").textContent = billingBatchRefreshing ? "刷新中…" : "刷新账务数据";
-  byId("billing-batch-selected-count").textContent = `已选 ${billingBatchSelectedIDs.size} 位用户`;
+  const selected = billingBatch ? billingBatch.items.map((item) => item.user) : billingUsers.filter((user) => billingBatchSelectedIDs.has(user.id));
+  renderUserSelection("billing-batch", owner ? selected : [], new Set(matches.map((user) => user.id)), locked);
   const preview = billingBatch?.phase === "preview";
   const running = Boolean(billingBatch?.running);
   byId("billing-batch-start").disabled = !owner || !billingBatchUsersReady || !preview || running;
@@ -7626,6 +8416,13 @@ function clearBillingBatchSelection() {
   if (loggingOut || state?.user?.role !== "owner" || !billingBatchUsersReady || billingBatch) return;
   billingBatchSelectedIDs.clear();
   renderBillingBatchUsers();
+}
+
+function clearHiddenBillingBatchUsers() {
+  if (loggingOut || state?.user?.role !== "owner" || !billingBatchUsersReady || billingBatch) return;
+  removeHiddenUsers(billingBatchSelectedIDs, billingBatchMatches());
+  renderBillingBatchUsers();
+  byId("billing-batch-search").focus();
 }
 
 function billingBatchIdentity(user) {
@@ -7710,11 +8507,12 @@ function prepareBillingBatch(event, kind) {
     payload = {name: String(data.get("name") || "").trim(), tier, period_days: billingFormPeriodDays(form), model_ids: selectedPickerModels("billing-batch-models"), quota_usd: billingBatchAmount(data.get("quota_usd")), period_count: billingPeriodCount(form), reason};
     if (!payload.name) throw new Error("请输入订阅名称。");
   } else throw new Error("批量操作类型无效。");
+  const visible = new Set(billingBatchMatches().map((user) => user.id));
   billingBatch = {
     kind, tier, payload: Object.freeze(payload), actorUserID: state.user.id,
     generation: billingBatchGeneration, phase: "preview", running: false, message: "",
     items: selected.map((user) => ({
-      user: Object.freeze({...user}), operationID: crypto.randomUUID(), status: "pending", message: "",
+      user: Object.freeze({...user}), hidden: !visible.has(user.id), operationID: crypto.randomUUID(), status: "pending", message: "",
     })),
   };
   renderBillingBatchResult();
@@ -7744,13 +8542,15 @@ function renderBillingBatchResult() {
   const specification = batch.kind === "recharge"
     ? `每人 ${batch.payload.cny_amount} CNY，合计 ${billingBatchTotal(batch.payload.cny_amount, count)} CNY。各笔充值按入账时的汇率换算。`
     : `${billingTiers.find((tier) => tier.id === batch.tier).label}：每人每周期 ${batch.payload.quota_usd} USD，${batch.payload.period_count === 0 ? "无限期" : `共 ${batch.payload.period_count} 个周期`}。\n为每位用户新增一个独立订阅，已有订阅继续有效。`;
-  byId("billing-batch-summary").textContent = `${action} · ${count} 位用户\n${specification}\n操作原因：${batch.payload.reason}`;
+  const hidden = batch.items.filter((item) => item.hidden).length;
+  const scope = hidden ? `，含预览时被搜索隐藏的 ${hidden} 人` : "";
+  byId("billing-batch-summary").textContent = `${action} · ${count} 位用户${scope}\n${specification}\n操作原因：${batch.payload.reason}`;
   const counts = {pending: 0, running: 0, success: 0, failed: 0, unknown: 0};
   const labels = {pending: "待处理", running: "处理中", success: "成功", failed: "失败", unknown: "结果待确认"};
   const rows = batch.items.map((item) => {
     counts[item.status]++;
     return element("tr", {},
-      element("td", {}, billingBatchIdentity(item.user)),
+      element("td", {}, billingBatchIdentity(item.user), item.hidden ? element("small", {text: "预览时已隐藏"}) : null),
       element("td", {}, element("span", {className: "billing-batch-status", text: labels[item.status], dataset: {status: item.status}})),
       element("td", {text: item.message || (batch.phase === "preview" ? "确认后执行" : "等待处理")}));
   });
@@ -7952,30 +8752,205 @@ async function updateBillingRate(event) {
   reportBillingMutation(form, "充值汇率已更新；历史充值汇率快照保持不变。", refreshed);
 }
 
-async function rechargeBillingUser(event) {
-  const form = event.currentTarget;
-  const userID = billingWriteUserID();
-  const data = new FormData(form);
-  await billingMutation(`/admin/billing/users/${encodeURIComponent(userID)}/recharges`, "POST", {
-    cny_amount: String(data.get("cny_amount") || "").trim(),
-    reason: billingReason(form),
-  });
-  if (userID === selectedBillingUserID()) form.reset();
-  const refreshed = await refreshManagedBilling(userID);
-  reportBillingMutation(form, "充值已入账并记录汇率快照。", refreshed);
+function billingCashRate(value = billingSettings?.usd_per_cny) {
+  return billingPlanDecimalPattern.test(value) && decimalUnits(value) > 0n ? editablePlanDecimal(value) : "";
 }
 
-async function adjustBillingUser(event) {
-  const form = event.currentTarget;
-  const userID = billingWriteUserID();
-  const data = new FormData(form);
-  await billingMutation(`/admin/billing/users/${encodeURIComponent(userID)}/adjustments`, "POST", {
-    usd_amount: String(data.get("usd_amount") || "").trim(),
-    reason: billingReason(form),
+// Match billing.ParseInput and MultiplyToAmount: positive CNY, signed USD,
+// six input decimals and one rounding step at twelve ledger decimals.
+function billingCashQuote(kind, amount, balance, rate) {
+  const recharge = kind === "recharge";
+  if (!/^[+-]?(0|[1-9]\d{0,17})(\.\d{1,6})?$/.test(amount) || !/[1-9]/.test(amount) || (recharge && /^[+-]/.test(amount))) {
+    throw new Error(`${recharge ? "充值金额须大于 0" : "调整金额不能为 0"}，最多 18 位整数和 6 位小数。`);
+  }
+  if (balance == null || !billingPlanDecimalPattern.test(String(balance).replace(/^-/, ""))) throw new Error("余额不可用，请刷新额度后重试。");
+  const change = decimalUnits(amount.replace(/^\+/, ""));
+  const scale = 10n ** BigInt(decimalScale);
+  if (recharge && !billingCashRate(rate ?? "")) throw new Error("充值汇率不可用，请重新获取后核对。");
+  const delta = recharge ? (change * decimalUnits(rate) + scale / 2n) / scale : change;
+  const after = decimalUnits(balance) + delta;
+  const limit = 10n ** 30n;
+  if (!delta) throw new Error("换算后不足最小入账金额，请调整充值金额。");
+  if (delta >= limit || after >= limit || after <= -limit) throw new Error("入账金额或余额超出支持范围。");
+  const summary = recharge ? `充值 ${amount} CNY，预计入账 ${formatUSD(decimalString(delta))}`
+    : `${delta < 0n ? "扣减" : "增加"} ${amount.replace(/^[+-]/, "")} USD`;
+  return {summary, after: formatUSD(decimalString(after)), debt: after < 0n};
+}
+
+function resetBillingCashForms() {
+  all("[data-billing-cash-form]").forEach((form) => {
+    form.reset();
+    setLocalMessage(form);
   });
-  if (userID === selectedBillingUserID()) form.reset();
+}
+
+function syncBillingCashForms() {
+  const ready = !loggingOut && billingUserReady();
+  const user = ready ? billingUserForDetail() : null;
+  const balance = billingDetail?.cash_balance_usd ?? billingDetail?.account?.cash_balance_usd;
+  const rate = billingCashRate();
+  all("[data-billing-cash-form]").forEach((form) => {
+    const kind = form.dataset.billingCashForm, recharge = kind === "recharge";
+    const operation = billingCashOperations.get(kind);
+    const elsewhere = operation && operation.user.id !== selectedBillingUserID();
+    const submit = form.querySelector("button[type=submit]");
+    const preview = form.querySelector(".billing-cash-preview");
+    const input = form.elements[recharge ? "cny_amount" : "usd_amount"];
+    const back = form.querySelector("[data-cash-return]");
+    back.classList.toggle("hidden", !elsewhere);
+    back.disabled = Boolean(operation?.busy);
+    submit.classList.toggle("hidden", Boolean(elsewhere));
+    form.dataset.cashPending = String(Boolean(operation));
+    all("input", form).forEach((control) => { control.disabled = !ready || Boolean(operation); });
+    if (recharge) byId("billing-cash-rate-refresh").classList.toggle("hidden", !ready || Boolean(operation) || Boolean(rate));
+    if (operation) {
+      submit.disabled = !ready || Boolean(elsewhere) || operation.busy;
+      submit.textContent = operation.busy ? "正在确认…" : operation.retryQuote ? "确认新汇率并重试原操作" : "重试原操作";
+      const status = operation.uncertain ? "结果待确认" : "正在处理";
+      preview.replaceChildren(...[
+        element("strong", {text: `${status} · ${operation.name}`}),
+        element("span", {text: operation.retryQuote ? `首次预估 · ${operation.quote.summary}` : operation.quote.summary}),
+        operation.retryQuote ? element("strong", {text: `若已入账，沿用原流水，不会重复充值。若尚未入账，按 1 CNY = ${operation.retryQuote.rate} USD 估算，${operation.retryQuote.summary}。实际以入账时汇率为准。`}) : null,
+        element("small", {text: `操作原因：${operation.reason}`}),
+        operation.uncertain && !operation.retryQuote ? element("small", {text: "可能已经入账。请保留本页，使用原操作重试，避免重复记账。"}) : null,
+        elsewhere ? element("small", {text: "这笔操作属于其他用户。返回该用户后才能重试。"}) : null].filter(Boolean));
+      return;
+    }
+    const amount = input.value.trim();
+    let quote, error = "";
+    if (ready && amount) {
+      try { quote = billingCashQuote(kind, amount, balance, rate); }
+      catch (cause) { error = cause.message; }
+    }
+    submit.disabled = !quote;
+    submit.textContent = recharge ? "确认充值" : "确认调整";
+    preview.replaceChildren(...[
+      element("strong", {text: user ? `操作对象 · ${billingCashName(user)}` : "等待用户额度加载"}),
+      ready && balance != null ? element("span", {text: `当前余额 ${formatUSD(balance)}`}) : null,
+      ready && recharge ? element("small", {text: rate ? `1 CNY = ${rate} USD，实际以入账时汇率为准。` : "暂未获取有效的充值汇率。"}) : null,
+      error ? element("span", {className: "cash-warning", text: error}) : null,
+      quote ? element("span", {text: quote.summary}) : null,
+      quote ? element("strong", {className: quote.debt ? "cash-warning" : "", text: `预计余额 ${quote.after}${quote.debt ? "（欠款）" : ""}`}) : null].filter(Boolean));
+  });
+}
+
+function billingCashName(user) {
+  return user.display_name && user.username ? `${user.display_name}（${user.username}）` : user.username || user.id;
+}
+
+async function submitBillingCash(form, kind) {
+  const userID = billingWriteUserID();
+  const recharge = kind === "recharge";
+  let operation = billingCashOperations.get(kind);
+  if (operation?.busy) return;
+  if (operation && operation.user.id !== userID) throw new Error("请返回原用户核对待确认操作。");
+  if (!operation) {
+    if (!crypto?.randomUUID) throw new Error("当前浏览器无法生成安全的操作 ID，请升级浏览器后重试。");
+    const user = billingUserForDetail();
+    const field = recharge ? "cny_amount" : "usd_amount";
+    const amount = String(new FormData(form).get(field) || "").trim();
+    const balance = billingDetail.cash_balance_usd ?? billingDetail.account?.cash_balance_usd;
+    const rate = billingCashRate(), quote = billingCashQuote(kind, amount, balance, rate);
+    const reason = billingReason(form), id = crypto.randomUUID();
+    const path = `/admin/billing/users/${encodeURIComponent(userID)}` + (recharge ? "/recharges" : "/adjustments");
+    operation = {user, name: billingCashName(user), quote, rate, reason, id, path,
+      body: JSON.stringify({[field]: amount, reason, operation_id: id}), uncertain: false};
+    billingCashOperations.set(kind, operation);
+  }
+  const identity = modelSelectionIdentityCurrent(), selection = billingSourceGeneration;
+  const current = () => billingCashOperations.get(kind) === operation && identity() && state.user.role === "owner";
+  const selected = () => selectedBillingUserID() === userID && billingSourceGeneration === selection;
+  let sent = false;
+  // Once sent, resolve the original write even if the owner starts inspecting
+  // another user. A selection change before sending invalidates verification.
+  const allowed = () => current() && (sent || selected());
+  operation.busy = true;
+  syncBillingCashForms();
+  let entry;
+  try {
+    entry = await sensitiveAction(async () => {
+      sent = false;
+      requireCurrentRequest(allowed);
+      if (recharge) {
+        const settings = await api("/admin/billing/settings", undefined, allowed);
+        requireCurrentRequest(allowed);
+        const rate = billingCashRate((settings?.settings || settings)?.usd_per_cny ?? "");
+        if (!rate || rate !== (operation.retryQuote?.rate ?? operation.rate) || rate !== billingCashRate()) {
+          billingSettings = {...billingSettings, usd_per_cny: rate};
+          byId("billing-current-rate").textContent = rate || "—";
+          if (operation.uncertain) {
+            // Only the preview changes. A replay must keep the exact original body and ID.
+            operation.retryQuote = null;
+            if (!rate) throw new Error("无法核实汇率，本次未重试。请保留原操作，稍后重试。");
+            const {cny_amount} = JSON.parse(operation.body);
+            const {summary} = billingCashQuote(kind, cny_amount, "0", rate);
+            operation.retryQuote = {rate, summary};
+            throw new Error("充值汇率已变化，本次未重试。请核对新金额后再次确认。");
+          }
+          throw new Error(rate ? "充值汇率已变化，尚未入账。请核对新金额后重新确认。" : "汇率不可用，尚未入账。请重新获取汇率。");
+        }
+      }
+      if (!billingUserReady()) throw new Error("请等待所选用户的额度加载成功后再操作。");
+      sent = true;
+      try { return await api(operation.path, {method: "POST", body: operation.body}, current); }
+      catch (error) {
+        if (error.code === "recent_identity_verification_required") sent = false;
+        throw error;
+      }
+    }, allowed);
+    if (!current()) return;
+    const validMoney = (value) => typeof value === "string" && billingPlanDecimalPattern.test(value.replace(/^-/, ""));
+    if (entry?.operation_id !== operation.id || entry.user_id !== userID || entry.entry_type !== kind ||
+      !validMoney(entry.amount_usd) || !validMoney(entry.balance_after_usd)) {
+      throw new Error("无法核对服务器返回的账务流水。");
+    }
+    billingCashOperations.delete(kind);
+    if (userID === selectedBillingUserID()) form.reset();
+  } catch (error) {
+    if (!current()) return;
+    operation.uncertain ||= sent && (error.network || !error.status || error.status === 408 || error.status >= 500);
+    if (!operation.uncertain) billingCashOperations.delete(kind);
+    if (selected()) throw error;
+    return;
+  } finally {
+    operation.busy = false;
+    if (identity()) syncBillingCashForms();
+  }
   const refreshed = await refreshManagedBilling(userID);
-  reportBillingMutation(form, "余额调整已记入不可变账务流水。", refreshed);
+  if (!identity() || !selected()) return;
+  const snapshot = recharge && billingCashRate(entry.usd_per_cny_snapshot ?? "");
+  const note = snapshot && snapshot !== operation.rate ? `实际入账汇率为 1 CNY = ${snapshot} USD。` : "";
+  const message = `${operation.name} 已${recharge ? "充值" : "调整"} ${formatUSD(entry.amount_usd)}，入账后余额 ${formatUSD(entry.balance_after_usd)}。${note}`;
+  reportBillingMutation(form, message, refreshed);
+}
+
+function rechargeBillingUser(event) {
+  return submitBillingCash(event.currentTarget, "recharge");
+}
+
+function adjustBillingUser(event) {
+  return submitBillingCash(event.currentTarget, "adjustment");
+}
+
+function bindBillingCashForms() {
+  bindAsync("billing-cash-rate-refresh", "click", loadBillingSettings, "正在获取…");
+  all("[data-billing-cash-form]").forEach((form) => {
+    const kind = form.dataset.billingCashForm;
+    form.addEventListener("input", (event) => {
+      setLocalMessage(form);
+      if (event.target.name !== "reason") syncBillingCashForms();
+    });
+    form.querySelector("[data-cash-return]").addEventListener("click", async () => {
+      const operation = billingCashOperations.get(kind);
+      if (operation && !operation.busy) await selectBillingUser(operation.user).catch((error) => setLocalMessage(form, friendlyError(error)));
+    });
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      setLocalMessage(form);
+      try { await (kind === "recharge" ? rechargeBillingUser : adjustBillingUser)(event); }
+      catch (error) { setLocalMessage(form, friendlyError(error)); }
+    });
+  });
 }
 
 let billingSubscriptionEdit = null;
@@ -8050,22 +9025,52 @@ async function changeBillingLedgerPage(offset) {
   announce("账务流水已更新。");
 }
 
+function resetModelAccess() {
+  modelAccessModels = [];
+  modelAccessSnapshot = null;
+  if (modelAccessSaving) setBusy(modelAccessSaving.button, false);
+  modelAccessSaving = null;
+  modelAccessDefaultDraft = null;
+  modelAccessConflict = false;
+  modelAccessSelectedModels.clear();
+  modelAccessSelectedUsers.clear();
+  modelAccessSelectionInitialized = false;
+  byId("model-access-controls").disabled = false;
+  byId("model-access-refresh").disabled = false;
+  byId("model-access-default-form").reset();
+  byId("model-access-users-form").reset();
+  setLocalMessage(byId("model-access-default-form"));
+  setLocalMessage(byId("model-access-users-form"));
+  byId("model-access-default-impact").textContent = "";
+  byId("model-access-users-impact").textContent = "";
+  byId("model-access-user-search").value = "";
+  byId("model-access-user-rows").replaceChildren();
+  byId("model-access-model-select").replaceChildren();
+  for (const prefix of ["model-access-user", "model-access-model"]) syncAccessReview(prefix, new Set(), [], new Map(), true);
+  hide("model-access-models-retry");
+  hide("model-access-users-retry");
+}
+
 function selectedModelAccessModels() {
   return modelAccessModels.filter((item) => modelAccessSelectedModels.has(item.model)).map((item) => item.model);
 }
 
-function modelAccessReason() {
-  const form = byId("model-access-users-form");
-  const reason = String(form.elements.reason.value || "").trim();
-  if (Array.from(reason).length < 1 || Array.from(reason).length > 500) {
-    setLocalMessage(form, "请填写 1–500 字的操作原因。");
-    throw new Error("请填写 1–500 字的操作原因。");
-  }
-  return reason;
+function visibleModelAccessIDs() {
+  return all(".model-picker-choice:not([hidden]) .model-picker-checkbox", byId("model-access-model-select")).map((input) => input.value);
 }
 
-function selectedModelAccessUserIDs() {
-  return [...modelAccessSelectedUsers];
+function syncModelAccessReview() {
+  const selected = selectedModelAccessModels();
+  syncAccessReview("model-access-model", new Set(selected), visibleModelAccessIDs(), new Map(), Boolean(modelAccessSaving));
+}
+
+function modelAccessUserPlan(users, selection = null) {
+  const targets = selection ? users.filter((user) => selection.has(user.user_id)) : users;
+  const disable = targets.reduce((count, user) => count + user.enabled_count, 0);
+  const total = targets.reduce((count, user) => count + user.model_count, 0);
+  const enabledUsers = targets.filter((user) => user.enabled_count < user.model_count).length;
+  const disabledUsers = targets.filter((user) => user.enabled_count > 0).length;
+  return {users: targets.length, total, enable: total - disable, disable, enabledUsers, disabledUsers};
 }
 
 function syncModelAccessSelection() {
@@ -8073,49 +9078,89 @@ function syncModelAccessSelection() {
   const selected = checkboxes.filter((input) => input.checked).length;
   const models = selectedModelAccessModels().length;
   const users = modelAccessSelectedUsers.size;
+  const rows = modelAccessSnapshot?.current() ? modelAccessSnapshot.users : [];
+  const ready = rows.length > 0 && !modelAccessConflict;
+  const plan = modelAccessUserPlan(rows, modelAccessSelectedUsers);
+  const everyone = modelAccessUserPlan(rows);
   const selectAll = byId("model-access-select-all");
-  selectAll.disabled = checkboxes.length === 0;
+  selectAll.disabled = !ready || checkboxes.length === 0;
   selectAll.checked = checkboxes.length > 0 && selected === checkboxes.length;
   selectAll.indeterminate = selected > 0 && selected < checkboxes.length;
   byId("model-access-selected-count").textContent = `已选 ${formatInteger(models)} 个模型 × ${formatInteger(users)} 位用户 · ${formatInteger(models * users)} 项权限`;
-  byId("model-access-enable-selected").disabled = users === 0 || models === 0;
-  byId("model-access-disable-selected").disabled = users === 0 || models === 0;
+  syncAccessReview("model-access-user", rows.length ? modelAccessSelectedUsers : new Set(), checkboxes.map((input) => input.value),
+    new Map(rows.map((user) => [user.user_id, accessUserLabel(user)])), !ready || Boolean(modelAccessSaving));
+  const describe = (label, value) => `${label} ${value.users} 人，预计可启用 ${value.enable} 项，或禁用 ${value.disable} 项。`;
+  byId("model-access-users-impact").textContent = ready
+    ? [plan.users ? describe("已选", plan) : "", describe("全部现有用户", everyone) + "全部操作不受搜索或勾选限制。"].filter(Boolean).join("\n")
+    : modelAccessConflict ? "权限已变化，请刷新模型与权限后重新核对。" : "";
+  byId("model-access-enable-selected").disabled = !ready || !plan.enable;
+  byId("model-access-disable-selected").disabled = !ready || !plan.disable;
+  byId("model-access-enable-all").disabled = !ready || !everyone.enable;
+  byId("model-access-disable-all").disabled = !ready || !everyone.disable;
+}
+
+function modelAccessDefaultPlan() {
+  const value = byId("model-access-default-form").elements.enabled.value;
+  const enabled = value === "true" ? true : value === "false" ? false : null;
+  const selected = modelAccessModels.filter((item) => modelAccessSelectedModels.has(item.model));
+  const changed = enabled === null ? 0 : selected.filter((item) => item.default_enabled !== enabled).length;
+  return {enabled, changed, total: selected.length};
+}
+
+function syncModelAccessDefault() {
+  const {enabled, changed, total} = modelAccessDefaultPlan();
+  byId("model-access-default-impact").textContent = !total ? ""
+    : enabled === null ? "当前默认值不同，请先选择全部启用或全部禁用。"
+    : changed ? `将${enabled ? "启用" : "禁用"} ${formatInteger(changed)} 个模型，${formatInteger(total - changed)} 个保持不变。`
+    : "与当前默认值一致，无需保存。";
+  byId("model-access-default-form").querySelector("button[type=submit]").disabled = modelAccessConflict || !changed || !modelAccessSnapshot?.current();
 }
 
 function renderModelAccessSummary() {
   const selected = modelAccessModels.filter((item) => modelAccessSelectedModels.has(item.model));
   const hasModel = selected.length > 0;
   const enabledDefaults = selected.filter((item) => item.default_enabled).length;
-  const checkbox = byId("model-access-default-enabled");
-  checkbox.disabled = !hasModel;
-  checkbox.checked = hasModel && enabledDefaults === selected.length;
-  checkbox.indeterminate = enabledDefaults > 0 && enabledDefaults < selected.length;
-  byId("model-access-default-form").querySelector("button[type=submit]").disabled = !hasModel;
-  byId("model-access-enable-all").disabled = !hasModel;
-  byId("model-access-disable-all").disabled = !hasModel;
+  const enable = byId("model-access-default-enabled"), disable = byId("model-access-default-disabled");
+  enable.disabled = disable.disabled = !hasModel;
+  // A mixed selection has no preset action. Re-evaluate whenever the model set changes.
+  enable.checked = hasModel && (modelAccessDefaultDraft ?? (enabledDefaults === selected.length));
+  disable.checked = hasModel && (modelAccessDefaultDraft === null ? enabledDefaults === 0 : !modelAccessDefaultDraft);
+  if (hasModel && !modelAccessDefaultPlan().changed) modelAccessDefaultDraft = null;
   byId("model-access-default-state").textContent = hasModel
-    ? `所选模型当前默认值：${checkbox.indeterminate ? "部分启用" : checkbox.checked ? "全部启用" : "全部禁用"}。保存将统一应用勾选状态。`
+    ? `当前默认启用 ${formatInteger(enabledDefaults)} 个，禁用 ${formatInteger(selected.length - enabledDefaults)} 个。`
     : "请选择要管理的模型。";
   byId("model-access-model-count").textContent = `已选 ${formatInteger(selected.length)} / ${formatInteger(modelAccessModels.length)} 个模型`;
   byId("model-access-enabled-count").textContent = hasModel ? formatInteger(selected.reduce((total, item) => total + item.enabled_user_count, 0)) : "—";
   byId("model-access-disabled-count").textContent = hasModel ? formatInteger(selected.reduce((total, item) => total + item.disabled_user_count, 0)) : "—";
-  syncModelAccessSelection();
+  syncModelAccessReview();
+  syncModelAccessDefault();
 }
 
-function renderModelAccessUsers(result) {
-  modelAccessUserEntries = Array.isArray(result?.users) ? result.users : [];
-  const grouped = new Map();
-  for (const entry of modelAccessUserEntries) {
-    const user = grouped.get(entry.user_id) || {...entry, enabled_count: 0, model_count: 0};
+function modelAccessUsersFrom(result, models) {
+  const invalid = () => new Error("权限数据与所选模型不一致，请重新加载。");
+  if (JSON.stringify(result?.models) !== JSON.stringify(models) || !Array.isArray(result?.users)) throw invalid();
+  const requested = new Set(models), grouped = new Map();
+  for (const entry of result.users) {
+    if (!entry?.user_id || !requested.has(entry.model) || typeof entry.enabled !== "boolean") throw invalid();
+    const user = grouped.get(entry.user_id) || {...entry, enabled_count: 0, models: new Set()};
+    if (user.models.has(entry.model)) throw invalid();
+    user.models.add(entry.model);
     user.enabled_count += entry.enabled ? 1 : 0;
-    user.model_count++;
     if (entry.updated_at > user.updated_at) user.updated_at = entry.updated_at;
     grouped.set(entry.user_id, user);
   }
-  modelAccessUsers = [...grouped.values()];
-  modelAccessSelectedUsers = new Set([...modelAccessSelectedUsers].filter((id) => grouped.has(id)));
-  const query = byId("model-access-user-search")?.value || "";
-  const visibleUsers = matchingUsers(query, modelAccessUsers);
+  // Keep the server's search fields, but do not retain the full user × model matrix.
+  return [...grouped.values()].map(({models: seen, ...user}) => {
+    if (seen.size !== models.length) throw invalid();
+    return {...user, model_count: seen.size};
+  });
+}
+
+function filterModelAccessUsers() {
+  const snapshot = modelAccessSnapshot;
+  if (!snapshot?.current()) return;
+  const query = byId("model-access-user-search").value;
+  const visibleUsers = matchingUsers(query, snapshot.users);
   const rows = visibleUsers.map((user) => {
     const checkbox = element("input", {
       type: "checkbox", className: "model-access-checkbox model-access-user-select",
@@ -8123,6 +9168,7 @@ function renderModelAccessUsers(result) {
     });
     checkbox.checked = modelAccessSelectedUsers.has(user.user_id);
     checkbox.addEventListener("change", () => {
+      if (!snapshot.current()) return;
       if (checkbox.checked) modelAccessSelectedUsers.add(user.user_id);
       else modelAccessSelectedUsers.delete(user.user_id);
       syncModelAccessSelection();
@@ -8137,10 +9183,10 @@ function renderModelAccessUsers(result) {
         type: "button", className: enabled ? "model-access-toggle" : "secondary model-access-toggle",
         text: enabled ? "启用" : "禁用",
       });
-      button.disabled = enabled ? fullyEnabled : user.enabled_count === 0;
-      button.addEventListener("click", () => runButton(button, async () => {
-        await mutateUserModelAccess(enabled, "selected", [user.user_id]);
-      }, enabled ? "启用中…" : "禁用中…"));
+      button.disabled = modelAccessConflict || (enabled ? fullyEnabled : user.enabled_count === 0);
+      button.addEventListener("click", () => {
+        if (snapshot.current()) saveModelAccess(button, "selected", enabled, [user.user_id]);
+      });
       return button;
     });
     const identity = element("div", {className: "model-access-user-identity"},
@@ -8161,73 +9207,124 @@ function renderModelAccessUsers(result) {
   byId("model-access-user-rows").closest("table").parentElement.setAttribute("aria-busy", "false");
 }
 
-function filterModelAccessUsers() {
-  /* Re-render from the raw latest response so filtering never fabricates
-     permission rows or drops the server-provided pinyin search fields. */
-  renderModelAccessUsers({users: modelAccessUserEntries});
-}
-
 function renderModelAccessModels(result) {
-  if (!Array.isArray(result?.models)) throw new Error("模型权限目录响应格式无效。");
-  modelAccessModels = result.models.filter((item) => item && typeof item.model === "string" && item.model);
+  if (!Array.isArray(result?.models) || result.models.some((item) => !item?.model || typeof item.default_enabled !== "boolean")) {
+    throw new Error("模型权限目录响应格式无效。");
+  }
+  modelAccessModels = result.models;
   const available = new Set(modelAccessModels.map((item) => item.model));
+  if ([...modelAccessSelectedModels].some((model) => !available.has(model))) {
+    modelAccessDefaultDraft = null;
+    setLocalMessage(byId("model-access-default-form"), "部分已选模型已移出目录。操作原因已保留，请重新核对模型和默认值。");
+  }
   modelAccessSelectedModels = new Set([...modelAccessSelectedModels].filter((model) => available.has(model)));
   if (!modelAccessSelectionInitialized && modelAccessModels.length) {
     modelAccessSelectedModels.add(modelAccessModels[0].model);
     modelAccessSelectionInitialized = true;
   }
   renderModelPicker(byId("model-access-model-select"), modelAccessModels.map((item) => ({id: item.model, group: item.group})), {
-    selected: [...modelAccessSelectedModels], onChange: (values) => { modelAccessSelectedModels = new Set(values); changedModelAccessSelection(); },
+    selected: [...modelAccessSelectedModels], onChange: changeModelAccessModels,
   });
   renderModelAccessSummary();
+}
+
+function changeModelAccessModels(values) {
+  const picker = byId("model-access-model-select").modelPicker;
+  const reason = byId("model-access-default-form").elements.reason;
+  const changed = values.length !== modelAccessSelectedModels.size || values.some((id) => !modelAccessSelectedModels.has(id));
+  if (!changed) return;
+  if (modelAccessSaving || state?.user?.role !== "owner" || loggingOut ||
+      ((modelAccessDefaultDraft !== null || reason.value.trim()) &&
+        !window.confirm("切换模型会放弃未保存的新用户默认值和对应的操作原因。确定切换？"))) {
+    picker.set([...modelAccessSelectedModels]);
+    return;
+  }
+  modelAccessDefaultDraft = null;
+  reason.value = "";
+  modelAccessSelectedModels = new Set(values);
+  picker.set(values);
+  changedModelAccessSelection();
+}
+
+function clearModelAccessRows(message, loading = false) {
+  modelAccessSnapshot = null;
+  if (modelAccessSaving && reauthRequestCurrent && !reauthRequestCurrent()) cancelReauthentication();
+  const rows = byId("model-access-user-rows");
+  rows.closest("table").parentElement.setAttribute("aria-busy", String(loading));
+  rows.replaceChildren(tableMessage(5, message));
+  hide("model-access-users-retry");
+  syncModelAccessSelection();
+  syncModelAccessDefault();
 }
 
 async function loadModelAccessUsers() {
   const identityCurrent = modelSelectionIdentityCurrent();
   const sequence = ++modelAccessUsersRequestSequence;
-  const current = () => identityCurrent() && sequence === modelAccessUsersRequestSequence;
   const models = selectedModelAccessModels();
-  const tableWrap = byId("model-access-user-rows").closest("table").parentElement;
+  const key = JSON.stringify(models);
+  const current = () => identityCurrent() && state.user.role === "owner" && sequence === modelAccessUsersRequestSequence &&
+    key === JSON.stringify(selectedModelAccessModels());
+  if (!current()) return;
   if (!models.length) {
-    tableWrap.setAttribute("aria-busy", "false");
-    byId("model-access-user-rows").replaceChildren(tableMessage(5, "选择模型后加载用户。已选用户会保留。"));
-    syncModelAccessSelection();
+    clearModelAccessRows("选择模型后加载用户。已选用户会保留。");
     return;
   }
-  tableWrap.setAttribute("aria-busy", "true");
-  byId("model-access-user-rows").replaceChildren(tableMessage(5, "正在加载用户权限…"));
-  syncModelAccessSelection();
+  clearModelAccessRows("正在加载用户权限…", true);
   try {
     const query = new URLSearchParams();
     models.forEach((model) => query.append("models", model));
     const result = await api(`/admin/model-access/users?${query}`, {}, current);
-    if (!current() || JSON.stringify(models) !== JSON.stringify(selectedModelAccessModels())) return;
-    renderModelAccessUsers(result);
+    if (!current()) return;
+    const users = modelAccessUsersFrom(result, models);
+    modelAccessSnapshot = {users, models, current};
+    modelAccessSelectedUsers = new Set(users.map((user) => user.user_id).filter((id) => modelAccessSelectedUsers.has(id)));
+    filterModelAccessUsers();
+    syncModelAccessDefault();
   } catch (error) {
-    if (current()) {
-      tableWrap.setAttribute("aria-busy", "false");
-      byId("model-access-user-rows").replaceChildren(tableMessage(5, friendlyError(error)));
-      syncModelAccessSelection();
-      throw error;
-    }
+    if (!current()) return;
+    clearModelAccessRows(`用户权限加载失败：${friendlyError(error)}`);
+    show("model-access-users-retry");
   }
 }
 
 async function loadModelAccess() {
-  const current = modelSelectionIdentityCurrent();
+  const identityCurrent = modelSelectionIdentityCurrent();
   const sequence = ++modelAccessModelsRequestSequence;
+  const current = () => identityCurrent() && state.user.role === "owner" && sequence === modelAccessModelsRequestSequence;
+  if (!current()) return;
+  byId("model-access-refresh").disabled = true;
+  modelAccessUsersRequestSequence++;
+  modelAccessModels = [];
+  const picker = byId("model-access-model-select");
+  picker.modelPicker = null;
+  picker.replaceChildren(element("p", {text: "正在加载模型…"}));
+  renderModelAccessSummary();
+  clearModelAccessRows("正在加载模型目录…", true);
+  hide("model-access-models-retry");
   show("model-access-loading");
   loadProtocolConversion();
   try {
     const [result, catalog] = await Promise.all([api("/admin/model-access/models", {}, current), modelCatalog("manageable")]);
-    if (!current() || sequence !== modelAccessModelsRequestSequence) return;
+    if (!current()) return;
     const groups = new Map(catalog.map((item) => [item.id, item.group]));
+    if (modelAccessConflict) {
+      modelAccessConflict = false;
+      for (const id of ["model-access-default-form", "model-access-users-form"]) {
+        setLocalMessage(byId(id), "已刷新权限并保留输入，请重新核对变更范围。", "ok");
+      }
+    }
     renderModelAccessModels({models: result.models.map((item) => ({...item, group: groups.get(item.model)}))});
     await loadModelAccessUsers();
   } catch (error) {
-    if (current()) throw error;
+    if (!current()) return;
+    picker.replaceChildren(element("p", {text: `模型目录加载失败：${friendlyError(error)}`, attributes: {role: "alert"}}));
+    clearModelAccessRows("请先重新加载模型目录。");
+    show("model-access-models-retry");
   } finally {
-    if (current() && sequence === modelAccessModelsRequestSequence) hide("model-access-loading");
+    if (current()) {
+      hide("model-access-loading");
+      byId("model-access-refresh").disabled = Boolean(modelAccessSaving);
+    }
   }
 }
 
@@ -8292,55 +9389,80 @@ async function toggleProtocolConversion() {
   }
 }
 
-async function updateModelAccessDefault(event) {
-  const current = modelSelectionIdentityCurrent();
-  const form = event.currentTarget;
-  const models = selectedModelAccessModels();
-  const reason = String(form.elements.reason.value || "").trim();
-  if (!models.length) throw new Error("请先选择模型。");
-  if (Array.from(reason).length < 1 || Array.from(reason).length > 500) throw new Error("请填写 1–500 字的操作原因。");
-  const enabled = form.elements.enabled.checked;
+async function saveModelAccess(button, scope, enabled, userIDs = []) {
+  const snapshot = modelAccessSnapshot;
+  if (modelAccessSaving || modelAccessConflict || !snapshot?.current()) return;
+  const {models, users} = snapshot;
+  const defaults = scope === "defaults";
+  const form = byId(defaults ? "model-access-default-form" : "model-access-users-form");
+  const reason = form.elements.reason.value.trim();
+  if (!reason || Array.from(reason).length > 500) {
+    setLocalMessage(form, "请填写 1–500 字的操作原因。");
+    form.elements.reason.focus();
+    return;
+  }
+  if (defaults) {
+    const plan = modelAccessDefaultPlan();
+    if (!plan.changed || plan.enabled === null) return;
+    enabled = plan.enabled;
+    const hidden = hiddenAccessIDs(models, visibleModelAccessIDs()).length;
+    if (hidden && !window.confirm(`已选 ${models.length} 个模型，其中 ${hidden} 个已被搜索隐藏。确定为新用户默认${enabled ? "启用" : "禁用"} ${plan.changed} 个模型？`)) return;
+  } else {
+    if (!users.length) return;
+    if (scope === "selected" && (userIDs.length < 1 || userIDs.length > 5000)) {
+      setLocalMessage(form, "请选择 1–5000 个用户。");
+      return;
+    }
+    const selected = scope === "selected" ? new Set(userIDs) : null;
+    const plan = modelAccessUserPlan(users, selected);
+    const changes = enabled ? plan.enable : plan.disable;
+    if (!changes || (selected && plan.users !== selected.size)) return;
+    const visible = all(".model-access-user-select", byId("model-access-user-rows")).map((input) => input.value);
+    const hidden = selected ? hiddenAccessIDs(selected, visible).length : users.length - visible.length;
+    const hiddenModels = hiddenAccessIDs(models, visibleModelAccessIDs()).length;
+    const scopeText = scope === "all" ? "全部现有用户（不受搜索或勾选限制）" : "所选用户";
+    const warning = hidden || hiddenModels ? `包含当前搜索隐藏的 ${hidden} 位用户、${hiddenModels} 个模型。\n` : "";
+    if ((scope === "all" || warning || (!enabled && plan.users > 1)) &&
+        !window.confirm(`${scopeText}，${plan.users} 人 × ${models.length} 个模型。\n${warning}预计${enabled ? "启用" : "禁用"} ${changes} 项权限，涉及 ${enabled ? plan.enabledUsers : plan.disabledUsers} 人，${plan.total - changes} 项不变。下一次请求生效。确定继续？`)) return;
+  }
+
+  const payload = defaults ? {models, enabled, reason} : {models, enabled, scope, reason};
+  if (scope === "selected") payload.user_ids = [...new Set(userIDs)];
+  const path = defaults ? "/admin/model-access/defaults" : "/admin/model-access/users";
+  // Bind both verification and its retry to the same selection and identity.
+  const operation = {button};
+  const current = () => modelAccessSaving === operation && modelAccessSnapshot === snapshot && snapshot.current();
+  modelAccessSaving = operation;
+  setLocalMessage(form);
+  setBusy(button, true, defaults ? "保存中…" : enabled ? "启用中…" : "禁用中…");
+  byId("model-access-controls").disabled = true;
+  byId("model-access-refresh").disabled = true;
   try {
-    const result = await sensitiveAction(() => api("/admin/model-access/defaults", {
-      method: "PUT", body: JSON.stringify({models, enabled, reason}),
-    }, current), current);
+    const result = await sensitiveAction(() => api(path, {method: "PUT", body: JSON.stringify(payload)}, current), current);
     if (!current()) return;
     form.elements.reason.value = "";
-    notice(`已更新 ${formatInteger(models.length)} 个模型的新用户默认权限；实际变更 ${formatInteger(result.changed_count)} 项。`, "ok");
+    if (defaults) modelAccessDefaultDraft = null;
+    const message = defaults ? `已更新 ${formatInteger(models.length)} 个模型的新用户默认权限`
+      : `${enabled ? "已启用" : "已禁用"} ${formatInteger(models.length)} 个模型的 ${formatInteger(result.target_count)} 项用户权限`;
+    notice(`${message}，实际变更 ${formatInteger(result.changed_count)} 项。`, "ok");
     await loadModelAccess();
   } catch (error) {
-    if (current()) { renderModelAccessSummary(); throw error; }
-  }
-}
-
-async function mutateUserModelAccess(enabled, scope, userIDs = []) {
-  const current = modelSelectionIdentityCurrent();
-  const models = selectedModelAccessModels();
-  if (!models.length) throw new Error("请先选择模型。");
-  if (scope === "selected" && (userIDs.length < 1 || userIDs.length > 5000)) throw new Error("请选择 1–5000 个用户。");
-  const payload = {models, enabled, scope, reason: modelAccessReason()};
-  if (scope === "selected") payload.user_ids = [...new Set(userIDs)];
-  const result = await sensitiveAction(() => api("/admin/model-access/users", {
-    method: "PUT", body: JSON.stringify(payload),
-  }, current), current);
-  if (!current()) return;
-  byId("model-access-users-form").elements.reason.value = "";
-  notice(`${enabled ? "已启用" : "已禁用"} ${formatInteger(models.length)} 个模型的 ${formatInteger(result.target_count)} 项用户权限；实际变更 ${formatInteger(result.changed_count)} 项。`, "ok");
-  await loadModelAccess();
-}
-
-async function mutateSelectedModelAccess(enabled) {
-  const current = modelSelectionIdentityCurrent();
-  try {
-    await mutateUserModelAccess(enabled, "selected", selectedModelAccessUserIDs());
+    if (current()) {
+      modelAccessConflict = error.status === 409;
+      setLocalMessage(form, modelAccessConflict ? "权限已变化，输入已保留。请刷新模型与权限，核对最新变更后再提交。" : friendlyError(error));
+      if (modelAccessConflict) filterModelAccessUsers();
+    }
   } finally {
-    window.setTimeout(() => { if (current()) syncModelAccessSelection(); }, 0);
+    if (modelAccessSaving === operation) {
+      modelAccessSaving = null;
+      setBusy(button, false);
+      byId("model-access-controls").disabled = false;
+      byId("model-access-refresh").disabled = false;
+      syncModelAccessReview();
+      syncModelAccessSelection();
+      syncModelAccessDefault();
+    }
   }
-}
-
-async function mutateAllModelAccess(enabled) {
-  if (!enabled && !window.confirm(`确认禁用全部现有用户的 ${selectedModelAccessModels().length} 个所选模型权限？下一次请求将立即被拒绝。`)) return;
-  await mutateUserModelAccess(enabled, "all");
 }
 
 function changedModelAccessSelection() {
@@ -8348,7 +9470,7 @@ function changedModelAccessSelection() {
   renderModelAccessSummary();
   setLocalMessage(byId("model-access-default-form"));
   setLocalMessage(byId("model-access-users-form"));
-  loadModelAccessUsers().catch((error) => notice(`用户模型权限加载失败：${friendlyError(error)}`, "error"));
+  loadModelAccessUsers();
 }
 
 function usageNameMaps() {
@@ -8394,6 +9516,7 @@ function resetPersonalUsageSummary(value = "—", busy = false) {
     "usage-requests", "usage-tokens", "usage-charged-usd", "metric-cache",
     "metric-cache-write", "metric-ttft", "metric-duration",
   ]) byId(id).textContent = value;
+  byId("metric-cache-write-detail").textContent = "已观测缓存写入 TTL 分项";
   byId("personal-usage-metrics").setAttribute("aria-busy", busy ? "true" : "false");
 }
 
@@ -8409,6 +9532,98 @@ function usageModelCell(request, requestState = field(request, "state", "State")
     return element("code", {className: "usage-model-routed", text: `${requested} → ${actual}`, attributes: {title: "客户端请求的模型 → 实际使用并计费的模型"}});
   }
   return element("code", {text: actual});
+}
+
+// ErrorCode can come from an upstream. Only known codes select fixed text and
+// actions. A status alone cannot establish whose key, quota or service failed.
+function usageFailureAdvice(code, status, requestState) {
+  if (requestState === "cancelled" || status === 499 || code === "client_disconnected") {
+    return ["客户端已断开连接", "检查网络或客户端超时设置，先确认是否已收到结果，再决定是否重试。"];
+  }
+  switch (code) {
+    case "quota_rpm_exceeded":
+      return ["请求频率超过限制", "请稍后重试，并降低每分钟发送的请求数。", "billing"];
+    case "quota_concurrency_exceeded":
+    case "upstream_concurrency_exceeded":
+      return ["并发请求已达上限", "请等待正在处理的请求结束，再减少并行任务数后重试。", "billing"];
+    case "quota_daily_requests_exceeded":
+      return ["已达每日请求上限", "请等待每日额度重置，或联系管理员核对请求上限。", "billing"];
+    case "group_quota_exceeded":
+      return ["群组额度暂不可用", "请核对群组额度和可用周期，或联系群组管理员。", "billing"];
+    case "insufficient_quota":
+      return ["可用额度不足", "请检查余额、订阅剩余额度和已启用的扣费来源。", "billing"];
+    case "model_not_allowed":
+      return ["无权使用此模型", "请核对 API Key 的模型白名单，或联系管理员确认账号的模型权限。", "keys"];
+    case "api_key_expired":
+      return ["API Key 已过期", "请创建有效的 API Key，并在客户端更新配置。", "keys"];
+    case "invalid_api_key":
+      return ["API Key 无效或已过期", "请核对密钥是否启用、已过期或填写有误。", "keys"];
+    case "upstream_rate_limited":
+    case "supplier_rate_limited":
+      return ["上游服务已限流", "请稍后重试，避免连续发送请求。如多次遇到限流，请联系管理员。", "billing"];
+    case "supplier_credentials_rejected":
+    case "upstream_reauthentication_required":
+      return ["上游服务认证失败", "请联系管理员检查上游账号的登录状态。"];
+    case "upstream_timeout":
+      return ["上游响应超时", "请稍后重试，若持续超时，请联系管理员。"];
+    case "upstream_stream_error":
+      return ["响应传输中断", "可能只收到了部分结果。请先核对已有内容，再决定是否重试。"];
+    case "upstream_protocol_error":
+    case "upstream_invalid_model_catalog":
+      return ["上游返回的内容异常", "请稍后重试，若仍失败，请联系管理员核对接口配置。"];
+    case "upstream_allocation_unavailable":
+    case "upstream_account_unavailable":
+    case "upstream_unavailable":
+    case "upstream_access_protocol_unavailable":
+    case "supplier_egress_unavailable":
+    case "supplier_unavailable":
+      return ["上游服务暂不可用", "请稍后重试，若持续失败，请联系管理员检查服务状态。"];
+    case "request_too_large":
+    case "antigravity_request_too_large":
+      return ["请求内容过大", "请缩短上下文或减少附件后重试。"];
+    case "model_not_found":
+    case "unsupported_endpoint":
+    case "endpoint_not_supported":
+    case "supplier_request_rejected":
+    case "antigravity_invalid_request":
+    case "antigravity_request_unsupported":
+    case "invalid_gemini_request":
+      return ["模型、接口或请求格式不受支持", "请对照使用指导核对模型名称、接口地址和客户端配置。", "guide"];
+  }
+  if (status === 429) return ["请求受限，原因未确认", "请稍后重试。可以减少并发请求，并检查余额和订阅额度。", "billing"];
+  if (status === 401 || status === 403) return ["请求被拒绝，原因未确认", "请核对密钥状态及模型权限，或联系管理员排查。", "keys"];
+  return ["失败原因暂未确认", "请核对客户端配置。若仍失败，请将请求时间和网关请求编号提供给管理员。", "guide"];
+}
+
+function usageFailureHelp(request, otherUser = false) {
+  const requestState = field(request, "state", "State");
+  const status = field(request, "http_status", "HTTPStatus");
+  const code = field(request, "error_code", "ErrorCode");
+  if (!["failed", "cancelled"].includes(requestState) && !(status >= 400) && !code) return null;
+  const [reason, advice, action] = usageFailureAdvice(code, status, requestState);
+  const details = element("details", {className: "usage-help"},
+    element("summary", {text: "查看解决方法"}), element("p", {text: advice}));
+  // A link to the viewer's own quota or keys would be misleading in a drill-down.
+  if (action && (!otherUser || action === "guide")) {
+    details.append(element("a", {text: {billing: "查看额度", keys: "检查 API Key", guide: "查看使用指导"}[action], attributes: {href: `#${action}`}}));
+  }
+  // httpx.RequestContext issues 16 random bytes encoded as lowercase hex.
+  // Never fall back to upstream identifiers, key fields or raw error text.
+  const id = field(request, "request_id", "RequestID");
+  if (typeof id === "string" && /^[0-9a-f]{32}$/.test(id)) {
+    const copy = element("button", {type: "button", className: "text-button", text: "复制请求编号"});
+    const feedback = element("span", {attributes: {role: "status"}});
+    copy.addEventListener("click", async () => {
+      try {
+        await copyText(id);
+        feedback.textContent = "请求编号已复制";
+      } catch {
+        feedback.textContent = "复制失败，请手动选择编号。";
+      }
+    });
+    details.append(element("div", {className: "usage-request-id"}, copy, element("code", {text: id}), feedback));
+  }
+  return element("div", {className: "usage-failure"}, element("span", {text: reason}), details);
 }
 
 function responsiveRecordRow(row, primaryIndexes, labels, detailContent = {}) {
@@ -8427,11 +9642,11 @@ function responsiveRecordRow(row, primaryIndexes, labels, detailContent = {}) {
   return row;
 }
 
-function renderPersonalUsage(result, updateOverview) {
+function renderPersonalUsage(result, otherUser = false) {
   const summary = result.summary || {};
   byId("usage-requests").textContent = formatInteger(summary.requests);
   byId("usage-tokens").textContent = formatInteger(summary.tokens);
-  byId("usage-charged-usd").textContent = formatMoney(summary.charged_usd, "USD");
+  byId("usage-charged-usd").replaceChildren(moneySummary(summary.charged_usd, "USD"));
   byId("metric-cache").textContent = formatPercent(summary.cache_rate);
   byId("metric-cache-write").textContent = formatInteger(summary.cache_write_tokens);
   const cacheDetail = byId("metric-cache-write-detail");
@@ -8458,7 +9673,9 @@ function renderPersonalUsage(result, updateOverview) {
     const requestState = field(request, "state", "State") || "";
     const inputTokens = Number(field(request, "input_tokens", "InputTokens") || 0);
     const outputTokens = Number(field(request, "output_tokens", "OutputTokens") || 0);
-    const tr = element("tr");
+    const httpStatus = field(request, "http_status", "HTTPStatus");
+    const failure = usageFailureHelp(request, otherUser);
+    const tr = element("tr", {className: failure ? "usage-failed-row" : ""});
     tr.append(
       element("td", {text: formatDateTime(field(request, "requested_at", "RequestedAt"), "—")}),
       element("td", {text: names.devices.get(deviceID) || deviceID || "—"}),
@@ -8472,8 +9689,10 @@ function renderPersonalUsage(result, updateOverview) {
           field(request, "pricing_fallback_reason", "PricingFallbackReason"),
         ].filter(Boolean).join(" · ")}),
       ),
-      element("td", {}, statusBadge(requestState)),
-      element("td", {text: field(request, "http_status", "HTTPStatus") ?? "—"}),
+      element("td", {className: "usage-outcome"}, statusBadge(requestState),
+        failure && httpStatus ? element("span", {className: "usage-mobile-http", text: `HTTP ${httpStatus}`}) : null,
+        failure),
+      element("td", {text: httpStatus ?? "—"}),
       element("td", {}, element("span", {text: formatInteger(inputTokens + outputTokens)}),
         ...(String(field(request, "model", "Model") || "").startsWith("claude-") ? [element("small", {text: field(request, "cache_write_ttl_present", "CacheWriteTTLPresent") === true
           ? `缓存写入：5 分钟 ${formatInteger(field(request, "cache_write_5m_tokens", "CacheWrite5mTokens"))} · 1 小时 ${formatInteger(field(request, "cache_write_1h_tokens", "CacheWrite1hTokens"))}`
@@ -8487,7 +9706,7 @@ function renderPersonalUsage(result, updateOverview) {
 
 function usageModelsQuery() {
   const query = new URLSearchParams();
-  const userID = byId("usage-filter").elements.user_id.value;
+  const userID = usageScopeID();
   if (userID) query.set("user_id", userID);
   return query;
 }
@@ -8509,11 +9728,12 @@ let usageModelsExpanded = false;
 function renderUsageModels(result, receivedAt = new Date()) {
   const models = (Array.isArray(result?.models) ? result.models : []).filter((model) => model && typeof model === "object");
   const total = result?.total || {};
-  const totalCharge = decimalUnits(total.charged_usd) == null ? sumDecimals(models.map(usageModelCharge)) : String(total.charged_usd);
+  const totalCharge = total.charged_usd != null && decimalUnits(total.charged_usd) != null
+    ? String(total.charged_usd) : result?.truncated ? null : sumDecimals(models.map(usageModelCharge));
   const scale = Number(totalCharge) || 0;
   setQuotaFreshness("usage-models-time", receivedAt);
   byId("usage-models-period").textContent = `统计区间：${formatDataTime(result?.from, "—")} — ${formatDataTime(result?.until, "—")}`;
-  byId("usage-models-charged").textContent = formatMoney(totalCharge, "USD");
+  byId("usage-models-charged").replaceChildren(moneySummary(totalCharge));
   byId("usage-models-requests").textContent = formatInteger(total.requests ?? models.reduce((sum, model) => sum + Number(model.requests || 0), 0));
   byId("usage-models-count").textContent = `${formatInteger(models.length)} 个模型${result?.truncated ? "（仅列出前 200 个）" : ""}`;
   byId("usage-models-tokens").textContent = formatInteger(total.tokens ?? models.reduce((sum, model) => sum + Number(model.tokens || 0), 0));
@@ -8562,7 +9782,8 @@ async function loadUsageModels() {
   const sequence = ++usageModelsSequence;
   const generation = identityGeneration;
   const query = usageModelsQuery();
-  const current = () => sequence === usageModelsSequence && generation === identityGeneration && !loggingOut && Boolean(state?.user?.id);
+  const current = () => sequence === usageModelsSequence && generation === identityGeneration && !loggingOut &&
+    Boolean(state?.user?.id) && (query.get("user_id") || "") === usageScopeID();
   const panel = byId("usage-models-panel");
   panel.setAttribute("aria-busy", "true");
   setQuotaFreshness("usage-models-time", null, {pending: "正在刷新…"});
@@ -8591,30 +9812,89 @@ function setUsageDetailsOpen(open) {
 
 async function toggleUsageDetails() {
   setUsageDetailsOpen(!usageDetailsOpen);
-  if (usageDetailsOpen && usageDetailsStale) await loadPersonalUsage(queryFromForm(byId("usage-filter")), false);
+  if (usageDetailsOpen && usageDetailsStale && !usagePending) await loadPersonalUsage();
 }
 
-async function loadPersonalUsage(query, updateOverview = false) {
+function clearUsageResults() {
+  personalRequestSequence++;
+  appliedUsage = null;
+  usagePending = false;
+  usageExporting = false;
+  usageDetailsStale = true;
+  hide("personal-loading");
+  setLocalMessage(byId("usage-filter"));
+  resetPersonalUsageSummary();
+  byId("usage-rows").replaceChildren(tableMessage(usageColumnCount(), "展开后加载请求明细。"));
+  byId("usage-rows").closest("table")?.setAttribute("aria-busy", "false");
+  updateCSVLink();
+}
+
+function resetUsageIdentity() {
+  const form = byId("usage-filter");
+  for (const name of ["user_id", "model", "state", "status", "device_id", "api_key_id", "project_id"]) {
+    const input = form.elements?.[name];
+    if (input) { input.value = ""; input.disabled = false; }
+  }
+  byId("personal-scope-name").textContent = "";
+  hide("personal-scope");
+  clearUsageResults();
+  setUsageDetailsOpen(false);
+  usageModelsSequence++;
+  resetUsageModels("进入使用统计后加载模型用量。");
+  setQuotaFreshness("usage-models-time", null);
+  byId("global-rows").replaceChildren(tableMessage(6, "登录后加载全员汇总。"));
+}
+
+async function loadPersonalUsage(query) {
+  if (!state?.user?.id || loggingOut) return false;
+  const form = byId("usage-filter");
+  // A dashboard refresh (including re-opening a collapsed list) must not
+  // silently apply an unsubmitted draft.
+  const filters = query ? usageFilters(query) : appliedUsage || usageFilters(queryFromForm(form));
   const sequence = ++personalRequestSequence;
+  const generation = identityGeneration;
+  const current = () => sequence === personalRequestSequence && generation === identityGeneration &&
+    !loggingOut && filters.userID === usageScopeID();
   const loading = byId("personal-loading");
+  usagePending = true;
+  updateCSVLink();
+  setLocalMessage(form);
   show(loading);
-  resetPersonalUsageSummary("加载中…", true);
-  setTableBusy(byId("usage-rows"), usageColumnCount(), "正在加载使用明细…");
-  const suffix = querySuffix(query);
+  if (!appliedUsage) {
+    resetPersonalUsageSummary("加载中…", true);
+    setTableBusy(byId("usage-rows"), usageColumnCount(), "正在加载使用明细…");
+  }
   try {
-    const result = await api(`/admin/usage${suffix}`);
-    if (sequence !== personalRequestSequence) return;
+    const result = await api(`/admin/usage${filters.suffix}`, undefined, current);
+    if (!current()) return false;
+    if (!Array.isArray(result?.requests) || !result.summary || result.requests.some((row) => {
+      const userID = field(row, "user_id", "UserID");
+      return !row || typeof row !== "object" || (userID && userID !== (filters.userID || state.user.id));
+    })) {
+      throw new Error("使用明细与当前查询不一致，请刷新后重试。");
+    }
+    renderPersonalUsage(result, Boolean(filters.userID));
+    appliedUsage = filters;
+    usageExporting = false;
     usageDetailsStale = false;
-    renderPersonalUsage(result, updateOverview);
+    return true;
   } catch (error) {
-    if (sequence === personalRequestSequence) {
+    if (!current()) return false;
+    if (error.status === 401 || error.status === 403) clearUsageResults();
+    if (!appliedUsage) {
       resetPersonalUsageSummary();
       byId("usage-rows").closest("table")?.setAttribute("aria-busy", "false");
       byId("usage-rows").replaceChildren(tableMessage(usageColumnCount(), friendlyError(error)));
+    } else {
+      throw new Error(`${friendlyError(error)} 仍显示上次成功查询的结果。`);
     }
     throw error;
   } finally {
-    if (sequence === personalRequestSequence) hide(loading);
+    if (current()) {
+      hide(loading);
+      usagePending = false;
+      updateCSVLink();
+    }
   }
 }
 
@@ -8631,7 +9911,7 @@ function renderGlobalOverview(result) {
   const usage = summary.usage || {};
   const coverage = summary.pricing_coverage;
   byId("metric-global-tokens").textContent = usage.tokens == null ? "数据不可用" : formatInteger(usage.tokens);
-  byId("metric-global-cost").textContent = formatUSD(usage.actual_cost_usd ?? usage.estimated_usd);
+  byId("metric-global-cost").replaceChildren(moneySummary(usage.actual_cost_usd ?? usage.estimated_usd));
   byId("metric-global-coverage").textContent = `计价覆盖：${coverage == null ? "数据不可用" : formatPercent(coverage)}`;
   const container = byId("global-overview");
   container.classList.remove("loading");
@@ -8646,7 +9926,12 @@ function renderGlobalOverview(result) {
 
 function setPersonalScope(user = null) {
   const form = byId("usage-filter");
-  const isOtherUser = Boolean(user && user.id && user.id !== state?.user?.id);
+  const isOtherUser = Boolean(state?.user?.role === "owner" && user?.id && user.id !== state.user.id);
+  if (form.elements.user_id.value !== (isOtherUser ? user.id : "")) {
+    clearUsageResults();
+    resetUsageModels();
+    setQuotaFreshness("usage-models-time", null);
+  }
   form.elements.user_id.value = isOtherUser ? user.id : "";
   for (const name of ["device_id", "api_key_id", "project_id"]) {
     form.elements[name].value = "";
@@ -8663,6 +9948,7 @@ function setPersonalScope(user = null) {
 }
 
 async function drillDownUser(user) {
+  if (state?.user?.role !== "owner" || loggingOut) return;
   location.hash = "usage";
   showUsageTab("personal");
   setPersonalScope(user);
@@ -8676,9 +9962,8 @@ async function drillDownUser(user) {
     byId("usage-filter").elements.until.value = byId("global-filter").elements.until.value;
   }
   const query = queryFromForm(byId("usage-filter"));
-  updateCSVLink();
   setUsageDetailsOpen(true);
-  await Promise.all([loadPersonalUsage(query, false), loadUsageModels()]);
+  await Promise.all([loadPersonalUsage(query), loadUsageModels()]);
   byId("content").focus({preventScroll: true});
 }
 
@@ -8686,9 +9971,9 @@ function renderGlobalUsage(result) {
   renderCleanedHistory(result.cleaned_before);
   const summary = result.summary || {};
   const usage = summary.usage || {};
-  byId("global-usd").textContent = formatMoney(usage.actual_cost_usd ?? usage.estimated_usd, "USD");
-  byId("global-charge-detail").textContent = `已扣 ${formatMoney(usage.charged_usd, "USD")} · 未覆盖 ${formatMoney(usage.uncovered_usd, "USD")}`;
-  byId("global-cny").textContent = formatMoney(usage.estimated_cny, "CNY");
+  byId("global-usd").replaceChildren(moneySummary(usage.actual_cost_usd ?? usage.estimated_usd));
+  byId("global-charge-detail").replaceChildren("已扣 ", moneySummary(usage.charged_usd), " · 未覆盖 ", moneySummary(usage.uncovered_usd));
+  byId("global-cny").replaceChildren(moneySummary(usage.estimated_cny, "CNY"));
   byId("global-total-tokens").textContent = formatInteger(usage.tokens);
   byId("global-coverage").textContent = `${formatPercent(summary.pricing_coverage)} 已定价 · ${formatInteger(usage.unpriced_tokens)} 未定价 Token`;
   byId("global-request-users").textContent = `${formatInteger(usage.requests)} / ${formatInteger(summary.active_users)} · ${formatInteger(summary.total_users)}`;
@@ -8842,7 +10127,7 @@ function resetGroupManagement() {
   managedGroups = [];
   managedGroup = null;
   groupUsers = [];
-  groupSelectedUsers.clear();
+  resetGroupMemberSelection();
   upstreamAccessSelected.clear();
   upstreamAccessAccount = null;
   upstreamAccessUsers = [];
@@ -8935,7 +10220,7 @@ function groupMetrics(group) {
   return [
     ["周期额度", group.limit_usd], ["群组已用", group.used_usd], ["群组剩余", group.remaining_usd],
     ["单个成员周期上限", group.member_limit_usd, "不限"],
-  ].map(([label, value, empty]) => element("article", {}, element("span", {text: label}), element("strong", {text: formatUSD(value, empty)})));
+  ].map(([label, value, empty]) => element("article", {}, element("span", {text: label}), element("strong", {}, moneySummary(value, "USD", empty))));
 }
 
 function groupModelLabel(group) {
@@ -9011,8 +10296,8 @@ function renderBillingGroup(group, detail = {}) {
       element("p", {className: "muted", text: `${groupPeriodProgress(group)} · ${groupExpiryLabel(group)} · ${groupPeriodLabel(group)}`}),
       element("div", {className: "metrics compact"}, ...groupMetrics(group)),
       element("div", {className: "metrics compact"},
-        element("article", {}, element("span", {text: "本用户本期群组已用"}), element("strong", {text: formatUSD(memberUsed, "数据不可用")})),
-        element("article", {}, element("span", {text: "本用户本期上限剩余"}), element("strong", {text: group.member_limit_usd == null ? "不限" : formatUSD(memberRemaining, "数据不可用")})),
+        element("article", {}, element("span", {text: "本用户本期群组已用"}), element("strong", {}, moneySummary(memberUsed, "USD", "数据不可用"))),
+        element("article", {}, element("span", {text: "本用户本期上限剩余"}), element("strong", {}, group.member_limit_usd == null ? element("span", {text: "不限"}) : moneySummary(memberRemaining, "USD", "数据不可用"))),
       ), controls,
       element("p", {className: "muted", text: `${formatDateTime(group.period_starts_at)} — ${formatDateTime(group.period_ends_at)}。${groupModelLabel(group)}。群组优先支付；群组额度不可用时回退下一个群组或个人额度。`}),
       element("section", {className: "billing-account-usage hidden", dataset: {groupId: group.id}, attributes: {"aria-live": "polite"}}),
@@ -9195,7 +10480,7 @@ async function applyGroupListFilters() {
   }
   groupDetailSequence++;
   managedGroup = null;
-  groupSelectedUsers.clear();
+  resetGroupMemberSelection();
   hide("group-detail");
   renderGroupList();
 }
@@ -9219,7 +10504,7 @@ async function loadGroups(preferredID = managedGroup?.id || "") {
   setQuotaFreshness("groups-list-time", new Date());
   renderGroupList();
   if (id) await loadGroupDetail(id);
-  else { managedGroup = null; hide("group-detail"); }
+  else { managedGroup = null; resetGroupMemberSelection(); hide("group-detail"); }
 }
 
 async function loadGroupDetail(id) {
@@ -9238,7 +10523,7 @@ async function loadGroupDetail(id) {
 
 function renderGroupDetail(group, receivedAt = new Date()) {
   if (managedGroup?.id !== group.id) {
-    groupSelectedUsers.clear();
+    resetGroupMemberSelection();
     groupUsagePeriodID = "";
   }
   managedGroup = group;
@@ -9742,7 +11027,32 @@ function groupUserAvailable(user) {
   return true;
 }
 
+function resetGroupMemberSelection() {
+  groupSelectedUsers.clear();
+  byId("group-member-search").value = "";
+  byId("group-member-impact").textContent = "";
+  renderUserSelection("group", [], new Set(), true);
+  const form = byId("group-members-form");
+  if (form.elements?.reason) form.elements.reason.value = "";
+  delete form.dataset.operationId;
+  delete form.dataset.operationPayload;
+  setLocalMessage(form);
+}
+
+function groupMembersEditable() {
+  return Boolean(managedGroup && !managedGroup.archived_at && !groupOperation && !loggingOut && state?.user?.role === "owner");
+}
+
+function clearHiddenGroupMembers() {
+  if (!groupMembersEditable()) return;
+  removeHiddenUsers(groupSelectedUsers, matchingManagedUsers(byId("group-member-search").value));
+  renderGroupMembers();
+  byId("group-member-search").focus?.();
+}
+
 function renderGroupMembers() {
+  // A refresh can remove users entirely. A search must never do so.
+  removeHiddenUsers(groupSelectedUsers, groupUsers);
   const members = new Map((managedGroup?.members || []).map((member) => [member.user_id, member]));
   const rows = matchingManagedUsers(byId("group-member-search").value).sort((a, b) => {
     const am = members.get(a.id), bm = members.get(b.id);
@@ -9756,8 +11066,9 @@ function renderGroupMembers() {
     const member = members.get(user.id);
     const checkbox = element("input", {type: "checkbox", attributes: {"aria-label": `选择用户 ${user.username || user.id}`}});
     checkbox.checked = groupSelectedUsers.has(user.id);
-    checkbox.disabled = groupOperation || !groupUserAvailable(user) || Boolean(managedGroup?.archived_at);
+    checkbox.dataset.unavailable = String(!groupUserAvailable(user));
     checkbox.addEventListener("change", () => {
+      if (!groupMembersEditable() || !groupUserAvailable(user)) return;
       if (checkbox.checked) groupSelectedUsers.add(user.id); else groupSelectedUsers.delete(user.id);
       syncGroupControls();
     });
@@ -9772,12 +11083,17 @@ function renderGroupMembers() {
 }
 
 function syncGroupControls() {
-  const unavailable = groupOperation || !managedGroup || Boolean(managedGroup.archived_at) || loggingOut || state?.user?.role !== "owner";
+  const unavailable = !groupMembersEditable();
   const members = new Set((managedGroup?.members || []).map((member) => member.user_id));
-  const selected = [...groupSelectedUsers];
-  byId("group-selected-count").textContent = `已选 ${selected.length} 人`;
-  byId("group-members-add").disabled = unavailable || !selected.some((id) => !members.has(id));
-  byId("group-members-remove").disabled = unavailable || !selected.some((id) => members.has(id));
+  const matches = matchingManagedUsers(byId("group-member-search").value);
+  const selected = groupUsers.filter((user) => groupSelectedUsers.has(user.id) && groupUserAvailable(user));
+  renderUserSelection("group", selected, new Set(matches.map((user) => user.id)), unavailable, members);
+  const removable = selected.filter((user) => members.has(user.id)).length;
+  const addable = selected.length - removable;
+  byId("group-member-impact").textContent = selected.length && managedGroup
+    ? `群组「${managedGroup.name}」 · 可加入 ${addable} 人 · 可移除 ${removable} 人` : "";
+  byId("group-members-add").disabled = unavailable || !addable || byId("group-members-add").dataset.busy === "true";
+  byId("group-members-remove").disabled = unavailable || !removable || byId("group-members-remove").dataset.busy === "true";
   byId("group-members-remove-all").disabled = unavailable || members.size === 0 || byId("group-members-remove-all").dataset.busy === "true";
   byId("group-archive").disabled = unavailable || members.size > 0;
   byId("group-edit").disabled = unavailable;
@@ -9786,8 +11102,11 @@ function syncGroupControls() {
   byId("groups-refresh").disabled = groupOperation;
   byId("groups-list-refresh").disabled = groupOperation;
   byId("group-detail-refresh").disabled = groupOperation || !managedGroup || loggingOut;
-  byId("group-select-visible").disabled = unavailable;
-  byId("group-clear-selection").disabled = groupOperation;
+  byId("group-select-visible").disabled = unavailable || !matches.some((user) => groupUserAvailable(user) && !groupSelectedUsers.has(user.id));
+  byId("group-clear-selection").disabled = unavailable || !selected.length;
+  for (const input of all("input", byId("group-member-list"))) input.disabled = unavailable || input.dataset.unavailable === "true";
+  const reason = byId("group-members-form").elements?.reason;
+  if (reason) reason.disabled = unavailable;
   const pools = byId("group-upstream-providers");
   for (const form of pools ? all(".group-upstream-form", pools) : []) {
     syncUpstreamScopeForm(form, unavailable || groupUpstreamLoading, groupUpstreamSaving === form.dataset.provider);
@@ -9896,15 +11215,26 @@ async function saveGroup(event) {
 
 async function changeGroupMembers(action) {
   const group = managedGroup;
-  if (!group || groupOperation) return;
+  if (!groupMembersEditable() || !["add", "remove"].includes(action)) return;
   const members = new Set(group.members.map((member) => member.user_id));
-  const ids = [...groupSelectedUsers].filter((id) => action === "add" ? !members.has(id) : members.has(id));
+  const users = new Map(groupUsers.filter(groupUserAvailable).map((user) => [user.id, user]));
+  const ids = [...groupSelectedUsers].filter((id) => users.has(id) && (action === "add" ? !members.has(id) : members.has(id)));
   if (!ids.length) return;
   const form = byId("group-members-form");
-  const result = await groupMutation(form, `/admin/groups/${encodeURIComponent(group.id)}/members`, "PUT", {action, user_ids: ids, reason: billingReason(form)});
+  const reason = billingReason(form);
+  const visible = new Set(matchingManagedUsers(byId("group-member-search").value).map((user) => user.id));
+  const hidden = ids.filter((id) => !visible.has(id)).length;
+  if (action === "remove" || hidden) {
+    const summary = action === "remove" ? `从群组「${group.name}」移除` : `向群组「${group.name}」加入`;
+    const extra = hidden ? `（含隐藏的 ${hidden} 人）` : "";
+    const names = ids.map((id) => billingCashName(users.get(id))).join("、");
+    if (!window.confirm(`确认${summary}以下 ${ids.length} 人${extra}？\n${names}`)) return;
+  }
+  const result = await groupMutation(form, `/admin/groups/${encodeURIComponent(group.id)}/members`, "PUT", {action, user_ids: ids, reason});
   if (!result) return;
   groupSelectedUsers.clear();
-  await refreshGroupsAfterWrite(group.id, `已${action === "add" ? "加入" : "移除"} ${ids.length} 位成员。`);
+  renderGroupMembers();
+  await refreshGroupsAfterWrite(group.id, `群组「${group.name}」已${action === "add" ? "加入" : "移除"} ${ids.length} 位成员。`);
 }
 
 async function archiveSelectedGroup() {
@@ -9923,7 +11253,9 @@ async function removeAllGroupMembers() {
   if (!group || !group.members.length || group.archived_at || groupOperation || loggingOut || state?.user?.role !== "owner") return;
   const form = byId("group-members-form");
   const reason = billingReason(form);
-  if (!window.confirm(`确认移除群组“${group.name}”的全部成员？以执行时的成员为准，用户账号和历史用量会保留。`)) return;
+  const users = new Map(groupUsers.map((user) => [user.id, user]));
+  const names = group.members.map((member) => billingCashName(users.get(member.user_id) || member) || member.user_id);
+  if (!window.confirm(`确认移除群组“${group.name}”的全部成员？以执行时的成员为准，用户账号和历史用量会保留。\n不受搜索或勾选限制，当前共 ${names.length} 人。\n${names.join("、")}`)) return;
   const result = await groupMutation(form, `/admin/groups/${encodeURIComponent(group.id)}/members`, "PUT", {action: "remove_all", reason});
   if (!result) return;
   groupSelectedUsers.clear();
@@ -10030,10 +11362,16 @@ function bindGroupUI() {
   byId("group-form").elements.period.addEventListener("change", syncGroupPeriodInput);
   byId("group-member-search").addEventListener("input", renderGroupMembers);
   byId("group-select-visible").addEventListener("click", () => {
+    if (!groupMembersEditable()) return;
     matchingManagedUsers(byId("group-member-search").value).filter(groupUserAvailable).forEach((user) => groupSelectedUsers.add(user.id));
     renderGroupMembers();
   });
-  byId("group-clear-selection").addEventListener("click", () => { groupSelectedUsers.clear(); renderGroupMembers(); });
+  byId("group-clear-hidden").addEventListener("click", clearHiddenGroupMembers);
+  byId("group-clear-selection").addEventListener("click", () => {
+    if (!groupMembersEditable()) return;
+    groupSelectedUsers.clear();
+    renderGroupMembers();
+  });
   byId("group-members-form").addEventListener("submit", (event) => event.preventDefault());
   bindAsync("groups-refresh", "click", async () => { await loadGroups(); groupMessage("群组用量已刷新。"); }, "刷新中…", groupIdentityCurrent);
   bindAsync("groups-list-refresh", "click", async () => { await loadGroups(); groupMessage("群组用量已刷新。"); }, "刷新中…", groupIdentityCurrent);
@@ -12686,7 +14024,12 @@ function upstreamOwnerTransferBlock(account) {
 }
 
 const siteImageSlots = ["community_qr", "recharge_wechat", "recharge_alipay"];
-const siteTextFields = ["community_title", "community_qq_group", "community_join_url", "community_note", "recharge_contact", "recharge_note"];
+const siteFieldLabels = {
+  community_enabled: "显示交流群卡片", community_title: "卡片标题", community_qq_group: "QQ 群号",
+  community_join_url: "加群链接", community_note: "交流群说明", recharge_enabled: "显示充值卡片",
+  recharge_contact: "客服联系方式", recharge_note: "充值补充说明",
+};
+const siteFields = Object.keys(siteFieldLabels);
 
 function siteLink(value) {
   return typeof value === "string" && /^https:\/\/[^\s/]+\S*$/i.test(value) ? value : "";
@@ -12825,6 +14168,59 @@ function renderSiteImageSlot(slot, image) {
   remove.textContent = "移除";
 }
 
+function siteSettingsDraft() {
+  const inputs = byId("site-settings-form").elements;
+  return Object.fromEntries(siteFields.map((name) => [name, inputs[name].type === "checkbox" ? inputs[name].checked : inputs[name].value]));
+}
+
+// The draft lives only in the Owner's form. The shared navigation guard can
+// query it without persisting contact details or image data.
+function hasUnsavedSiteSettings() {
+  if (!siteSettingsLoaded || !siteSettingsBase) return false;
+  const draft = siteSettingsDraft();
+  return siteFields.some((name) => draft[name] !== siteSettingsBase[name]);
+}
+
+function siteReviewColumn(label, value) {
+  const text = typeof value === "boolean" ? (value ? "开启" : "关闭") : value || "（空）";
+  return element("div", {}, element("dt", {text: label}), element("dd", {text}));
+}
+
+function syncSiteDraft() {
+  const status = byId("site-draft-status");
+  const panel = byId("site-settings-review");
+  const save = byId("site-settings-save");
+  const differences = byId("site-review-differences");
+  if (!status || !panel || !save || !differences) return;
+  status.textContent = siteSettingsReview ? "请先核对上方版本差异。" :
+    hasUnsavedSiteSettings() ? "文字改动尚未保存，仅保留在当前页面。" : "";
+  panel.classList.toggle("hidden", !siteSettingsReview);
+  save.classList.toggle("hidden", siteSettingsReview);
+  differences.replaceChildren();
+  if (!siteSettingsReview) return;
+  const draft = siteSettingsDraft(), remote = siteSettingsResult.settings;
+  byId("site-review-info").textContent = `本地草稿基于版本 ${siteSettingsRevision}。服务器版本 ${siteSettingsResult.revision} 与草稿的差异如下。`;
+  for (const name of siteFields) {
+    if (draft[name] === remote[name]) continue;
+    const localChanged = draft[name] !== siteSettingsBase[name];
+    const remoteChanged = remote[name] !== siteSettingsBase[name];
+    const source = localChanged ? (remoteChanged ? "双方已修改" : "本地已修改") : "服务器已修改";
+    differences.append(element("div", {className: "site-review-field"},
+      element("h4", {text: `${siteFieldLabels[name]} · ${source}`}),
+      element("dl", {}, siteReviewColumn("本地草稿", draft[name]), siteReviewColumn("服务器版本", remote[name]))));
+  }
+  if (!differences.childElementCount) differences.textContent = "文字设置完全相同。";
+}
+
+function resolveSiteReview(keepEdits) {
+  if (!siteSettingsReview || loggingOut || state?.user?.role !== "owner") return;
+  // Rebase only fields the Owner edited. Saving remains a separate PUT.
+  applySiteSettings(siteSettingsResult, true, keepEdits ? siteSettingsBase : null);
+  const dirty = hasUnsavedSiteSettings();
+  setLocalMessage(byId("site-settings-form"), dirty ? "已保留本地改动，请核对后保存。" : "已采用服务器版本。", "ok");
+  byId("site-settings-save").focus?.();
+}
+
 function resetSiteSettings() {
   siteSettingsSequence++;
   siteSettingsResult = null;
@@ -12832,12 +14228,21 @@ function resetSiteSettings() {
   siteSettingsRevision = 0;
   siteSettingsOperation = null;
   siteSettingsLoaded = false;
+  siteSettingsReview = false;
   const form = byId("site-settings-form");
   if (form) {
     form.reset();
     setLocalMessage(form);
+    setBusy(form, false);
+    for (const group of all(".site-settings-group")) group.disabled = true;
+    const save = byId("site-settings-save");
+    if (save) save.disabled = true;
   }
+  setBusy(byId("site-settings-refresh"), false);
+  syncSiteDraft();
   for (const slot of siteImageSlots) {
+    const input = siteImageHost(slot)?.querySelector("[data-site-image-file]");
+    if (input) input.value = "";
     renderSiteImageSlot(slot, null);
     siteImageMessage(siteImageHost(slot));
   }
@@ -12847,26 +14252,37 @@ function resetSiteSettings() {
 // The form keeps the revision it was filled from. An image write advances the
 // revision too; it is adopted only while the text fields are still unchanged,
 // so a text edit saved from another tab cannot be silently overwritten.
-function applySiteSettings(result, fillForm) {
+function applySiteSettings(result, fillForm, preserveChangesSince = null, review = false) {
   if (!result?.settings || !Number.isInteger(result.revision)) throw new Error("站点设置响应格式异常。");
+  const form = byId("site-settings-form");
   siteSettingsResult = result;
   if (fillForm) {
+    const draft = preserveChangesSince && siteSettingsDraft();
     siteSettingsBase = result.settings;
     siteSettingsRevision = result.revision;
-    const form = byId("site-settings-form");
-    for (const name of ["community_enabled", "recharge_enabled"]) form.elements[name].checked = result.settings[name] === true;
-    for (const name of siteTextFields) form.elements[name].value = result.settings[name] ?? "";
-  } else if (JSON.stringify(result.settings) === JSON.stringify(siteSettingsBase)) {
+    siteSettingsReview = false;
+    siteSettingsLoaded = true;
+    for (const name of siteFields) {
+      if (draft && draft[name] !== preserveChangesSince[name]) continue;
+      const input = form.elements[name];
+      if (input.type === "checkbox") input.checked = result.settings[name] === true;
+      else input.value = result.settings[name] ?? "";
+    }
+    for (const group of all(".site-settings-group")) group.disabled = false;
+    byId("site-settings-save").disabled = form.dataset.busy === "true";
+  } else if (!review && !siteSettingsReview && siteFields.every((name) => result.settings[name] === siteSettingsBase[name])) {
     siteSettingsRevision = result.revision;
-  }
+  } else siteSettingsReview = true;
   for (const slot of siteImageSlots) renderSiteImageSlot(slot, result.images?.[slot] || null);
-  siteSettingsStatus(siteSettingsRevision === result.revision
-    ? `版本 ${result.revision} · 更新于 ${formatDateTime(result.updated_at, "—")}`
-    : "文字设置已在其他页面修改，请刷新设置后再保存。");
+  syncSiteDraft();
+  siteSettingsStatus(!siteSettingsReview ? `版本 ${result.revision} · 更新于 ${formatDateTime(result.updated_at, "—")}`
+    : siteSettingsRevision === result.revision ? "本地草稿已保留，请核对后再继续。" : "站点设置已在其他页面修改，请核对后再继续。");
+  if (siteSettingsReview) byId("site-settings-review").focus?.();
 }
 
 async function loadSiteSettings() {
   if (loggingOut || state?.user?.role !== "owner") return;
+  if (siteSettingsOperation) throw new Error("正在保存站点设置，请稍后再刷新。");
   const identity = siteSettingsIdentityCurrent();
   const sequence = ++siteSettingsSequence;
   const current = () => identity() && sequence === siteSettingsSequence;
@@ -12874,10 +14290,13 @@ async function loadSiteSettings() {
   try {
     const result = await api("/admin/site-settings", undefined, current);
     if (!current()) return;
-    applySiteSettings(result, true);
-    siteSettingsLoaded = true;
+    // Check on arrival too: editing may have started while the GET was in flight.
+    const review = hasUnsavedSiteSettings() || siteSettingsReview;
+    applySiteSettings(result, !review, null, review);
+    setLocalMessage(byId("site-settings-form"));
   } catch (error) {
-    if (current()) siteSettingsStatus(`站点设置加载失败：${friendlyError(error)}`);
+    if (!current()) return;
+    siteSettingsStatus(`站点设置加载失败：${friendlyError(error)}`);
     throw error;
   }
 }
@@ -12885,23 +14304,34 @@ async function loadSiteSettings() {
 async function saveSiteSettings(event) {
   if (siteSettingsOperation) return;
   if (!siteSettingsLoaded) throw new Error("站点设置尚未加载，请先刷新设置。");
+  if (siteSettingsReview) throw new Error("请先核对本地草稿和服务器版本。");
   const form = event.currentTarget;
+  const submitted = siteSettingsDraft();
   const payload = {revision: siteSettingsRevision};
-  for (const name of ["community_enabled", "recharge_enabled"]) payload[name] = form.elements[name].checked;
-  for (const name of siteTextFields) payload[name] = form.elements[name].value.trim();
+  for (const [name, value] of Object.entries(submitted)) payload[name] = typeof value === "string" ? value.trim() : value;
   if (payload.community_enabled && !payload.community_qq_group && !payload.community_join_url) {
     throw new Error("开启交流群时，请至少填写 QQ 群号或加群链接。");
   }
   const operation = {};
   const identity = siteSettingsIdentityCurrent();
   const current = () => identity() && siteSettingsOperation === operation;
+  siteSettingsSequence++;
   siteSettingsOperation = operation;
   try {
     const result = await sensitiveAction(() => api("/admin/site-settings", {method: "PUT", body: JSON.stringify(payload)}, current), current);
     if (!current()) return;
-    applySiteSettings(result, true);
-    setLocalMessage(form, "已保存，各页面立即显示新内容。", "ok");
+    applySiteSettings(result, true, submitted);
+    setLocalMessage(form, hasUnsavedSiteSettings() ? "已保存提交时的内容，之后的改动仍在草稿中。" : "已保存，各页面立即显示新内容。", "ok");
     loadSiteContent().catch(() => {});
+  } catch (error) {
+    if (!current()) return;
+    if (error.code !== "site_settings_conflict") throw new Error(`${friendlyError(error)} 本地草稿已保留。`);
+    try {
+      const latest = await api("/admin/site-settings", undefined, current);
+      if (current()) applySiteSettings(latest, false, null, true);
+    } catch {
+      if (current()) throw new Error("服务器版本已变化，暂时无法获取最新内容。草稿已保留，请点击“刷新设置”重试。");
+    }
   } finally {
     if (siteSettingsOperation === operation) siteSettingsOperation = null;
   }
@@ -12913,6 +14343,7 @@ async function writeSiteImage(host, request, message) {
   const operation = {};
   const identity = siteSettingsIdentityCurrent();
   const current = () => identity() && siteSettingsOperation === operation;
+  siteSettingsSequence++;
   siteSettingsOperation = operation;
   try {
     const result = await sensitiveAction(() => request(current), current);
@@ -12963,6 +14394,12 @@ async function runSiteImageAction(button, action, busyLabel) {
 function bindSiteSettings() {
   bindAsync("site-settings-refresh", "click", () => loadSiteSettings(), "刷新中…", siteSettingsIdentityCurrent);
   bindAsync("site-settings-form", "submit", saveSiteSettings, "保存中…", siteSettingsIdentityCurrent);
+  byId("site-settings-form").addEventListener("input", (event) => {
+    setLocalMessage(event.currentTarget);
+    syncSiteDraft();
+  });
+  byId("site-review-keep").addEventListener("click", () => resolveSiteReview(true));
+  byId("site-review-discard").addEventListener("click", () => resolveSiteReview(false));
   for (const host of all("[data-site-image-slot]")) {
     const upload = host.querySelector("[data-site-image-upload]");
     const remove = host.querySelector("[data-site-image-remove]");
@@ -14344,6 +15781,109 @@ function showUsageTab(tab) {
 
 let navigationMedia = null;
 let navigationDrawerOpen = false;
+const foldedMenus = new Set();
+
+function filterNavigation() {
+  const normalize = (value) => value.toLowerCase().replace(/\s+/g, "");
+  const term = normalize(byId("nav-search").value);
+  const aliases = {
+    resources: "密钥 凭证 令牌", guide: "接入 配置 OpenCode Codex Claude Antigravity",
+    billing: "充值 续费 调账 余额", usage: "用量 记录 费用 CSV", invitations: "注册 审核",
+    monitoring: "监控 实时", "model-access": "授权", "user-upstream-access": "上游授权",
+  };
+  const groups = all("#nav-sections .nav-group:not(.hidden)");
+  const matches = [];
+  for (const group of groups) {
+    const title = group.querySelector(".nav-group-title");
+    const links = group.querySelector(".nav-links");
+    const start = matches.length;
+    for (const link of all("a[data-view]", links)) {
+      const section = link.dataset.view;
+      const visible = !link.classList.contains("hidden") && sectionAllowed(section) &&
+        (!term || [title.textContent, link.textContent, section, aliases[section] || ""].some((s) => normalize(s).includes(term)));
+      link.classList.toggle("nav-unmatched", !visible);
+      if (visible) matches.push(link);
+    }
+    group.classList.toggle("nav-unmatched", start === matches.length);
+    const open = Boolean(term) || !foldedMenus.has(title.id);
+    title.setAttribute("aria-expanded", String(open));
+    title.disabled = Boolean(term);
+    links.classList.toggle("hidden", !open);
+  }
+  const account = byId("sidebar").querySelector('[data-view="security"]');
+  if (term && sectionAllowed("security") && normalize(account.textContent).includes(term)) matches.push(account);
+  byId("nav-empty").classList.toggle("hidden", !term || matches.length > 0);
+  byId("nav-result").textContent = term ? `找到 ${matches.length} 个菜单项` : "";
+  byId("nav-fold").textContent = term ? "清除" : groups.every((group) => foldedMenus.has(group.getAttribute("aria-labelledby"))) ? "展开" : "收起";
+  return matches;
+}
+
+function syncNavigation(navigating) {
+  if (!navigationMedia) return;
+  const shortcuts = byId("nav-shortcuts");
+  const targets = state.user.role === "owner" ? ["billing", "upstream-accounts", "monitoring"] : ["resources", "usage", "billing"];
+  const labels = {billing: "账务", usage: "用量", resources: "密钥", monitoring: "监控", "upstream-accounts": "上游"};
+  if (shortcuts.dataset.role !== state.user.role || !shortcuts.childElementCount) {
+    shortcuts.dataset.role = state.user.role;
+    shortcuts.replaceChildren(...targets.filter(sectionAllowed).map((section) => element("button", {
+      type: "button", className: "secondary", text: labels[section], dataset: {shortcut: section},
+      attributes: {title: sectionTitles[section], "aria-label": `快速打开${sectionTitles[section]}`},
+    })));
+  }
+  if (navigating) {
+    byId("nav-search").value = "";
+    const active = byId("nav-sections").querySelector('.nav-group:not(.hidden) a.active:not(.hidden)');
+    if (active) foldedMenus.delete(active.closest(".nav-group").getAttribute("aria-labelledby"));
+  }
+  filterNavigation();
+  syncPageTools();
+}
+
+function syncPageTools() {
+  byId("page-tools").classList.toggle("hidden", window.scrollY < Math.max(360, window.innerHeight * .65));
+}
+
+function bindNavigationSearch() {
+  const search = byId("nav-search");
+  const filter = () => {
+    byId("nav-sections").scrollTop = 0;
+    return filterNavigation();
+  };
+  const clear = () => { search.value = ""; filter(); search.focus(); };
+  search.addEventListener("input", filter);
+  search.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
+    if (event.key === "Escape" && search.value) {
+      event.preventDefault();
+      event.stopPropagation();
+      clear();
+    } else if (event.key === "Enter" && search.value.trim()) {
+      event.preventDefault();
+      filter()[0]?.click();
+    }
+  });
+  byId("nav-fold").addEventListener("click", () => {
+    if (search.value.trim()) return clear();
+    const groups = all("#nav-sections .nav-group:not(.hidden) .nav-group-title");
+    const fold = groups.some((title) => !foldedMenus.has(title.id));
+    groups.forEach((title) => fold ? foldedMenus.add(title.id) : foldedMenus.delete(title.id));
+    filter();
+  });
+  all(".nav-group-title").forEach((title) => title.addEventListener("click", () => {
+    if (foldedMenus.has(title.id)) foldedMenus.delete(title.id); else foldedMenus.add(title.id);
+    filterNavigation();
+  }));
+  byId("page-menu").addEventListener("click", () => {
+    if (navigationMedia.matches) openNavigationDrawer();
+    byId("sidebar").scrollTop = 0;
+    search.focus({preventScroll: true});
+  });
+  byId("page-top").addEventListener("click", () => {
+    byId("content").focus({preventScroll: true});
+    window.scrollTo({top: 0, behavior: "instant"});
+  });
+  window.addEventListener("scroll", syncPageTools, {passive: true});
+}
 
 function closeNavigationDrawer(restoreFocus = true) {
   const wasOpen = navigationDrawerOpen;
@@ -14384,6 +15924,15 @@ function openNavigationDrawer() {
 
 function bindNavigation() {
   navigationMedia = window.matchMedia("(max-width: 850px)");
+  bindNavigationSearch();
+  window.addEventListener("beforeunload", (event) => {
+    if (!state || loggingOut) return;
+    const pending = (sellerPlanOperation?.uncertain && sellerOperationCurrent(sellerPlanOperation)) ||
+      (billingPlanOperation?.uncertain && billingPlanOperationCurrent(billingPlanOperation));
+    if (!pending && !hasUnsavedSiteSettings() && !hasUnsavedPlanEdits() && !hasUnsavedAccessChanges()) return;
+    event.preventDefault();
+    event.returnValue = true;
+  });
   byId("navigation-toggle").addEventListener("click", openNavigationDrawer);
   byId("navigation-close").addEventListener("click", () => closeNavigationDrawer());
   byId("navigation-backdrop").addEventListener("click", () => closeNavigationDrawer());
@@ -14395,10 +15944,22 @@ function bindNavigation() {
     else if (!navigationMedia.matches && wasOpen) (byId("sidebar").querySelector('[aria-current="page"]') || byId("content")).focus({preventScroll: true});
   });
   byId("sidebar").addEventListener("click", (event) => {
-    const link = event.target.closest("a[data-view]");
-    if (!link || !navigationDrawerOpen) return;
-    closeNavigationDrawer(false);
-    byId("content").focus({preventScroll: true});
+    const link = event.target.closest("a[data-view], button[data-shortcut]");
+    if (!link || !state || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const target = link.dataset.shortcut || link.dataset.view;
+    if (!sectionAllowed(target)) return;
+    if (navigationDrawerOpen) {
+      closeNavigationDrawer(false);
+      byId("content").focus({preventScroll: true});
+    }
+    if (link.dataset.shortcut === "resources") {
+      location.hash = "keys";
+    } else if (location.hash === "#" + target) {
+      event.preventDefault();
+      syncNavigation(true);
+      byId("content").focus({preventScroll: true});
+      window.scrollTo({top: 0, behavior: "instant"});
+    } else if (link.dataset.shortcut) location.hash = target;
   });
   document.addEventListener("keydown", (event) => {
     if (!navigationDrawerOpen) return;
@@ -14406,7 +15967,7 @@ function bindNavigation() {
       event.preventDefault();
       closeNavigationDrawer();
     } else if (event.key === "Tab") {
-      const controls = all('a[href], button:not(:disabled), [tabindex="0"]', byId("sidebar"))
+      const controls = all('a[href], input:not(:disabled), button:not(:disabled), [tabindex="0"]', byId("sidebar"))
         .filter((node) => node.getClientRects().length && !node.closest(".hidden"));
       const first = controls[0], last = controls[controls.length - 1];
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
@@ -14440,7 +16001,21 @@ function routeFromHash(focusContent = true) {
   const owner = state.user.role === "owner";
   const section = known && sectionAllowed(requested) ? requested : "overview";
   if (cpaErrorView && cpaErrorView.section !== section) resetCPAErrors();
-  if (fragment !== section) history.replaceState(null, "", `#${section}`);
+  // Keep positions per history entry, so a new visit starts at the top even
+  // if the same view appears elsewhere in Back / Forward history.
+  const navigating = focusContent || !dashboardEntry;
+  let restore = 0;
+  if (navigating) {
+    history.scrollRestoration = "manual";
+    if (dashboardEntry) {
+      dashboardScroll.set(dashboardEntry, window.scrollY);
+      if (dashboardScroll.size > 100) dashboardScroll.delete(dashboardScroll.keys().next().value);
+    }
+    const previous = history.state?.dashboardEntry;
+    dashboardEntry = dashboardScroll.has(previous) ? previous : ++dashboardSequence;
+    restore = dashboardScroll.get(dashboardEntry) || 0;
+  }
+  if (navigating || fragment !== section) history.replaceState({dashboardEntry}, "", `#${section}`);
   all(".view").forEach((view) => view.classList.toggle("hidden", view.dataset.section !== section));
   all("#sidebar [data-view]").forEach((link) => {
     const active = link.dataset.view === section || (link.dataset.view === "upstream-accounts" && ["antigravity-accounts", "anthropic-accounts"].includes(section));
@@ -14455,6 +16030,8 @@ function routeFromHash(focusContent = true) {
     byId("content").focus({preventScroll: true});
   }
   if (alias && section === alias.section) byId(alias.anchor)?.scrollIntoView({block: "start"});
+  else if (navigating) window.scrollTo({top: restore, behavior: "instant"});
+  syncNavigation(navigating);
   const providerChanged = selectUpstreamAccountProvider(section);
   if (providerChanged || (["upstream-accounts", "antigravity-accounts", "anthropic-accounts"].includes(section) && !upstreamAccounts.length && !upstreamAccountListLoading)) {
     loadUpstreamAccounts(upstreamAccountQueryFromForm()).catch((error) => {
@@ -14469,7 +16046,15 @@ function routeFromHash(focusContent = true) {
   if (section === "tenant-providers") loadTenantProviders().catch((error) => tenantProvidersMessage(friendlyError(error)));
   if (section === "my-plans") loadMySellerPlans().catch((error) => mySellerPlansMessage(friendlyError(error)));
   if (section === "market") loadMarketAdmin().catch((error) => marketAdminMessage(friendlyError(error)));
-  if (section === "overview") loadOverview();
+  if (focusContent && section === "guide") renderGuide();
+  if (focusContent && section === "resources") renderAPIKeys();
+  if (section === "overview") {
+    if (focusContent) {
+      renderResourceSummary();
+      renderOnboarding();
+    }
+    return loadOverview();
+  }
   // Errors are shown inside the panel, next to its data time.
   if (section === "usage") loadUsageModels().catch(() => {});
   if (section === "plans") {
@@ -14504,7 +16089,7 @@ async function loadDashboard() {
   if (state.user.role === "owner") loadFormModelPicker("billing-batch-models", "manageable", null, {families: true});
   usageDetailsStale = true;
   const tasks = [
-    ...(usageDetailsOpen ? [loadPersonalUsage(queryFromForm(byId("usage-filter"))).catch((error) => {
+    ...(usageDetailsOpen ? [loadPersonalUsage().catch((error) => {
       setLocalMessage(byId("usage-filter"), friendlyError(error));
       notice(`个人用量加载失败：${friendlyError(error)}`, "error");
     })] : []),
@@ -14529,11 +16114,63 @@ async function loadDashboard() {
   await Promise.allSettled(tasks);
 }
 
-async function configureInvitationView() {
+function invitationFragmentToken(hash) {
+  const fragment = hash.slice(1);
+  if (!fragment.includes("=")) return fragment;
+  const tokens = new URLSearchParams(fragment).getAll("token");
+  return tokens.length === 1 ? tokens[0] : "";
+}
+
+function parseInvitationInput(value) {
+  // The Owner's copy button includes both the link and the code. A single-line
+  // input strips the intervening line breaks, so check that both codes agree.
+  const parts = value.trim().split(/\s*邀请码[：:]\s*/);
+  if (parts.length > 2) return "";
+  let token = parts[0] || parts[1] || "";
+  if (!/^[\w-]+$/.test(token)) {
+    let url;
+    try { url = new URL(token); } catch (_) { return ""; }
+    if (url.origin !== location.origin || url.username || url.password || url.pathname !== "/join" || url.search) return "";
+    token = invitationFragmentToken(url.hash);
+  }
+  if (parts.length === 2 && token !== parts[1]) return "";
+  return /^[\w-]{1,256}$/.test(token) ? token : "";
+}
+
+function showInvitationEntry(message, retry = false) {
+  hide("join-form");
+  show("invitation-entry");
+  byId("join-help").textContent = message;
+  byId("invitation-retry").classList.toggle("hidden", !retry);
+  if (!retry) clearInvitationContext();
+}
+
+async function checkEnteredInvitation(event) {
+  const input = byId("invitation-input");
+  const token = event.currentTarget.id === "invitation-retry" ? invitationToken : parseInvitationInput(input.value);
+  input.value = "";
+  if (!token) {
+    input.focus();
+    throw new Error("请检查邀请码，或粘贴本站完整的邀请链接。");
+  }
+  await configureInvitationView(token);
+  applyWebAuthnSupport();
+  if (invitationKind !== "group") byId("join-title").focus();
+}
+
+function syncPasswordFields(form, password) {
+  const fields = form.querySelector(".password-fields");
+  fields.classList.toggle("hidden", !password);
+  all("input", fields).forEach((input) => {
+    input.disabled = !password;
+    input.required = password;
+    if (!password) input.value = "";
+  });
+}
+
+async function configureInvitationView(token = invitationFragmentToken(location.hash)) {
   clearInvitationContext();
-  const rawFragment = location.hash.slice(1);
-  const parameters = new URLSearchParams(rawFragment);
-  invitationToken = parameters.get("token") || (rawFragment.includes("=") ? "" : rawFragment);
+  invitationToken = token;
   invitationKind = "member";
   history.replaceState(null, "", "/join");
   clearSensitiveDOM();
@@ -14544,12 +16181,17 @@ async function configureInvitationView() {
   hide("login-view");
   hide("recover-view");
   show("join-view");
+  hide("invitation-entry");
+  hide("invitation-retry");
+  byId("invitation-input").value = "";
+  setLocalMessage(byId("invitation-entry"));
   const form = byId("join-form");
+  hide(form);
   form.reset();
-  const passwordFields = form.querySelector(".password-fields");
-  passwordFields.classList.add("hidden");
-  all("input", passwordFields).forEach((input) => { input.required = false; });
+  checkJoinUsername(form.elements.username);
+  syncPasswordFields(form, false);
   setBusy(form, false);
+  setLocalMessage(form);
   for (const id of ["group-invitation-join", "group-invitation-logout", "login"]) setBusy(byId(id), false);
   setBusy(byId("password-login-form"), false);
   byId("group-invitation-title").textContent = "申请加入群组";
@@ -14558,7 +16200,7 @@ async function configureInvitationView() {
   setLocalMessage(byId("group-invitation-view"));
   byId("join-eyebrow").textContent = "接受邀请";
   byId("join-title").textContent = `加入${brandName}`;
-  byId("join-help").textContent = "设置资料后，选择 Passkey 或密码作为首个登录方式。";
+  byId("join-help").textContent = "正在检查邀请…";
   for (const id of ["join-username", "join-display"]) {
     show(id);
     const input = byId(id).querySelector("input");
@@ -14569,20 +16211,24 @@ async function configureInvitationView() {
   submit.textContent = "完成注册";
   submit.disabled = true;
   if (!invitationToken) {
-    setLocalMessage(form, "邀请链接缺少令牌，无法继续。请向 Owner 重新索取链接。");
+    showInvitationEntry("请粘贴邀请码或完整链接。如果刚刚刷新了页面，也可以重新打开原邀请链接。");
     return;
   }
   const current = invitationRequestCurrent();
-  setLocalMessage(form, "正在检查邀请…", "ok");
   try {
     const invitation = await api("/auth/invitations/inspect", {method: "POST", body: JSON.stringify({invitation_token: invitationToken})}, current);
     requireCurrentRequest(current);
+    if (!["owner_bootstrap", "member", "group", "recovery"].includes(invitation.kind) ||
+        !["active", "expired", "revoked", "full"].includes(invitation.status)) {
+      showInvitationEntry("暂时无法确认邀请状态。请稍后重新检查。", true);
+      return;
+    }
     inspectedInvitation = invitation;
     invitationKind = inspectedInvitation.kind;
-    if (!["owner_bootstrap", "member", "group", "recovery"].includes(invitationKind)) throw new Error("不支持的邀请类型。");
-    setLocalMessage(form);
   } catch (error) {
-    if (current()) setLocalMessage(form, friendlyError(error));
+    if (!current()) return;
+    if (error.code === "invitation_invalid") showInvitationEntry("邀请无效。请检查原链接是否完整，或向邀请人索取新邀请。");
+    else showInvitationEntry("暂时无法检查邀请。请确认网络连接后重新检查，无需再次粘贴。", true);
     return;
   }
   if (invitationKind === "group") {
@@ -14602,9 +16248,20 @@ async function configureInvitationView() {
     if (current()) renderGroupInvitation();
     return;
   }
+  // Group links above can still report an earlier application after expiry.
+  if (inspectedInvitation.status !== "active") {
+    if (inspectedInvitation.status === "full" && invitationKind === "member") {
+      showInvitationEntry("邀请名额已满。可以稍后重新检查，或联系邀请人获取新邀请。", true);
+    } else {
+      const reason = {expired: "已过期", revoked: "已撤销", full: "已使用"}[inspectedInvitation.status];
+      showInvitationEntry("此邀请" + reason + "。请联系邀请人获取新邀请。");
+    }
+    return;
+  }
+  byId("join-help").textContent = "设置资料后，选择 Passkey 或密码作为首个登录方式。";
   if (invitationKind === "recovery") {
     byId("join-eyebrow").textContent = "账号恢复邀请";
-    byId("join-title").textContent = "为账号创建新的 Passkey";
+    byId("join-title").textContent = "设置新的登录凭据";
     byId("join-help").textContent = "此一次性链接已绑定到待恢复账号；无需填写用户名或显示名称。成功后旧会话和旧恢复码将失效。";
     for (const id of ["join-username", "join-display"]) {
       hide(id);
@@ -14615,13 +16272,14 @@ async function configureInvitationView() {
     form.querySelector("button[type=submit]").textContent = "恢复账号";
   }
   if (invitationKind === "member" && inspectedInvitation.requires_approval) byId("join-help").textContent = "设置资料与登录凭证后提交申请。请保存恢复码，等待 Owner 批准后再登录。";
+  show(form);
   submit.disabled = false;
 }
 
 function applyWebAuthnSupport() {
   if (webAuthnSupported()) return;
   const message = "此浏览器不支持 WebAuthn Passkey。请使用支持 Passkey 的现代浏览器，并确认站点通过 HTTPS 访问。";
-  const visibleAuth = all("#login-view, #join-view, #recover-view").find((view) => !view.classList.contains("hidden"));
+  const visibleAuth = all("#login-view, #join-form, #recover-view").find((view) => !view.closest(".hidden"));
   if (visibleAuth) notice(message + "你仍可使用密码。", "info");
   byId("webauthn-warning").textContent = message;
   show("webauthn-warning");
@@ -14699,14 +16357,14 @@ function mySellerPlansMessage(message = "", error = true) {
   const host = byId("my-plans-message");
   if (!host) return;
   host.textContent = message;
-  host.dataset.kind = error ? "error" : "success";
+  host.dataset.kind = error ? "error" : "ok";
   host.setAttribute("role", error ? "alert" : "status");
   host.classList.toggle("hidden", !message);
 }
 
 function mySellerPlansCurrent() {
-  const generation = identityGeneration;
-  return () => generation === identityGeneration && !loggingOut && marketplaceMember();
+  const generation = identityGeneration, userID = state?.user?.id;
+  return () => generation === identityGeneration && state?.user?.id === userID && !loggingOut && marketplaceMember();
 }
 
 function resetMySellerPlans() {
@@ -14716,13 +16374,29 @@ function resetMySellerPlans() {
   mySoldSubscriptions = null;
   sellerPlanEdit = null;
   sellerPlanOperation = null;
+  clearPlanDraft("seller");
+  if (byId("seller-plan-dialog")?.open) byId("seller-plan-dialog").close();
+  byId("seller-plan-form")?.reset?.();
+  const models = byId("seller-plan-models");
+  if (models) {
+    models.modelPickerRequest = models.modelPicker = null;
+    models.replaceChildren();
+  }
+  if (billingPlanScopeEdit?.seller) {
+    billingPlanScopeEdit = null;
+    byId("billing-plan-scope-dialog")?.close?.();
+  }
   byId("my-plans-list")?.replaceChildren();
   byId("my-sales-body")?.replaceChildren();
   byId("my-sold-list")?.replaceChildren();
   byId("my-sold-archive-list")?.replaceChildren();
   byId("my-sold-archive")?.classList.add("hidden");
   byId("my-plan-usage")?.classList.add("hidden");
+  for (const id of ["my-plans-summary", "my-sales-summary", "my-sold-summary", "my-plan-usage-title", "my-plan-usage-summary", "my-plan-usage-body"]) {
+    byId(id)?.replaceChildren();
+  }
   mySellerPlansMessage();
+  syncSellerPlanControls();
 }
 
 async function loadMySellerPlans() {
@@ -14742,9 +16416,19 @@ async function loadMySellerPlans() {
   renderMySoldSubscriptions();
 }
 
-function sellerPlanAction(text, handler, className = "secondary") {
+function sellerPlanAction(text, handler, className = "secondary", readOnly = false) {
   const button = element("button", {type: "button", className, text});
-  button.addEventListener("click", () => runButton(button, handler));
+  const current = mySellerPlansCurrent();
+  if (!readOnly) button.dataset.sellerWrite = "true";
+  button.addEventListener("click", async () => {
+    if (!current()) return;
+    if (readOnly) return runButton(button, handler);
+    if (sellerPlanOperation) return;
+    try { await handler(); }
+    catch (error) {
+      if (current() && !sellerPlanOperation) mySellerPlansMessage(friendlyError(error));
+    }
+  });
   return button;
 }
 
@@ -14755,10 +16439,9 @@ function renderMySellerPlans() {
   const limit = state?.marketplace?.max_plans_per_user ?? 0;
   const summary = byId("my-plans-summary");
   if (summary) summary.textContent = `已发布 ${plans.length} / ${limit} 个套餐 · 在售 ${plans.filter((plan) => plan.on_sale).length} 个`;
-  const create = byId("my-plan-create");
-  if (create) create.disabled = plans.length >= limit || Boolean(sellerPlanOperation);
   if (!plans.length) {
     host.replaceChildren(element("p", {className: "muted", text: "还没有发布套餐。创建套餐后可提交审核。"}));
+    syncSellerPlanControls();
     return;
   }
   host.replaceChildren(...plans.map((plan) => {
@@ -14768,7 +16451,7 @@ function renderMySellerPlans() {
       plan.active ? sellerPlanAction("下架", () => setMySellerPlanListing(plan, false))
         : plan.admin_suspended ? null : sellerPlanAction("上架", () => setMySellerPlanListing(plan, true)),
       sellerPlanAction("供应商范围", async () => openBillingPlanScope(plan, true)),
-      sellerPlanAction("查看用量", () => showMySellerPlanUsage(plan)),
+      sellerPlanAction("查看用量", () => showMySellerPlanUsage(plan), "secondary", true),
       sellerPlanAction("重置已购", () => resetMySellerPlanPurchases(plan)),
       sellerPlanAction("删除", () => deleteMySellerPlan(plan), "danger"));
     return element("article", {className: "billing-plan-card seller-plan", dataset: {planID: plan.id}},
@@ -14786,6 +16469,7 @@ function renderMySellerPlans() {
       plan.admin_suspended ? element("p", {className: "billing-purchase-warning", text: "Owner 已下架此套餐，已售订阅照常服务。"}) : null,
       actions);
   }));
+  syncSellerPlanControls();
 }
 
 function renderMySales() {
@@ -14888,6 +16572,7 @@ function openSellerPlanEditor(plan = null) {
   byId("seller-plan-dialog-title").textContent = plan ? "编辑套餐" : "发布套餐";
   byId("seller-plan-review-warning").classList.toggle("hidden", !plan || plan.review_status === "draft");
   setLocalMessage(form);
+  beginPlanDraft("seller");
   byId("seller-plan-dialog").showModal();
   loadFormModelPicker("seller-plan-models", "api_key", plan ? billingModels(plan) : null, {families: true});
 }
@@ -14906,83 +16591,237 @@ function sellerPlanPayload(form, models) {
   return payload;
 }
 
-function makeSellerPlanOperation(path, method, payload, success) {
-  if (!crypto?.randomUUID) throw new Error("当前浏览器无法生成安全的操作 ID，请升级浏览器后重试。");
-  return {path, method, success, body: JSON.stringify({...payload, operation_id: crypto.randomUUID()}),
-    userID: state.user.id, generation: identityGeneration, uncertain: false};
+// Only these four endpoints accept operation IDs. Review, scope and counter
+// changes must be reconciled by reading the current plan, never replayed.
+const sellerOperationNames = {create: "创建套餐", edit: "编辑套餐", listing: "上架", delisting: "下架", delete: "删除套餐",
+  submit: "提交审核", reset: "重置已购", scope: "修改供应商范围"};
+
+function sellerOperationCurrent(operation) {
+  return Boolean(operation && sellerPlanOperation === operation && !loggingOut && marketplaceMember() &&
+    state.user.id === operation.userID && identityGeneration === operation.generation);
 }
 
-async function runSellerPlanOperation(operation, form = null) {
-  const current = () => sellerPlanOperation === operation && !loggingOut && marketplaceMember() &&
-    state.user.id === operation.userID && identityGeneration === operation.generation;
-  if (!current()) return;
-  let sent = false;
+function syncSellerPlanControls() {
+  const operation = sellerPlanOperation;
+  const locked = Boolean(operation);
+  const create = byId("my-plan-create");
+  if (create) create.disabled = locked || !mySellerPlans || mySellerPlans.plans.length >= (state?.marketplace?.max_plans_per_user ?? 0);
+  for (const button of all("#my-plans-list [data-seller-write]")) button.disabled = locked;
+  const fields = byId("seller-plan-fields");
+  if (fields) fields.disabled = locked;
+  const save = byId("seller-plan-submit");
+  if (save) {
+    save.disabled = (locked && (!operation.editor || operation.busy)) || Boolean(byId("seller-plan-form")?.planDraft?.conflict);
+    save.textContent = operation?.editor ? operation.busy ? "正在处理…" : "重试原操作" : "保存";
+  }
+  const scope = byId("billing-plan-scope-submit");
+  if (scope) scope.disabled = operation?.kind === "scope";
+  const pending = byId("seller-plan-pending");
+  if (!pending) return;
+  const visible = operation?.uncertain && sellerOperationCurrent(operation);
+  pending.classList.toggle("hidden", !visible);
+  byId("seller-plan-pending-summary").textContent = visible ? operation.summary : "";
+  byId("seller-plan-operation-id").textContent = visible && operation.id ? `操作 ID：${operation.id}` : "";
+  byId("seller-plan-pending-status").textContent = visible ? operation.status : "";
+  byId("seller-plan-pending-check").textContent = visible ? operation.checked || "" : "";
+  const retry = byId("seller-plan-retry"), finish = byId("seller-plan-finish");
+  retry.classList.toggle("hidden", !visible || !operation.id);
+  finish.classList.toggle("hidden", !visible || !operation.checked);
+  retry.disabled = !visible || !operation.id || operation.busy;
+  finish.disabled = !visible || !operation.checked || operation.busy;
+  byId("seller-plan-check").disabled = !visible || operation.busy;
+}
+
+function startSellerPlanOperation(kind, plan, path, method, payload, success) {
+  if (!marketplaceMember() || loggingOut || sellerPlanOperation) return;
+  const replayable = ["create", "edit", "listing", "delisting", "delete"].includes(kind);
+  if (replayable && !crypto?.randomUUID) throw new Error("当前浏览器无法生成安全的操作 ID，请升级浏览器后重试。");
+  const id = replayable ? crypto.randomUUID() : "";
+  const name = payload.name || plan.name;
+  const editor = kind === "create" || kind === "edit";
+  const details = editor ? ` · 每期 ${formatUSD(payload.price_usd)} · 额度 ${formatUSD(payload.allowance_usd)}` : "";
+  sellerPlanOperation = {kind, planID: plan?.id, name, id, editor, success, path, method,
+    summary: `${sellerOperationNames[kind]}「${name}」${details}`,
+    body: JSON.stringify(id ? {...payload, operation_id: id} : payload),
+    userID: state.user.id, generation: identityGeneration, busy: false, uncertain: false};
+  return runSellerPlanOperation(sellerPlanOperation);
+}
+
+async function runSellerPlanOperation(operation) {
+  const current = () => sellerOperationCurrent(operation);
+  if (!current() || operation.busy || (operation.uncertain && !operation.id)) return;
+  operation.busy = true;
+  operation.checked = "";
+  operation.status = "正在确认原操作，请稍候…";
+  mySellerPlansMessage();
+  if (operation.editor) setLocalMessage(byId("seller-plan-form"));
+  syncSellerPlanControls();
+  let attempted = false, result;
   try {
-    await sensitiveAction(() => { sent = true; return api(operation.path, {method: operation.method, body: operation.body}, current); }, current);
+    result = await sensitiveAction(async () => {
+      requireCurrentRequest(current);
+      attempted = true;
+      try {
+        return await api(operation.path, {method: operation.method, body: operation.body}, current);
+      } catch (error) {
+        if (error.code === "recent_identity_verification_required") attempted = false;
+        throw error;
+      }
+    }, current);
     if (!current()) return;
-    sellerPlanOperation = null;
-    form?.closest("dialog")?.close();
-    mySellerPlansMessage(operation.success, false);
+    if (operation.id && (!result?.id || operation.planID && operation.planID !== result.id)) {
+      throw new Error("返回的套餐信息不完整。");
+    }
   } catch (error) {
     if (!current()) return;
-    if (operation.uncertain || sent && (error.network || !error.status || error.status >= 500 || error.status === 408)) {
+    operation.busy = false;
+    if (operation.uncertain || attempted && (error.network || !error.status || error.status >= 500 || error.status === 408)) {
       operation.uncertain = true;
-      throw new Error(`结果尚未确认：${friendlyError(error)} 请再次提交原操作，不会重复执行。`);
+      const reason = error.code === "billing_plan_changed" ? "套餐版本已变化。" : error.network ? "未收到网关响应。" : friendlyError(error);
+      operation.status = `结果尚未确认。${reason} ` + (operation.id
+        ? "请先核对，必要时按原请求重试。"
+        : "请核对最新状态，避免重复提交。");
+      if (operation.kind === "scope") {
+        billingPlanScopeEdit = null;
+        byId("billing-plan-scope-dialog").close();
+      }
+      syncSellerPlanControls();
+      if (!byId("seller-plan-dialog")?.open) byId("seller-plan-pending")?.focus?.();
+      throw new Error(operation.status);
     }
     sellerPlanOperation = null;
+    syncSellerPlanControls();
+    if (operation.kind === "edit" && isPlanEditConflict(error)) return showPlanEditConflict("seller", sellerPlanEdit, operation);
     throw error;
   }
-  await loadMySellerPlans();
+  if (operation.editor) {
+    byId("seller-plan-dialog").close();
+    clearPlanDraft("seller");
+  }
+  if (operation.kind === "scope") {
+    billingPlanScopeEdit = null;
+    byId("billing-plan-scope-dialog").close();
+  }
+  const message = typeof operation.success === "function" ? operation.success(result) : operation.success;
+  try {
+    if (operation.kind === "scope" && mySellerPlans) {
+      mySellerPlansSequence++;
+      mySellerPlans.scopes = {...mySellerPlans.scopes, [operation.planID]: result};
+      renderMySellerPlans();
+    } else {
+      await loadMySellerPlans();
+    }
+    if (current()) mySellerPlansMessage(message, false);
+  } catch (error) {
+    if (current()) mySellerPlansMessage(`${message} 列表刷新失败，请刷新列表核对，无需重复提交。`);
+  } finally {
+    if (current()) {
+      sellerPlanOperation = null;
+      syncSellerPlanControls();
+    }
+  }
+}
+
+function sellerOperationSnapshot(operation, data) {
+  const plans = operation.planID ? data.plans.filter((plan) => plan.id === operation.planID)
+    : data.plans.filter((plan) => plan.name === operation.name);
+  if (!plans.length) return "最新列表中未找到对应套餐。";
+  if (plans.length > 1) return `最新列表中有 ${plans.length} 个同名套餐，请逐一核对。`;
+  const plan = plans[0];
+  const summary = [`最新状态：${sellerPlanStatusText(plan)}`, plan.active ? "已选择上架" : "已选择下架"];
+  if (operation.editor) {
+    const submitted = JSON.parse(operation.body);
+    const expected = planComparisonValues({purchase_limit: plan.purchase_limit, ...submitted}, true);
+    const latest = planComparisonValues(plan, true);
+    const differences = Object.keys(latest).filter((key) => latest[key] !== expected[key]);
+    summary.push(differences.length ? differences.map((key) =>
+      `${key}（提交：${expected[key]}，当前：${latest[key]}）`).join("；") : "提交的配置与当前一致");
+  }
+  if (operation.kind === "scope") summary.push(sellerScopeText(data.scopes[plan.id]));
+  if (operation.kind === "reset") summary.push(`已购 ${formatInteger(plan.purchased_count)} 份`);
+  return summary.join(" · ");
+}
+
+async function checkSellerPlanOperation() {
+  const operation = sellerPlanOperation;
+  const current = () => sellerOperationCurrent(operation);
+  if (!current() || operation.busy || !operation.uncertain) return;
+  operation.busy = true;
+  operation.checked = "";
+  operation.status = "正在核对最新套餐…";
+  syncSellerPlanControls();
+  try {
+    // Listing checks the original version before replay. A lost response may
+    // thus lead to a conflict; a fresh snapshot is not proof of who changed it.
+    const plans = await api("/admin/me/plans", undefined, current);
+    if (!current()) return;
+    if (!Array.isArray(plans?.plans) || !plans.scopes || typeof plans.scopes !== "object" || !Array.isArray(plans.candidates)) throw new Error("套餐列表响应异常。");
+    mySellerPlansSequence++;
+    mySellerPlans = plans;
+    operation.checked = sellerOperationSnapshot(operation, plans);
+    operation.status = "已刷新套餐列表。请核对当前状态，结束确认只会清除本页记录。";
+    renderMySellerPlans();
+  } catch (error) {
+    if (current()) operation.status = `核对失败，已保留原操作。${friendlyError(error)}`;
+  } finally {
+    if (current()) {
+      operation.busy = false;
+      syncSellerPlanControls();
+    }
+  }
+}
+
+function finishSellerPlanCheck() {
+  const operation = sellerPlanOperation;
+  if (!sellerOperationCurrent(operation) || operation.busy || !operation.checked) return;
+  if (!window.confirm(`已核对${operation.summary}？结束确认后将清除本页记录，无法再从这里重试，也不会撤销已生效的操作。`)) return;
+  if (operation.editor) clearPlanDraft("seller");
+  sellerPlanOperation = null;
+  syncSellerPlanControls();
+  mySellerPlansMessage("已结束核对。未再次提交或撤销任何操作。", false);
 }
 
 async function submitSellerPlan() {
   const form = byId("seller-plan-form");
+  if (!marketplaceMember() || !byId("seller-plan-dialog").open) return;
   if (sellerPlanOperation) {
-    await runSellerPlanOperation(sellerPlanOperation, form);
+    if (sellerPlanOperation.editor) await runSellerPlanOperation(sellerPlanOperation);
     return;
   }
-  if (!marketplaceMember()) return;
   const edit = sellerPlanEdit;
+  if (form.planDraft?.conflict || form.planDraft && !form.planDraft.current()) return;
   const payload = sellerPlanPayload(form, selectedPickerModels("seller-plan-models"));
-  if (edit) payload.version = edit.version;
+  if (edit) applyPlanEditVersion(payload, edit);
   const success = edit ? (edit.review_status === "draft" ? "套餐已保存。" : edit.seller_trusted
     ? "套餐已保存，修改自动通过。" : "套餐已保存；如修改了价格、额度、周期、模型、名称或说明，需重新审核。")
     : "套餐已创建为草稿，提交后按成员信任状态自动通过或进入审核。";
-  sellerPlanOperation = makeSellerPlanOperation(edit ? `/admin/me/plans/${encodeURIComponent(edit.id)}` : "/admin/me/plans", edit ? "PUT" : "POST", payload, success);
-  await runSellerPlanOperation(sellerPlanOperation, form);
+  await startSellerPlanOperation(edit ? "edit" : "create", edit, edit ? `/admin/me/plans/${encodeURIComponent(edit.id)}` : "/admin/me/plans",
+    edit ? "PUT" : "POST", payload, success);
 }
 
 async function submitMySellerPlan(plan) {
-  const identity = mySellerPlansCurrent();
-  const result = await sensitiveAction(() => api(`/admin/me/plans/${encodeURIComponent(plan.id)}/submit`, {method: "POST", body: JSON.stringify({version: plan.version})}, identity), identity);
-  if (!identity()) return;
-  mySellerPlansMessage(result?.review_status === "approved"
-    ? result.on_sale ? `「${plan.name}」已自动通过并上架。` : `「${plan.name}」已自动通过，可在套餐管理中上架。`
-    : `已提交「${plan.name}」，等待 Owner 审核。`, false);
-  await loadMySellerPlans();
+  await startSellerPlanOperation("submit", plan, `/admin/me/plans/${encodeURIComponent(plan.id)}/submit`, "POST", {version: plan.version},
+    (result) => result?.review_status === "approved"
+      ? result.on_sale ? `「${plan.name}」已自动通过并上架。` : `「${plan.name}」已自动通过，可在套餐管理中上架。`
+      : `已提交「${plan.name}」，等待 Owner 审核。`);
 }
 
 async function setMySellerPlanListing(plan, active) {
-  if (sellerPlanOperation) throw new Error("有一项操作结果待确认，请先完成它。");
-  sellerPlanOperation = makeSellerPlanOperation(`/admin/me/plans/${encodeURIComponent(plan.id)}/listing`, "PUT",
+  await startSellerPlanOperation(active ? "listing" : "delisting", plan, `/admin/me/plans/${encodeURIComponent(plan.id)}/listing`, "PUT",
     {version: plan.version, active}, active ? `已上架「${plan.name}」。审核通过后即可在商城购买。` : `已下架「${plan.name}」，已售订阅照常服务。`);
-  await runSellerPlanOperation(sellerPlanOperation);
 }
 
 async function deleteMySellerPlan(plan) {
-  if (sellerPlanOperation) throw new Error("有一项操作结果待确认，请先完成它。");
+  if (sellerPlanOperation || !marketplaceMember()) return;
   if (!window.confirm?.(`删除套餐「${plan.name}」？已售订阅照常服务到期，但不能再续费。`)) return;
-  sellerPlanOperation = makeSellerPlanOperation(`/admin/me/plans/${encodeURIComponent(plan.id)}`, "DELETE", {version: plan.version}, `已删除「${plan.name}」。`);
-  await runSellerPlanOperation(sellerPlanOperation);
+  await startSellerPlanOperation("delete", plan, `/admin/me/plans/${encodeURIComponent(plan.id)}`, "DELETE", {version: plan.version}, `已删除「${plan.name}」。`);
 }
 
 async function resetMySellerPlanPurchases(plan) {
+  if (sellerPlanOperation || !marketplaceMember()) return;
   if (!window.confirm?.(`将「${plan.name}」的已购数量重设为 0？限购数量不变，已售订阅不受影响。`)) return;
-  const identity = mySellerPlansCurrent();
-  await sensitiveAction(() => api(`/admin/me/plans/${encodeURIComponent(plan.id)}/purchases/reset`, {method: "POST", body: "{}"}, identity), identity);
-  if (!identity()) return;
-  mySellerPlansMessage(`已将「${plan.name}」的已购数量重设为 0。`, false);
-  await loadMySellerPlans();
+  await startSellerPlanOperation("reset", plan, `/admin/me/plans/${encodeURIComponent(plan.id)}/purchases/reset`, "POST", {},
+    `已将「${plan.name}」的已购数量重设为 0。`);
 }
 
 async function showMySellerPlanUsage(plan) {
@@ -15179,13 +17018,31 @@ async function saveMarketSettings() {
 
 function bindMarketplaceUI() {
   bindAsync("my-plans-refresh", "click", () => loadMySellerPlans(), "刷新中…", mySellerPlansCurrent);
+  byId("seller-plan-check")?.addEventListener("click", checkSellerPlanOperation);
+  byId("seller-plan-finish")?.addEventListener("click", finishSellerPlanCheck);
+  byId("seller-plan-retry")?.addEventListener("click", async () => {
+    const operation = sellerPlanOperation;
+    if (!operation?.id || !operation.uncertain) return;
+    try { await runSellerPlanOperation(operation); }
+    catch { /* The pending panel keeps the reason and original request. */ }
+  });
   byId("my-plan-create")?.addEventListener("click", () => openSellerPlanEditor());
   byId("my-plan-usage-close")?.addEventListener("click", () => byId("my-plan-usage").classList.add("hidden"));
   byId("seller-plan-form")?.addEventListener("submit", async (event) => {
     event.preventDefault();
-    try { await submitSellerPlan(); } catch (error) { setLocalMessage(byId("seller-plan-form"), friendlyError(error)); }
+    const current = mySellerPlansCurrent();
+    try { await submitSellerPlan(); }
+    catch (error) {
+      if (!current()) return;
+      if (byId("seller-plan-dialog").open) setLocalMessage(byId("seller-plan-form"), friendlyError(error), sellerPlanOperation?.uncertain ? "pending" : "error");
+      else if (!sellerPlanOperation) mySellerPlansMessage(friendlyError(error));
+    }
   });
-  byId("seller-plan-dialog")?.addEventListener("close", () => { if (!sellerPlanOperation?.uncertain) sellerPlanEdit = null; });
+  byId("seller-plan-dialog")?.addEventListener("close", () => {
+    if (byId("seller-plan-dialog").open) return;
+    sellerPlanEdit = null;
+    if (sellerPlanOperation?.uncertain) byId("seller-plan-pending")?.focus();
+  });
   bindAsync("market-refresh", "click", () => loadMarketAdmin(), "刷新中…", marketAdminCurrent);
   bindAsync("market-settings-form", "submit", saveMarketSettings, "保存中…", marketAdminCurrent);
 }
@@ -15292,6 +17149,7 @@ function bindUI() {
   byId("billing-batch-search").addEventListener("input", () => renderBillingBatchUsers());
   byId("billing-batch-select-all").addEventListener("change", (event) => selectBillingBatchMatches(event.currentTarget.checked));
   byId("billing-batch-clear-selection").addEventListener("click", clearBillingBatchSelection);
+  byId("billing-batch-clear-hidden").addEventListener("click", clearHiddenBillingBatchUsers);
   bindBillingBatchAction("billing-batch-recharge-form", "submit", (event) => prepareBillingBatch(event, "recharge"));
   bindBillingBatchAction("billing-batch-subscription-form", "submit", (event) => prepareBillingBatch(event, "subscription"));
   bindBillingBatchAction("billing-batch-start", "click", startBillingBatch);
@@ -15303,8 +17161,10 @@ function bindUI() {
   bindAsync("identity-link-unlink", "click", unlinkIdentity, "正在解绑…", identityLinkCurrent);
   bindAsync("login", "click", login, "等待 Passkey…", loginRequestCurrent);
   bindAsync("password-login-form", "submit", passwordLogin, "登录中…", loginRequestCurrent);
+  bindAsync("invitation-entry", "submit", checkEnteredInvitation, "检查中…");
+  bindAsync("invitation-retry", "click", checkEnteredInvitation, "检查中…");
   bindAsync("join-form", "submit", register, "提交中…", invitationRequestCurrent);
-  bindAsync("recover-form", "submit", recover, "等待 Passkey…");
+  bindAsync("recover-form", "submit", recover, "恢复中…");
   bindAsync("logout", "click", async () => {
     loggingOut = true;
     resetUserUpstreamAccess();
@@ -15320,7 +17180,7 @@ function bindUI() {
     resetMonitoring();
     resetInformation();
     identityGeneration++;
-    personalRequestSequence++;
+    resetUsageIdentity();
     globalRequestSequence++;
     billingRequestSequence++;
     billingUsersRequestSequence++;
@@ -15331,8 +17191,6 @@ function bindUI() {
     upstreamAccountListLoading = false;
     syncUpstreamAccountControls();
     clearUpstreamQuotaTimers();
-    resetPersonalUsageSummary();
-    hide("personal-loading");
     clearSensitiveDOM();
     resetBillingUserSearch();
     resetBillingChannels();
@@ -15364,18 +17222,39 @@ function bindUI() {
   byId("model-prices-search").addEventListener("input", renderModelPrices);
   bindAsync("billing-rate-form", "submit", updateBillingRate, "更新中…");
   bindAsync("billing-cash-models-form", "submit", updateBillingCashModels, "保存中…", modelSelectionIdentityCurrent);
-  bindAsync("billing-recharge-form", "submit", rechargeBillingUser, "充值中…");
-  bindAsync("billing-adjustment-form", "submit", adjustBillingUser, "调整中…");
-  for (const [id, eventName, action, label] of [
-    ["model-access-default-form", "submit", updateModelAccessDefault, "保存中…"],
-    ["model-access-enable-selected", "click", () => mutateSelectedModelAccess(true), "启用中…"],
-    ["model-access-disable-selected", "click", () => mutateSelectedModelAccess(false), "禁用中…"],
-    ["model-access-enable-all", "click", () => mutateAllModelAccess(true), "启用中…"],
-    ["model-access-disable-all", "click", () => mutateAllModelAccess(false), "禁用中…"],
-  ]) bindAsync(id, eventName, async (event) => {
-    const current = modelSelectionIdentityCurrent();
-    try { await action(event); } finally { window.setTimeout(() => { if (current()) renderModelAccessSummary(); }, 0); }
-  }, label, modelSelectionIdentityCurrent);
+  bindBillingCashForms();
+  byId("model-access-refresh").addEventListener("click", loadModelAccess);
+  byId("model-access-models-retry").addEventListener("click", loadModelAccess);
+  byId("model-access-model-select").addEventListener("input", syncModelAccessReview);
+  byId("model-access-model-clear").addEventListener("click", () => changeModelAccessModels([]));
+  byId("model-access-model-remove-hidden").addEventListener("click", () =>
+    changeModelAccessModels(visibleModelAccessIDs().filter((id) => modelAccessSelectedModels.has(id))));
+  for (const action of ["clear", "remove-hidden"]) {
+    byId(`model-access-user-${action}`).addEventListener("click", () => {
+      if (!modelAccessSnapshot?.current() || modelAccessSaving) return;
+      const keep = action === "clear" ? [] : all(".model-access-user-select", byId("model-access-user-rows")).map((input) => input.value);
+      for (const id of hiddenAccessIDs(modelAccessSelectedUsers, keep)) modelAccessSelectedUsers.delete(id);
+      filterModelAccessUsers();
+    });
+  }
+  byId("model-access-users-retry").addEventListener("click", loadModelAccessUsers);
+  for (const id of ["model-access-default-enabled", "model-access-default-disabled"]) {
+    byId(id).addEventListener("change", () => {
+      const plan = modelAccessDefaultPlan();
+      modelAccessDefaultDraft = plan.changed ? plan.enabled : null;
+      syncModelAccessDefault();
+    });
+  }
+  byId("model-access-default-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    saveModelAccess(event.currentTarget.querySelector("button[type=submit]"), "defaults");
+  });
+  for (const scope of ["selected", "all"]) {
+    for (const action of ["enable", "disable"]) {
+      const button = byId(`model-access-${action}-${scope}`);
+      button.addEventListener("click", () => saveModelAccess(button, scope, action === "enable", [...modelAccessSelectedUsers]));
+    }
+  }
   const subscriptionEditorCurrent = () => {
     const draft = billingSubscriptionEdit;
     return () => draft && billingSubscriptionEditCurrent(draft);
@@ -15389,9 +17268,7 @@ function bindUI() {
     return invite("recovery", targetUserID, () => recoveryUserSearch?.selectedID() === targetUserID);
   }, "签发中…", invitationOwnerCurrent);
   bindAsync("usage-filter", "submit", async (event) => {
-    updateCSVLink();
-    await loadPersonalUsage(queryFromForm(event.currentTarget), false);
-    announce("个人使用统计已更新。");
+    if (await loadPersonalUsage(queryFromForm(event.currentTarget))) announce("个人使用统计已更新。");
   }, "应用中…");
   bindAsync("global-filter", "submit", async () => {
     await loadGlobalUsage(globalQueryFromForm(), false);
@@ -15428,6 +17305,7 @@ function bindUI() {
   }));
   all("[data-close]").forEach((button) => button.addEventListener("click", () => button.closest("dialog")?.close()));
   all("dialog").forEach((dialog) => dialog.addEventListener("close", () => setLocalMessage(dialog)));
+  bindMoneyDialog();
 
   byId("add-passkey").addEventListener("click", () => openDialog("passkey-dialog"));
   byId("set-password").addEventListener("click", () => openDialog("password-dialog"));
@@ -15436,13 +17314,14 @@ function bindUI() {
     if (!reauthReject) return;
     cancelReauthentication();
   });
+  window.addEventListener("pagehide", () => { byId("invitation-input").value = ""; });
+  const joinUsername = byId("join-form").elements.username;
+  joinUsername.addEventListener("input", (event) => {
+    if (!event.isComposing) checkJoinUsername(joinUsername);
+  });
+  joinUsername.addEventListener("compositionend", () => checkJoinUsername(joinUsername));
   all("#join-form select[name=login_method], #recover-form select[name=login_method]").forEach((select) => {
-    select.addEventListener("change", () => {
-      const fields = select.closest("form").querySelector(".password-fields");
-      const password = select.value === "password";
-      fields.classList.toggle("hidden", !password);
-      all("input", fields).forEach((input) => { input.required = password; });
-    });
+    select.addEventListener("change", () => syncPasswordFields(select.form, select.value === "password"));
   });
   byId("personal-tab").addEventListener("click", () => showUsageTab("personal"));
   byId("global-tab").addEventListener("click", () => showUsageTab("global"));
@@ -15459,6 +17338,7 @@ function bindUI() {
   for (const [selector, key, select] of [
     ["[data-guide-provider-tab]", "guideProviderTab", showGuideProvider],
     ["[data-guide-os-tab]", "guideOsTab", showGuideOS],
+    ["[data-guide-mode-tab]", "guideModeTab", showGuideMode],
   ]) {
     all(selector).forEach((tab) => {
       tab.addEventListener("click", () => select(tab.dataset[key]));
@@ -15475,7 +17355,7 @@ function bindUI() {
   byId("clear-user-filter").addEventListener("click", () => runButton(byId("clear-user-filter"), async () => {
     setPersonalScope();
     usageDetailsStale = true;
-    await Promise.all([usageDetailsOpen ? loadPersonalUsage(queryFromForm(byId("usage-filter")), false) : null, loadUsageModels()]);
+    await Promise.all([usageDetailsOpen ? loadPersonalUsage() : null, loadUsageModels()]);
   }, "加载中…"));
   // Not runButton: the label flips between expand and collapse, and the list
   // shows its own loading and error state.
@@ -15486,10 +17366,12 @@ function bindUI() {
 
   byId("usage-filter").addEventListener("input", updateCSVLink);
   byId("usage-filter").addEventListener("change", updateCSVLink);
+  byId("csv-link").addEventListener("click", exportUsageCSV);
   byId("global-filter").elements.range.addEventListener("change", syncGlobalRange);
   byId("upstream-account-filter").elements.range.addEventListener("change", syncUpstreamAccountRange);
   byId("model-access-user-search").addEventListener("input", filterModelAccessUsers);
   byId("model-access-select-all").addEventListener("change", (event) => {
+    if (!modelAccessSnapshot?.current()) return;
     all(".model-access-user-select", byId("model-access-user-rows")).forEach((input) => {
       input.checked = event.currentTarget.checked;
       if (input.checked) modelAccessSelectedUsers.add(input.value);

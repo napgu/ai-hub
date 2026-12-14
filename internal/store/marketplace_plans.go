@@ -457,6 +457,8 @@ type SellerPlanParams struct {
 	Active         bool
 	// PurchaseLimit is the plan's purchase limit; nil keeps the current one.
 	PurchaseLimit *int
+	// ExpectedPurchaseLimit is accepted only when updating the limit.
+	ExpectedPurchaseLimit *int
 }
 
 func (p SellerPlanParams) plan() BillingPlan {
@@ -471,7 +473,7 @@ func (s *Store) CreateSellerPlan(ctx context.Context, params SellerPlanParams) (
 		params.MinPeriodCount = 1
 	}
 	params.PlanID, params.Version = "", 0
-	plan, err := s.writeBillingPlan(ctx, params.BillingWriteParams, params.plan(), params.PurchaseLimit, true,
+	plan, err := s.writeBillingPlan(ctx, params.BillingWriteParams, params.plan(), params.PurchaseLimit, params.ExpectedPurchaseLimit, true,
 		&sellerPlanWrite{SellerUserID: params.ActorUserID, Description: params.Description, UseOwnQuota: params.UseOwnQuota})
 	if err != nil {
 		return SellerPlan{}, err
@@ -485,7 +487,7 @@ func (s *Store) UpdateSellerPlan(ctx context.Context, params SellerPlanParams) (
 	if !validUUIDText(params.PlanID) || params.Version < 1 {
 		return SellerPlan{}, fmt.Errorf("%w: plan and version are required", ErrInvalid)
 	}
-	plan, err := s.writeBillingPlan(ctx, params.BillingWriteParams, params.plan(), params.PurchaseLimit, false,
+	plan, err := s.writeBillingPlan(ctx, params.BillingWriteParams, params.plan(), params.PurchaseLimit, params.ExpectedPurchaseLimit, false,
 		&sellerPlanWrite{SellerUserID: params.ActorUserID, Description: params.Description, UseOwnQuota: params.UseOwnQuota})
 	if err != nil {
 		return SellerPlan{}, err

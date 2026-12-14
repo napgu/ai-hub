@@ -27,6 +27,7 @@ class Element {
   append(...children) { this.children.push(...children); }
   replaceChildren(...children) { this.text = ""; this.children = children; }
   setAttribute(name, value) { this.attributes[name] = value; }
+  setCustomValidity(message) { this.validationMessage = message; }
   getAttribute(name) { return this.attributes[name]; }
   addEventListener(name, fn) { this.listeners[name] = fn; }
   querySelector() { return this.control ||= new Element("button"); }
@@ -35,9 +36,10 @@ class Element {
   matches(selector) { return selector === "button" && this.tagName === "button"; }
   reset() { this.wasReset = true; }
   close() { this.open = false; }
+  focus() { this.focused = true; }
 }
 function deferred() { let resolve, reject; const promise = new Promise((yes, no) => {resolve = yes; reject = no;}); return {promise, resolve, reject}; }
-const invitation = {id: "invite-one", kind: "member", max_uses: 5, used_count: 2, requires_approval: true, expires_at: "2099-10-01T12:00:00Z"};
+const invitation = {id: "invite-one", kind: "member", status: "active", max_uses: 5, used_count: 2, requires_approval: true, expires_at: "2099-10-01T12:00:00Z"};
 const pending = (id = "app-one") => ({id, invitation_id: invitation.id, user_id: `user-${id}`, username: `name-${id}`, display_name: "申请人", status: "pending", registered_at: "2099-09-01T12:00:00Z", applied_at: "2099-09-01T12:00:00Z"});
 function dashboard(handler = () => ({})) {
   const nodes = new Map(), calls = [], redirects = [], secrets = [];
@@ -46,6 +48,7 @@ function dashboard(handler = () => ({})) {
     for (const name of ["kind", "group_id", "expires_at", "max_uses", "requires_approval"]) node(id).elements[name] = new Element("input");
   }
   node("invitations-filter").elements.include_expired = node("invitation-include-expired");
+  node("join-form").elements.username = new Element("input");
   node("invitations-filter").requestSubmit = () => node("invitations-filter").listeners.submit({preventDefault() {}});
   const context = vm.createContext({URL, URLSearchParams, FormData: class {constructor(form) {this.data = form.mockData || [];} [Symbol.iterator]() {return this.data[Symbol.iterator]();}},
     document: {getElementById: node, createElement: (tag) => new Element(tag), querySelectorAll: () => []},
@@ -63,7 +66,7 @@ function dashboard(handler = () => ({})) {
 test("both registration methods preserve credentials and show codes before awaiting approval", async () => {
   for (const method of ["password", "passkey"]) {
     const ui = dashboard((pathname) => pathname.endsWith("/begin") ? {flow_id: "flow"} : {status: "pending", recovery_codes: ["recovery-code"]});
-    ui.run('invitationToken = "private-token"; createPasskey = async () => ({id: "credential"});');
+    ui.run('invitationToken = "private-token"; inspectedInvitation = {status: "active"}; createPasskey = async () => ({id: "credential"});');
     ui.node("join-form").mockData = [["username", "applicant"], ["display_name", "Applicant"], ["login_method", method], ["password", "password123"], ["password_confirmation", "password123"]];
     await ui.run('register({currentTarget: byId("join-form")})');
     assert.equal(ui.run("invitationToken"), "");
@@ -170,6 +173,61 @@ test("the expired filter preserves kind and group, returns to page one and drops
   assert.equal(ui.run("invitationApplicationsLoading"), false);
 });
 
+test("pending queue ignores browse filters, reviews pending applications and restores the original page", async () => {
+  let remaining = 2;
+  const ui = dashboard((pathname) => {
+    if (pathname.endsWith("/review")) { remaining--; return {updated_count: 1}; }
+    if (pathname.includes("/applications?")) {
+      assert.match(pathname, /pending_only=true/);
+      return {applications: [pending("first"), pending("second")].slice(0, remaining)};
+    }
+    const query = new URL(pathname, "https://gateway.test").searchParams;
+    if (query.get("pending_only") === "true") {
+      assert.equal(query.has("kind") || query.has("group_id"), false);
+      assert.equal(query.get("include_expired"), "true");
+      return {invitations: remaining ? [{...invitation, status: "expired", pending_count: remaining}] : [], pending_total: remaining};
+    }
+    return {invitations: [], pending_total: remaining};
+  });
+  ui.run("bindInvitationUI()");
+  ui.node("invitations-filter").elements.kind.value = "group";
+  ui.node("invitations-filter").elements.group_id.value = "group-id";
+  await ui.run("loadInvitations(50)");
+  assert.equal(ui.node("invitations-pending-count").textContent, "2 条");
+  await ui.node("invitations-pending").listeners.click();
+  assert.equal(ui.node("invitations-filter").classList.contains("hidden"), true);
+  assert.equal(ui.node("invitations-pending").getAttribute("aria-pressed"), "true");
+  assert.match(ui.node("invitation-list").textContent, /已过期/);
+  assert.equal(ui.run("invitationOffset"), 0);
+  await ui.run("loadInvitationApplications(invitationList[0])");
+  await ui.run('reviewInvitationApplications("approve", ["second"])');
+  assert.equal(ui.node("invitations-pending-count").textContent, "1 条");
+  assert.equal(ui.run("invitationApplications.length"), 1);
+  await ui.run('reviewInvitationApplications("reject", ["first"])');
+  assert.equal(ui.node("invitations-pending-count").textContent, "0 条");
+  assert.equal(ui.run("selectedInvitation"), null);
+  assert.equal(ui.node("invitation-browser").open, true);
+  assert.match(ui.node("invitation-list").textContent, /暂无待审核申请/);
+  assert.match(ui.node("invitations-message").textContent, /已拒绝/);
+  await ui.node("invitations-browse").listeners.click();
+  assert.match(ui.calls.at(-1).pathname, /offset=50&kind=group&group_id=group-id&include_expired=false/);
+  assert.equal(ui.node("invitations-filter").classList.contains("hidden"), false);
+});
+
+test("a member cannot open the pending queue or inherit a late owner count", async () => {
+  const result = deferred();
+  const ui = dashboard(() => result.promise);
+  const request = ui.run("switchInvitationView(true)");
+  ui.run('identityGeneration++; state = {user: {id: "member", role: "member"}}; resetInvitationManagement()');
+  result.resolve({pending_total: 8, invitations: [invitation]});
+  await request;
+  await ui.run("switchInvitationView(true)");
+  assert.equal(ui.calls.length, 1);
+  assert.equal(ui.node("invitations-pending-count").textContent, "—");
+  assert.equal(ui.node("invitations-pending").disabled, true);
+  assert.equal(ui.run("invitationPendingOnly"), false);
+});
+
 test("review uses immutable application IDs and refreshes released capacity", async () => {
   let applications = [pending(), pending("app-two")];
   const ui = dashboard((pathname, options) => {
@@ -251,4 +309,68 @@ test("full, expired and revoked group invitations retain confirmation for an exi
 test("legacy consumed recovery and Owner invitation status follows server metadata", () => {
   const ui = dashboard();
   for (const kind of ["owner_bootstrap", "recovery"]) assert.equal(ui.run(`invitationStatus(${JSON.stringify({...invitation, kind, used_count: 0, status: "full"})})`), "名额已满");
+});
+
+test("manual entry accepts codes and same-origin invitation links without navigating or storing input", () => {
+  const ui = dashboard();
+  const code = "cgi_v1_" + "A".repeat(43);
+  const link = "https://gateway.test/join#token=" + code;
+  for (const input of [code, "  " + code + " ", link, link + "&kind=group", link + "\n\n邀请码：" + code, "https://gateway.test/join#" + code]) {
+    assert.equal(ui.run("parseInvitationInput(" + JSON.stringify(input) + ")"), code);
+  }
+  for (const input of ["", "有误", "https://wrong.test/join#token=" + code, "https://gateway.test/wrong#token=" + code,
+    "https://gateway.test/join?token=" + code, "http://gateway.test/join#token=" + code, "https://user@gateway.test/join#token=" + code,
+    link + "&token=other", link + "\n\n邀请码：other"]) {
+    assert.equal(ui.run("parseInvitationInput(" + JSON.stringify(input) + ")"), "");
+  }
+  assert.equal(ui.calls.length, 0);
+  assert.equal(ui.redirects.length, 0);
+});
+
+test("unusable or unknown invitations never enable the registration form or an auth write", async () => {
+  for (const kind of ["member", "recovery", "owner_bootstrap"]) {
+    for (const status of ["expired", "revoked", "full", "unexpected", undefined]) {
+      const ui = dashboard(() => ({...invitation, kind, status}));
+      await ui.run('configureInvitationView("private-token")');
+      assert.equal(ui.node("join-form").classList.contains("hidden"), true);
+      assert.equal(ui.node("join-form").querySelector().disabled, true);
+      assert.equal(ui.node("invitation-entry").classList.contains("hidden"), false);
+      assert.doesNotMatch(ui.node("join-help").textContent, /private-token/);
+      await assert.rejects(ui.run('register({currentTarget: byId("join-form")})'));
+      assert.deepEqual(ui.calls.map((call) => call.pathname), ["/auth/invitations/inspect"]);
+    }
+  }
+});
+
+test("a stale invitation response cannot overwrite a newer code or reopen registration", async () => {
+  const pending = deferred();
+  const ui = dashboard((_, options) => JSON.parse(options.body).invitation_token === "older" ? pending.promise : {...invitation, status: "revoked"});
+  const old = ui.run('configureInvitationView("older")');
+  assert.equal(ui.node("join-form").classList.contains("hidden"), true);
+  await ui.run('configureInvitationView("newer")');
+  pending.resolve(invitation);
+  await old;
+  assert.match(ui.node("join-help").textContent, /撤销/);
+  assert.equal(ui.run("invitationToken"), "");
+  assert.equal(ui.node("join-form").classList.contains("hidden"), true);
+});
+
+test("username rules apply before registration and preserve normalized valid login names", async () => {
+  const ui = dashboard(() => ({status: "pending", recovery_codes: []}));
+  const form = ui.node("join-form");
+  for (const name of ["a1", "1test", "test .", "某用户", "aa".repeat(17), "   ", "  Test_01-x  "]) {
+    ui.run('invitationToken = "check"; inspectedInvitation = {status: "active"};');
+    form.mockData = [["username", name], ["display_name", "姓名"], ["login_method", "password"], ["password", "secret-1"], ["password_confirmation", "secret-1"]];
+    form.elements.username.value = name;
+    ui.run('checkJoinUsername(byId("join-form").elements.username)');
+    if (name.includes("Test_01")) {
+      assert.equal(form.elements.username.validationMessage, "");
+      await ui.run('register({currentTarget: byId("join-form")})');
+      assert.equal(JSON.parse(ui.calls[0].options.body).username, "test_01-x");
+    } else {
+      assert.match(form.elements.username.validationMessage, /用户名/);
+      await assert.rejects(ui.run('register({currentTarget: byId("join-form")})'), /用户名/);
+      assert.equal(ui.calls.length, 0);
+    }
+  }
 });

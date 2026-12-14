@@ -78,7 +78,8 @@ function dashboard(role = "owner", handler = fixture) {
   });
   vm.runInContext(application, context, {filename: "assets/app.js"});
   const run = (code) => vm.runInContext(code, context);
-  run(`state = {user: {id: "owner", role}, devices: [{id: "device"}], projects: [], api_keys: [{id: "key", last_used_at: "2099-01-01"}]}; api = request;`);
+  run(`state = {user: {id: "owner", role}, devices: [{id: "device", status: "active"}], projects: [],
+    api_keys: [{id: "key", device_id: "device", status: "active", has_successful_request: true, last_used_at: "2099-01-01"}]}; api = request;`);
   return {run, node, calls, context};
 }
 
@@ -86,13 +87,16 @@ test("overview uses independent self and monthly snapshots despite other-user fi
   const ui = dashboard();
   ui.run(`billingUserID = "another-user"; billingDetail = {user: {id: "another-user"}, cash_balance_usd: "999999"}; upstreamAccountProvider = "antigravity"; upstreamAccounts = [{id: "editing-account"}];`);
   await ui.run("loadOverview()");
-  assert.equal(ui.node("overview-cash").textContent, "US$123.000000000123");
-  assert.match(ui.node("overview-subscriptions").textContent, /US\$9\.000000000001/);
+  assert.equal(ui.node("overview-cash").textContent, "≈US$123.00");
+  assert.match(ui.node("overview-cash").children[0].attributes.title, /US\$123\.000000000123/);
+  assert.match(ui.node("overview-subscriptions").textContent, /≈US\$9\.00/);
+  assert.match(ui.node("overview-subscriptions").children[0].children[1].children[0].attributes.title, /US\$9\.000000000001/);
   assert.doesNotMatch(ui.node("overview-subscriptions").textContent, /周订阅/);
   assert.match(ui.node("overview-next-expiry").textContent, /2099\/10\/01/);
   assert.equal(ui.node("metric-requests").textContent, "7");
   assert.equal(ui.node("metric-global-tokens").textContent, "17,000");
-  assert.equal(ui.node("metric-global-cost").textContent, "US$10.123456789123");
+  assert.equal(ui.node("metric-global-cost").textContent, "≈US$10.12");
+  assert.match(ui.node("metric-global-cost").children[0].attributes.title, /US\$10\.123456789123/);
   assert.equal(ui.node("overview-recent-requests").children.length, 5);
   assert.match(ui.node("overview-codex-accounts").textContent, /1 可用 \/ 1 个账号/);
   assert.match(ui.node("overview-antigravity-accounts").textContent, /0 可用 \/ 1 个账号 · 1 不可用/);
@@ -173,9 +177,28 @@ test("a newer refresh wins and late failure cannot replace its successful result
   await ui.run("loadOverview()");
   pending.reject(new Error("old request failure"));
   await old;
-  assert.equal(ui.node("overview-cash").textContent, "US$123.000000000123");
+  assert.match(ui.node("overview-cash").children[0].attributes.title, /US\$123\.000000000123/);
   assert.equal(ui.node("metric-requests").textContent, "7");
   assert.equal(ui.node("overview-recent-requests").attributes["aria-busy"], "false");
+});
+
+test("money summaries round decimal strings, distinguish tiny amounts and keep full detail available", () => {
+  const ui = dashboard();
+  for (const [raw, preview] of [
+    ["0", "US$0.00"], ["0.100000000000", "US$0.10"], ["0.0001", "US$0.0001"],
+    ["0.000000000001", "< US$0.0001"], ["-0.000000000001", "> -US$0.0001"],
+    ["0.000199999999", "≈US$0.0002"], ["0.999990000000", "≈US$1.00"], ["10.005", "≈US$10.01"],
+    ["-8.995", "≈-US$9.00"], ["999999999999999999.999999999999", "≈US$1,000,000,000,000,000,000.00"],
+  ]) {
+    const control = ui.run(`moneySummary("${raw}")`);
+    assert.equal(control.textContent, preview, raw);
+    assert.equal(control.attributes["aria-haspopup"], "dialog");
+    assert.ok(control.attributes.title.startsWith(ui.run(`formatUSD("${raw}")`)));
+  }
+  assert.equal(ui.run('moneySummary("9.995", "CNY")').textContent, "≈¥10.00");
+  assert.equal(ui.run("moneySummary(null)").textContent, "—");
+  assert.equal(ui.run('moneySummary("invalid", "USD", "数据不可用")').textContent, "数据不可用");
+  assert.equal(ui.run('formatUSD("123.456789123456")'), "US$123.456789123456");
 });
 
 test("unlimited subscriptions, missing remaining values and incomplete onboarding stay distinct", () => {
@@ -189,8 +212,39 @@ test("unlimited subscriptions, missing remaining values and incomplete onboardin
   assert.match(ui.node("overview-next-expiry").textContent, /数据不可用/);
   ui.run("renderOverviewBilling({})");
   assert.doesNotMatch(ui.node("overview-subscriptions").textContent, /未启用/);
-  ui.run(`state.devices = []; state.api_keys = []; overviewSummary = null; renderOnboarding();`);
+  ui.run(`state.devices = []; state.api_keys = []; renderOnboarding();`);
   assert.equal(ui.node("onboarding-complete").classList.contains("hidden"), true);
   assert.equal(ui.node("onboarding").children.length, 3);
   assert.equal(ui.node("onboarding").classList.contains("hidden"), false);
+});
+
+test("onboarding requires an active device and a current, linked key even with historical success", () => {
+  const ui = dashboard();
+  const step = (change) => ui.run(`${change}; renderOnboarding(); onboardingStatus().step`);
+  assert.equal(step('state.devices[0].status = "disabled"'), 0);
+  assert.equal(step('state.devices.push({id: "other", status: "active"})'), 1);
+  assert.equal(step('state.api_keys[0].device_id = "other"; state.api_keys[0].status = "disabled"'), 1);
+  assert.equal(step('state.api_keys[0].status = "active"; state.api_keys[0].expires_at = "2000-01-01"'), 1);
+  assert.equal(step('state.api_keys[0].expires_at = "invalid"'), 1);
+  assert.equal(step('state.api_keys[0].expires_at = "2099-01-01"'), 3);
+  assert.equal(ui.node("overview-onboarding").classList.contains("hidden"), true);
+  assert.equal(step("state.api_keys[0].has_successful_request = false"), 2);
+  assert.match(ui.node("overview-hint").textContent, /已尝试/);
+});
+
+test("counts, failed calls, catalog requests and calls with other keys do not complete setup", () => {
+  const ui = dashboard();
+  ui.run("state.api_keys[0].has_successful_request = false");
+  const show = (rows) => ui.run(`renderOverviewUsage({summary:{requests:500},requests:${JSON.stringify(rows)}})`);
+  const success = {APIKeyID: "key", State: "completed", HTTPStatus: 200, Endpoint: "responses"};
+  for (const overrides of [{State: "cancelled"}, {State: "in_progress"}, {APIKeyID: "other"}, {UserID: "other"},
+    {Endpoint: "models"}, {Endpoint: "messages.count_tokens"}, {HTTPStatus: 429}, {ErrorCode: "stream_error"}]) {
+    show([{...success, ...overrides}]);
+    assert.equal(ui.node("onboarding-progress").textContent, "2 / 3");
+  }
+  const failure = {api_key_id: "key", state: "failed", http_status: 200};
+  show([failure]);
+  assert.equal(ui.node("overview-start").textContent, "查看调用记录");
+  show([failure, {...success, State: "degraded"}]);
+  assert.equal(ui.node("onboarding-progress").textContent, "3 / 3");
 });

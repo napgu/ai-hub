@@ -92,7 +92,8 @@ function dashboard() {
   const ids = ["user-upstream-refresh", "user-upstream-message", "user-upstream-user-search", "user-upstream-user-select-all",
     "user-upstream-user-clear", "user-upstream-user-count", "user-upstream-user-list", "user-upstream-account-search",
     "user-upstream-account-select-all", "user-upstream-account-clear", "user-upstream-account-count", "user-upstream-account-list",
-    "user-upstream-matrix", "user-upstream-action", "user-upstream-providers", "user-upstream-provider-codex",
+    ...["user", "account"].flatMap((type) => ["review", "visibility", "remove-hidden", "names"].map((suffix) => `user-upstream-${type}-${suffix}`)),
+    "user-upstream-impact", "user-upstream-matrix", "user-upstream-action", "user-upstream-providers", "user-upstream-provider-codex",
     "user-upstream-provider-antigravity", "user-upstream-provider-anthropic", "user-upstream-preview", "user-upstream-reason", "user-upstream-submit"];
   const nodes = new Map(ids.map((id) => [id, new Element(id.includes("search") || id.includes("select-all") || id.includes("provider-") || id.endsWith("reason") ? "input" : "div")]));
   const form = new Element("form");
@@ -205,6 +206,32 @@ test("selections survive searches, select-all applies to matches, and the matrix
   ui.check("user-upstream-user-clear");
   assert.equal(ui.run("userUpstreamSelectedUsers.size"), 0);
   assert.match(ui.node("user-upstream-matrix").textContent, /勾选用户和账号后显示当前权限/);
+});
+
+test("hidden users and accounts remain inspectable and removable, including across a refresh", async () => {
+  const ui = dashboard(); await ui.load();
+  assert.equal(ui.run("hasUnsavedAccessChanges()"), false);
+  ui.selectUsers("member", "second"); ui.selectAccounts("c1", "a1");
+  ui.set("user-upstream-user-search", "zs"); ui.set("user-upstream-account-search", "ge***");
+  ui.set("user-upstream-action", "disable");
+  ui.node("user-upstream-reason").value = "review";
+  assert.equal(ui.run("hasUnsavedAccessChanges()"), true);
+  await ui.load();
+  assert.match(ui.node("user-upstream-user-visibility").textContent, /可见 1，隐藏 1/);
+  assert.match(ui.node("user-upstream-account-visibility").textContent, /可见 1，隐藏 1/);
+  assert.match(ui.node("user-upstream-user-names").textContent, /李四.*已隐藏/);
+  assert.match(ui.node("user-upstream-account-names").textContent, /Codex.*主账号.*已隐藏/);
+  assert.match(ui.node("user-upstream-impact").textContent, /含搜索隐藏的 1 人、1 个账号。预计禁用 3 项/);
+  ui.node("user-upstream-user-remove-hidden").dispatch("click");
+  ui.node("user-upstream-account-remove-hidden").dispatch("click");
+  assert.deepEqual(ui.json("[...userUpstreamSelectedUsers]"), ["member"]);
+  assert.deepEqual(ui.json("[...userUpstreamSelectedAccounts]"), ["a1"]);
+  await ui.submit();
+  assert.deepEqual(JSON.parse(ui.writes()[0].options.body), {user_ids: ["member"], account_ids: ["a1"], providers: [], action: "disable", reason: "review"});
+  assert.equal(ui.run("hasUnsavedAccessChanges()"), false);
+  ui.run("resetUserUpstreamAccess()");
+  assert.equal(ui.node("user-upstream-user-names").textContent, "");
+  assert.equal(ui.node("user-upstream-account-names").textContent, "");
 });
 
 test("batch disable freezes the payload, confirms the conversion, and applies the server result", async () => {
@@ -350,6 +377,14 @@ test("save failures keep input, conflicts ask for a refresh, and mismatched resu
   await ui.submit();
   assert.match(ui.formMessage.textContent, /用户或账号已变化，请刷新后重试；输入已保留/);
   assert.equal(ui.node("user-upstream-reason").value, "retain");
+  assert.equal(ui.node("user-upstream-submit").disabled, true);
+  ui.context.api = original;
+  await ui.submit();
+  assert.equal(ui.writes().length, 0);
+  await ui.load();
+  assert.match(ui.formMessage.textContent, /已加载最新权限/);
+  assert.equal(ui.node("user-upstream-reason").value, "retain");
+  assert.equal(ui.node("user-upstream-submit").disabled, false);
   ui.context.api = async () => ({access: [{user_id: "member", provider: "codex", mode: "selected", account_ids: ["c2"]}], changed_count: 1});
   await ui.submit();
   assert.match(ui.formMessage.textContent, /保存结果与提交内容不一致/);

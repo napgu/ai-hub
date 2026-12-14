@@ -157,6 +157,7 @@ func invitationPage(limit, offset int) (int, int, error) {
 type InvitationFilter struct {
 	Kind             string
 	GroupID          string
+	PendingOnly      bool
 	ExcludeExpiredAt *time.Time
 	Limit            int
 	Offset           int
@@ -182,8 +183,11 @@ func (s *Store) ListInvitations(ctx context.Context, filter InvitationFilter) ([
 			return nil, err
 		}
 	}
-	// Revoked takes precedence over expired in the dashboard. Page first so
-	// both counts can be collected in a single pass for each returned invitation.
+	// Expiry and revocation only block new uses. Find outstanding reviews
+	// before paging, then collect both counts for each returned invitation.
+	if filter.PendingOnly {
+		filter.ExcludeExpiredAt = nil
+	}
 	rows, err := s.db.QueryContext(ctx, `
   SELECT i.id,i.kind,i.created_at,i.expires_at,i.used_at,i.revoked_at,i.max_uses,
          i.requires_approval,i.group_id,COALESCE(g.name,''),counts.used_count,counts.pending_count
@@ -192,6 +196,9 @@ func (s *Store) ListInvitations(ctx context.Context, filter InvitationFilter) ([
     FROM invitations
     WHERE ($1='' OR kind=$1) AND ($2::uuid IS NULL OR group_id=$2)
       AND ($3::timestamptz IS NULL OR revoked_at IS NOT NULL OR expires_at>$3)
+      AND (NOT $6::boolean OR EXISTS (
+        SELECT 1 FROM invitation_applications a WHERE a.invitation_id=invitations.id AND a.status='pending'
+      ))
     ORDER BY created_at DESC,id LIMIT $4 OFFSET $5
   ) i
   LEFT JOIN user_groups g ON g.id=i.group_id
@@ -199,7 +206,7 @@ func (s *Store) ListInvitations(ctx context.Context, filter InvitationFilter) ([
     SELECT count(*) AS used_count, count(*) FILTER (WHERE status='pending') AS pending_count
     FROM invitation_applications WHERE invitation_id=i.id
   ) counts
-  ORDER BY i.created_at DESC,i.id`, kind, valueOrNil(groupID), filter.ExcludeExpiredAt, limit, offset)
+  ORDER BY i.created_at DESC,i.id`, kind, valueOrNil(groupID), filter.ExcludeExpiredAt, limit, offset, filter.PendingOnly)
 	if err != nil {
 		return nil, mapDBError("list invitations", err)
 	}
@@ -216,7 +223,19 @@ func (s *Store) ListInvitations(ctx context.Context, filter InvitationFilter) ([
 	return result, rows.Err()
 }
 
+func (s *Store) CountPendingInvitationApplications(ctx context.Context) (int, error) {
+	var count int
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM invitation_applications WHERE status='pending'`).Scan(&count); err != nil {
+		return 0, mapDBError("count pending invitation applications", err)
+	}
+	return count, nil
+}
+
 func (s *Store) ListInvitationApplications(ctx context.Context, invitationID string, limit, offset int) ([]InvitationApplication, error) {
+	return s.ListInvitationApplicationsPage(ctx, invitationID, limit, offset, false)
+}
+
+func (s *Store) ListInvitationApplicationsPage(ctx context.Context, invitationID string, limit, offset int, pendingOnly bool) ([]InvitationApplication, error) {
 	limit, offset, err := invitationPage(limit, offset)
 	if err != nil {
 		return nil, err
@@ -226,7 +245,8 @@ func (s *Store) ListInvitationApplications(ctx context.Context, invitationID str
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT `+applicationColumns+` FROM invitation_applications
-  WHERE invitation_id=$1 ORDER BY applied_at DESC,id LIMIT $2 OFFSET $3`, invitationID, limit, offset)
+  WHERE invitation_id=$1 AND (NOT $4::boolean OR status='pending')
+  ORDER BY applied_at DESC,id LIMIT $2 OFFSET $3`, invitationID, limit, offset, pendingOnly)
 	if err != nil {
 		return nil, mapDBError("list invitation applications", err)
 	}

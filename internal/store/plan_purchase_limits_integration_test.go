@@ -231,6 +231,74 @@ func TestPlanPurchaseLimitsPostgresIntegration(t *testing.T) {
 	}
 }
 
+func TestPlanPurchaseLimitConcurrentEditsPostgresIntegration(t *testing.T) {
+	f := newBillingPlanFixture(t)
+	plan := f.plan(t, BillingTierDay, 1)
+	// Two editors saw an unlimited plan. The version cannot distinguish
+	// these writes because neither changes any of the quoted terms.
+	edits := []UpdateBillingPlanParams{f.edit(t, plan), f.edit(t, plan)}
+	limits := []int{3, 7}
+	errs := make([]error, len(edits))
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range edits {
+		edits[i].PurchaseLimit, edits[i].ExpectedPurchaseLimit = &limits[i], &plan.PurchaseLimit
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, errs[i] = f.s.UpdateBillingPlan(f.ctx, edits[i])
+		}()
+	}
+	close(start)
+	wg.Wait()
+	winner := 0
+	if errs[0] != nil {
+		winner = 1
+	}
+	if errs[winner] != nil || !errors.Is(errs[1-winner], ErrBillingPlanChanged) {
+		t.Fatalf("concurrent limit edits: %v", errs)
+	}
+	current := planPurchaseCatalogEntry(t, f, plan.ID)
+	if current.PurchaseLimit != limits[winner] || current.Version != plan.Version {
+		t.Fatalf("unexpected winning edit: %+v", current)
+	}
+
+	// The failed claim rolled back. The same editor can submit again after
+	// reviewing the new limit. The first editor's retry remains a replay.
+	next := edits[1-winner]
+	next.ExpectedPurchaseLimit = &current.PurchaseLimit
+	if _, err := f.s.UpdateBillingPlan(f.ctx, next); err != nil {
+		t.Fatal(err)
+	}
+	retry := edits[winner]
+	if replay, err := f.s.UpdateBillingPlan(f.ctx, retry); err != nil || replay.PurchaseLimit != limits[winner] {
+		t.Fatalf("original replay: %+v %v", replay, err)
+	}
+	for _, changed := range []*int{nil, next.PurchaseLimit} {
+		retry.ExpectedPurchaseLimit = changed
+		if _, err := f.s.UpdateBillingPlan(f.ctx, retry); !errors.Is(err, ErrConflict) {
+			t.Fatalf("reusing the operation ID with a different precondition: %v", err)
+		}
+	}
+	if got := planPurchaseCatalogEntry(t, f, plan.ID); got.PurchaseLimit != *next.PurchaseLimit || got.Version != plan.Version {
+		t.Fatalf("replay changed the current plan: %+v", got)
+	}
+
+	invalid := f.edit(t, plan)
+	invalid.ExpectedPurchaseLimit = next.PurchaseLimit
+	if _, err := f.s.UpdateBillingPlan(f.ctx, invalid); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("precondition without a limit: %v", err)
+	}
+	invalid.PurchaseLimit = &plan.PurchaseLimit
+	for _, bad := range []int{-1, MaxPlanPurchaseLimit + 1} {
+		invalid.ExpectedPurchaseLimit = &bad
+		if _, err := f.s.UpdateBillingPlan(f.ctx, invalid); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("invalid expected limit %d: %v", bad, err)
+		}
+	}
+}
+
 // Buyers racing for the last subscriptions of a plan: exactly the limit is
 // sold, the rest are refused, and nobody deadlocks on the plan lock.
 func TestPlanPurchaseLimitConcurrentBuyersPostgresIntegration(t *testing.T) {
@@ -314,10 +382,14 @@ func TestSellerPlanPurchaseLimitPostgresIntegration(t *testing.T) {
 	// Changing only the limit neither returns the plan to review nor changes
 	// its version; listing it again keeps the limit.
 	raised := 4
-	updated, err := f.s.UpdateSellerPlan(f.ctx, SellerPlanParams{BillingWriteParams: billingIntegrationWrite(t, seller.ID, "limit", f.now),
+	edit := SellerPlanParams{BillingWriteParams: billingIntegrationWrite(t, seller.ID, "limit", f.now),
 		PlanID: approved.ID, Version: approved.Version, Name: approved.Name, Description: approved.Description, PriceUSD: approved.PriceUSD,
 		Tier: approved.Tier, PeriodDays: approved.PeriodDays, AllowanceUSD: approved.AllowanceUSD, ModelIDs: approved.ModelIDs,
-		MinPeriodCount: approved.MinPeriodCount, Active: approved.Active, PurchaseLimit: &raised})
+		MinPeriodCount: approved.MinPeriodCount, Active: approved.Active, PurchaseLimit: &raised, ExpectedPurchaseLimit: &limit}
+	if _, err := f.s.CreateSellerPlan(f.ctx, edit); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("creation accepted an expected limit: %v", err)
+	}
+	updated, err := f.s.UpdateSellerPlan(f.ctx, edit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,6 +397,19 @@ func TestSellerPlanPurchaseLimitPostgresIntegration(t *testing.T) {
 		t.Fatalf("limit edit: status %s version %d -> %d", updated.ReviewStatus, approved.Version, updated.Version)
 	}
 	assertPlanPurchases(t, updated.BillingPlan, 4, 0, 4)
+	if replay, err := f.s.UpdateSellerPlan(f.ctx, edit); err != nil || replay.PurchaseLimit != raised {
+		t.Fatalf("seller replay: %+v %v", replay, err)
+	}
+	stale := edit
+	stale.BillingWriteParams = billingIntegrationWrite(t, seller.ID, "stale limit", f.now)
+	stale.Name, stale.PurchaseLimit = "Should roll back", &limit
+	if _, err := f.s.UpdateSellerPlan(f.ctx, stale); !errors.Is(err, ErrBillingPlanChanged) {
+		t.Fatalf("stale seller edit: %v", err)
+	}
+	saved, err := f.s.SellerPlan(f.ctx, seller.ID, approved.ID)
+	if err != nil || saved.Name != approved.Name || saved.Version != approved.Version || saved.ReviewStatus != PlanReviewApproved || saved.PurchaseLimit != raised {
+		t.Fatalf("stale seller edit changed plan or review: %+v %v", saved, err)
+	}
 	delisted, err := f.s.SetSellerPlanListing(f.ctx, SetSellerPlanListingParams{BillingWriteParams: billingIntegrationWrite(t, seller.ID, "delist", f.now),
 		PlanID: updated.ID, Version: updated.Version, Active: false})
 	if err != nil || delisted.PurchaseLimit != 4 {

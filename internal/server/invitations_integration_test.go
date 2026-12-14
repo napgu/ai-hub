@@ -191,6 +191,74 @@ func TestInvitationListExpiryPostgresIntegration(t *testing.T) {
 	}
 }
 
+func TestInvitationPendingQueuePostgresIntegration(t *testing.T) {
+	f := newInvitationHTTPFixture(t)
+	ctx := context.Background()
+	created := invitationResponse(t, f.send(t, "POST", "/admin/invitations", map[string]any{
+		"kind": "member", "requires_approval": true, "max_uses": 52,
+	}, f.cookie, 201))
+	id := created["id"].(string)
+	for _, username := range []string{"early-one", "early-two"} {
+		f.send(t, "POST", "/auth/password/register", map[string]any{
+			"invitation_token": created["token"], "username": username, "display_name": "Early", "password": "test-password-123",
+		}, "", 201)
+	}
+	// Put the expired invitation and its pending applications beyond the
+	// first page of their respective unfiltered lists.
+	db := f.s.store.DB()
+	if _, err := db.ExecContext(ctx, `UPDATE invitations SET created_at=now()-interval '2 days', expires_at=now()-interval '1 day' WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO invitations(kind,token_hash,expires_at)
+		SELECT 'member',sha256(n::text::bytea),now()+interval '1 day' FROM generate_series(1,50) n`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO invitation_applications(invitation_id,username,display_name,registered_at,status,reviewed_at)
+		SELECT $1,'approved-'||n,'Approved',now(),'approved',now() FROM generate_series(1,50) n`, id); err != nil {
+		t.Fatal(err)
+	}
+	if items := f.listInvitations(t, "?offset=50"); len(items) != 1 || items[0].ID != id || items[0].Status != "expired" {
+		t.Fatalf("expected expired invitation in position 51: %+v", items)
+	}
+	checkList := func(query string, total, size int) {
+		t.Helper()
+		body := invitationResponse(t, f.send(t, "GET", "/admin/invitations?"+query, nil, f.cookie, 200))
+		items := body["invitations"].([]any)
+		if body["pending_total"] != float64(total) || len(items) != size {
+			t.Fatalf("%s: pending_total=%v, invitations=%d", query, body["pending_total"], len(items))
+		}
+		if size == 1 {
+			item := items[0].(map[string]any)
+			if item["id"] != id || item["status"] != "expired" || item["pending_count"] != float64(total) {
+				t.Fatalf("unexpected pending invitation: %+v", item)
+			}
+		}
+	}
+	checkList("include_expired=false", 2, 50)
+	checkList("include_expired=false&offset=50", 2, 0)
+	checkList("kind=group", 2, 0)
+	checkList("pending_only=true&include_expired=false", 2, 1)
+	path := "/admin/invitations/" + id + "/applications"
+	f.send(t, "GET", path+"?pending_only=bad", nil, f.cookie, 400)
+	var result struct {
+		Applications []store.InvitationApplication `json:"applications"`
+	}
+	w := f.send(t, "GET", path+"?pending_only=true", nil, f.cookie, 200)
+	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || len(result.Applications) != 2 {
+		t.Fatalf("pending applications: %s, %v", w.Body, err)
+	}
+	for i, decision := range []string{"approve", "reject"} {
+		application := result.Applications[i]
+		if application.Status != "pending" {
+			t.Fatalf("unexpected application: %+v", application)
+		}
+		f.send(t, "POST", "/admin/invitations/"+id+"/review", map[string]any{
+			"application_ids": []string{application.ID}, "decision": decision,
+		}, f.cookie, 200)
+		checkList("pending_only=true", 1-i, 1-i)
+	}
+}
+
 func TestInvitationPasswordHTTPPostgresIntegration(t *testing.T) {
 	f := newInvitationHTTPFixture(t)
 	ctx := context.Background()

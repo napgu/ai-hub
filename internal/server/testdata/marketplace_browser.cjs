@@ -108,6 +108,79 @@ async function dashboard(browser, viewport, user, hash, handler) {
   return {page, errors};
 }
 
+async function sellerRecovery(page, name) {
+  const plan = page.locator(".billing-plan-card", {hasText: "Alice 的 Claude 周卡"});
+  const pending = page.locator("#seller-plan-pending");
+  const writes = [];
+  await page.route("**/admin/me/plans/s1/listing", async route => {
+    writes.push({method: route.request().method(), body: route.request().postData()});
+    if (writes.length === 1) return route.abort("failed");
+    return route.fulfill({json: {id: "s1", active: false}});
+  });
+  await plan.getByRole("button", {name: "下架"}).click();
+  await pending.waitFor();
+  const request = JSON.parse(writes[0].body);
+  assert.ok(request.operation_id && (await pending.innerText()).includes(request.operation_id));
+  assert.equal(request.active, false);
+  assert.equal(await page.locator("#my-plan-create").isDisabled(), true);
+  assert.equal(await page.locator("#my-plans-list [data-seller-write]:enabled").count(), 0);
+  assert.equal(await plan.getByRole("button", {name: "查看用量"}).isEnabled(), true);
+  await page.locator("#my-plans-refresh").click();
+  await page.locator("#my-plans-refresh:enabled").waitFor();
+  assert.equal(await page.locator("#my-plans-list [data-seller-write]:enabled").count(), 0);
+  await page.locator("#seller-plan-check").click();
+  await page.locator("#seller-plan-finish:enabled").waitFor();
+  assert.equal(writes.length, 1);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await pending.screenshot({path: path.join(output, `marketplace-seller-pending-${name}.png`)});
+  await page.evaluate(() => { state.recently_verified = false; state.login_methods = {password: true}; });
+  await page.locator("#seller-plan-retry").click();
+  await page.locator("#reauth-dialog").waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator("#seller-plan-retry:enabled").waitFor();
+  assert.equal(writes.length, 1);
+  await page.evaluate(() => { state.recently_verified = true; });
+  await page.locator("#seller-plan-retry").click();
+  await pending.waitFor({state: "hidden"});
+  assert.deepEqual(writes, [writes[0], writes[0]]);
+  assert.equal(await page.locator("#my-plan-create").isEnabled(), true);
+
+  const edits = [];
+  await page.route("**/admin/me/plans/s1", async route => {
+    edits.push(route.request().postData());
+    if (edits.length === 1) return route.abort("failed");
+    return route.fulfill({status: 409, json: {error: {code: "billing_plan_changed", message: "changed"}}});
+  });
+  await plan.getByRole("button", {name: "编辑"}).click();
+  await page.waitForSelector("#seller-plan-models .model-picker-choice", {state: "attached"});
+  await page.locator('#seller-plan-form [name="price_usd"]').fill("7");
+  await page.locator("#seller-plan-submit").click();
+  await page.locator("#seller-plan-submit", {hasText: "重试原操作"}).waitFor();
+  assert.equal(await page.locator('#seller-plan-form [name="price_usd"]').isDisabled(), true);
+  await page.keyboard.press("Escape");
+  await pending.waitFor();
+  assert.equal(JSON.parse(edits[0]).price_usd, "7");
+  await page.locator("#seller-plan-retry").click();
+  await page.locator("#seller-plan-pending-status", {hasText: "套餐版本已变化"}).waitFor();
+  assert.deepEqual(edits, [edits[0], edits[0]]);
+  await page.locator("#seller-plan-check").click();
+  await page.locator("#seller-plan-finish:enabled").waitFor();
+  page.once("dialog", dialog => dialog.accept());
+  await page.locator("#seller-plan-finish").click();
+  await pending.waitFor({state: "hidden"});
+  assert.equal(edits.length, 2);
+
+  await page.route("**/admin/me/plans/s1/provider-scope", route => route.abort("failed"));
+  await plan.getByRole("button", {name: "供应商范围"}).click();
+  await page.locator('#billing-plan-scope-form [name="mode"]').selectOption("all");
+  await page.locator("#billing-plan-scope-submit").click();
+  await pending.waitFor();
+  assert.equal(await page.locator("#seller-plan-retry").isVisible(), false);
+  await page.evaluate(() => handleUnauthorized());
+  assert.equal(await page.evaluate(() => sellerPlanOperation === null), true);
+  assert.equal(await page.locator("#seller-plan-pending-summary").textContent(), "");
+}
+
 (async () => {
   fs.mkdirSync(output, {recursive: true});
   const browser = await chromium.launch({headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});
@@ -188,8 +261,13 @@ async function dashboard(browser, viewport, user, hash, handler) {
         await page.locator("#seller-plan-models").getByLabel("GPT 全系", {exact: true}).check();
         await page.waitForTimeout(400);
         await page.screenshot({path: path.join(output, `marketplace-seller-editor-${name}.png`)});
+        let prompt = "";
+        page.once("dialog", (dialog) => { prompt = dialog.message(); return dialog.accept(); });
         await page.keyboard.press("Escape");
+        await page.locator("#seller-plan-dialog").waitFor({state: "hidden"});
+        assert.match(prompt, /放弃修改/);
       }
+      await sellerRecovery(page, name);
       assert.deepEqual(errors, []);
       await page.close();
       // With the Owner's permission, buyer names show beside the numbers.
@@ -237,10 +315,14 @@ async function dashboard(browser, viewport, user, hash, handler) {
       assert.equal(await page.locator("#market-review-badge").textContent(), "1");
       assert.ok(await page.locator("#market-settings-form input[name=sellers_see_buyer_names]").isChecked());
       const bobRow = page.locator("#market-seller-plans-body tr", {hasText: "Bob 的 GPT 日卡"});
+      await bobRow.getByRole("button", {name: "强制下架"}).click();
+      await bobRow.locator(".action-feedback", {hasText: "请填写原因"}).waitFor();
+      assert.equal(writes.length, 0);
       await bobRow.getByRole("button", {name: "设为信任成员"}).click();
       await page.locator("#market-message", {hasText: "已信任卖家「Bob」"}).waitFor();
       assert.deepEqual(writes[0], {path: "/admin/market/sellers/bob-id/trust", method: "PUT", body: {trusted: true}});
       await page.locator("#market-seller-plans-body tr", {hasText: "Bob 的 GPT 日卡"}).getByRole("button", {name: "取消信任"}).waitFor();
+      assert.equal(await page.locator(".action-feedback").count(), 0);
       await page.screenshot({path: path.join(output, `marketplace-owner-${name}.png`), fullPage: true});
       await page.locator('[aria-labelledby="market-seller-plans-title"]').screenshot({path: path.join(output, `marketplace-owner-trust-${name}.png`)});
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));

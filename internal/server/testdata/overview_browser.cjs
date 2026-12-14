@@ -11,7 +11,7 @@ const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
 const application = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const initial = {user: {id: "owner", username: "owner", display_name: "管理员示例", role: "owner", status: "active"},
   recently_verified: true, login_methods: {password: true}, devices: [{id: "device", name: "工作设备", status: "active"}], projects: [],
-  api_keys: [{id: "key", name: "开发凭证", key_prefix: "gw_demo", status: "active", last_used_at: "2026-09-29T06:00:00Z"}], passkeys: []};
+  api_keys: [{id: "key", device_id: "device", name: "开发凭证", key_prefix: "gw_demo", status: "active", last_used_at: "2026-09-29T06:00:00Z"}], passkeys: []};
 const ownBilling = (id) => ({user: {id, username: id}, cash_balance_usd: id === "member" ? "48.75" : "123.456789123456", source_disabled: {},
   subscriptions: {
     day: {enabled: true, remaining_usd: "9.21", quota_usd: "20", period_count: 3, current_period_number: 1, expires_at: "2099-10-01T00:00:00Z", period_ends_at: "2099-09-29T00:00:00Z"},
@@ -24,12 +24,59 @@ const usage = {summary: {requests: 128, tokens: 180234, error_rate: 2 / 128, cha
     RequestedAt: `2026-09-29T06:${String(50 - index).padStart(2, "0")}:00Z`, State: index === 3 ? "failed" : "completed", HTTPStatus: index === 3 ? 503 : 200,
     DeviceID: "device", APIKeyID: "key", KeyPrefix: "gw_demo", InputTokens: 110, OutputTokens: 45}))};
 
+async function checkMoneyDialog(page) {
+  const cash = page.locator("#overview-cash button");
+  const dialog = page.locator("#money-dialog");
+  await page.evaluate(() => {
+    window.originalCopyText = copyText;
+    window.copiedAmounts = [];
+    copyText = async (value) => { window.copiedAmounts.push(value); };
+  });
+  await cash.press("Enter");
+  assert.equal(await dialog.isVisible(), true);
+  assert.equal(await dialog.locator("#money-currency").innerText(), "USD");
+  assert.equal(await dialog.locator("#money-value").innerText(), "123.456789123456");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "money-copy");
+  await page.keyboard.press("Enter");
+  await dialog.getByText("已复制完整数值。").waitFor();
+  assert.equal(await dialog.locator(".form-message").getAttribute("data-kind"), "ok");
+  assert.deepEqual(await page.evaluate(() => window.copiedAmounts), ["123.456789123456"]);
+  await page.screenshot({path: path.join(screenshots, "money-exact-desktop.png"), animations: "disabled"});
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.getElementById("money-value").textContent);
+  assert.equal(await cash.evaluate((node) => document.activeElement === node), true);
+
+  await page.setViewportSize({width: 320, height: 700});
+  await page.evaluate(() => {
+    copyText = async () => { throw new Error("untrusted exception"); };
+    renderOverviewBilling({cash_balance_usd: "999999999999999999.999999999999"});
+  });
+  assert.equal(await cash.textContent(), "≈US$1,000,000,000,000,000,000.00");
+  await cash.click();
+  await dialog.locator("#money-copy").click();
+  await dialog.getByText(/复制失败/).waitFor();
+  assert.doesNotMatch(await dialog.innerText(), /untrusted/);
+  assert.equal(await dialog.locator("#money-value").textContent(), "999999999999999999.999999999999");
+  assert.equal(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth), true);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.screenshot({path: path.join(screenshots, "money-exact-320.png"), animations: "disabled"});
+  await dialog.locator("[data-close]").click();
+  await page.waitForFunction(() => !document.getElementById("money-value").textContent);
+  await page.evaluate(() => {
+    copyText = window.originalCopyText;
+    renderOverviewBilling(overviewSnapshots.billing);
+  });
+  await page.setViewportSize({width: 1440, height: 1080});
+}
+
 async function main() {
   fs.mkdirSync(screenshots, {recursive: true});
   const browser = await chromium.launch({headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});
   try {
     const page = await browser.newPage({viewport: {width: 1440, height: 1080}, locale: "zh-CN"});
     const errors = [], calls = [];
+    const newcomer = {...initial, user: {...initial.user, role: "member", id: "new", username: "new"}, devices: [], api_keys: []};
+    let recent = usage;
     let actor = "owner", failAGY = false, delayNextBilling = false, releaseBilling;
     page.on("pageerror", (error) => errors.push(error.message));
     await page.route("**/*", async (route) => {
@@ -51,7 +98,20 @@ async function main() {
         }
         return send(ownBilling(actor));
       }
-      if (url.pathname === "/admin/usage") return send(usage);
+      if (url.pathname === "/admin/state") return send(actor === "new" ? newcomer : initial);
+      if (url.pathname === "/admin/devices") {
+        assert.equal(route.request().postDataJSON().name, "工作设备");
+        newcomer.devices = initial.devices;
+        return send(initial.devices[0]);
+      }
+      if (url.pathname === "/admin/api-keys") {
+        assert.equal(route.request().postDataJSON().device_id, "device");
+        newcomer.api_keys = [{...initial.api_keys[0], last_used_at: null, expires_at: "2099-01-01T00:00:00Z",
+          secret_available: true, model_allowlist: ["test-" + "a".repeat(130)]}];
+        return send({api_key: "gw_synthetic", prefix: "gw_demo"});
+      }
+      if (url.pathname === "/admin/usage") return send(recent);
+      if (url.pathname === "/admin/usage/models") return send({models: [], total: {requests: 0, tokens: 0, charged_usd: "0"}});
       if (url.pathname === "/admin/usage/global") return send({summary: {usage: {tokens: 9012345, requests: 2010, actual_cost_usd: "128.123456789", unpriced_tokens: 45}, pricing_coverage: "0.99", active_users: 7, total_users: 12}});
       if (url.pathname === "/admin/upstream-accounts") return send({accounts: [account, {...account, status: "unavailable"}]});
       if (url.pathname === "/admin/antigravity-accounts") return failAGY ? send({error: {message: "模拟 Antigravity 加载失败"}}, 503) : send({accounts: [account]});
@@ -62,7 +122,9 @@ async function main() {
     await page.goto("http://127.0.0.1:8765/#overview");
     await page.evaluate((value) => { bindUI(); initializeDateFilters(); renderState(value); setConnection("已连接", "ok"); }, initial);
     await page.waitForFunction(() => Object.values(overviewSnapshots).filter(Boolean).length === 7);
-    assert.equal(await page.locator("#overview-cash").textContent(), "US$123.456789123456");
+    assert.equal(await page.locator("#overview-cash").textContent(), "≈US$123.46");
+    assert.match(await page.locator("#overview-cash button").getAttribute("title"), /US\$123\.456789123456/);
+    await checkMoneyDialog(page);
     assert.equal(await page.locator("#overview-recent-requests .overview-request-row").count(), 5);
     assert.equal(await page.locator("#onboarding-complete").isVisible(), true);
     assert.match(await page.locator("#overview-codex-accounts").textContent(), /1 可用.*1 不可用/);
@@ -70,7 +132,7 @@ async function main() {
     await page.evaluate(() => { billingUserID = "other"; billingDetail = {user: {id: "other"}, cash_balance_usd: "99999"}; upstreamAccountProvider = "antigravity"; });
     await page.locator("#overview-refresh").click();
     await page.waitForFunction(() => document.getElementById("overview-refresh").disabled === false);
-    assert.equal(await page.locator("#overview-cash").textContent(), "US$123.456789123456");
+    assert.match(await page.locator("#overview-cash button").getAttribute("title"), /US\$123\.456789123456/);
     assert.equal(await page.evaluate(() => billingUserID), "other");
     for (const width of [1440, 390, 320]) {
       await page.setViewportSize({width, height: width === 1440 ? 1080 : 844});
@@ -104,6 +166,89 @@ async function main() {
     await page.locator("[data-overview-usage]").first().click();
     await page.waitForURL("**/#usage");
     assert.equal(await page.locator("#usage-filter [name=user_id]").inputValue(), "");
+    actor = "new";
+    recent = {summary: {requests: 0}, requests: []};
+    await page.evaluate(() => { location.hash = "overview"; });
+    await page.locator('[data-section="overview"]').waitFor();
+    await page.evaluate((value) => renderState(value), newcomer);
+    await page.waitForFunction(() => overviewSnapshots.billing?.user.id === "new" && overviewSnapshots.usage);
+    const start = page.locator("#overview-start");
+    const progress = (n) => page.waitForFunction((step) => document.getElementById("onboarding-progress").textContent === step + " / 3", n);
+    await progress(0);
+    for (const width of [1440, 851, 850, 320, 390]) {
+      await page.setViewportSize({width, height: 844});
+      await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, [850, 390].includes(width) ? "dark" : "light");
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `onboarding overflow at ${width}`);
+      assert.ok(await page.evaluate(() => document.querySelector("#onboarding").getBoundingClientRect().bottom <= innerHeight), `steps below fold at ${width}`);
+      await page.screenshot({path: path.join(screenshots, `onboarding-${width}.png`), animations: "disabled"});
+    }
+    await start.click();
+    await page.fill("#device-form input[name=name]", "工作设备");
+    await page.click("#device-form button[type=submit]");
+    await progress(1);
+    await start.click();
+    await page.fill("#key-form input[name=name]", "开发凭证");
+    await page.click("#key-form button[type=submit]");
+    await page.click("#save-secret");
+    await progress(2);
+    assert.equal(await page.locator("#secret-value").textContent(), "");
+    for (const name of ["codex", "claude", "agy", "opencode"]) {
+      await page.click(`[data-setup-client="${name}"]`);
+      await page.locator(`#guide-panel-${name}`).waitFor();
+      assert.equal(await page.locator(`#guide-tab-${name}`).getAttribute("aria-selected"), "true");
+      assert.equal(await page.evaluate(() => scrollY), 0);
+      await page.goBack();
+      await page.locator("#overview-onboarding").waitFor();
+    }
+    await start.click();
+    await page.locator('[data-section="guide"]').waitFor();
+    const offset = await page.evaluate(() => { scrollTo(0, 670); return scrollY; });
+    assert.ok(offset > 0);
+    await page.evaluate(() => { location.hash = "resources"; });
+    await page.locator('[data-section="resources"]').waitFor();
+    assert.equal(await page.evaluate(() => scrollY), 0);
+    await page.goBack();
+    await page.waitForFunction((value) => scrollY === value, offset);
+    await page.evaluate(() => { location.hash = "keys"; });
+    await page.locator("#resources-keys").waitFor();
+    assert.ok(await page.evaluate(() => document.querySelector("#resources-keys").getBoundingClientRect().top < innerHeight));
+    const key = page.locator("#keys .key-card");
+    assert.match(await key.innerText(), /开发凭证.*|活跃/);
+    assert.match(await key.innerText(), /到期：2099/);
+    assert.equal(await key.getByRole("button", {name: "查看", exact: true}).isVisible(), true);
+    assert.equal(await key.locator(".list-detail").isVisible(), false);
+    await key.locator("summary").focus();
+    await page.keyboard.press("Enter");
+    assert.match(await key.locator(".list-detail").innerText(), /工作设备[\s\S]*test-aaa/);
+    await page.setViewportSize({width: 320, height: 844});
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await page.screenshot({path: path.join(screenshots, "key-details-320.png"), animations: "disabled"});
+    await page.evaluate(() => renderAPIKeys());
+    assert.equal(await key.locator(".list-detail").isVisible(), true);
+    recent = {summary: {requests: 1}, requests: [usage.requests[3]]};
+    await page.evaluate(() => { location.hash = "overview"; });
+    await page.waitForFunction(() => document.querySelector("#overview-start").textContent === "查看调用记录");
+    await start.click();
+    await page.locator('[data-section="usage"]').waitFor();
+    assert.equal(await page.locator("#usage-filter [name=api_key_id]").inputValue(), "key");
+    recent = usage;
+    await page.goBack();
+    await page.locator("#onboarding-complete").waitFor();
+    assert.equal(await page.locator("#overview-onboarding").isVisible(), false);
+    // A second tab disabled the only key. Old successful requests must not keep setup complete.
+    const beforeRefresh = calls.length;
+    newcomer.api_keys[0].status = "disabled";
+    await page.click("#overview-refresh");
+    await progress(1);
+    await page.waitForFunction(() => !document.getElementById("overview-refresh").disabled);
+    assert.deepEqual(calls.slice(beforeRefresh).sort(), ["/admin/billing/me", "/admin/state", "/admin/usage"]);
+    newcomer.api_keys[0].status = "active";
+    newcomer.api_keys[0].has_successful_request = true;
+    recent = {summary: {requests: 0}, requests: []};
+    await page.click("#overview-refresh");
+    await progress(3);
+    await page.waitForFunction(() => !document.getElementById("overview-refresh").disabled);
+    assert.equal(await page.locator("#onboarding-complete").isVisible(), true);
     assert.deepEqual(errors, []);
     console.log("Overview browser regression passed; synthetic screenshots:", screenshots);
   } finally { await browser.close(); }

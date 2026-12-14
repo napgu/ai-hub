@@ -1,6 +1,9 @@
 # 客户端配置
 
-管理界面「使用指导」默认打开 OpenCode 指南。其他客户端在标签栏下方先列出公共准备（Gateway 地址常显，准备步骤可折叠），再按操作系统展示安装步骤。
+管理界面「使用指导」默认打开 OpenCode 的「快速配置」。选择客户端和操作系统后，可切换「手动配置」查看本机路径和可复制的配置示例。两种方式都不在网页中填写 Key。请先备份已有文件，保留无关字段，只在本机设置凭据。
+
+- 快速配置提供 Windows OpenCode 脚本或 Codex、Claude Code、agy 的 Node.js 命令。可展开查看命令和配置位置，再复制执行。OpenCode 在 macOS 和 Linux 没有本站自动脚本，直接按示例接入。
+- 手动配置按所选系统展示文件和变量。Codex 的 CLI 安装仍需 npm。Claude Code 与 agy 手动配置无需运行本站配置器。桌面端和 IDE 扩展的补充说明位于对应 CLI 下方。
 
 | 客户端 | CLI | 桌面端 | IDE 扩展 |
 | --- | --- | --- | --- |
@@ -9,10 +12,11 @@
 | Claude | Claude Code | 第三方工具 CC Switch | VS Code Claude Code 扩展 |
 | Google Antigravity | agy CLI | 不提供 | 不提供 |
 
-Codex、Claude 和 Google Antigravity 的操作系统标签为 Windows、macOS 和 Linux，只切换与系统相关的安装命令和路径说明；
-配置命令对三种系统相同。页面按浏览器平台（`navigator.userAgentData.platform`、
+所有客户端都可切换 Windows、macOS 和 Linux。OpenCode 仅在 Windows 下显示桌面端配置脚本。
+Codex、Claude 和 Google Antigravity 各自的快速配置命令在三种系统上相同。
+页面按浏览器平台（`navigator.userAgentData.platform`、
 `navigator.platform`、`userAgent`）选择初始系统，无法识别时使用 Windows。所选标签只
-保存在页面内存中，刷新数据不会重置，也不写入浏览器存储。两组标签都支持方向键、
+保存在页面内存中，刷新数据不会重置，也不写入浏览器存储。三组标签都支持方向键、
 Home 和 End。
 
 复制的一键配置命令会使用当前站点地址，并在终端提示输入 Gateway API Key；Key 不进入
@@ -20,7 +24,7 @@ Home 和 End。
 
 ## OpenCode
 
-1. 在「使用指导 → OpenCode」下载 [OpenCode 最新版 Windows 桌面端](https://opencode.ai/download)，按 Windows 的系统类型选择 x64 或 ARM64。
+1. 在「使用指导 → OpenCode → Windows」下载 [OpenCode 最新版 Windows 桌面端](https://opencode.ai/download)，按 Windows 的系统类型选择 x64 或 ARM64。
 2. 在「API Keys」创建或查看当前设备的 Gateway Key。点击「下载配置脚本」，从本站当前支持的模型目录中选择 Plan 规划和 Build 写代码的模型。Plan 优先预选 `gpt-6.2-astra`，Build 优先预选 `gpt-6-astra`。目录缺少首选模型时会预选其他模型，两种模式也可以使用同一个模型。
 3. 用 Windows PowerShell 运行下载的 `configure-opencode.ps1`，按提示输入 Gateway Key。下载文件带有站点地址、当时的本站模型目录和两项默认模型。脚本备份并合并用户配置，将 Key 单独保存在本机。本站在实际模型请求时校验 Key、账号权限和额度。
 4. 完全退出并重新打开 OpenCode，创建会话，在模型选择器核对本次请求的模型。OpenCode V2 的会话会单独记住选中的模型，使用已有会话时也可在模型选择器手动切换。到「使用统计」可以核对实际请求所用模型。
@@ -33,11 +37,13 @@ Home 和 End。
 
 VS Code 的 [OpenCode 扩展](https://marketplace.visualstudio.com/items?itemName=sst-dev.opencode)
 在集成终端运行 CLI。Windows 可在 PowerShell 或 CMD 执行 `npm install -g @opencode/cli`。
-Linux 的安装和用户级配置示例见 [OpenCode 安装](https://opencode.ai/download)和[供应商配置](https://opencode.ai/docs/providers/#custom)。
+macOS 和 Linux 用户按所选系统的说明[安装 OpenCode CLI](https://opencode.ai/download)，
+在启动环境中设置 `GATEWAY_API_KEY`，再将指南中的[供应商配置](https://opencode.ai/docs/providers/#custom)
+合并到 `~/.config/opencode/opencode.jsonc`。把示例中的模型 ID 换成当前 Key 有权使用的 GPT 模型。
 
 ## 公共准备
 
-1. 安装 [Node.js LTS](https://nodejs.org/en/download)，其中包含 npm。
+1. 使用 npm 或本站配置命令时，安装 [Node.js LTS](https://nodejs.org/en/download)，其中包含 npm。
 2. Windows 按 Win+R，输入 `cmd` 并回车；macOS / Linux 打开终端。安装后重新打开
    终端，运行 `node --version` 和 `npm --version` 确认安装成功。
 3. 为当前设备创建独立 API Key，并确认账号与 Key 的模型权限。需要区分项目时设置
