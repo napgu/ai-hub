@@ -16,20 +16,21 @@ var (
 )
 
 type UpdateUserProfileParams struct {
-	UserID             string
-	SessionID          string
-	Username           *string
-	DisplayName        *string
-	VerificationMaxAge time.Duration
-	SourceIP           string
-	RequestID          string
+	UserID                    string
+	SessionID                 string
+	Username                  *string
+	DisplayName               *string
+	RecentVerificationEnabled *bool
+	VerificationMaxAge        time.Duration
+	SourceIP                  string
+	RequestID                 string
 }
 
 // UpdateUserProfile keeps ownership anchored to the user ID. The row update and
 // its audit event commit together; a name conflict cannot partially save either
 // field. The current session is checked again after acquiring the user lock.
 func (s *Store) UpdateUserProfile(ctx context.Context, params UpdateUserProfileParams) (User, error) {
-	if params.UserID == "" || params.SessionID == "" || (params.Username == nil && params.DisplayName == nil) {
+	if params.UserID == "" || params.SessionID == "" || (params.Username == nil && params.DisplayName == nil && params.RecentVerificationEnabled == nil) {
 		return User{}, ErrInvalid
 	}
 	if params.VerificationMaxAge <= 0 {
@@ -45,13 +46,15 @@ func (s *Store) UpdateUserProfile(ctx context.Context, params UpdateUserProfileP
 		if err != nil {
 			return mapDBError("lock profile session", err)
 		}
+		// Use the locked row's old setting. A concurrent enable must protect
+		// both a rename and an attempt to turn verification back off.
+		disabling := params.RecentVerificationEnabled != nil && !*params.RecentVerificationEnabled
+		requireVerification := previous.RequiresRecentVerification() && (params.Username != nil || disabling)
 		checkAuthorization := func(now time.Time) error {
 			if session.RevokedAt != nil || !session.IdleExpiresAt.After(now) || !session.AbsoluteExpiresAt.After(now) {
 				return ErrNotFound
 			}
-			// Only the Owner renames with a recent verification; a member's
-			// signed-in session is enough.
-			if params.Username != nil && previous.Role != UserRoleMember && (session.RecentlyVerifiedAt == nil || session.RecentlyVerifiedAt.After(now) || !session.RecentlyVerifiedAt.Add(params.VerificationMaxAge).After(now)) {
+			if requireVerification && !session.RecentlyVerified(now, params.VerificationMaxAge) {
 				return ErrProfileVerificationRequired
 			}
 			return nil
@@ -67,8 +70,13 @@ func (s *Store) UpdateUserProfile(ctx context.Context, params UpdateUserProfileP
 		if params.DisplayName != nil {
 			displayName = *params.DisplayName
 		}
-		user, err = scanUser(tx.QueryRowContext(ctx, `UPDATE users SET username=$2, display_name=$3, updated_at=$4 WHERE id=$1 RETURNING `+userColumns,
-			params.UserID, username, displayName, now))
+		enabled := previous.RecentVerificationEnabled
+		if params.RecentVerificationEnabled != nil {
+			enabled = *params.RecentVerificationEnabled
+		}
+		user, err = scanUser(tx.QueryRowContext(ctx, `UPDATE users SET username=$2, display_name=$3, updated_at=$4,
+			recent_verification_enabled=$5 WHERE id=$1 RETURNING `+userColumns,
+			params.UserID, username, displayName, now, enabled))
 		if err != nil {
 			var pgErr *pgconn.PgError
 			if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "users_username_lower_key" {
@@ -76,7 +84,11 @@ func (s *Store) UpdateUserProfile(ctx context.Context, params UpdateUserProfileP
 			}
 			return mapDBError("update profile", err)
 		}
-		metadata, err := marshalSafeMetadata(map[string]any{"username_changed": username != previous.Username, "display_name_changed": displayName != previous.DisplayName})
+		changes := map[string]any{"username_changed": username != previous.Username, "display_name_changed": displayName != previous.DisplayName}
+		if params.RecentVerificationEnabled != nil {
+			changes["recent_verification_enabled"] = enabled
+		}
+		metadata, err := marshalSafeMetadata(changes)
 		if err != nil {
 			return err
 		}

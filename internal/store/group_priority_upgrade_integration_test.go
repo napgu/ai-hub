@@ -62,7 +62,7 @@ func TestGroupPriorityMigrationPreservesLegacyPostgresIntegration(t *testing.T) 
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	s.now = func() time.Time { return now }
-	u, d, k := billingIntegrationPrincipal(t, ctx, s, "priority-upgrade-"+id)
+	u, d, k := legacyBillingPrincipal(t, ctx, s, "priority-upgrade-"+id)
 	groupID, _ := newUUID()
 	groupPeriodID, _ := newUUID()
 	subscriptionID, _ := newUUID()

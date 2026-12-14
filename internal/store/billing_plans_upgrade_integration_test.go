@@ -63,7 +63,7 @@ func TestBillingPlanMigrationPreservesLegacyPostgresIntegration(t *testing.T) {
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	s.now = func() time.Time { return now }
-	user := globalUsageIntegrationUser(t, ctx, s, "multi-legacy", UserRoleMember)
+	user := legacyIntegrationUser(t, ctx, s, "multi-legacy", UserRoleMember)
 	start := now.Add(-time.Hour)
 	subscriptionID, _ := newUUID()
 	periodID, _ := newUUID()

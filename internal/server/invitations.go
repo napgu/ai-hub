@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -28,6 +29,12 @@ type invitationView struct {
 	Status           string     `json:"status"`
 }
 
+// Application counts awaiting review are only for the Owner's invitation list.
+type invitationListItem struct {
+	invitationView
+	PendingCount int `json:"pending_count"`
+}
+
 func publicInvitation(value store.Invitation, now time.Time) invitationView {
 	if value.UsedAt != nil && value.UsedCount == 0 {
 		value.UsedCount = 1
@@ -49,16 +56,16 @@ func publicInvitation(value store.Invitation, now time.Time) invitationView {
 	}
 }
 
-func invitationPagination(r *http.Request) (int, int, error) {
+func invitationPagination(query url.Values) (int, int, error) {
 	limit, offset := 50, 0
 	var err error
-	if raw := r.URL.Query().Get("limit"); raw != "" {
+	if raw := query.Get("limit"); raw != "" {
 		limit, err = strconv.Atoi(raw)
 		if err != nil || limit < 1 || limit > 100 {
 			return 0, 0, store.ErrInvalid
 		}
 	}
-	if raw := r.URL.Query().Get("offset"); raw != "" {
+	if raw := query.Get("offset"); raw != "" {
 		offset, err = strconv.Atoi(raw)
 		if err != nil || offset < 0 {
 			return 0, 0, store.ErrInvalid
@@ -67,27 +74,50 @@ func invitationPagination(r *http.Request) (int, int, error) {
 	return limit, offset, nil
 }
 
+func invitationListFilter(r *http.Request, now time.Time) (store.InvitationFilter, error) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return store.InvitationFilter{}, store.ErrInvalid
+	}
+	limit, offset, err := invitationPagination(query)
+	if err != nil {
+		return store.InvitationFilter{}, err
+	}
+	filter := store.InvitationFilter{Kind: query.Get("kind"), GroupID: query.Get("group_id"), Limit: limit, Offset: offset}
+	// Older clients omit this parameter and expect the complete history.
+	if values, ok := query["include_expired"]; ok {
+		if len(values) != 1 || (values[0] != "false" && values[0] != "true") {
+			return store.InvitationFilter{}, store.ErrInvalid
+		}
+		if values[0] == "false" {
+			filter.ExcludeExpiredAt = &now
+		}
+	}
+	return filter, nil
+}
+
 func (s *Server) invitationsJSON(w http.ResponseWriter, r *http.Request) {
-	limit, offset, err := invitationPagination(r)
+	now := time.Now().UTC()
+	filter, err := invitationListFilter(r, now)
 	if err != nil {
 		s.invitationError(w, r, "list invitations", err)
 		return
 	}
-	values, err := s.store.ListInvitations(r.Context(), r.URL.Query().Get("kind"), r.URL.Query().Get("group_id"), limit, offset)
+	values, err := s.store.ListInvitations(r.Context(), filter)
 	if err != nil {
 		s.invitationError(w, r, "list invitations", err)
 		return
 	}
-	result := make([]invitationView, 0, len(values))
+	result := make([]invitationListItem, 0, len(values))
 	for _, value := range values {
-		result = append(result, publicInvitation(value, time.Now().UTC()))
+		result = append(result, invitationListItem{invitationView: publicInvitation(value.Invitation, now), PendingCount: value.PendingCount})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"invitations": result, "limit": limit, "offset": offset})
+	writeJSON(w, http.StatusOK, map[string]any{"invitations": result, "limit": filter.Limit, "offset": filter.Offset})
 }
 
 func (s *Server) invitationApplicationsJSON(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	limit, offset, err := invitationPagination(r)
+	limit, offset, err := invitationPagination(r.URL.Query())
 	if err != nil || !validGroupID(id) {
 		s.invitationError(w, r, "list invitation applications", store.ErrInvalid)
 		return

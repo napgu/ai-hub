@@ -45,6 +45,7 @@ func TestMarketplacePlansHTTPPostgresIntegration(t *testing.T) {
 		"max_accounts_per_user": 4, "max_plans_per_user": 2, "allow_member_suppliers": false, "sellers_see_buyer_names": false, "max_egress_servers_per_user": 1,
 		"revision": settings["revision"]}, f.cookie, 200))
 	f.send(t, "PUT", trustPath, map[string]any{"trusted": true}, aliceCookie, 403)
+	f.enableRecentVerification(t, f.cookie)
 	if _, err := f.s.store.DB().ExecContext(ctx, `UPDATE sessions SET recently_verified_at=now()-interval '6 minutes' WHERE user_id=$1`, f.owner.ID); err != nil {
 		t.Fatal(err)
 	}

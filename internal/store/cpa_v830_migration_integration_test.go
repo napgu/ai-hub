@@ -109,8 +109,8 @@ func TestCPAV830ModelMigrationPostgresIntegration(t *testing.T) {
 	if err := s.SyncModelAccessCatalog(ctx, append(slices.Clone(removed), unchanged)); err != nil {
 		t.Fatal(err)
 	}
-	user, device, key := billingIntegrationPrincipal(t, ctx, s, "cpa-v830")
-	disabled := globalUsageIntegrationUser(t, ctx, s, "cpa-v830-disabled", UserRoleMember)
+	user, device, key := legacyBillingPrincipal(t, ctx, s, "cpa-v830")
+	disabled := legacyIntegrationUser(t, ctx, s, "cpa-v830-disabled", UserRoleMember)
 	if err := s.DisableUser(ctx, disabled.ID, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestCPAV830ModelMigrationPostgresIntegration(t *testing.T) {
 		WHERE setting='multiplier' AND model=$1`, added[0]).Scan(&snapshotMultiplier); err != nil || snapshotMultiplier != "1" {
 		t.Fatalf("missing default multiplier snapshot: %q %v", snapshotMultiplier, err)
 	}
-	future := globalUsageIntegrationUser(t, ctx, s, "cpa-v830-future", UserRoleMember)
+	future := legacyIntegrationUser(t, ctx, s, "cpa-v830-future", UserRoleMember)
 	for _, model := range added {
 		if err := s.RequireModelAccess(ctx, future.ID, model); err != nil {
 			t.Fatalf("new user did not inherit %s: %v", model, err)

@@ -15,15 +15,26 @@ type rowScanner interface {
 }
 
 const userColumns = `id, username, display_name, webauthn_user_id, role, status,
-	created_at, updated_at, disabled_at, last_login_at`
+	created_at, updated_at, disabled_at, last_login_at, recent_verification_enabled`
 
 func scanUser(row rowScanner) (User, error) {
 	var user User
 	err := row.Scan(
 		&user.ID, &user.Username, &user.DisplayName, &user.WebAuthnUserID, &user.Role, &user.Status,
 		&user.CreatedAt, &user.UpdatedAt, &user.DisabledAt, &user.LastLoginAt,
+		&user.RecentVerificationEnabled,
 	)
 	return user, err
+}
+
+// RequiresRecentVerification applies the account preference to known roles.
+// An unexpected role must never bypass identity verification.
+func (u User) RequiresRecentVerification() bool {
+	return u.RecentVerificationEnabled || (u.Role != UserRoleOwner && u.Role != UserRoleMember)
+}
+
+func (s Session) RecentlyVerified(now time.Time, maxAge time.Duration) bool {
+	return s.RecentlyVerifiedAt != nil && !s.RecentlyVerifiedAt.After(now) && now.Sub(*s.RecentlyVerifiedAt) < maxAge
 }
 
 type CreateUserParams struct {

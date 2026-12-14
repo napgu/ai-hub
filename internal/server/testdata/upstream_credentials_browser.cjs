@@ -48,6 +48,7 @@ async function open(browser, viewport, {verified = true} = {}) {
     for (const [name, type] of [["style.css", "text/css"], ["theme.js", "application/javascript"], ["favicon.svg", "image/svg+xml"]]) {
       if (url.pathname === `/static/${name}`) return send(fs.readFileSync(path.join(assets, name), "utf8"), 200, type);
     }
+    if (url.pathname === "/admin/state") return send({user: {id: "owner"}, recent_verification_required: true, recently_verified: world.verified, login_methods: {password: true}});
     if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
     if (url.pathname === "/admin/egress-servers") return send({servers: [node], version: 1, runtime: {ready: true, applied_version: 1}});
     if (Object.hasOwn(listPaths, url.pathname)) {

@@ -102,7 +102,7 @@ func TestBillingPlanWriteRoutesEnforceBrowserSessionRecentVerificationAndOwner(t
 			{name: "cross site", origin: "https://gateway.example", site: "cross-site", code: "cross_site_request", status: 403},
 			{name: "no session", origin: "https://gateway.example", code: "session_required", status: 401},
 			{name: "unverified owner", origin: "https://gateway.example", cookie: true, role: store.UserRoleOwner, code: "recent_identity_verification_required", status: 403},
-			// A member's signed-in session is enough; only the Owner verifies again.
+			// These fixtures opt the Owner in and leave the member opted out.
 			{name: "unverified member", origin: "https://gateway.example", cookie: true, role: store.UserRoleMember, code: "invalid_billing_operation", status: 400},
 			{name: "expired verification", origin: "https://gateway.example", cookie: true, role: store.UserRoleOwner, verified: true, age: 6 * time.Minute, code: "recent_identity_verification_required", status: 403},
 			{name: "verified member", origin: "https://gateway.example", cookie: true, role: store.UserRoleMember, verified: true, code: "invalid_billing_operation", status: 400},

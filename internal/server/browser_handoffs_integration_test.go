@@ -168,6 +168,14 @@ func TestBrowserHandoffOwnershipAndRecentAuthPostgresIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkHandoff := func(want int) {
+		t.Helper()
+		response := f.send(t, "POST", "/admin/browser-handoffs", map[string]any{"api_key_id": key.ID}, token.Token, want)
+		if want == 403 && !strings.Contains(response.Body.String(), "recent_identity_verification_required") {
+			t.Fatalf("unexpected handoff rejection: %s", response.Body)
+		}
+	}
+	checkHandoff(201)
 	// Only one Owner is active at a time: make the other user the Owner.
 	setRole := func(id, role string) {
 		t.Helper()
@@ -177,14 +185,13 @@ func TestBrowserHandoffOwnershipAndRecentAuthPostgresIntegration(t *testing.T) {
 	}
 	setRole(f.owner.ID, store.UserRoleMember)
 	setRole(other.ID, store.UserRoleOwner)
-	response := f.send(t, "POST", "/admin/browser-handoffs", map[string]any{"api_key_id": key.ID}, token.Token, 403)
-	if !strings.Contains(response.Body.String(), "recent_identity_verification_required") {
-		t.Fatal("new Owner session did not require reauthentication")
-	}
-	// Only the Owner verifies again: the same session of a member is enough.
+	checkHandoff(201)
+	f.enableRecentVerification(t, token.Token)
+	checkHandoff(403)
+	// The account's protection survives a role change on the same session.
 	setRole(other.ID, store.UserRoleMember)
 	setRole(f.owner.ID, store.UserRoleOwner)
-	f.send(t, "POST", "/admin/browser-handoffs", map[string]any{"api_key_id": key.ID}, token.Token, 201)
+	checkHandoff(403)
 	// An attacker cannot select a launch URL by sending extra fields.
 	raw, _ := json.Marshal(map[string]any{"api_key_id": key.ID, "launch_url": "https://evil.example"})
 	request := httptest.NewRequest("POST", "/admin/browser-handoffs", strings.NewReader(string(raw)))

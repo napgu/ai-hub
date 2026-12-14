@@ -321,7 +321,7 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) {
 	})
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"id": key.ID, "api_key": generated.Token, "prefix": generated.Prefix,
-		"expires_at": key.ExpiresAt, "warning": "请安全保存 API Key；之后可在二次验证后再次查看。",
+		"expires_at": key.ExpiresAt, "warning": "请安全保存 API Key，之后可在控制台再次查看。",
 	})
 }
 
@@ -518,14 +518,11 @@ func (s *Server) adminState(w http.ResponseWriter, r *http.Request) {
 	}
 	session := sessionFrom(r.Context())
 	now := time.Now().UTC()
-	recent := false
+	recent := session.RecentlyVerified(now, s.config.ReauthMaxAge)
 	var verificationExpires *time.Time
-	if session.RecentlyVerifiedAt != nil {
+	if recent {
 		value := session.RecentlyVerifiedAt.Add(s.config.ReauthMaxAge)
-		if !session.RecentlyVerifiedAt.After(now) && value.After(now) {
-			recent = true
-			verificationExpires = &value
-		}
+		verificationExpires = &value
 	}
 	response := newAdminStateResponse(
 		user, devices, projects, keys, credentials, methods, recent, verificationExpires,
@@ -562,8 +559,7 @@ type adminStateResponse struct {
 	LoginMethods                store.LoginMethods    `json:"login_methods"`
 	RecentlyVerified            bool                  `json:"recently_verified"`
 	RecentVerificationExpiresAt *time.Time            `json:"recent_verification_expires_at"`
-	// RecentVerificationRequired: sensitive writes by this user need a
-	// verification within the last five minutes. Only the Owner's do.
+	// This account requires verification within the last five minutes for sensitive writes.
 	RecentVerificationRequired bool `json:"recent_verification_required"`
 }
 
@@ -631,7 +627,7 @@ func newAdminStateResponse(
 		APIKeys: make([]adminAPIKey, 0, len(keys)), Passkeys: make([]adminPasskey, 0, len(credentials)),
 		LoginMethods:     methods,
 		RecentlyVerified: recent, RecentVerificationExpiresAt: verificationExpires,
-		RecentVerificationRequired: recentVerificationRequired(user),
+		RecentVerificationRequired: user.RequiresRecentVerification(),
 	}
 	for _, value := range devices {
 		response.Devices = append(response.Devices, adminDevice{

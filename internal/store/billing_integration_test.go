@@ -1805,6 +1805,17 @@ func billingIntegrationAccountMigration(t *testing.T, ctx context.Context, repos
 func billingIntegrationPrincipal(t *testing.T, ctx context.Context, repository *Store, suffix string) (User, Device, APIKey) {
 	t.Helper()
 	user := globalUsageIntegrationUser(t, ctx, repository, "bill-"+suffix, UserRoleMember)
+	return billingPrincipalWithUser(t, ctx, repository, user, suffix)
+}
+
+func legacyBillingPrincipal(t *testing.T, ctx context.Context, repository *Store, suffix string) (User, Device, APIKey) {
+	t.Helper()
+	user := legacyIntegrationUser(t, ctx, repository, "bill-"+suffix, UserRoleMember)
+	return billingPrincipalWithUser(t, ctx, repository, user, suffix)
+}
+
+func billingPrincipalWithUser(t *testing.T, ctx context.Context, repository *Store, user User, suffix string) (User, Device, APIKey) {
+	t.Helper()
 	digest := sha256.Sum256([]byte(suffix))
 	keySuffix := fmt.Sprintf("%x", digest[:8])
 	device, key := globalUsageIntegrationKey(t, ctx, repository, user, keySuffix)

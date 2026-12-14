@@ -154,11 +154,25 @@ func invitationPage(limit, offset int) (int, int, error) {
 	return limit, offset, nil
 }
 
-func (s *Store) ListInvitations(ctx context.Context, kind, groupID string, limit, offset int) ([]Invitation, error) {
-	limit, offset, err := invitationPage(limit, offset)
+type InvitationFilter struct {
+	Kind             string
+	GroupID          string
+	ExcludeExpiredAt *time.Time
+	Limit            int
+	Offset           int
+}
+
+type InvitationSummary struct {
+	Invitation
+	PendingCount int
+}
+
+func (s *Store) ListInvitations(ctx context.Context, filter InvitationFilter) ([]InvitationSummary, error) {
+	limit, offset, err := invitationPage(filter.Limit, filter.Offset)
 	if err != nil {
 		return nil, err
 	}
+	kind, groupID := filter.Kind, filter.GroupID
 	if kind != "" && kind != InvitationMember && kind != InvitationGroup && kind != InvitationRecovery && kind != InvitationOwnerBootstrap {
 		return nil, ErrInvalid
 	}
@@ -168,17 +182,33 @@ func (s *Store) ListInvitations(ctx context.Context, kind, groupID string, limit
 			return nil, err
 		}
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+invitationColumns+` FROM invitations
-  WHERE ($1='' OR kind=$1) AND ($2::uuid IS NULL OR group_id=$2::uuid)
-  ORDER BY created_at DESC,id LIMIT $3 OFFSET $4`, kind, valueOrNil(groupID), limit, offset)
+	// Revoked takes precedence over expired in the dashboard. Page first so
+	// both counts can be collected in a single pass for each returned invitation.
+	rows, err := s.db.QueryContext(ctx, `
+  SELECT i.id,i.kind,i.created_at,i.expires_at,i.used_at,i.revoked_at,i.max_uses,
+         i.requires_approval,i.group_id,COALESCE(g.name,''),counts.used_count,counts.pending_count
+  FROM (
+    SELECT id,kind,created_at,expires_at,used_at,revoked_at,max_uses,requires_approval,group_id
+    FROM invitations
+    WHERE ($1='' OR kind=$1) AND ($2::uuid IS NULL OR group_id=$2)
+      AND ($3::timestamptz IS NULL OR revoked_at IS NOT NULL OR expires_at>$3)
+    ORDER BY created_at DESC,id LIMIT $4 OFFSET $5
+  ) i
+  LEFT JOIN user_groups g ON g.id=i.group_id
+  CROSS JOIN LATERAL (
+    SELECT count(*) AS used_count, count(*) FILTER (WHERE status='pending') AS pending_count
+    FROM invitation_applications WHERE invitation_id=i.id
+  ) counts
+  ORDER BY i.created_at DESC,i.id`, kind, valueOrNil(groupID), filter.ExcludeExpiredAt, limit, offset)
 	if err != nil {
 		return nil, mapDBError("list invitations", err)
 	}
 	defer rows.Close()
-	result := make([]Invitation, 0)
+	result := make([]InvitationSummary, 0)
 	for rows.Next() {
-		i, err := scanInvitation(rows)
-		if err != nil {
+		var i InvitationSummary
+		if err := rows.Scan(&i.ID, &i.Kind, &i.CreatedAt, &i.ExpiresAt, &i.UsedAt, &i.RevokedAt, &i.MaxUses,
+			&i.RequiresApproval, &i.GroupID, &i.GroupName, &i.UsedCount, &i.PendingCount); err != nil {
 			return nil, err
 		}
 		result = append(result, i)

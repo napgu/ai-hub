@@ -623,7 +623,7 @@ func TestModelMultiplierMigrationPostgresIntegration(t *testing.T) {
 			}
 		}
 	}
-	user, device, key := billingIntegrationPrincipal(t, ctx, s, "multiplier-legacy")
+	user, device, key := legacyBillingPrincipal(t, ctx, s, "multiplier-legacy")
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	requestID := "multiplier-legacy-settled-request"
 	billingIntegrationComplete(t, ctx, s, user, device, key, requestID, now, 1_000_000, "billing-priced-model")

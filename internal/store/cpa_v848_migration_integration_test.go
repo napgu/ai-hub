@@ -75,8 +75,8 @@ func TestCPAV848ModelMigrationPostgresIntegration(t *testing.T) {
 	if err := s.SyncModelAccessCatalog(ctx, []string{retired, unchanged}); err != nil {
 		t.Fatal(err)
 	}
-	user, device, key := billingIntegrationPrincipal(t, ctx, s, "cpa-v848")
-	disabled := globalUsageIntegrationUser(t, ctx, s, "cpa-v848-disabled", UserRoleMember)
+	user, device, key := legacyBillingPrincipal(t, ctx, s, "cpa-v848")
+	disabled := legacyIntegrationUser(t, ctx, s, "cpa-v848-disabled", UserRoleMember)
 	if err := s.DisableUser(ctx, disabled.ID, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}

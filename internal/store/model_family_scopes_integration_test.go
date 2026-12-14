@@ -202,7 +202,7 @@ func TestModelFamilyMigrationConvertsCoveredScopesPostgresIntegration(t *testing
 	if err := s.InitializeBillingModelScopes(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
-	user, _, _ := billingIntegrationPrincipal(t, ctx, s, "family-migration-"+id)
+	user, _, _ := legacyBillingPrincipal(t, ctx, s, "family-migration-"+id)
 	write := func(reason string) BillingWriteParams { return billingIntegrationWrite(t, user.ID, reason, now) }
 	subscription := func(name string, models []string) BillingSubscriptionState {
 		t.Helper()

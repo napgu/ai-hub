@@ -94,7 +94,7 @@ Settlement always runs, even on failure or client disconnect. Usage is settled e
 
 - `internal/server`: all HTTP routes are in `routes()` in `server.go`. Middleware wrappers set route policy:
   - `requireSession` and `ownerOnly` for dashboard access.
-  - `requireRecentVerification` (5-minute re-auth) for sensitive writes.
+  - `requireRecentVerification` checks the session and enforces a 5-minute verification window when the user opts in. The setting defaults to off for both roles. Disabling it requires recent verification.
   - `browserOrigin` for the Origin check.
   - `requireAPIKey` and `geminiAPI` for the data plane.
 

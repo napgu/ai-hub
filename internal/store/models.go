@@ -25,16 +25,17 @@ const (
 )
 
 type User struct {
-	ID             string
-	Username       string
-	DisplayName    string
-	WebAuthnUserID []byte
-	Role           string
-	Status         string
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	DisabledAt     *time.Time
-	LastLoginAt    *time.Time
+	ID                        string
+	Username                  string
+	DisplayName               string
+	WebAuthnUserID            []byte
+	Role                      string
+	Status                    string
+	CreatedAt                 time.Time
+	UpdatedAt                 time.Time
+	DisabledAt                *time.Time
+	LastLoginAt               *time.Time
+	RecentVerificationEnabled bool
 }
 
 type Invitation struct {

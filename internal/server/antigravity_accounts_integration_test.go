@@ -160,6 +160,9 @@ func TestAntigravityAccountManagementPostgresIntegration(t *testing.T) {
 		s.mux.ServeHTTP(w, r)
 		return w
 	}
+	if w := send(http.MethodPut, "/admin/profile/recent-verification", `{"enabled":true}`, ownerSession); w.Code != http.StatusOK {
+		t.Fatalf("enable recent verification: %d %s", w.Code, w.Body)
+	}
 	const base = "/admin/antigravity-accounts"
 	list := func() upstreamAccountsResponse {
 		t.Helper()

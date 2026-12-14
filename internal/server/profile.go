@@ -24,10 +24,8 @@ func (s *Server) patchProfile(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid_profile", "请至少提交用户名或显示名称")
 		return
 	}
-	session := sessionFrom(r.Context())
 	if username != nil {
-		now := time.Now().UTC()
-		if recentVerificationRequired(userFrom(r.Context())) && !recentlyVerified(session, now, s.config.ReauthMaxAge) {
+		if userFrom(r.Context()).RequiresRecentVerification() && !sessionFrom(r.Context()).RecentlyVerified(time.Now().UTC(), s.config.ReauthMaxAge) {
 			httpx.WriteError(w, r, http.StatusForbidden, "authentication_error", "recent_identity_verification_required", "此操作需要在 5 分钟内再次验证身份")
 			return
 		}
@@ -46,10 +44,28 @@ func (s *Server) patchProfile(w http.ResponseWriter, r *http.Request) {
 		}
 		displayName = &value
 	}
-	user, err := s.store.UpdateUserProfile(r.Context(), store.UpdateUserProfileParams{
-		UserID: session.UserID, SessionID: session.ID, Username: username, DisplayName: displayName,
-		VerificationMaxAge: s.config.ReauthMaxAge, SourceIP: safeIP(r.Context()), RequestID: httpx.RequestID(r.Context()),
-	})
+	s.saveProfile(w, r, store.UpdateUserProfileParams{Username: username, DisplayName: displayName})
+}
+
+func (s *Server) setRecentVerification(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := decodeJSON(w, r, &input, 1024); err != nil || input.Enabled == nil {
+		badJSON(w, r, err)
+		return
+	}
+	// The store checks the current preference and session under lock before
+	// allowing a disable, even if this request started before an enable.
+	s.saveProfile(w, r, store.UpdateUserProfileParams{RecentVerificationEnabled: input.Enabled})
+}
+
+func (s *Server) saveProfile(w http.ResponseWriter, r *http.Request, params store.UpdateUserProfileParams) {
+	session := sessionFrom(r.Context())
+	params.UserID, params.SessionID = session.UserID, session.ID
+	params.VerificationMaxAge = s.config.ReauthMaxAge
+	params.SourceIP, params.RequestID = safeIP(r.Context()), httpx.RequestID(r.Context())
+	user, err := s.store.UpdateUserProfile(r.Context(), params)
 	if errors.Is(err, store.ErrUsernameTaken) {
 		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "username_taken", "用户名已被使用")
 		return
@@ -60,6 +76,10 @@ func (s *Server) patchProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		s.storeWriteError(w, r, "update profile", err)
+		return
+	}
+	if params.RecentVerificationEnabled != nil {
+		writeJSON(w, http.StatusOK, map[string]bool{"recent_verification_required": user.RequiresRecentVerification()})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"user": publicUser(user)})

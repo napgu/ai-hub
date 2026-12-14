@@ -14,7 +14,7 @@ const sectionTitles = {
   "model-pricing": "模型定价",
   groups: "群组额度",
   invitations: "邀请管理",
-  security: "账号安全",
+  security: "账号管理",
   usage: "使用统计",
   monitoring: "请求监控",
   "model-access": "模型权限",
@@ -93,6 +93,7 @@ let identityGeneration = 0;
 let profileDraft = null;
 let profileOperation = null;
 let profileRevision = 0;
+let verificationRevision = 0;
 let stateRequestSequence = 0;
 let billingDetail = null;
 // The time each billing read arrived; the cash, subscription and group cards
@@ -1591,6 +1592,7 @@ function requireCurrentRequest(current) {
 async function api(path, options = {}, current = null) {
   requireCurrentRequest(current);
   const requestedProfileRevision = profileRevision;
+  const requestedVerificationRevision = verificationRevision;
   const headers = {...(options.headers || {})};
   if (options.body != null && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
   let response;
@@ -1615,6 +1617,9 @@ async function api(path, options = {}, current = null) {
   // old name. Preserve the confirmed fields while accepting its other data.
   if (path === "/admin/state" && requestedProfileRevision !== profileRevision && body.user?.id === state?.user?.id) {
     body.user = {...body.user, username: state.user.username, display_name: state.user.display_name};
+  }
+  if (path === "/admin/state" && requestedVerificationRevision !== verificationRevision && body.user?.id === state?.user?.id) {
+    body.recent_verification_required = state.recent_verification_required;
   }
   return body;
 }
@@ -1746,9 +1751,7 @@ async function loginOIDC() {
 
 async function beginIdentityLink() {
   const current = identityLinkCurrent();
-  // The Owner always gives explicit local proof before leaving this site.
-  if (recentVerificationRequired()) await reauthenticate(current);
-  const result = await api("/admin/identity-link/begin", {method: "POST", body: "{}"}, current);
+  const result = await sensitiveAction(() => api("/admin/identity-link/begin", {method: "POST", body: "{}"}, current), current);
   requireCurrentRequest(current);
   location.assign(result.authorization_url);
 }
@@ -1802,7 +1805,7 @@ function guideIdentityLink() {
   oidcLinkRequested = false;
   history.replaceState(null, "", "/#security");
   routeFromHash(false);
-  notice(state?.external_identity?.linked ? "此账号已绑定吾水阁账号。" : "已登录原账号。请点击“绑定吾水阁账号”，验证身份并重新授权后确认绑定。", "ok", true);
+  notice(state?.external_identity?.linked ? "此账号已绑定吾水阁账号。" : "已登录原账号。请点击“绑定吾水阁账号”，重新授权后确认绑定。", "ok", true);
 }
 
 async function reauthenticate(current = null) {
@@ -1908,7 +1911,7 @@ async function submitReauthentication(event) {
     const fragment = location.hash.slice(1);
     const section = Object.hasOwn(sectionAliases, fragment) ? sectionAliases[fragment].section : fragment;
     // Save navigation only. Never persist a pending mutation or authorization credential.
-    try { sessionStorage.setItem(oidcReturnKey, JSON.stringify({section: Object.hasOwn(sectionTitles, section) ? section : "security"})); } catch (_) { /* The callback safely falls back to account security. */ }
+    try { sessionStorage.setItem(oidcReturnKey, JSON.stringify({section: Object.hasOwn(sectionTitles, section) ? section : "security"})); } catch (_) { /* The callback safely falls back to account management. */ }
     cancelReauthentication();
     location.assign(result.authorization_url);
     return;
@@ -1929,8 +1932,7 @@ async function submitReauthentication(event) {
   resolve?.();
 }
 
-// Only the Owner verifies again before a sensitive write; the server says so
-// per user. A missing flag keeps asking, and the server checks every write.
+// An incomplete snapshot must never suppress a verification prompt.
 function recentVerificationRequired() {
   return state?.recent_verification_required !== false;
 }
@@ -1944,6 +1946,20 @@ function verificationIsRecent() {
 
 async function sensitiveAction(operation, current = null) {
   requireCurrentRequest(current);
+  if (!verificationIsRecent() && state?.recent_verification_required === true) {
+    // Another device may have switched protection off. Recheck before
+    // prompting, without rerendering the rest of the page or losing drafts.
+    const sameUser = identityLinkCurrent();
+    const valid = () => sameUser() && (!current || current());
+    const latest = await api("/admin/state", {}, valid);
+    requireCurrentRequest(valid);
+    if (latest.user?.id !== state.user.id) throw new Error("登录账号已变化，请刷新页面。");
+    state.recent_verification_required = latest.recent_verification_required;
+    state.recently_verified = latest.recently_verified;
+    state.recent_verification_expires_at = latest.recent_verification_expires_at;
+    state.login_methods = latest.login_methods || state.login_methods;
+    renderVerificationPreference();
+  }
   if (!verificationIsRecent()) await reauthenticate(current);
   requireCurrentRequest(current);
   try {
@@ -1951,7 +1967,12 @@ async function sensitiveAction(operation, current = null) {
   } catch (error) {
     requireCurrentRequest(current);
     if (error.code !== "recent_identity_verification_required") throw error;
-    if (state) { state.recently_verified = false; state.recent_verification_required = true; }
+    if (state) {
+      state.recently_verified = false;
+      state.recent_verification_required = true;
+      verificationRevision++;
+      renderVerificationPreference();
+    }
     await reauthenticate(current);
     requireCurrentRequest(current);
     return operation();
@@ -2102,7 +2123,7 @@ function renderResourceSummary() {
 function renderOnboarding() {
   const steps = [
     {done: Boolean(state?.devices?.length), title: "添加一台设备", detail: "为 API Key 建立清晰归属", section: "resources"},
-    {done: Boolean(state?.api_keys?.length), title: "创建 API Key", detail: "二次验证后可再次查看", section: "keys"},
+    {done: Boolean(state?.api_keys?.length), title: "创建 API Key", detail: "创建后可再次查看", section: "keys"},
     {
       done: Number(overviewSummary?.requests || 0) > 0 || Boolean(state?.api_keys?.some((key) => key.last_used_at)),
       title: "配置 Codex 并完成首次请求", detail: "按使用指导接入 Gateway", section: "guide",
@@ -2401,7 +2422,7 @@ function renderAPIKeys() {
   if (!keys.length) {
     const hasDevice = state.devices.some((item) => item.status === "active");
     container.replaceChildren(emptyState(
-      hasDevice ? "还没有 API Key。新 Key 可在二次验证后查看。" : "还没有 API Key，且当前没有活跃设备。",
+      hasDevice ? "还没有 API Key。新 Key 可在控制台再次查看。" : "还没有 API Key，且当前没有活跃设备。",
       hasDevice ? "创建 API Key" : "先建设备",
       () => openDialog(hasDevice ? "key-dialog" : "device-dialog"),
     ));
@@ -2977,7 +2998,49 @@ function bindOpenCodeSetup() {
   });
 }
 
+function renderVerificationPreference() {
+  const control = byId("recent-verification");
+  if (!control) return;
+  const known = typeof state?.recent_verification_required === "boolean";
+  control.checked = known && state.recent_verification_required;
+  control.disabled = !known || control.dataset.busy === "true";
+  byId("verification-status").textContent = !known ? "未加载" : control.checked ? "已开启" : "已关闭";
+}
+
+async function saveVerificationPreference(event) {
+  const control = event.currentTarget;
+  const enabled = control.checked;
+  const current = identityLinkCurrent();
+  requireCurrentRequest(current);
+  // Keep showing the confirmed setting until any proof and the write succeed.
+  renderVerificationPreference();
+  const write = () => api("/admin/profile/recent-verification", {method: "PUT", body: JSON.stringify({enabled})}, current);
+  try {
+    const result = enabled ? await write() : await sensitiveAction(write, current);
+    requireCurrentRequest(current);
+    if (result.recent_verification_required !== enabled) throw new Error("设置保存结果异常，请刷新后确认。");
+    state.recent_verification_required = enabled;
+    verificationRevision++;
+  } catch (error) {
+    // Cancelling the dialog simply leaves the previous setting in place.
+    if (error.code !== "reauth_cancelled") throw error;
+  } finally {
+    if (current()) {
+      setBusy(control, false);
+      renderVerificationPreference();
+    }
+  }
+}
+
 function resetProfile() {
+  const control = byId("recent-verification");
+  if (control) {
+    setBusy(control, false);
+    setLocalMessage(control);
+    control.checked = false;
+    control.disabled = true;
+    byId("verification-status").textContent = "";
+  }
   profileDraft = null;
   profileOperation = null;
   const form = byId("profile-form");
@@ -3006,6 +3069,7 @@ function renderCurrentIdentity() {
   byId("whoami").textContent = state.user.display_name || state.user.username;
   byId("role").textContent = `${state.user.username} · ${state.user.role === "owner" ? "Owner" : "Member"}`;
   renderProfile();
+  renderVerificationPreference();
 }
 
 async function saveProfile(event) {
@@ -3164,7 +3228,7 @@ async function createKey(event) {
   showSecret(
     "保存 API Key",
     result.api_key || "",
-    `API Key ${result.prefix || ""} 已加密保存。请复制到目标设备；之后可通过二次验证再次查看。`,
+    `API Key ${result.prefix || ""} 已加密保存。请复制到目标设备；之后可在控制台再次查看。`,
     null,
     true,
   );
@@ -3423,24 +3487,31 @@ function invitationMessage(id, message = "", error = false) {
   target.classList.toggle("hidden", !message);
 }
 
-function resetInvitationManagement() {
-  invitationListSequence++;
+function clearInvitationSelection() {
   invitationDetailSequence++;
-  invitationGroupsSequence++;
-  invitationList = [];
-  invitationGroups = [];
   selectedInvitation = null;
   invitationApplications = [];
   invitationSelectedApplications.clear();
-  invitationOffset = invitationApplicationOffset = 0;
-  invitationListLoading = invitationApplicationsLoading = invitationOperation = false;
-  byId("invitation-list").replaceChildren(emptyState("登录后加载邀请码。"));
+  invitationApplicationOffset = 0;
+  invitationApplicationsLoading = false;
+  byId("invitation-browser").open = true;
   byId("invitation-applications").replaceChildren();
   byId("invitation-detail-summary").textContent = "";
   byId("invitation-detail-title").textContent = "申请名单";
   hide("invitation-detail");
-  invitationMessage("invitations-message");
   invitationMessage("invitation-detail-message");
+}
+
+function resetInvitationManagement() {
+  invitationListSequence++;
+  invitationGroupsSequence++;
+  invitationList = [];
+  invitationGroups = [];
+  invitationOffset = 0;
+  invitationListLoading = invitationOperation = false;
+  clearInvitationSelection();
+  byId("invitation-list").replaceChildren(emptyState("登录后加载邀请码。"));
+  invitationMessage("invitations-message");
   byId("invitations-filter").reset();
   byId("invitation-form").reset();
   for (const field of ["kind", "group_id"]) {
@@ -3448,6 +3519,7 @@ function resetInvitationManagement() {
     if (control) control.disabled = false;
   }
   if (byId("invitation-dialog").open) byId("invitation-dialog").close();
+  setBusy(byId("invitations-filter"), false);
   setBusy(byId("invitation-form"), false);
   syncInvitationControls();
 }
@@ -3466,13 +3538,13 @@ function invitationStatus(invitation) {
 }
 
 function invitationDescription(invitation) {
-  return `${invitationTypeLabel(invitation)}${invitation.group_name ? ` · ${invitation.group_name}` : ""} · ${invitation.used_count || 0} / ${invitation.max_uses} 人 · ${invitation.requires_approval ? "需审核" : "免审核"}`;
+  return `${invitation.group_name ? `${invitation.group_name} · ` : ""}编号 ${invitation.id} · ${invitationStatus(invitation)} · ${invitation.used_count || 0} / ${invitation.max_uses} 人 · ${invitation.requires_approval ? "需审核" : "免审核"}`;
 }
 
 function syncInvitationControls() {
   const unavailable = invitationOperation || loggingOut || state?.user?.role !== "owner";
-  all("input, select, button", byId("invitations-filter")).forEach((control) => { control.disabled = unavailable; });
-  all("button", byId("invitation-list")).forEach((control) => { control.disabled = unavailable; });
+  all("input, select, button", byId("invitations-filter")).forEach((control) => { control.disabled = unavailable || invitationListLoading; });
+  all("button", byId("invitation-list")).forEach((control) => { control.disabled = unavailable || invitationListLoading; });
   byId("invitation-create").disabled = unavailable;
   byId("invitations-refresh").disabled = unavailable || invitationListLoading;
   byId("invitations-prev").disabled = unavailable || invitationListLoading || invitationOffset === 0;
@@ -3504,20 +3576,30 @@ async function loadInvitationGroups(current = invitationOwnerCurrent()) {
 
 function renderInvitationList() {
   byId("invitation-list").replaceChildren(...(invitationList.length ? invitationList.map((invitation) => {
-    const detail = element("button", {type: "button", className: "secondary", text: "查看申请", attributes: {"aria-label": `查看 ${invitationTypeLabel(invitation)} ${invitation.group_name || invitation.id} 的申请`}});
+    const name = invitationTypeLabel(invitation);
+    const pending = invitation.pending_count || 0;
+    const label = invitation.group_name ? `${name} · ${invitation.group_name}` : name;
+    const detail = element("button", {type: "button", className: "secondary", text: "查看申请", attributes: {"aria-label": `查看 ${label} ${invitation.id} 的申请`, "aria-controls": "invitation-detail"}});
     detail.addEventListener("click", () => {
       const current = invitationOwnerCurrent();
-      loadInvitationApplications(invitation, 0).catch((error) => {
+      loadInvitationApplications(invitation, 0, {focus: true}).catch((error) => {
         if (current() && error.code !== "stale_request") invitationMessage("invitation-detail-message", friendlyError(error), true);
       });
     });
     return element("article", {className: "panel invitation-card"},
-      element("div", {}, element("h3", {text: invitationTypeLabel(invitation)}), element("p", {text: invitation.group_name || "新用户注册"}), element("small", {className: "muted", text: `编号 ${invitation.id}`})),
-      element("dl", {className: "invitation-facts"},
-        element("div", {}, element("dt", {text: "人数占用"}), element("dd", {text: `${invitation.used_count || 0} / ${invitation.max_uses}`})),
-        element("div", {}, element("dt", {text: "到期时间"}), element("dd", {text: formatDateTime(invitation.expires_at)})),
-        element("div", {}, element("dt", {text: "审核"}), element("dd", {text: invitation.requires_approval ? "需要审核" : "免审核"}))),
-      element("div", {className: "invitation-card-actions"}, element("span", {className: "badge", text: invitationStatus(invitation)}), detail));
+      element("details", {className: "collapsible"},
+        element("summary", {},
+          element("span", {className: "invitation-label"},
+            element("strong", {text: label}),
+            element("small", {className: "muted", text: `#${invitation.id.slice(0, 8)}`})),
+          element("span", {className: "invitation-usage", text: `${invitation.used_count || 0} / ${invitation.max_uses} 人`}),
+          element("span", {className: pending ? "invitation-pending" : "muted", text: `待审 ${pending} 人`}),
+          element("span", {className: "badge", text: invitationStatus(invitation)})),
+        element("dl", {className: "invitation-facts"},
+          element("div", {}, element("dt", {text: "编号"}), element("dd", {text: invitation.id})),
+          element("div", {}, element("dt", {text: "到期时间"}), element("dd", {text: formatDateTime(invitation.expires_at)})),
+          element("div", {}, element("dt", {text: "审核"}), element("dd", {text: invitation.requires_approval ? "需要审核" : "免审核"})))),
+      detail);
   }) : [emptyState("没有符合筛选条件的邀请码。") ]));
   byId("invitations-page").textContent = `第 ${Math.floor(invitationOffset / invitationPageSize) + 1} 页 · 每页 ${invitationPageSize} 条`;
   syncInvitationControls();
@@ -3531,6 +3613,7 @@ async function loadInvitations(offset = 0) {
   const form = byId("invitations-filter");
   const query = new URLSearchParams({limit: String(invitationPageSize), offset: String(offset)});
   for (const name of ["kind", "group_id"]) if (form.elements[name].value) query.set(name, form.elements[name].value);
+  query.set("include_expired", String(form.elements.include_expired.checked));
   invitationListLoading = true;
   syncInvitationControls();
   try {
@@ -3579,7 +3662,7 @@ function renderInvitationApplications() {
   syncInvitationControls();
 }
 
-async function loadInvitationApplications(invitation, offset = 0) {
+async function loadInvitationApplications(invitation, offset = 0, {focus = false} = {}) {
   const identityCurrent = invitationOwnerCurrent();
   if (!identityCurrent() || invitationOperation) return;
   const sequence = ++invitationDetailSequence;
@@ -3593,6 +3676,12 @@ async function loadInvitationApplications(invitation, offset = 0) {
   byId("invitation-applications").replaceChildren(emptyState("正在加载申请…"));
   invitationMessage("invitation-detail-message");
   show("invitation-detail");
+  if (focus) {
+    for (const card of all("details[open]", byId("invitation-list"))) card.open = false;
+    byId("invitation-browser").open = false;
+    byId("invitation-detail-title").focus({preventScroll: true});
+    byId("invitation-browser").scrollIntoView({block: "start"});
+  }
   syncInvitationControls();
   try {
     const query = new URLSearchParams({limit: String(invitationPageSize), offset: String(offset)});
@@ -3735,12 +3824,10 @@ function bindInvitationUI() {
   ]), "刷新中…", owner);
   bindAsync("invitations-filter", "submit", () => {
     if (invitationOperation) return;
-    invitationDetailSequence++;
-    selectedInvitation = null;
-    invitationSelectedApplications.clear();
-    hide("invitation-detail");
+    clearInvitationSelection();
     return loadInvitations(0);
   }, "筛选中…", owner);
+  byId("invitation-include-expired").addEventListener("change", () => byId("invitations-filter").requestSubmit());
   bindAsync("invitations-prev", "click", () => loadInvitations(Math.max(0, invitationOffset - invitationPageSize)), "加载中…", owner);
   bindAsync("invitations-next", "click", () => loadInvitations(invitationOffset + invitationPageSize), "加载中…", owner);
   bindAsync("invitation-applications-prev", "click", () => loadInvitationApplications(selectedInvitation, Math.max(0, invitationApplicationOffset - invitationPageSize)), "加载中…", owner);
@@ -15269,6 +15356,7 @@ function bindUI() {
   byId("key-model-scope").addEventListener("change", syncKeyModelScope);
   bindAsync("passkey-form", "submit", addPasskey, "等待 Passkey…");
   bindAsync("password-form", "submit", setPassword, "保存中…");
+  bindAsync("recent-verification", "change", saveVerificationPreference, "保存中…", identityLinkCurrent);
   bindAsync("profile-form", "submit", saveProfile, "保存中…", identityLinkCurrent);
   bindAsync("reauth-form", "submit", submitReauthentication, "验证中…", () => reauthRequestCurrent);
   byId("model-multipliers-refresh").addEventListener("click", () => loadModelMultipliers());
@@ -15457,10 +15545,10 @@ function bindUI() {
 
 async function start() {
   bindUI();
-  loadPublicCommunity();
   const autoOIDCLogin = takeOIDCRequest("login");
   oidcLinkRequested = takeOIDCRequest("link");
   const oidcVerified = takeOIDCRequest("verified");
+  loadPublicCommunity();
   byId("oidc-link-guidance")?.classList.toggle("hidden", !oidcLinkRequested);
   const oidcConfig = loadOIDCConfig();
   initializeDateFilters();

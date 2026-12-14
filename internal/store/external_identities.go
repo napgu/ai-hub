@@ -115,8 +115,7 @@ func lockExternalIdentityUser(ctx context.Context, tx *sql.Tx, userID string) (U
 }
 
 // lockExternalIdentitySession locks the acting session of user, which the
-// caller has locked. Only the Owner also needs a verification within the last
-// five minutes; a member's active session is enough.
+// caller has locked, and checks that account's current verification preference.
 func (s *Store) lockExternalIdentitySession(ctx context.Context, tx *sql.Tx, user User, sessionID string, at time.Time) (time.Time, error) {
 	session, err := scanSession(tx.QueryRowContext(ctx, `SELECT `+sessionColumns+
 		` FROM sessions WHERE id=$1 AND user_id=$2 FOR UPDATE`, sessionID, user.ID))
@@ -127,7 +126,7 @@ func (s *Store) lockExternalIdentitySession(ctx context.Context, tx *sql.Tx, use
 	if session.RevokedAt != nil || !session.IdleExpiresAt.After(at) || !session.AbsoluteExpiresAt.After(at) {
 		return time.Time{}, fmt.Errorf("%w: active session required", ErrNotFound)
 	}
-	if user.Role != UserRoleMember && (session.RecentlyVerifiedAt == nil || !session.RecentlyVerifiedAt.After(at.Add(-5*time.Minute)) || session.RecentlyVerifiedAt.After(at)) {
+	if user.RequiresRecentVerification() && !session.RecentlyVerified(at, 5*time.Minute) {
 		return time.Time{}, fmt.Errorf("%w: recent session verification required", ErrNotFound)
 	}
 	return at, nil

@@ -422,7 +422,7 @@ func TestInvitationMigrationBackfillsUsesPostgresIntegration(t *testing.T) {
 			t.Fatalf("%s: %v", m.Name, err)
 		}
 	}
-	user := globalUsageIntegrationUser(t, ctx, s, "legacy-invited", UserRoleMember)
+	user := legacyIntegrationUser(t, ctx, s, "legacy-invited", UserRoleMember)
 	token := sha256.Sum256([]byte("legacy used invitation"))
 	var invitationID string
 	if err := s.db.QueryRowContext(ctx, `INSERT INTO invitations(kind,token_hash,inviter_id,expires_at,used_at,used_by_user_id)

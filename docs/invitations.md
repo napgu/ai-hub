@@ -9,6 +9,10 @@ Owner 从“邀请管理”创建注册邀请码，或在群组详情选择“�
 
 ## 申请与审核
 
+邀请列表默认收起每条邀请的详情，摘要显示名额占用、待审人数和状态。点击“查看申请”后，
+列表自动收起并定位到该邀请的申请名单。重新展开列表可切换邀请，筛选条件和页码保留。
+默认隐藏已过期邀请。要处理到期前提交的申请，请勾选“显示已过期邀请”。
+
 - 提交成功的待审和已通过申请都占用名额；失败不占用，拒绝立即释放。
 - 注册需要审核时，账号保存原密码或 Passkey 以及恢复码，不创建会话，不能登录或使用业务功能。
   保存只显示一次的恢复码后，页面提示等待审核；批准后使用原凭证登录。
@@ -30,12 +34,15 @@ Owner 从“邀请管理”创建注册邀请码，或在群组详情选择“�
 
 ## 接口
 
-管理读取要求 Owner 会话；管理写入还要求同源请求和 5 分钟内的身份验证。
+管理接口要求 Owner 会话。写入还要求同源请求，开启[敏感操作二次验证](profile.md#敏感操作二次验证)后要求当前会话在 5 分钟内验证过身份。
+
+列表接口在分页前筛选。页面默认传 `include_expired=false`，只排除状态为 `expired` 的邀请，
+已撤销或名额已满的邀请仍按各自状态显示。传 `true` 或省略该参数时包含已过期邀请。
 
 | 接口 | 请求或返回 |
 | --- | --- |
 | `POST /admin/invitations` | `kind`、`expires_at`（RFC3339）、`max_uses`、`requires_approval`、`group_id`；成功返回一次性 `token`、`link` |
-| `GET /admin/invitations` | `kind`、`group_id`、`limit`、`offset` 筛选；返回 `invitations` |
+| `GET /admin/invitations` | `kind`、`group_id`、`include_expired`、`limit`、`offset` 筛选；返回 `invitations`，每条含待审人数 `pending_count` |
 | `GET /admin/invitations/{id}/applications` | `limit`、`offset`；返回申请 `id`、用户名、显示名称、注册时间、申请时间、审批状态 |
 | `POST /admin/invitations/{id}/review` | `application_ids`、`decision: approve/reject`；返回 `updated_count` |
 | `POST /admin/invitations/{id}/revoke` | 撤销后返回 `ok` |

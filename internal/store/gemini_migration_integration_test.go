@@ -82,8 +82,8 @@ func TestGeminiOfficialModelsMigrationPostgresIntegration(t *testing.T) {
 	if err := s.SyncModelAccessCatalog(ctx, append([]string{oldModel}, models...)); err != nil {
 		t.Fatal(err)
 	}
-	user, device, key := billingIntegrationPrincipal(t, ctx, s, "gemini-migration")
-	disabled := globalUsageIntegrationUser(t, ctx, s, "gemini-migration-disabled", UserRoleMember)
+	user, device, key := legacyBillingPrincipal(t, ctx, s, "gemini-migration")
+	disabled := legacyIntegrationUser(t, ctx, s, "gemini-migration-disabled", UserRoleMember)
 	if err := s.DisableUser(ctx, disabled.ID, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestGeminiOfficialModelsMigrationPostgresIntegration(t *testing.T) {
 	if err := s.SyncModelAccessCatalog(ctx, models); err != nil {
 		t.Fatal(err)
 	}
-	newUser := globalUsageIntegrationUser(t, ctx, s, "gemini-migration-new", UserRoleMember)
+	newUser := legacyIntegrationUser(t, ctx, s, "gemini-migration-new", UserRoleMember)
 	for _, model := range models {
 		for _, userID := range []string{user.ID, disabled.ID, newUser.ID} {
 			if err := s.RequireModelAccess(ctx, userID, model); !errors.Is(err, ErrModelNotAllowed) {

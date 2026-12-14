@@ -33,7 +33,7 @@ func TestBillingChannelMigrationBindsOnlyOfficialPlansPostgresIntegration(t *tes
 		t.Fatal("channel migration missing")
 	}
 
-	seller := globalUsageIntegrationUser(t, ctx, s, "prior-channel-seller", UserRoleMember)
+	seller := legacyIntegrationUser(t, ctx, s, "prior-channel-seller", UserRoleMember)
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO billing_plans
 		(name,price_usd,tier,allowance_usd,active,deleted_at,seller_user_id,updated_by_user_id,period_days,model_ids)
 		VALUES ('official current',1,'day',10,true,NULL,NULL,$1,1,'["family:gpt"]'),

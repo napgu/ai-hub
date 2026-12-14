@@ -198,8 +198,8 @@ func TestTenantProvidersHTTPPostgresIntegration(t *testing.T) {
 		f.send(t, "POST", member+id+"/refresh", map[string]any{}, aliceCookie, 404)
 		f.send(t, "DELETE", member+id, map[string]any{}, aliceCookie, 404)
 	}
-	// A member acts on a signed-in session: changing egress or adding a
-	// credential needs no recent verification. The Owner still needs one.
+	// Only the Owner opts in here. Alice can still manage her credentials.
+	f.enableRecentVerification(t, f.cookie)
 	if _, err := f.s.store.DB().ExecContext(ctx, `UPDATE sessions SET recently_verified_at=now()-interval '6 minutes' WHERE user_id=ANY($1)`, []string{alice.ID, f.owner.ID}); err != nil {
 		t.Fatal(err)
 	}

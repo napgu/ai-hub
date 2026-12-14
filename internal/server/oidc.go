@@ -430,10 +430,9 @@ func (s *Server) beginIdentityLink(w http.ResponseWriter, r *http.Request) {
 	}
 	session := sessionFrom(r.Context())
 	now := time.Now().UTC()
-	// The Owner links within five minutes of a verification; a member's
-	// signed-in session is enough and gets the same confirmation window.
+	// Without a verification requirement, the confirmation window starts now.
 	verifiedUntil := now.Add(oidcVerificationAge)
-	if recentVerificationRequired(userFrom(r.Context())) {
+	if userFrom(r.Context()).RequiresRecentVerification() {
 		if !oidcRecent(session, now) {
 			s.rejectOIDC(w, r, oidcFlow{})
 			return
@@ -484,7 +483,7 @@ func (s *Server) beginOIDC(w http.ResponseWriter, r *http.Request, flow oidcFlow
 	writeJSON(w, http.StatusOK, map[string]string{"authorization_url": target})
 }
 func oidcRecent(session store.Session, now time.Time) bool {
-	return session.RecentlyVerifiedAt != nil && !session.RecentlyVerifiedAt.After(now) && session.RecentlyVerifiedAt.Add(oidcVerificationAge).After(now)
+	return session.RecentlyVerified(now, oidcVerificationAge)
 }
 func (s *Server) oidcOriginalSession(r *http.Request, flow oidcFlow) (store.User, bool) {
 	session, err := s.oidcCurrentSession(r)
@@ -496,8 +495,8 @@ func (s *Server) oidcOriginalSession(r *http.Request, flow oidcFlow) (store.User
 	if err != nil || user.Status != store.StatusActive {
 		return store.User{}, false
 	}
-	// The role is read again: a member promoted mid-flow needs the Owner's verification.
-	if recentVerificationRequired(user) && !oidcRecent(session, now) {
+	// The user may have enabled verification while the browser was away.
+	if user.RequiresRecentVerification() && !oidcRecent(session, now) {
 		return store.User{}, false
 	}
 	return user, true

@@ -11,7 +11,7 @@ const application = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const origin = "http://127.0.0.1:8765";
 const owner = {id: "owner", username: "owner", display_name: "团队管理员", role: "owner", status: "active"};
 const member = {id: "member", username: "water5_0123456789abcdef0123456789abcdef", display_name: "吾水阁用户", role: "member", status: "active"};
-const snapshot = (user, recent = false) => ({user: {...user}, recently_verified: recent,
+const snapshot = (user, recent = false) => ({user: {...user}, recently_verified: recent, recent_verification_required: false,
   login_methods: {password: true, passkey: false, oidc: false}, passkeys: [], devices: [], projects: [], api_keys: [],
   external_identity: {enabled: true, linked: false}});
 const waitUntil = async (test) => {
@@ -27,7 +27,7 @@ async function main() {
   const browser = await chromium.launch({headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});
   try {
     const page = await browser.newPage({viewport: {width: 1440, height: 1080}, locale: "zh-CN"});
-    const errors = [], writes = [], invitations = [];
+    const errors = [], writes = [], invitations = [], settings = [];
     let data = snapshot(owner), holdState = false, releaseState, holdWrite = false, releaseWrite;
     page.on("pageerror", (error) => errors.push(error.message));
     await page.route("**/*", async (route) => {
@@ -49,6 +49,13 @@ async function main() {
       }
       if (url.pathname === "/auth/password/reauth") { data.recently_verified = true; return send({ok: true}); }
       if (url.pathname === "/auth/logout") return send({ok: true});
+      if (url.pathname === "/admin/profile/recent-verification") {
+        assert.equal(req.method(), "PUT");
+        const body = req.postDataJSON();
+        settings.push(body);
+        data.recent_verification_required = body.enabled;
+        return send({recent_verification_required: body.enabled});
+      }
       if (url.pathname === "/admin/profile") {
         assert.equal(req.method(), "PATCH");
         const body = req.postDataJSON();
@@ -80,6 +87,20 @@ async function main() {
       await page.screenshot({path: path.join(screenshots, name), fullPage: true});
     };
     assert.equal(await username.inputValue(), "owner");
+    assert.equal(await page.locator("#security-title").innerText(), "账号管理");
+    const verification = page.getByRole("switch", {name: "敏感操作二次验证"});
+    const settingIdle = () => page.waitForFunction(() => !document.querySelector("#recent-verification").disabled);
+    assert.equal(await verification.isChecked(), false);
+    await verification.click(); await settingIdle();
+    assert.equal(await verification.isChecked(), true);
+    await page.evaluate(() => refreshState());
+    assert.equal(await verification.isChecked(), true);
+    await verification.click();
+    await page.locator("#reauth-dialog").waitFor({state: "visible"});
+    assert.equal(await verification.isChecked(), true, "never show disabled protection before confirmation");
+    await page.locator("#reauth-dialog [data-close]").click(); await settingIdle();
+    assert.equal(await verification.isChecked(), true);
+    assert.deepEqual(settings, [{enabled: true}]);
     await display.fill("尚未保存的中文草稿");
     await page.evaluate(() => refreshState());
     assert.equal(await display.inputValue(), "尚未保存的中文草稿");
@@ -120,6 +141,12 @@ async function main() {
     await noOverflow(1440);
     await capture("profile-owner-desktop.png");
 
+    // The previous verification is still valid for disabling protection.
+    await verification.click(); await settingIdle();
+    assert.equal(await verification.isChecked(), false);
+    assert.deepEqual(settings, [{enabled: true}, {enabled: false}]);
+    assert.equal(await page.locator("#reauth-dialog").isVisible(), false);
+
     // Recovery targets must be selected, and editing even back to the same text clears selection.
     const search = page.locator("#recovery-user-search");
     await search.fill("water5_");
@@ -152,6 +179,14 @@ async function main() {
     for (const width of [320, 390, 850, 851, 1440]) await noOverflow(width);
     await noOverflow(390);
     await capture("profile-member-mobile.png");
+    await verification.focus();
+    await page.keyboard.press("Space"); await settingIdle();
+    assert.equal(await verification.isChecked(), true);
+    await verification.click();
+    await page.locator('#reauth-form input[name="password"]').fill("synthetic-password");
+    await page.locator('#reauth-form button[type="submit"]').click(); await settingIdle();
+    assert.equal(await verification.isChecked(), false);
+    assert.deepEqual(settings, [{enabled: true}, {enabled: false}, {enabled: true}, {enabled: false}]);
 
     // A pending refresh and an unsaved draft are both invalidated by logout.
     await display.fill("退出前草稿");
@@ -164,7 +199,7 @@ async function main() {
     assert.equal(await display.inputValue(), "");
     assert.equal(await page.locator("#dashboard").isVisible(), false);
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({browser: browser.version(), checks: "owner/member profile, legacy display-only edit, reauth/cancel, atomic conflict feedback, draft/refresh/write/account/logout races, stable recovery targets, 320/390/850/851/1440 layout", writes: writes.length, screenshots, errors}));
+    console.log(JSON.stringify({browser: browser.version(), checks: "owner/member verification settings, profile, legacy display-only edit, reauth/cancel, atomic conflict feedback, draft/refresh/write/account/logout races, stable recovery targets, 320/390/850/851/1440 layout", writes: writes.length, screenshots, errors}));
   } finally { await browser.close(); }
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; });
