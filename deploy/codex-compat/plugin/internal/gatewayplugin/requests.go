@@ -25,6 +25,7 @@ type attempt struct {
 type requestState struct {
 	token    string
 	generate bool
+	search   bool
 	created  time.Time
 	current  *attempt
 }
@@ -58,6 +59,46 @@ func newRequestTable() *requestTable {
 		byToken: map[string]*requestState{}, byRequestID: map[string]string{}, bySelection: map[string]*finishedAttempt{},
 		now: time.Now, maxAge: 6 * time.Hour, lateWindow: 10 * time.Minute,
 	}
+}
+
+// Alpha Search bypasses CPA's normal interception and completion hooks. Its
+// authenticated frontend opens the dispatch and the Gateway closes it by
+// token. Bound abandoned slots even if the Gateway dies mid-request. This
+// exceeds the Gateway's two-minute search timeout.
+const searchLeaseTTL = 5 * time.Minute
+
+func (t *requestTable) beginSearch(token string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.byToken[token] != nil {
+		return false
+	}
+	t.byToken[token] = &requestState{token: token, search: true, created: t.now()}
+	return true
+}
+
+// A cancellation can arrive while the scheduler is reporting its allocation.
+// Never recreate a closed dispatch or allocate a second time for one search.
+func (t *requestTable) attachSearch(token string, next *attempt) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	state := t.byToken[token]
+	if state == nil || !state.search || state.current != nil {
+		return false
+	}
+	state.current = next
+	return true
+}
+
+func (t *requestTable) completeSearch(token string) *attempt {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	state := t.byToken[token]
+	if state == nil || !state.search {
+		return nil
+	}
+	delete(t.byToken, token)
+	return state.current
 }
 
 // begin registers a request at before-auth interception.
@@ -157,7 +198,7 @@ func (t *requestTable) sweep() []*attempt {
 	t.lastSweep = now
 	var stale []*attempt
 	for token, state := range t.byToken {
-		if now.Sub(state.created) > t.maxAge {
+		if now.Sub(state.created) > t.maxAge || state.search && now.Sub(state.created) > searchLeaseTTL {
 			if state.current != nil {
 				stale = append(stale, state.current)
 			}

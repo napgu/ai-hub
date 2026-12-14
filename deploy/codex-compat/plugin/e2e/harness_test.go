@@ -538,6 +538,11 @@ func (p *fakeProvider) serve(via, host, proxyAuth string, w http.ResponseWriter,
 		case <-time.After(20 * time.Second):
 		}
 	default:
+		if r.URL.Path == "/backend-api/codex/alpha/search" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"output":"search result","results":[]}`)
+			return
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, strings.ReplaceAll(sseBody, "MODEL", model))

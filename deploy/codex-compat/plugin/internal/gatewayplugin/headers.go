@@ -19,6 +19,8 @@ const (
 	// callbacks echo it so the Gateway can attribute the request without
 	// depending on anything CPA renders in the response.
 	HeaderRequest = "X-Codex-Gateway-Request"
+	// Only the Gateway can mark a standalone Alpha Search dispatch.
+	HeaderAlphaSearch = "X-Codex-Gateway-Alpha-Search"
 
 	personalLayerID   = "00000000-0000-0000-0000-000000000000"
 	maxGroupsHeader   = 8192
@@ -50,10 +52,11 @@ type Scope struct {
 
 // Trusted is the validated identity the Gateway attached to a request.
 type Trusted struct {
-	UserID   string
-	Affinity string
-	Token    string
-	Scope    Scope
+	UserID      string
+	Affinity    string
+	Token       string
+	Scope       Scope
+	AlphaSearch bool
 }
 
 // singleHeader returns the only value of name. A repeated header is rejected
@@ -81,6 +84,12 @@ func singleHeader(headers http.Header, name string) (value string, present, ok b
 // every such request shares, and CPA keys its per-caller state by it.
 func ParseTrusted(headers http.Header, requireIdentity bool) (Trusted, bool) {
 	var trusted Trusted
+	marker, search, valid := singleHeader(headers, HeaderAlphaSearch)
+	if !valid || search && marker != "1" {
+		return Trusted{}, false
+	}
+	trusted.AlphaSearch = search
+	requireIdentity = requireIdentity || search
 	user, present, ok := singleHeader(headers, HeaderUser)
 	if !ok || present && !validUUID(user) || requireIdentity && !present {
 		return Trusted{}, false

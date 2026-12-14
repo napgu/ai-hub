@@ -211,7 +211,16 @@ func (p *Plugin) handleFrontendAuth(raw []byte) []byte {
 	if json.Unmarshal(raw, &request) != nil {
 		return okEnvelope(pluginapi.FrontendAuthResponse{DenyStatusCode: http.StatusBadRequest, DenyMessage: "invalid_request"})
 	}
-	return okEnvelope(p.Authenticate(request.Headers))
+	response := p.Authenticate(request.Headers)
+	if !response.Authenticated {
+		return okEnvelope(response)
+	}
+	search := request.Path == "/v1/alpha/search"
+	marked := request.Headers.Get(HeaderAlphaSearch) == "1"
+	if search != marked || search && (request.Method != http.MethodPost || !p.requests.beginSearch(request.Headers.Get(HeaderRequest))) {
+		return okEnvelope(pluginapi.FrontendAuthResponse{DenyStatusCode: http.StatusBadRequest, DenyMessage: "invalid_search_dispatch"})
+	}
+	return okEnvelope(response)
 }
 
 // Authenticate admits only the Gateway. The principal is the Gateway's opaque

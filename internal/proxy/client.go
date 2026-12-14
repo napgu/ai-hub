@@ -1,5 +1,5 @@
-// Package proxy implements the narrow Codex Responses data plane. It is not a
-// general reverse proxy: callers choose one of three fixed upstream paths and
+// Package proxy implements the narrow Codex data plane. It is not a
+// general reverse proxy: callers choose one of the fixed upstream paths and
 // only an explicit header allowlist can cross the trust boundary.
 package proxy
 
@@ -533,6 +533,19 @@ func (c *Client) ForwardWithOptions(ctx context.Context, w http.ResponseWriter, 
 	if !allowedPath(incoming.Method, upstreamPath) {
 		return Result{}, &Failure{Status: http.StatusNotFound, Type: "invalid_request_error", Code: "unsupported_endpoint", Message: "不支持的接口"}
 	}
+	search := upstreamPath == AlphaSearchPath
+	if search {
+		if c.AccountProvider() != "codex" {
+			return Result{}, unsupportedAdapterRoute()
+		}
+		if options.UserID == "" || options.AffinityScope == "" || c.ledger == nil {
+			return Result{}, protocolFailure(errors.New("missing Alpha Search dispatch identity"))
+		}
+		// The plugin's fallback slot lifetime must outlive the whole dispatch.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+	}
 	requestBody := incoming.Body
 	var nativeModel string
 	nativeTools := map[string]struct{}{}
@@ -564,7 +577,11 @@ func (c *Client) ForwardWithOptions(ctx context.Context, w http.ResponseWriter, 
 		return Result{}, protocolFailure(err)
 	}
 	outgoing.ContentLength = incoming.ContentLength
-	c.copyAllowedHeaders(outgoing.Header, incoming.Header)
+	if search {
+		setAlphaSearchHeaders(outgoing.Header, incoming.Header)
+	} else {
+		c.copyAllowedHeaders(outgoing.Header, incoming.Header)
+	}
 	outgoing.Header.Set("Authorization", "Bearer "+c.token)
 	outgoing.Header.Set("Cache-Control", "no-store")
 	if options.AffinityScope != "" {
@@ -590,10 +607,21 @@ func (c *Client) ForwardWithOptions(ctx context.Context, w http.ResponseWriter, 
 		return Result{}, protocolFailure(err)
 	}
 	defer opened.close()
+	if search {
+		if failure := c.requireAlphaSearchCapability(ctx); failure != nil {
+			return Result{}, failure
+		}
+		defer c.completeAlphaSearch(ctx, opened.token)
+	}
 
 	response, err := c.http.Do(outgoing)
 	if err != nil {
-		return Result{}, c.transportFailure(ctx, err)
+		var result Result
+		if search {
+			opened.apply(&result)
+			result.CompletedAt = time.Now()
+		}
+		return result, c.transportFailure(ctx, err)
 	}
 	defer response.Body.Close()
 
@@ -612,6 +640,9 @@ func (c *Client) ForwardWithOptions(ctx context.Context, w http.ResponseWriter, 
 	}
 	if c.antigravity {
 		return c.forwardNativeResponses(ctx, w, response, nativeModel, nativeTools, result)
+	}
+	if search {
+		return forwardAlphaSearchResponse(ctx, w, response, result)
 	}
 
 	w.Header().Set("Content-Type", safeContentType(result.ContentType))
@@ -646,7 +677,7 @@ func allowedPath(method, path string) bool {
 	if method == http.MethodGet && path == "/v1/models" {
 		return true
 	}
-	if method == http.MethodPost && (path == "/v1/responses" || path == "/v1/responses/compact") {
+	if method == http.MethodPost && (path == "/v1/responses" || path == "/v1/responses/compact" || path == AlphaSearchPath) {
 		return true
 	}
 	return false

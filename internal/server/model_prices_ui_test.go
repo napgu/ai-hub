@@ -24,6 +24,8 @@ func TestModelPricesOwnerNavigationAndDisclosure(t *testing.T) {
 		`href="#model-pricing" data-view="model-pricing" class="owner-only hidden"`,
 		`class="view owner-only hidden" data-section="model-pricing"`,
 		`id="model-prices-refresh"`, `id="model-prices-search"`, `id="model-price-list"`,
+		`id="alpha-search-price-form"`, `id="alpha-search-price-save"`, `name="usd_per_request"`,
+		`POST /v1/alpha/search`, `单价默认为 0，表示免费`, `搜索费用不乘以模型倍率`,
 		`USD / 百万 tokens`, `跨重启、部署保留`, `最终费用仍按现有模型倍率计算`,
 		`单价允许为零，最多 18 位整数、12 位小数`, `codex-auto-review 固定零价`,
 	} {

@@ -89,9 +89,10 @@ Codex 支持的数据请求为：
 
 - `POST /v1/responses`
 - `POST /v1/responses/compact`
+- `POST /v1/alpha/search`
 - `GET /v1/models`
 
-发往 Codex sidecar 的上述请求支持 `Session-Id` 和 `Session_id` 会话请求头，
+发往 Codex sidecar 的 Responses、compact 和模型目录请求支持 `Session-Id` 和 `Session_id` 会话请求头，
 头名不区分大小写。Gateway 保留两种拼写及其原值；同时提供时分别透传，由
 sidecar 判断优先级和有效性。含回车或换行的值会被过滤。这两种头不会转发给
 Antigravity。
@@ -110,6 +111,26 @@ WebSocket；Gateway 会返回一次 `426 responses_websocket_unsupported`，客�
 
 Gateway 不实现真正的 WebSocket、Chat Completions 或任意 URL 代理。Codex 的
 文件读取、命令执行和代码修改仍发生在本地设备。
+
+### Codex 独立联网搜索
+
+支持独立搜索的 Codex 客户端可继续使用已配置的 `/v1` 基址和设备 Key。直接调用时，
+将 `GATEWAY_URL` 设为网关地址（不含 `/v1`），用 `GET /v1/models` 返回的可用 Codex 模型替换示例中的模型。
+
+```sh
+curl --fail-with-body "$GATEWAY_URL/v1/alpha/search" \
+  -H "Authorization: Bearer $GATEWAY_API_KEY" \
+  -H "Content-Type: application/json" \
+  --data '{"id":"search-session-1","model":"gpt-6-astra","commands":{"search_query":[{"q":"Go release notes"}]}}'
+```
+
+请求体上限为 16 MiB，须包含唯一的顶层 `model`。支持指向 Codex 模型的用户路由。
+搜索使用非流式 JSON，请勿设置 `stream: true` 或 `service_tier`。响应包含文本 `output`，
+也可能包含 `encrypted_output` 和结构化的 `results`。搜索会话头统一为 `Session-Id`，
+同时提供两种拼写时优先使用带连字符的值。网关按 Key 隔离会话。
+
+一次成功的 HTTP 请求按一次搜索收费，默认免费，仍占用请求配额。单次请求可包含多个查询。
+如返回 `503 upstream_search_protocol_unavailable`，请管理员核对网关和 CPA 插件版本。
 
 ## Codex 桌面端
 

@@ -2,6 +2,8 @@ package gatewayplugin
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"strings"
@@ -22,6 +24,45 @@ const (
 func metadataString(metadata map[string]any, key string) string {
 	value, _ := metadata[key].(string)
 	return strings.TrimSpace(value)
+}
+
+// CPA v8.1.22's standalone search passes selection headers, including the
+// body's id as X-Session-ID, without the normal execution metadata. Use the
+// same principal hash and Codex session prefixes as its sdk/cliproxy/session
+// so a search during a turn can reuse that caller's existing account slot.
+func searchIdentity(affinity string, headers http.Header) (scope, session, parent string) {
+	digest := sha256.Sum256([]byte("cli-proxy-api:caller-scope:v1\x00" + affinity))
+	scope = hex.EncodeToString(digest[:])
+	session = searchSessionID(headers, "codex:", "Session-Id", "Session_id")
+	parent = searchSessionID(headers, "codex:", "X-Codex-Parent-Thread-Id")
+	if thread := searchSessionID(headers, "codex:", "Thread-Id", "Thread_id"); thread != "" && thread != session {
+		if parent == "" {
+			parent = session
+		}
+		session = thread
+	}
+	if session == "" {
+		return scope, searchSessionID(headers, "header:", "X-Session-Id"), ""
+	}
+	if parent == session {
+		parent = ""
+	}
+	return scope, session, parent
+}
+
+func searchSessionID(headers http.Header, prefix string, names ...string) string {
+	for _, name := range names {
+		id := strings.TrimSpace(headers.Get(name))
+		if !validSessionID(id) {
+			continue
+		}
+		if len(prefix)+len(id) > maxSessionIDLength {
+			digest := sha256.Sum256([]byte(prefix + id))
+			return "search:" + hex.EncodeToString(digest[:])
+		}
+		return prefix + id
+	}
+	return ""
 }
 
 // candidateAccount pairs a scheduler candidate with its resolved account.
@@ -50,6 +91,12 @@ func (p *Plugin) Pick(ctx context.Context, request pluginapi.SchedulerPickReques
 	scope := metadataString(metadata, metadataCallerScope)
 	session := metadataString(metadata, metadataSession)
 	parent := metadataString(metadata, metadataParentSession)
+	if trusted.AlphaSearch {
+		if provider != ProviderCodex || request.Stream {
+			return "", p.reject(ctx, provider, trusted, "", ErrUnavailable)
+		}
+		scope, session, parent = searchIdentity(trusted.Affinity, headers)
+	}
 	if scope == "" {
 		// The caller scope is what keeps two users' sessions apart. Without it
 		// no session identity is usable.
@@ -102,11 +149,17 @@ func (p *Plugin) Pick(ctx context.Context, request pluginapi.SchedulerPickReques
 		release(SlotKeep)
 		return "", ErrUnavailable
 	}
+	if trusted.AlphaSearch && !p.requests.attachSearch(trusted.Token, next) {
+		release(SlotKeep)
+		return "", ErrUnavailable
+	}
 	if next.bound {
 		p.bindings.Set(bindKey, chosen.account.ID)
 	}
-	if previous := p.requests.replace(trusted.Token, next); previous != nil {
-		p.finishAttempt(previous, SlotDrop)
+	if !trusted.AlphaSearch {
+		if previous := p.requests.replace(trusted.Token, next); previous != nil {
+			p.finishAttempt(previous, SlotDrop)
+		}
 	}
 	return chosen.authID, nil
 }

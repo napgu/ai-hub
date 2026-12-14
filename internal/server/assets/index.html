@@ -408,7 +408,7 @@
                 <div class="model-routes-head">
                   <div>
                     <h3 id="model-routes-title">模型路由</h3>
-                    <p>把客户端请求的模型转到另一个模型，适用于你所有的 API Key。权限、Key 模型限制和计费都按目标模型；协议转换由 CPA 完成。Messages 接口只能路由到 Claude 模型，<code>/v1/responses/compact</code> 只能路由到 Codex 模型。</p>
+                    <p>把客户端请求的模型转到另一个模型，适用于你所有的 API Key。权限、Key 模型限制和 Token 计费都按目标模型判断，协议转换由 CPA 完成。Messages 接口只能路由到 Claude 模型。<code>/v1/responses/compact</code> 和按次计费的 <code>/v1/alpha/search</code> 只能路由到 Codex 模型。</p>
                   </div>
                   <button id="model-route-add" type="button" class="secondary">添加规则</button>
                 </div>
@@ -1120,11 +1120,27 @@ cli_auth_credentials_store = "file"</code></pre>
 
           <section class="view owner-only hidden" data-section="model-pricing" aria-labelledby="model-prices-title">
             <div class="section-head">
-              <div><p class="eyebrow">OWNER · MODEL PRICES</p><h2 id="model-prices-title">模型定价</h2><p>管理各模型服务层与上下文档位的基础单价。所有价格单位均为 USD / 百万 tokens。</p></div>
+              <div><p class="eyebrow">OWNER · MODEL PRICES</p><h2 id="model-prices-title">模型定价</h2><p>管理联网搜索的每次调用价格和各模型的 Token 单价。</p></div>
               <button id="model-prices-refresh" type="button" class="secondary">刷新价格</button>
             </div>
-            <p class="callout" role="note"><strong>仅影响新请求。</strong>覆盖价保存后立即生效，并跨重启、部署保留；进行中的请求和历史账单使用原价格快照。最终费用仍按现有模型倍率计算。</p>
-            <p class="muted model-price-help">单价允许为零，最多 18 位整数、12 位小数。模型名称、上下文阈值、最大输入、缓存计费方式及档位结构只读。内部模型 codex-auto-review 固定零价。恢复配置价后使用当前部署配置；保存和恢复均需填写原因。</p>
+            <p class="callout" role="note"><strong>仅影响新请求。</strong>价格保存后立即生效，并跨重启、部署保留。进行中的请求和历史账单使用原价格快照。</p>
+            <article class="panel" aria-labelledby="alpha-search-price-title">
+              <header class="model-price-heading">
+                <h3 id="alpha-search-price-title">Alpha Search 联网搜索</h3>
+                <span id="alpha-search-price-status" class="badge">未加载</span>
+              </header>
+              <p class="model-price-meta">仅对成功的 <code>POST /v1/alpha/search</code> 请求按次计费。单价默认为 0，表示免费。搜索费用不乘以模型倍率，官方订阅仍按渠道倍率扣减。</p>
+              <form id="alpha-search-price-form" autocomplete="off">
+                <div class="model-price-actions">
+                  <label>搜索单价（USD / 次）<input name="usd_per_request" type="text" inputmode="decimal" maxlength="31" required disabled></label>
+                  <label>操作原因（必填）<input name="reason" type="text" maxlength="500" placeholder="说明此次调价的原因" required disabled></label>
+                  <button id="alpha-search-price-save" type="submit" disabled>保存搜索单价</button>
+                  <button id="alpha-search-price-reload" type="button" class="secondary hidden">丢弃草稿并重新加载</button>
+                </div>
+                <p class="form-message hidden" role="status" aria-live="polite"></p>
+              </form>
+            </article>
+            <p class="muted model-price-help">模型基础单价按 USD / 百万 tokens 设置，最终费用仍按现有模型倍率计算。单价允许为零，最多 18 位整数、12 位小数。模型名称、上下文阈值、最大输入、缓存计费方式及档位结构只读。内部模型 codex-auto-review 固定零价。恢复配置价后使用当前部署配置，保存和恢复均需填写原因。</p>
             <label class="model-price-search">搜索模型<input id="model-prices-search" type="search" placeholder="输入模型名称" autocomplete="off"></label>
             <p id="model-prices-message" class="form-message hidden" role="status" aria-live="polite"></p>
             <div id="model-prices-loading" class="inline-loading hidden" role="status">正在加载模型定价…</div>

@@ -95,8 +95,13 @@ func (s *Store) AdmitRequest(ctx context.Context, params AdmitRequestParams) (Re
 		if params.Billing != nil {
 			return RequestAdmission{}, fmt.Errorf("%w: models endpoint cannot be billed", ErrInvalid)
 		}
+	case "alpha.search":
+		if params.Billing == nil || params.Billing.BillingMode != BillingModeAlphaSearch ||
+			!params.RequireModelAccess || upstreamProviderOrDefault(params.UpstreamProvider) != UpstreamProviderCodex {
+			return RequestAdmission{}, fmt.Errorf("%w: invalid search admission", ErrInvalid)
+		}
 	case "responses", "responses.compact", "gemini.generateContent", "gemini.streamGenerateContent", "messages":
-		if params.Billing == nil {
+		if params.Billing == nil || params.Billing.BillingMode == BillingModeAlphaSearch {
 			return RequestAdmission{}, fmt.Errorf("%w: generation endpoint requires billing", ErrInvalid)
 		}
 	default:

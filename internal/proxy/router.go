@@ -3,6 +3,8 @@ package proxy
 import (
 	"context"
 	"net/http"
+
+	"github.com/wsw/codex-gateway/internal/config"
 )
 
 // Router selects the CPA provider client by exact configured public model ID.
@@ -27,6 +29,9 @@ func (r *Router) IsAntigravityModel(model string) bool {
 }
 
 func (r *Router) ForwardWithOptions(ctx context.Context, w http.ResponseWriter, incoming *http.Request, model, path string, options ForwardOptions) (Result, *Failure) {
+	if path == AlphaSearchPath && (r.IsAntigravityModel(model) || config.ModelFamilyOf(model) != config.ModelFamilyGPT) {
+		return Result{}, &Failure{Status: http.StatusNotImplemented, Type: "invalid_request_error", Code: "endpoint_not_supported", Message: "搜索接口仅支持 Codex 模型"}
+	}
 	if !r.IsAntigravityModel(model) {
 		return r.primary.ForwardWithOptions(ctx, w, incoming, path, options)
 	}

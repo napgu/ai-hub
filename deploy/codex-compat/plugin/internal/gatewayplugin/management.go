@@ -72,6 +72,8 @@ func (p *Plugin) managementRoutes() managementRegistration {
 		)
 	}
 	routes = append(routes, managementRoute{http.MethodPost, managementPrefix + "upstream-accounts/quota", "Report one Codex account's quota as CPA observed it"},
+		managementRoute{http.MethodGet, managementPrefix + "upstream-accounts/alpha-search", "Report the Alpha Search protocol"},
+		managementRoute{http.MethodPost, managementPrefix + "upstream-accounts/alpha-search/complete", "Release one Alpha Search dispatch"},
 		managementRoute{http.MethodGet, managementPrefix + modelIdentificationPrefix + "capabilities", "Report the model identification protocol"},
 		managementRoute{http.MethodGet, managementPrefix + modelIdentificationPrefix + "accounts/models", "List the models CPA registered for one Codex account"},
 	)
@@ -219,6 +221,19 @@ func (p *Plugin) Management(method, path string, query url.Values, body []byte) 
 		return p.syncAccountEgress(provider, query, body)
 	case method == http.MethodPost && action == "quota" && provider == ProviderCodex:
 		return p.codexQuota(query, body)
+	case provider == ProviderCodex && method == http.MethodGet && action == "alpha-search" && len(query) == 0:
+		return managementJSON(http.StatusOK, map[string]string{"protocol": "alpha_search_v1"})
+	case provider == ProviderCodex && method == http.MethodPost && action == "alpha-search/complete" && len(query) == 0:
+		if len(body) > maxStatusRequestBytes {
+			return managementError(http.StatusBadRequest, "invalid_request")
+		}
+		fields, err := decodeObject(body, "token")
+		var token string
+		if err != nil || json.Unmarshal(fields["token"], &token) != nil || !validRequestToken(token) {
+			return managementError(http.StatusBadRequest, "invalid_request")
+		}
+		p.finishAttempt(p.requests.completeSearch(token), SlotKeep)
+		return managementJSON(http.StatusOK, map[string]string{"status": "ok"})
 	}
 	return managementError(http.StatusNotFound, "not_found")
 }

@@ -346,13 +346,13 @@ func (s *Store) ListAPIKeys(ctx context.Context, userID string) ([]APIKey, error
 		SELECT `+apiKeyCoreColumns+`, EXISTS (
 			SELECT 1 FROM usage_requests u
 			WHERE u.user_id = $1 AND u.api_key_id = k.id
-			  AND u.endpoint NOT IN ('models', 'messages.count_tokens')
+			  AND u.endpoint NOT IN ('models', 'messages.count_tokens', 'alpha.search')
 			  AND u.state IN ('completed', 'degraded')
 			  AND u.http_status BETWEEN 200 AND 299 AND u.error_code IS NULL
 		) OR k.id IN (
 			SELECT d.api_key_id FROM usage_daily d
 			WHERE d.user_id = $1 AND d.status_class = 2 AND d.error_code IS NULL
-			  AND d.endpoint NOT IN ('models', 'messages.count_tokens')
+			  AND d.endpoint NOT IN ('models', 'messages.count_tokens', 'alpha.search')
 			  AND d.request_count > d.error_count
 		) FROM api_keys k
 		WHERE k.user_id = $1 ORDER BY k.created_at DESC`, userID,
