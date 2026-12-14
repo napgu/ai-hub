@@ -259,6 +259,41 @@ test("cash retries keep the exact target and original body through further error
   }
 });
 
+test("an uncommitted recharge rechecks every rate change and retries only the original body", async () => {
+  let rate = "1", posts = 0;
+  const ui = app((path, options) => {
+    if (path.endsWith("/settings")) {
+      if (rate === null) throw Object.assign(new Error("offline"), {network: true});
+      return {usd_per_cny: rate};
+    }
+    if (options.method === "POST" && ++posts === 1) throw Object.assign(new Error("response lost"), {network: true});
+    return reply(path, options);
+  });
+  ui.form.values.cny_amount = "10";
+  await ui.run("loadBillingDetail()");
+  const action = () => ui.run("rechargeBillingUser({currentTarget: form})");
+  await assert.rejects(action(), /response lost/);
+  ui.form.values.cny_amount = "999";
+  rate = "0.5";
+  await assert.rejects(action(), /汇率已变化/);
+  assert.match(ui.run('billingCashOperations.get("recharge").retryQuote.summary'), /10 CNY.*US\$5\.00/);
+  rate = "0.6";
+  await assert.rejects(action(), /汇率已变化/);
+  assert.match(ui.run('billingCashOperations.get("recharge").retryQuote.summary'), /10 CNY.*US\$6\.00/);
+  rate = null;
+  await assert.rejects(action(), /offline/);
+  rate = "";
+  await assert.rejects(action(), /无法核实汇率/);
+  rate = "0.7";
+  await assert.rejects(action(), /汇率已变化/);
+  assert.equal(posts, 1);
+  await action();
+  const writes = ui.requests.filter(({options}) => options.method === "POST");
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes[0], writes[1]);
+  assert.equal(ui.run("billingCashOperations.size"), 0);
+});
+
 test("a definitive rejection leaves the form editable, a late failure cannot restore a logged-out operation", async () => {
   const wait = deferred();
   let posts = 0;

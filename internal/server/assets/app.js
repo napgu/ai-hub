@@ -8128,13 +8128,14 @@ function syncBillingCashForms() {
     if (recharge) byId("billing-cash-rate-refresh").classList.toggle("hidden", !ready || Boolean(operation) || Boolean(rate));
     if (operation) {
       submit.disabled = !ready || Boolean(elsewhere) || operation.busy;
-      submit.textContent = operation.busy ? "正在确认…" : "重试原操作";
+      submit.textContent = operation.busy ? "正在确认…" : operation.retryQuote ? "确认新汇率并重试原操作" : "重试原操作";
       const status = operation.uncertain ? "结果待确认" : "正在处理";
       preview.replaceChildren(...[
         element("strong", {text: `${status} · ${operation.name}`}),
-        element("span", {text: operation.quote.summary}),
+        element("span", {text: operation.retryQuote ? `首次预估 · ${operation.quote.summary}` : operation.quote.summary}),
+        operation.retryQuote ? element("strong", {text: `若已入账，沿用原流水，不会重复充值。若尚未入账，按 1 CNY = ${operation.retryQuote.rate} USD 估算，${operation.retryQuote.summary}。实际以入账时汇率为准。`}) : null,
         element("small", {text: `操作原因：${operation.reason}`}),
-        operation.uncertain ? element("small", {text: "可能已经入账。请保留本页，使用原操作重试，避免重复记账。"}) : null,
+        operation.uncertain && !operation.retryQuote ? element("small", {text: "可能已经入账。请保留本页，使用原操作重试，避免重复记账。"}) : null,
         elsewhere ? element("small", {text: "这笔操作属于其他用户。返回该用户后才能重试。"}) : null].filter(Boolean));
       return;
     }
@@ -8193,13 +8194,22 @@ async function submitBillingCash(form, kind) {
     entry = await sensitiveAction(async () => {
       sent = false;
       requireCurrentRequest(allowed);
-      if (recharge && !operation.uncertain) {
+      if (recharge) {
         const settings = await api("/admin/billing/settings", undefined, allowed);
         requireCurrentRequest(allowed);
         const rate = billingCashRate((settings?.settings || settings)?.usd_per_cny ?? "");
-        if (!rate || rate !== operation.rate || rate !== billingCashRate()) {
+        if (!rate || rate !== (operation.retryQuote?.rate ?? operation.rate) || rate !== billingCashRate()) {
           billingSettings = {...billingSettings, usd_per_cny: rate};
           byId("billing-current-rate").textContent = rate || "—";
+          if (operation.uncertain) {
+            // Only the preview changes. A replay must keep the exact original body and ID.
+            operation.retryQuote = null;
+            if (!rate) throw new Error("无法核实汇率，本次未重试。请保留原操作，稍后重试。");
+            const {cny_amount} = JSON.parse(operation.body);
+            const {summary} = billingCashQuote(kind, cny_amount, "0", rate);
+            operation.retryQuote = {rate, summary};
+            throw new Error("充值汇率已变化，本次未重试。请核对新金额后再次确认。");
+          }
           throw new Error(rate ? "充值汇率已变化，尚未入账。请核对新金额后重新确认。" : "汇率不可用，尚未入账。请重新获取汇率。");
         }
       }

@@ -116,7 +116,15 @@ async function main() {
       await form.getByRole("button", {name: "返回原用户核对"}).click();
       await page.waitForFunction(() => billingUserReady() && selectedBillingUserID() === "member");
       assert.equal(writes.length, before + 1);
+      if (kind === "recharges") rate = "0.25";
       await form.getByRole("button", {name: "重试原操作"}).click();
+      if (kind === "recharges") {
+        await form.getByText(/本次未重试/).waitFor();
+        assert.match(await form.locator(".billing-cash-preview").innerText(), /首次预估.*US\$20\.00[\s\S]*若已入账.*沿用原流水.*若尚未入账.*0\.25 USD.*US\$25\.00/);
+        assert.equal(writes.length, before + 1);
+        await snapshot(form, "recharge-retry-rate-change");
+        await form.getByRole("button", {name: "确认新汇率并重试原操作"}).click();
+      }
       await page.waitForFunction(() => !billingCashOperations.size && billingUserReady());
       assert.deepEqual(writes[before], writes[before + 1]);
       assert.equal(ledger.size, before / 2 + 1);
