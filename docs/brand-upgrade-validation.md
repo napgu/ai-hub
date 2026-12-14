@@ -1,5 +1,19 @@
 # 品牌升级验证（百川阁）
 
+## 2026-12-14 站标更新
+
+登录、邀请和恢复页展示带「百川阁 · ai-hub」字样的完整标志。页头和控制台侧栏只展示亭阁与水纹，避免与旁边的文字重复。登录区和账号授权页的页头小字改为 `ai-hub`，主标语不变。
+
+三个版本共用 `internal/server/assets/favicon.svg`。默认视图是浏览器标签用的简化矢量图，`#mark` 和 `#logo` 分别显示同一张内嵌 WebP 的图形和全图。深色模式下，主图以浅色呈现。修改资源后需要重新构建网关。
+
+![百川阁登录页，浅色桌面布局](screenshots/brand/baichuan-login-light-desktop.webp)
+
+[手机登录页](screenshots/brand/baichuan-login-dark-mobile.webp) · [控制台侧栏](screenshots/brand/baichuan-dashboard-dark-desktop.webp) · [账号授权页](screenshots/brand/baichuan-callback-dark-desktop.webp)
+
+截图使用合成账号。Go 1.26.12 构建、静态检查和单元测试通过。Chromium 下的 `shuiyuan_theme_browser.cjs`、`invitations_browser.cjs` 和 `oidc_browser.cjs` 验证了品牌图片加载、320 至 1440 像素布局、主题切换、邀请和授权流程。
+
+## 过往品牌升级记录
+
 > 2026-12-08 更新：独立的 CPA 授权管理面板（`/admin/cpa/`）已删除，凭据操作并入“上游账号”页面，
 > 再次验证改用控制台自身的验证窗口。下文提到的面板源码、Bun 测试、浏览器脚本和截图随之删除，
 > 现行行为见[上游账号授权与凭据维护](cpa-management.md)和[验证记录](upstream-credentials-validation.md)。

@@ -75,6 +75,18 @@ const currentTheme = (page) => page.locator("html").getAttribute("data-theme");
 const choice = (page, value) => page.locator(`[data-theme-choice="${value}"]:visible`).first();
 const settled = (page) => page.waitForFunction(() => ["overview-subscriptions", "overview-recent-requests"].every((id) => document.getElementById(id).getAttribute("aria-busy") === "false"));
 const noOverflow = async (page, label) => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, label);
+async function checkBrandImage(page, selector, view) {
+  const image = page.locator(selector);
+  assert.equal(await image.getAttribute("src"), `/static/favicon.svg#${view}`);
+  await image.evaluate((img) => img.decode());
+  const box = await image.boundingBox();
+  assert.ok(box && box.width > 0 && box.height > 0 && box.x >= 0 && box.x + box.width <= page.viewportSize().width,
+    `${selector} is visible and fits the viewport width`);
+}
+async function checkAuthBrand(page) {
+  assert.equal(await page.locator('link[rel="icon"]').getAttribute("href"), "/static/favicon.svg");
+  await checkBrandImage(page, ".auth-brand img", "mark");
+}
 // Computed sRGB colors from the styles actually served to Chromium.
 const luminance = (color) => (color.match(/[\d.]+/g) || []).slice(0, 3)
   .map((channel) => Number(channel) / 255)
@@ -146,6 +158,8 @@ async function main() {
     await page.locator("#oidc-login").waitFor({state: "visible"});
     assert.match(await page.title(), /百川阁/);
     assert.match(await page.locator("#auth").textContent(), /百川阁[\s\S]*众源成流，[\s\S]*聚流成渊/);
+    await checkAuthBrand(page);
+    await checkBrandImage(page, ".brand-story img", "logo");
     assert.equal(await currentTheme(page), "light");
     assert.equal(await choice(page, "system").getAttribute("aria-pressed"), "true");
     assert.equal(await page.evaluate(() => localStorage.length), 0, "system default does not write storage");
@@ -184,6 +198,8 @@ async function main() {
       for (const width of [320, 390, 768, 1024]) {
         await page.setViewportSize({width, height: 844});
         await noOverflow(page, `${width} ${theme} login fits`);
+        await checkBrandImage(page, ".auth-brand img", "mark");
+        await checkBrandImage(page, ".brand-story img", "logo");
         const control = await choice(page, theme).boundingBox();
         assert.ok(control.width >= 44 && control.height >= 44, "mode controls have usable touch targets");
         assert.equal(await page.locator(".story-landscape").getAttribute("aria-hidden"), "true");
@@ -223,6 +239,7 @@ async function main() {
       for (const width of [1440, 1024, 851, 850, 390, 320]) {
         await page.setViewportSize({width, height: width < 600 ? 844 : 1080});
         await noOverflow(page, `${width} ${theme} overview fits`);
+        if (width === 1440) await checkBrandImage(page, "#sidebar .brand img", "mark");
         if (width === 1440 || width === 390) await capture(page, `dashboard-${theme}-${width === 1440 ? "desktop" : "mobile"}.png`);
       }
       for (const section of ["resources", "guide", "billing", "security", "usage"]) {
@@ -249,6 +266,7 @@ async function main() {
     await page.goto(`${origin}/auth/oidc/callback`);
     await page.locator("#oidc-registration").waitFor({state: "visible"});
     assert.equal(await currentTheme(page), "dark");
+    await checkAuthBrand(page);
     await noOverflow(page, "320 authorization fits");
     await page.setViewportSize({width: 1440, height: 900});
     await capture(page, "callback-dark-desktop.png");
