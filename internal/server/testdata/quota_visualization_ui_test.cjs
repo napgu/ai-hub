@@ -289,6 +289,105 @@ test("the usage page opens on 24-hour per-model charges and keeps the request li
   assert.equal(listReads(), 1, "reopening reuses the loaded list");
 });
 
+test("failed requests distinguish gateway and upstream errors without guessing from HTTP alone", () => {
+  const ui = dashboard({role: "member"});
+  const advice = (code, status = 429) => ui.run(`usageFailureHelp({State:"failed", ErrorCode:${JSON.stringify(code)}, HTTPStatus:${status}})`);
+  for (const [code, status, reason, link] of [
+    ["quota_rpm_exceeded", 429, /频率/, "#billing"], ["upstream_concurrency_exceeded", 429, /并发/, "#billing"],
+    ["upstream_rate_limited", 429, /限流/, "#billing"], ["supplier_rate_limited", 429, /限流/, "#billing"],
+    ["insufficient_quota", 429, /额度不足/, "#billing"], ["group_quota_exceeded", 429, /群组额度/, "#billing"],
+    ["model_not_allowed", 403, /无权使用/, "#keys"], ["api_key_expired", 401, /已过期/, "#keys"],
+    ["invalid_api_key", 401, /无效或已过期/, "#keys"], ["upstream_reauthentication_required", 503, /上游服务认证失败/],
+    ["upstream_stream_error", 200, /传输中断/], ["upstream_allocation_unavailable", 503, /暂不可用/],
+    ["client_disconnected", 499, /断开连接/], ["unknown", 429, /原因未确认/, "#billing"],
+    ["unknown", 401, /原因未确认/, "#keys"], ["unknown", 502, /暂未确认/, "#guide"],
+  ]) {
+    const item = advice(code, status);
+    assert.match(item.textContent, reason);
+    assert.equal(item.querySelector("a")?.attributes.href, link);
+  }
+  assert.equal(ui.run('usageFailureHelp({state:"degraded", http_status:200})'), null);
+  assert.equal(ui.run('usageFailureHelp({state:"in_progress"})'), null);
+  assert.equal(ui.run('usageFailureHelp({state:"completed", http_status:502})').querySelector("summary").textContent, "查看解决方法");
+  assert.equal(ui.run('usageFailureHelp({state:"failed", error_code:"model_not_allowed"}, true)').querySelector("a"), null);
+});
+
+test("only a validated gateway request ID can be shown or copied", async () => {
+  const ui = dashboard();
+  const copied = [];
+  ui.context.copyText = async (text) => copied.push(text);
+  const make = (id) => ui.run(`usageFailureHelp({state:"failed", request_id:${JSON.stringify(id)}, error_code:"cgk_v1_secret",
+    upstream_request_id:"1234567890abcdef1234567890abcdef", message:"sensitive", key_prefix:"secret"})`);
+  for (const id of [undefined, "cgk_v1_secret", "a".repeat(31), "a".repeat(33), ["a".repeat(32)]]) {
+    const item = make(id);
+    assert.doesNotMatch(item.textContent, /cgk|secret|sensitive|1234567890abcdef|复制请求编号/);
+  }
+  const id = "0123456789abcdef0123456789abcdef", item = make(id);
+  await item.querySelector("button").dispatch("click");
+  assert.deepEqual(copied, [id]);
+  assert.match(item.textContent, /已复制/);
+  ui.context.copyText = async () => { throw new Error("secret"); };
+  await item.querySelector("button").dispatch("click");
+  assert.match(item.textContent, /手动选择/);
+  assert.doesNotMatch(item.textContent, /secret/);
+});
+
+test("CSV uses the last successful scope, filters and time boundaries across drafts, refresh and failure", async () => {
+  const ui = dashboard({role: "member"});
+  const form = usageForm(ui);
+  const csv = () => ui.node("csv-link").getAttribute("href");
+  form.elements.user_id.value = "someone";
+  form.elements.model.value = "applied";
+  const apply = () => ui.run('loadPersonalUsage(queryFromForm(byId("usage-filter")))');
+  ui.context.respond = async () => ({summary: {requests: 3}, requests: []});
+  await apply();
+  const url = ui.calls[0].url;
+  assert.doesNotMatch(url, /someone/);
+  assert.match(url, /model=applied.*from=.*until=/);
+  const expected = url.replace("/usage", "/usage.csv");
+  assert.equal(csv(), expected);
+  form.elements.model.value = "draft";
+  ui.run("updateCSVLink()");
+  assert.match(ui.node("usage-filter-status").textContent, /筛选条件尚未应用/);
+  assert.equal(csv(), expected);
+  await ui.run("loadPersonalUsage()");
+  assert.equal(ui.calls.at(-1).url, url);
+  ui.context.respond = async () => { throw {network:true}; };
+  await assert.rejects(apply(), /网络.*上次成功/);
+  assert.equal(csv(), expected);
+  assert.equal(ui.node("usage-requests").textContent, "3");
+  ui.context.respond = async () => ({summary: {}, requests: [{UserID: "another"}]});
+  await assert.rejects(apply(), /不一致/);
+  assert.equal(csv(), expected);
+  ui.context.respond = async () => { throw Object.assign(new Error("无权限"), {status:403}); };
+  await assert.rejects(apply(), /无权限/);
+  assert.equal(csv(), null);
+  assert.equal(ui.node("usage-requests").textContent, "—");
+});
+
+test("pending filters, late replies and changes to the owner drill-down cannot change the wrong CSV", async () => {
+  const ui = dashboard();
+  const form = usageForm(ui);
+  const csv = () => ui.node("csv-link").getAttribute("href");
+  let send;
+  ui.context.respond = () => new Promise((resolve) => { send = resolve; });
+  const late = ui.run("loadPersonalUsage()");
+  assert.equal(csv(), null);
+  ui.run('setPersonalScope({id:"member", username:"member"})');
+  form.elements.model.value = "drill";
+  ui.context.respond = async () => ({summary: {requests: 5}, requests: []});
+  await ui.run("loadPersonalUsage()");
+  const applied = csv();
+  assert.match(applied, /model=drill.*user_id=member/);
+  send({summary: {requests: 9}, requests: []});
+  await late;
+  assert.equal(csv(), applied);
+  assert.equal(ui.node("usage-requests").textContent, "5");
+  ui.run('setPersonalScope()');
+  assert.equal(csv(), null);
+  assert.equal(ui.node("usage-requests").textContent, "—");
+});
+
 test("model usage follows the drilled-down user and reports failures beside the data time", async () => {
   const ui = dashboard();
   const form = usageForm(ui);

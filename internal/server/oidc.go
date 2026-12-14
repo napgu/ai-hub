@@ -27,6 +27,7 @@ const maxOIDCFlows = 1024
 type oidcFlow struct {
 	Kind                   string
 	Browser                [32]byte
+	groupInvitationDigest  []byte
 	UserID, SessionID      string
 	ExternalIdentityID     string
 	Nonce, Verifier        string
@@ -104,7 +105,17 @@ func (f *oidcFlowStore) put(flow oidcFlow, now time.Time) (string, bool) {
 	return key, true
 }
 func (f *oidcFlowStore) take(key, browser string, now time.Time) (oidcFlow, bool) {
-	if len(key) != 43 || len(browser) != 43 {
+	if len(browser) != 43 {
+		return oidcFlow{}, false
+	}
+	binding := sha256.Sum256([]byte(browser))
+	return f.takeBound(key, now, func(flow oidcFlow) bool {
+		return flow.Kind != "group" && flow.Browser == binding
+	})
+}
+
+func (f *oidcFlowStore) takeBound(key string, now time.Time, matches func(oidcFlow) bool) (oidcFlow, bool) {
+	if len(key) != 43 {
 		return oidcFlow{}, false
 	}
 	f.mu.Lock()
@@ -120,7 +131,7 @@ func (f *oidcFlowStore) take(key, browser string, now time.Time) (oidcFlow, bool
 		}
 		return oidcFlow{}, false
 	}
-	if flow.consumed || !flow.active(now) || flow.Browser != sha256.Sum256([]byte(browser)) {
+	if flow.consumed || !flow.active(now) || !matches(flow) {
 		return oidcFlow{}, false
 	}
 	flow.consumed = true
@@ -128,6 +139,7 @@ func (f *oidcFlowStore) take(key, browser string, now time.Time) (oidcFlow, bool
 	// the provider's exchange secrets.
 	retained := flow
 	retained.Nonce, retained.Verifier = "", ""
+	retained.groupInvitationDigest = nil
 	f.entries[digest] = retained
 	return flow, true
 }
@@ -218,7 +230,7 @@ func (f *oidcFlowStore) cancelIssuedSession(key string, session store.Session, n
 	f.mu.Lock()
 	var lifecycles []*oidcFlowLifecycle
 	for _, flow := range f.entries {
-		if (flow.Kind == "login" || flow.Kind == "register") && flow.originalKey == digest && flow.retainUntil.After(now) {
+		if (flow.Kind == "login" || flow.Kind == "register" || flow.Kind == "group") && flow.originalKey == digest && flow.retainUntil.After(now) {
 			lifecycles = append(lifecycles, flow.lifecycle)
 		}
 	}
@@ -293,6 +305,9 @@ func (s *Server) oidcRoutes() {
 	s.mux.HandleFunc("GET /auth/oidc/callback", s.oidcCallback)
 	s.mux.HandleFunc("GET /static/oidc-callback.js", s.oidcCallbackJavascript)
 	s.publicPOST("/auth/oidc/login", s.beginOIDCLogin)
+	s.publicPOST("/auth/oidc/group/login", s.beginOIDCGroupLogin)
+	s.browserPOST("/auth/oidc/group/confirm", s.requireSession(s.finishOIDCGroup(true)))
+	s.browserPOST("/auth/oidc/group/cancel", s.requireSession(s.finishOIDCGroup(false)))
 	s.publicPOST("/auth/oidc/complete", s.completeOIDC)
 	s.publicPOST("/auth/oidc/register", s.registerOIDC)
 	s.publicPOST("/auth/oidc/register/cancel", s.cancelOIDCRegistration)
@@ -563,7 +578,11 @@ func (s *Server) completeOIDC(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			s.oidcAudit(r, flow, "registration_offered", true)
-			writeJSON(w, http.StatusOK, map[string]any{"result": "registration_required", "flow_id": key, "masked_email": external.MaskedEmail, "expires_at": flow.Expires})
+			response := map[string]any{"result": "registration_required", "flow_id": key, "masked_email": external.MaskedEmail, "expires_at": flow.Expires}
+			if flow.groupInvitationDigest != nil {
+				response["group_login"] = true
+			}
+			writeJSON(w, http.StatusOK, response)
 			return
 		}
 		if errors.Is(err, store.ErrNotFound) {

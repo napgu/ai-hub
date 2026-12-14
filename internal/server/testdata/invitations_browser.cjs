@@ -23,7 +23,7 @@ async function main() {
     const errors = [], writes = [], inspections = [];
     const invitations = [{...base, id: "invite-member", pending_count: 3}, {...base, id: "invite-group", kind: "group", group_id: group.id, group_name: group.name, used_count: 0}];
     for (let i = 1; i <= 51; i++) {
-      invitations.push({...base, id: `old-${i}`, status: "expired", expires_at: "2020-10-01T12:00:00Z", used_count: 1, pending_count: 1});
+      invitations.push({...base, id: `old-${i}`, status: "expired", expires_at: "2020-10-01T12:00:00Z", used_count: 1, pending_count: i === 49 ? 1 : 0});
     }
     let applications = [makeApplication(1), makeApplication(2), makeApplication(3)];
     let authenticated = false, currentKind = "group", currentStatus = "active", reviewDelay = false, joinDelay = false, releaseReview, releaseJoin;
@@ -49,8 +49,10 @@ async function main() {
         assert.equal(url.searchParams.get("limit"), "50");
         const includeExpired = url.searchParams.get("include_expired"), kind = url.searchParams.get("kind"), offset = Number(url.searchParams.get("offset"));
         assert.ok(["false", "true"].includes(includeExpired));
-        const filtered = invitations.filter((item) => (!kind || item.kind === kind) && (includeExpired === "true" || item.status !== "expired"));
-        return send({invitations: filtered.slice(offset, offset + 50), limit: 50, offset});
+        const pendingOnly = url.searchParams.get("pending_only") === "true";
+        const filtered = invitations.filter((item) => (!kind || item.kind === kind) && (includeExpired === "true" || item.status !== "expired") && (!pendingOnly || item.pending_count));
+        const pending_total = invitations.reduce((sum, item) => sum + (item.pending_count || 0), 0);
+        return send({invitations: filtered.slice(offset, offset + 50), pending_total, limit: 50, offset});
       }
       if (url.pathname === "/admin/invitations" && request.method() === "POST") {
         const body = request.postDataJSON(); writes.push({path: url.pathname, body});
@@ -60,12 +62,21 @@ async function main() {
       }
       if (/\/admin\/invitations\/[^/]+\/applications/.test(url.pathname)) {
         assert.equal(url.searchParams.get("limit"), "50");
-        if (url.pathname.includes("/old-")) return send({applications: [{...makeApplication(6), invitation_id: url.pathname.split("/")[3]}], limit: 50, offset: 0});
+        if (url.pathname.includes("/old-")) {
+          const id = url.pathname.split("/")[3], pending = invitations.find((item) => item.id === id).pending_count;
+          const rows = pending ? [{...makeApplication(6), invitation_id: id}] : [];
+          return send({applications: rows, limit: 50, offset: 0});
+        }
         return send({applications: url.pathname.includes("invite-member") ? applications : [], limit: 50, offset: 0});
       }
       if (url.pathname.endsWith("/review")) {
         const body = request.postDataJSON(); writes.push({path: url.pathname, body});
         if (reviewDelay) await new Promise((resolve) => { releaseReview = resolve; });
+        if (url.pathname.includes("/old-49/")) {
+          assert.deepEqual(body.application_ids, ["application-6"]);
+          invitations[50].pending_count = 0;
+          return send({updated_count: 1});
+        }
         applications = body.decision === "approve" ? applications.map((item) => body.application_ids.includes(item.id) ? {...item, status: "approved", reviewed_at: "2026-09-30T08:00:00Z"} : item) : applications.filter((item) => !body.application_ids.includes(item.id));
         invitations[0].used_count = applications.length;
         invitations[0].pending_count = applications.filter((item) => item.status === "pending").length;
@@ -112,6 +123,7 @@ async function main() {
     const listToggle = page.locator("#invitation-browser > summary");
     const cards = page.locator(".invitation-card");
     assert.equal(await expired.isChecked(), false);
+    assert.equal(await page.locator("#invitations-pending-count").textContent(), "4 条");
     assert.equal(await cards.locator("details[open]").count(), 0);
     assert.match(await cards.first().innerText(), /待审 3 人/);
     assert.equal(await cards.first().locator("dl").isVisible(), false);
@@ -183,9 +195,38 @@ async function main() {
     await page.waitForFunction(() => Boolean(selectedInvitation.revoked_at) && !invitationOperation);
     assert.equal(await page.locator("#invitation-revoke").isDisabled(), true);
 
+    // Only the expired invitation in position 51 still has a pending review.
+    await page.setViewportSize({width: 390, height: 844});
+    await kind.selectOption("group");
+    await page.locator('#invitations-filter button[type="submit"]').click();
+    await page.waitForFunction(() => invitationList.length === 1 && !invitationListLoading);
+    assert.equal(await page.locator("#invitations-pending-count").textContent(), "1 条");
+    await page.locator("#invitations-pending").click();
+    await page.waitForFunction(() => invitationList[0]?.id === "old-49" && !invitationListLoading);
+    assert.equal(await cards.count(), 1);
+    assert.equal(await kind.isVisible(), false);
+    assert.match(await cards.first().innerText(), /已过期/);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+    await page.screenshot({path: path.join(screenshots, "invitation-pending-mobile.png"), fullPage: true});
+    await cards.first().getByRole("button").click();
+    await page.getByRole("button", {name: "批准 applicant-6 的申请"}).click();
+    await page.getByText("暂无待审核申请。").waitFor();
+    assert.equal(await page.locator("#invitations-pending-count").textContent(), "0 条");
+    assert.equal(await page.locator("#invitation-detail").isVisible(), false);
+    await page.locator("#invitations-browse").click();
+    await page.waitForFunction(() => !invitationListLoading);
+    assert.equal(await kind.inputValue(), "group");
+    assert.equal(await expired.isChecked(), false);
+    await kind.selectOption("");
+    await page.setViewportSize({width: 1440, height: 1080});
+
     // Restock fixture applications for useful approval screenshots, including after expiry/revocation.
     applications.push(makeApplication(4), makeApplication(5));
-    await page.evaluate(() => loadInvitationApplications(selectedInvitation));
+    invitations[0].pending_count = 2;
+    await page.evaluate(() => loadInvitations());
+    await page.getByRole("button", {name: "查看 成员注册 invite-member 的申请", exact: true}).click();
+    await page.waitForFunction(() => !invitationApplicationsLoading);
     await page.evaluate(() => {byId("content").focus({preventScroll: true}); window.scrollTo(0, 0);});
     await page.screenshot({path: path.join(screenshots, "invitations-desktop.png"), fullPage: true});
     await page.setViewportSize({width: 390, height: 844});

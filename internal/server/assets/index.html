@@ -388,7 +388,7 @@
 
           <section class="view hidden" data-section="guide" aria-labelledby="guide-title">
             <div class="section-head guide-heading">
-              <div><p class="eyebrow">CLIENT SETUP</p><h2 id="guide-title">客户端接入</h2><p>选择要接入 Gateway 的客户端。</p></div>
+              <div><p class="eyebrow">CLIENT SETUP</p><h2 id="guide-title">客户端接入</h2><p>首次接入可用快速配置，已有配置文件可按需手动修改。</p></div>
               <div class="browser-handoff-entry"><span class="muted" data-browser-handoff-status>网页工作台接入未启用</span><button type="button" data-browser-handoff-open disabled>一键使用</button></div>
             </div>
 
@@ -410,6 +410,13 @@
                   <button id="guide-os-linux" type="button" role="tab" aria-selected="false" aria-controls="guide-panels" tabindex="-1" data-guide-os-tab="linux">Linux</button>
                 </div>
               </div>
+              <div class="guide-switcher-group">
+                <span id="guide-mode-label" class="guide-switcher-label">配置方式</span>
+                <div class="guide-os-tabs" role="tablist" aria-labelledby="guide-mode-label">
+                  <button id="guide-mode-quick" type="button" role="tab" aria-selected="true" aria-controls="guide-panels" class="active" data-guide-mode-tab="quick">快速配置</button>
+                  <button id="guide-mode-manual" type="button" role="tab" aria-selected="false" aria-controls="guide-panels" tabindex="-1" data-guide-mode-tab="manual">手动配置</button>
+                </div>
+              </div>
             </div>
 
             <article id="guide-prepare" class="guide-client guide-prepare panel hidden" aria-labelledby="guide-prepare-title">
@@ -420,16 +427,17 @@
                   <button type="button" class="secondary copy-button" data-copy-target="guide-base-url">复制地址</button>
                 </aside>
                 <details id="guide-prepare-details" class="guide-prepare-details collapsible">
-                  <summary>准备步骤：安装 Node.js、创建 API Key<span id="guide-prepare-meta" class="collapsible-meta"></span></summary>
-                  <p>安装 <a href="https://nodejs.org/en/download" target="_blank" rel="noopener noreferrer">Node.js LTS</a>（包含 npm）。Windows 按 <strong>Win+R</strong>，输入 <code>cmd</code> 并回车；macOS / Linux 打开终端。安装后重新打开终端，运行 <code>node --version</code> 和 <code>npm --version</code> 确认安装成功。</p>
+                  <summary>准备步骤：<span id="guide-node-label">安装 Node.js、</span>创建 API Key<span id="guide-prepare-meta" class="collapsible-meta"></span></summary>
+                  <p id="guide-node-install">安装 <a href="https://nodejs.org/en/download" target="_blank" rel="noopener noreferrer">Node.js LTS</a>（包含 npm）。安装后重新打开终端，运行 <code>node --version</code> 和 <code>npm --version</code> 确认安装成功。</p>
                   <p>为当前设备创建 API Key，并确认账号与 Key 已获得要使用的模型权限。新建 Key 可在控制台再次查看。项目为选填项，用于标记请求归属。</p>
                   <div id="guide-resource-status" class="guide-resource-status" aria-live="polite"></div>
                   <div class="button-group guide-actions">
                     <a class="button secondary" href="#resources">管理设备与项目</a>
                     <a class="button" href="#keys">创建 API Key</a>
                   </div>
-                  <p class="guide-note">配置命令会在终端提示输入 Gateway API Key，并将地址和凭据保存到当前用户配置中，修改前自动备份。Key 不包含在复制命令中，也不会写入命令历史或网页存储。配置过程使用 Node.js 读写 UTF-8 文件，支持中文及空格路径。</p>
+                  <p class="guide-note" data-guide-mode="quick">在终端按提示输入 Gateway API Key。配置器自动备份并更新用户配置，命令中不含 Key。</p>
                 </details>
+                <p class="guide-note hidden" data-guide-mode="manual">先备份原配置，再合并示例字段。仅在本机填写 Key，不要把它写入命令行、项目文件或版本库。</p>
               </div>
             </article>
 
@@ -437,7 +445,7 @@
               <div id="guide-panel-opencode" class="guide-panel" role="tabpanel" aria-labelledby="guide-tab-opencode" data-guide-provider-panel="opencode">
                 <article id="guide-opencode-desktop" class="guide-client panel" aria-labelledby="guide-opencode-desktop-title" data-guide-os="windows">
                   <div class="guide-step-body">
-                    <div class="guide-step-title"><h3 id="guide-opencode-desktop-title">OpenCode 桌面端 · Windows 快速开始</h3><a href="https://opencode.ai/download" target="_blank" rel="noopener noreferrer">官方下载页 ↗</a></div>
+                    <div class="guide-step-title"><h3 id="guide-opencode-desktop-title">OpenCode 桌面端 · Windows</h3><a href="https://opencode.ai/download" target="_blank" rel="noopener noreferrer">官方下载页 ↗</a></div>
                     <ol class="guide-steps guide-client-steps">
                       <li>
                         <h4>1. 安装 OpenCode</h4>
@@ -447,12 +455,12 @@
                           <a class="button secondary" href="https://opencode.ai/update/api/latest/desktop/opencode/opencode-desktop-win-arm64.exe">下载 Windows ARM64</a>
                         </div>
                       </li>
-                      <li>
+                      <li data-guide-mode="quick">
                         <h4>2. 下载 Gateway 配置脚本</h4>
                         <p>选择 Plan 规划和 Build 写代码使用的模型，再下载脚本。在 <a href="#keys">API Keys</a> 页面创建或查看已有 Gateway Key。</p>
                         <div class="button-group guide-actions"><button id="guide-opencode-download" type="button" aria-haspopup="dialog">下载 Windows 配置脚本</button></div>
                       </li>
-                      <li>
+                      <li data-guide-mode="quick">
                         <h4>3. 运行脚本并打开 OpenCode</h4>
                         <p>打开脚本所在文件夹，在文件资源管理器地址栏输入 <code>powershell</code> 并回车。运行下面的命令，按提示输入 Key。</p>
                         <div class="code-card">
@@ -461,6 +469,10 @@
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-opencode.ps1</code></pre>
                         </div>
                         <p>重新打开 OpenCode，选择工作目录并新建会话。在模型选择器确认当前模型后，发送“请回复 OK”，再到 <a href="#usage">使用统计</a> 核对。OpenCode V2 会记住每个会话选中的模型。</p>
+                      </li>
+                      <li class="hidden" data-guide-mode="manual">
+                        <h4>2. 配置并验证</h4>
+                        <p>按下方“配置 Gateway”设置用户环境变量和配置文件。完全退出并重新打开桌面端，新建会话，核对模型后发送“请回复 OK”。</p>
                       </li>
                     </ol>
                   </div>
@@ -472,7 +484,7 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
                     <ol class="guide-steps guide-client-steps">
                       <li data-guide-os="windows">
                         <h4>Windows CLI</h4>
-                        <p>安装 <a href="https://nodejs.org/en/download" target="_blank" rel="noopener noreferrer">Node.js LTS</a>，在新终端执行 <code>npm install -g @opencode/cli</code>。运行上方配置脚本后，在项目目录执行 <code>opencode</code>。</p>
+                        <p>安装 <a href="https://nodejs.org/en/download" target="_blank" rel="noopener noreferrer">Node.js LTS</a>，在新终端执行 <code>npm install -g @opencode/cli</code>。<span data-guide-mode="quick">运行上方配置脚本后，在项目目录执行 <code>opencode</code>。</span></p>
                       </li>
                       <li class="hidden" data-guide-os="macos">
                         <h4>macOS CLI</h4>
@@ -485,15 +497,18 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
                           <pre><code id="guide-opencode-linux-install-code">curl -fsSL https://opencode.ai/v2/install | bash</code></pre>
                         </div>
                       </li>
-                      <li class="hidden" data-guide-os="macos linux">
+                      <li class="hidden" id="guide-opencode-fields">
                         <h4>配置 Gateway</h4>
-                        <p>在 <a href="#keys">API Keys</a> 页面创建或查看当前设备的 Key。在启动 OpenCode 的环境中设置 <code>GATEWAY_API_KEY</code>，按下方示例配置 <code>~/.config/opencode/opencode.jsonc</code>。</p>
-                        <details class="guide-platform">
+                        <p><span data-guide-mode="quick">当前系统没有自动配置脚本，可直接使用下方示例。</span>在 <a href="#keys">API Keys</a> 创建或查看当前设备的 Key，将它保存为用户环境变量 <code>GATEWAY_API_KEY</code>。</p>
+                        <p data-guide-os="windows">在 Windows 的“编辑帐户的环境变量”中新增用户变量，重新打开应用使其生效。默认配置文件为 <code>%USERPROFILE%\.config\opencode\opencode.jsonc</code>。</p>
+                        <p class="hidden" data-guide-os="macos linux">在启动 OpenCode 的终端中加载该变量，按示例配置 <code>~/.config/opencode/opencode.jsonc</code>。</p>
+                        <p class="guide-note hidden" data-guide-mode="manual">先备份已有的 <code>opencode.jsonc</code> 或 <code>opencode.json</code>。已设置 <code>OPENCODE_CONFIG</code> 时编辑它指定的文件。保留环境变量引用，不要把真实 Key 写入示例或命令行。</p>
+                        <details id="guide-opencode-example" class="guide-platform">
                           <summary>查看配置示例</summary>
                           <p>把示例模型 ID 换成当前 Key 可以使用的 GPT 模型。已有配置时，合并相应字段。<a href="https://opencode.ai/docs/providers/#custom" target="_blank" rel="noopener noreferrer">官方自定义提供商说明 ↗</a></p>
                           <div class="code-card">
-                            <div class="code-toolbar"><span>opencode.jsonc</span></div>
-                            <pre><code>{
+                            <div class="code-toolbar"><span>opencode.jsonc</span><button type="button" class="secondary copy-button" data-copy-target="guide-opencode-manual-code">复制示例</button></div>
+                            <pre><code id="guide-opencode-manual-code">{
   "$schema": "https://opencode.ai/config.json",
   "providers": {
     "gateway": {
@@ -515,7 +530,7 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
 }</code></pre>
                           </div>
                         </details>
-                        <p>在项目目录运行 <code>opencode</code>，发送“请回复 OK”，再到 <a href="#usage">使用统计</a> 核对。</p>
+                        <p>使用 CLI 时，在项目目录运行 <code>opencode</code>，发送“请回复 OK”，再到 <a href="#usage">使用统计</a> 核对。</p>
                       </li>
                       <li>
                         <h4>VS Code</h4>
@@ -542,15 +557,29 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
                         </div>
                         <p>安装后运行 <code>codex --version</code> 确认命令可用。</p>
                       </li>
-                      <li>
+                      <li data-guide-mode="quick">
                         <h4>2. 保存 Gateway 地址和 API Key</h4>
-                        <p>复制并执行下面的一整行命令，按提示输入 Key。配置器会更新用户级 <code>config.toml</code>，选择内置 <code>openai</code> provider，并通过 Codex 登录保存凭据。</p>
+                        <p>在终端执行配置命令，按提示输入 Gateway Key。配置器会更新用户级 <code>config.toml</code>，通过 Codex 登录保存凭据。</p>
                         <div class="code-card">
-                          <div class="code-toolbar"><span>Windows CMD / macOS / Linux</span><button type="button" class="secondary copy-button" data-copy-target="guide-codex-configure-code">复制配置命令</button></div>
-                          <pre><code id="guide-codex-configure-code">正在生成…</code></pre>
+                          <div class="code-toolbar"><span>Node.js · 自动备份</span><button type="button" class="secondary copy-button" data-copy-target="guide-codex-configure-code">复制配置命令</button></div>
+                          <details class="guide-command"><summary>查看命令和配置位置</summary>
+                            <pre><code id="guide-codex-configure-code">正在生成…</code></pre>
+                            <p data-guide-os="windows">默认目录为 <code>%USERPROFILE%\.codex</code>。</p>
+                            <p class="hidden" data-guide-os="macos linux">默认目录为 <code>~/.codex</code>。</p>
+                            <p>已设置 <code>CODEX_HOME</code> 时使用该目录。内置 <code>openai</code> 提供商地址自动加上 <code>/v1</code>，其他设置保留。<a href="https://developers.openai.com/codex/auth/" target="_blank" rel="noopener noreferrer">了解 Codex 认证 ↗</a></p>
+                          </details>
                         </div>
-                        <p class="guide-note" data-guide-os="windows">默认配置目录为 <code>%USERPROFILE%\.codex</code>；已设置 <code>CODEX_HOME</code> 时使用该目录。网关地址自动加上 <code>/v1</code>，其他设置保留。凭据持久保存，下一次打开终端无需重新输入。<a href="https://developers.openai.com/codex/auth/" target="_blank" rel="noopener noreferrer">了解 Codex 认证</a>。</p>
-                        <p class="guide-note hidden" data-guide-os="macos linux">默认配置目录为 <code>~/.codex</code>；已设置 <code>CODEX_HOME</code> 时使用该目录。网关地址自动加上 <code>/v1</code>，其他设置保留。凭据持久保存，下一次打开终端无需重新输入。<a href="https://developers.openai.com/codex/auth/" target="_blank" rel="noopener noreferrer">了解 Codex 认证</a>。</p>
+                      </li>
+                      <li class="hidden" data-guide-mode="manual">
+                        <h4>2. 编辑 config.toml 并登录</h4>
+                        <p>打开 <code data-guide-os="windows">%USERPROFILE%\.codex\config.toml</code><code class="hidden" data-guide-os="macos linux">~/.codex/config.toml</code>。已设置 <code>CODEX_HOME</code> 时使用该目录中的文件。在首个 <code>[表名]</code> 前添加或更新以下顶层字段，不要重复定义。</p>
+                        <div class="code-card">
+                          <div class="code-toolbar"><span>config.toml</span><button type="button" class="secondary copy-button" data-copy-target="guide-codex-manual-code">复制示例</button></div>
+                          <pre><code id="guide-codex-manual-code">model_provider = "openai"
+openai_base_url = "<span id="guide-codex-base-url">正在生成…</span>"
+cli_auth_credentials_store = "file"</code></pre>
+                        </div>
+                        <p>按 <a href="https://developers.openai.com/codex/auth/" target="_blank" rel="noopener noreferrer">Codex 认证说明 ↗</a>，通过标准输入将 Gateway Key 传给 <code>codex login --with-api-key</code>，例如从本机密码管理器通过管道传入。请妥善保护登录后生成的 <code>auth.json</code>。</p>
                       </li>
                       <li>
                         <h4>3. 重新打开终端，启动验证</h4>
@@ -564,6 +593,8 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
                   </div>
                 </article>
 
+                <details class="guide-optional">
+                  <summary>使用 Codex 桌面端或 IDE 扩展</summary>
                 <article id="guide-codex-desktop" class="guide-client panel" aria-labelledby="guide-codex-desktop-title">
                   <div class="guide-step-body">
                     <div class="guide-step-title">
@@ -588,8 +619,8 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
                       </li>
                       <li>
                         <h4>2. 写入 Gateway 配置</h4>
-                        <p>按上方 Codex CLI 第 1、2 步安装 CLI 并执行配置命令。配置器需要调用 Codex CLI 校验配置并保存凭据，因此只使用桌面端时也需先安装 CLI。</p>
-                        <p class="guide-note" data-guide-os="windows">桌面端读取 <code>%USERPROFILE%\.codex\config.toml</code>。若在桌面端设置中把 agent 切换为 WSL，它会改用 WSL 内的 Linux 用户目录，此时需在 WSL 终端中安装 Codex CLI 并执行同一条配置命令。</p>
+                        <p>按上方 Codex CLI 第 1、2 步安装 CLI 并完成配置和登录。桌面端将使用同一份配置与凭据。</p>
+                        <p class="guide-note" data-guide-os="windows">桌面端读取 <code>%USERPROFILE%\.codex\config.toml</code>。若在桌面端设置中把 agent 切换为 WSL，需在 WSL 内按 Linux 步骤安装和配置 Codex CLI。</p>
                         <p class="guide-note hidden" data-guide-os="macos linux">桌面端读取 <code>~/.codex/config.toml</code>，与 CLI 相同。本站已在 Windows 桌面端验证该接入方式；macOS / Linux 遇到问题请联系管理员。</p>
                       </li>
                       <li>
@@ -606,11 +637,12 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
                     <ol class="guide-steps guide-client-steps">
                       <li><h4>1. 安装扩展</h4><p>在 VS Code 中按 <kbd data-guide-os="windows linux">Ctrl+Shift+X</kbd><kbd class="hidden" data-guide-os="macos">Cmd+Shift+X</kbd> 打开扩展视图，搜索 OpenAI 发布的 “Codex” 扩展并安装。</p></li>
                       <li><h4>2. 共用 CLI 配置</h4><p>扩展与 Codex CLI 共用同一个用户配置目录。按上方 Codex CLI 第 1、2 步完成配置后，在命令面板运行 <code>Developer: Reload Window</code> 重新加载窗口。</p>
-                        <p class="guide-note" data-guide-os="windows">若 VS Code 通过 WSL 远程连接打开项目，扩展读取 WSL 内的配置目录，请在 WSL 终端中安装 Codex CLI 并执行配置命令。</p></li>
+                        <p class="guide-note" data-guide-os="windows">若 VS Code 通过 WSL 远程连接打开项目，扩展读取 WSL 内的配置目录，请在 WSL 内按 Linux 步骤安装和配置 Codex CLI。</p></li>
                       <li><h4>3. 验证</h4><p>打开 Codex 侧边栏，发送“请回复 OK”，再到“使用统计”确认请求。</p></li>
                     </ol>
                   </div>
                 </article>
+                </details>
               </div>
 
               <div id="guide-panel-claude" class="guide-panel hidden" role="tabpanel" aria-labelledby="guide-tab-claude" data-guide-provider-panel="claude">
@@ -637,10 +669,32 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
                         </div>
                         <p>重新打开终端，运行 <code>claude --version</code> 确认客户端可用。管理员需先配置 Claude 账号、模型价格与权限。</p>
                       </li>
-                      <li><h4>2. 保存 Gateway 地址、Key 和模型</h4><p>执行下面的一整行命令，在终端输入 Gateway Key，再从本站模型目录选择精确模型 ID。Key 不会出现在命令历史中。</p>
-                        <div class="code-card"><div class="code-toolbar"><span>Windows CMD / macOS / Linux</span><button type="button" class="secondary copy-button" data-copy-target="guide-claude-configure-code">复制配置命令</button></div><pre><code id="guide-claude-configure-code">正在生成…</code></pre></div>
-                        <p class="guide-note" data-guide-os="windows">配置器备份并原子合并用户级 <code>%USERPROFILE%\.claude\settings.json</code>（已设置 <code>CLAUDE_CONFIG_DIR</code> 时使用该目录），保存 <code>ANTHROPIC_BASE_URL</code>（当前站点 origin，不加 <code>/v1</code>）、<code>ANTHROPIC_AUTH_TOKEN</code> 和模型 ID，保留其他设置。存在其他认证或云提供方设置时会先提示冲突。</p>
-                        <p class="guide-note hidden" data-guide-os="macos linux">配置器备份并原子合并用户级 <code>~/.claude/settings.json</code>（已设置 <code>CLAUDE_CONFIG_DIR</code> 时使用该目录），保存 <code>ANTHROPIC_BASE_URL</code>（当前站点 origin，不加 <code>/v1</code>）、<code>ANTHROPIC_AUTH_TOKEN</code> 和模型 ID，保留其他设置。存在其他认证或云提供方设置时会先提示冲突。</p></li>
+                      <li data-guide-mode="quick">
+                        <h4>2. 保存 Gateway 地址、Key 和模型</h4>
+                        <p>在终端执行配置命令，按提示输入 Gateway Key，再从本站目录选择已授权的模型。</p>
+                        <div class="code-card">
+                          <div class="code-toolbar"><span>Node.js · 自动备份</span><button type="button" class="secondary copy-button" data-copy-target="guide-claude-configure-code">复制配置命令</button></div>
+                          <details class="guide-command"><summary>查看命令和配置位置</summary>
+                            <pre><code id="guide-claude-configure-code">正在生成…</code></pre>
+                            <p>配置器合并用户级 <code data-guide-os="windows">%USERPROFILE%\.claude\settings.json</code><code class="hidden" data-guide-os="macos linux">~/.claude/settings.json</code>，已设置 <code>CLAUDE_CONFIG_DIR</code> 时使用该目录。保存站点地址、凭据和模型 ID，保留其他设置。存在其他认证或云提供方设置时会先提示冲突。</p>
+                          </details>
+                        </div>
+                      </li>
+                      <li class="hidden" data-guide-mode="manual">
+                        <h4>2. 编辑 Claude 用户配置</h4>
+                        <p>打开 <code data-guide-os="windows">%USERPROFILE%\.claude\settings.json</code><code class="hidden" data-guide-os="macos linux">~/.claude/settings.json</code>。已设置 <code>CLAUDE_CONFIG_DIR</code> 时使用该目录中的文件。合并 <code>env</code> 和 <code>model</code>，替换两个占位值，站点地址不加 <code>/v1</code>。</p>
+                        <div class="code-card">
+                          <div class="code-toolbar"><span>settings.json</span><button type="button" class="secondary copy-button" data-copy-target="guide-claude-manual-code">复制示例</button></div>
+                          <pre><code id="guide-claude-manual-code">{
+  "env": {
+    "ANTHROPIC_BASE_URL": "<span id="guide-claude-base-url">正在生成…</span>",
+    "ANTHROPIC_AUTH_TOKEN": "在本机填入 Gateway Key"
+  },
+  "model": "填入已授权的 claude-* 精确模型 ID"
+}</code></pre>
+                        </div>
+                        <p>确保只有本人能读取这个文件。检查已有的 <code>ANTHROPIC_API_KEY</code>、云提供方设置和模型环境变量，避免覆盖本次配置。</p>
+                      </li>
                       <li><h4>3. 启动验证</h4><p>退出已有 Claude Code 会话，重新运行以下命令并发送“请回复 OK”。在“使用统计”查看请求及缓存账单。更换模型时从本站模型目录选择已授权的精确 ID。</p>
                         <div class="code-card compact-code">
                           <div class="code-toolbar"><span>启动 Claude Code</span><button type="button" class="secondary copy-button" data-copy-target="guide-claude-start-code">复制启动命令</button></div>
@@ -650,6 +704,8 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
                   </div>
                 </article>
 
+                <details class="guide-optional">
+                  <summary>使用 CC Switch 或 Claude Code IDE 扩展</summary>
                 <article id="guide-claude-desktop" class="guide-client panel" aria-labelledby="guide-claude-desktop-title">
                   <div class="guide-step-body">
                     <div class="guide-step-title"><div><p class="eyebrow">DESKTOP</p><h3 id="guide-claude-desktop-title">Claude 桌面端 · CC Switch</h3></div><span class="status-badge" data-status="unknown">第三方工具</span></div>
@@ -664,7 +720,7 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
                         </dl></li>
                       <li><h4>3. 启用并验证</h4><p>在 CC Switch 中启用该配置，重新打开 Claude 客户端并发送“请回复 OK”，再到“使用统计”确认请求。</p></li>
                     </ol>
-                    <p class="guide-note">CC Switch 不由本站或 Anthropic 提供，API Key 由它保存在本机。CC Switch 与上方 Claude Code 配置命令都会修改 Claude 用户配置，请选择其中一种方式管理，避免互相覆盖。</p>
+                    <p class="guide-note">CC Switch 不由本站或 Anthropic 提供，API Key 由它保存在本机。CC Switch 与上方 Claude Code 的配置步骤都会修改 Claude 用户配置，请选择其中一种方式管理，避免互相覆盖。</p>
                   </div>
                 </article>
 
@@ -673,12 +729,13 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
                     <div class="guide-step-title"><div><p class="eyebrow">IDE</p><h3 id="guide-claude-ide-title">Claude Code IDE 扩展</h3></div><a href="https://code.claude.com/docs/en/vs-code" target="_blank" rel="noopener noreferrer">官方 VS Code 说明 ↗</a></div>
                     <ol class="guide-steps guide-client-steps">
                       <li><h4>1. 安装扩展</h4><p>在 VS Code 中按 <kbd data-guide-os="windows linux">Ctrl+Shift+X</kbd><kbd class="hidden" data-guide-os="macos">Cmd+Shift+X</kbd> 打开扩展视图，搜索 Anthropic 发布的 “Claude Code” 扩展（<code>anthropic.claude-code</code>）并安装。</p></li>
-                      <li><h4>2. 写入共用配置</h4><p>执行上方 Claude Code 第 2 步的配置命令。扩展与 CLI 共用用户级 <code>settings.json</code>，只使用扩展时无需另装 CLI，但仍需 Node.js 运行配置命令。</p></li>
+                      <li><h4>2. 写入共用配置</h4><p>按上方 Claude Code 第 2 步完成配置。扩展与 CLI 共用用户级 <code>settings.json</code>，只使用扩展时无需另装 CLI。<span data-guide-mode="quick">快速配置仍需 Node.js 运行配置命令。</span></p></li>
                       <li><h4>3. 跳过 Claude 账号登录</h4><p>打开 VS Code 设置，搜索并勾选 “Claude Code: Disable Login Prompt”（<code>claudeCode.disableLoginPrompt</code>），使扩展直接使用上述配置。不要把 Gateway Key 写入 VS Code 设置。</p></li>
                       <li><h4>4. 验证</h4><p>在命令面板运行 <code>Developer: Reload Window</code>，打开 Claude Code 面板发送“请回复 OK”，再到“使用统计”确认请求。</p></li>
                     </ol>
                   </div>
                 </article>
+                </details>
               </div>
 
               <div id="guide-panel-agy" class="guide-panel hidden" role="tabpanel" aria-labelledby="guide-tab-agy" data-guide-provider-panel="agy">
@@ -705,15 +762,32 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
                         </div>
                         <p>重新打开终端，运行 <code>agy --version</code> 确认安装成功。</p>
                       </li>
-                      <li>
+                      <li data-guide-mode="quick">
                         <h4>2. 保存 Gateway 地址和 API Key</h4>
-                        <p>执行下面的一整行命令，按提示输入本 Gateway 签发的 Key。配置器合并用户级 <code>~/.gemini/antigravity-cli/settings.json</code>，设置 <code>modelProvider: "gemini"</code>，并持久保存 <code>GOOGLE_GEMINI_BASE_URL</code> 和 <code>GEMINI_API_KEY</code>。</p>
+                        <p>在终端执行配置命令，按提示输入 Gateway Key。配置器会选择 Gemini 并保存地址和凭据。</p>
                         <div class="code-card">
-                          <div class="code-toolbar"><span>Windows CMD / macOS / Linux</span><button type="button" class="secondary copy-button" data-copy-target="guide-agy-configure-code">复制配置命令</button></div>
-                          <pre><code id="guide-agy-configure-code">正在生成…</code></pre>
+                          <div class="code-toolbar"><span>Node.js · 自动备份</span><button type="button" class="secondary copy-button" data-copy-target="guide-agy-configure-code">复制配置命令</button></div>
+                          <details class="guide-command"><summary>查看命令和配置位置</summary>
+                            <pre><code id="guide-agy-configure-code">正在生成…</code></pre>
+                            <p>配置器合并用户级 <code>~/.gemini/antigravity-cli/settings.json</code>，设置 <code>modelProvider: "gemini"</code>，保留无关设置。</p>
+                            <p data-guide-os="windows">将站点地址和 Key 保存为当前用户的环境变量。</p>
+                            <p class="hidden" data-guide-os="macos linux">将地址和 Key 保存到权限为 <code>0600</code> 的独立文件，并自动配置 Bash / Zsh 加载。</p>
+                          </details>
                         </div>
-                        <p class="guide-note" data-guide-os="windows">Windows 将地址和 Key 保存为当前用户的环境变量。地址使用当前站点 origin，不加 <code>/v1</code>。已有无关设置会保留，可重复配置。</p>
-                        <p class="guide-note hidden" data-guide-os="macos linux">macOS / Linux 将凭据保存到权限为 <code>0600</code> 的独立文件，并自动配置 Bash / Zsh 加载。地址使用当前站点 origin，不加 <code>/v1</code>。已有无关设置会保留，可重复配置。</p>
+                      </li>
+                      <li class="hidden" data-guide-mode="manual">
+                        <h4>2. 选择 Gemini 并设置环境变量</h4>
+                        <p>在 <code data-guide-os="windows">%USERPROFILE%\.gemini\antigravity-cli\settings.json</code><code class="hidden" data-guide-os="macos linux">~/.gemini/antigravity-cli/settings.json</code> 中合并以下字段。</p>
+                        <div class="code-card">
+                          <div class="code-toolbar"><span>settings.json</span><button type="button" class="secondary copy-button" data-copy-target="guide-agy-manual-code">复制示例</button></div>
+                          <pre><code id="guide-agy-manual-code">{"modelProvider": "gemini"}</code></pre>
+                        </div>
+                        <p data-guide-os="windows">打开 Windows 的“编辑帐户的环境变量”，为当前用户设置以下两个变量。</p>
+                        <p class="hidden" data-guide-os="macos linux">用编辑器在权限为 <code>0600</code> 的独立凭据文件中设置并导出以下变量，确保 Bash 或 Zsh 启动时加载该文件。</p>
+                        <dl class="guide-fields">
+                          <div><dt>GOOGLE_GEMINI_BASE_URL</dt><dd><code id="guide-agy-base-url">正在生成…</code><button type="button" class="secondary copy-button" data-copy-target="guide-agy-base-url">复制地址</button></dd></div>
+                          <div><dt>GEMINI_API_KEY</dt><dd>当前设备的 <a href="#keys">Gateway Key</a></dd></div>
+                        </dl>
                       </li>
                       <li>
                         <h4>3. 重新打开终端，启动验证</h4>
@@ -722,7 +796,7 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
                           <div class="code-toolbar"><span>启动 agy</span><button type="button" class="secondary copy-button" data-copy-target="guide-agy-start-code">复制启动命令</button></div>
                           <pre><code id="guide-agy-start-code">agy --model gemini-3.8-flash-high</code></pre>
                         </div>
-                        <p class="guide-note">Gateway 不再改写旧模型别名。模型目录仅显示已定价、已授权且有可用账号的原生 ID；推理档位通过请求参数设置。若客户端仍发送旧 preview / pro-high 名称，请更新客户端或配置其模型 ID，辅助标题请求也需使用已授权模型。旧 CLI 会话缺少可续传签名时必须新建会话，不能继续复用历史工具调用。</p>
+                        <details class="guide-platform"><summary>模型或历史会话不可用</summary><p>Gateway 不再改写旧模型别名。模型目录仅显示已定价、已授权且有可用账号的原生 ID；推理档位通过请求参数设置。若客户端仍发送旧 preview / pro-high 名称，请更新客户端或配置其模型 ID，辅助标题请求也需使用已授权模型。旧 CLI 会话缺少可续传签名时必须新建会话，不能继续复用历史工具调用。</p></details>
                       </li>
                     </ol>
                   </div>
@@ -1132,9 +1206,13 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
               </article>
               <div class="usage-details-toggle">
                 <button id="usage-details-toggle" type="button" class="secondary" aria-expanded="false" aria-controls="usage-details">展开请求明细</button>
-                <small>按时间、设备、Key、项目、模型与状态筛选每一条请求（最多 500 条），并导出 CSV。</small>
+                <small>按时间、设备、Key、项目、模型与状态筛选，最多显示和导出 500 条。</small>
               </div>
               <div id="usage-details" class="usage-details hidden">
+              <details class="usage-missing">
+                <summary>找不到失败记录？</summary>
+                <p>请先核对筛选条件。请求在受理前被拒绝时，明细中可能没有记录。若客户端提示 401 或 403，请检查 <a href="#keys">API Key</a> 是否有效、已过期或限制了模型。若提示 429，请减少并发、稍后重试，并核对<a href="#billing">可用额度</a>。需要帮助时，可将网关请求编号提供给管理员，请勿发送密钥。</p>
+              </details>
               <form id="usage-filter" class="filters">
                 <input name="user_id" type="hidden">
                 <label>从
@@ -1167,7 +1245,11 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
                 </label>
                 <div class="filter-actions">
                   <button type="submit">应用筛选</button>
-                  <a id="csv-link" class="button secondary" href="/admin/usage.csv">导出 CSV</a>
+                  <a id="csv-link" class="button secondary" aria-disabled="true" aria-describedby="usage-filter-status usage-export-limit">导出 CSV</a>
+                </div>
+                <div class="usage-filter-hints">
+                  <strong id="usage-filter-status" role="status"></strong>
+                  <small id="usage-export-limit">CSV 按当前结果的筛选条件重新查询，最多导出最近 500 条。</small>
                 </div>
                 <p class="form-message hidden" role="alert"></p>
               </form>
@@ -1264,6 +1346,11 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
             <div class="section-head">
               <div><p class="eyebrow">INVITATIONS</p><h2 id="invitations-title">邀请管理</h2><p>成员邀请用于注册；群组邀请供已有账号申请入群。</p></div>
               <div class="button-group"><button id="invitation-create" type="button">创建邀请码</button><button id="invitations-refresh" type="button" class="secondary">刷新</button></div>
+            </div>
+            <div class="invitation-views" role="group" aria-label="邀请视图">
+              <button type="button" id="invitations-browse" aria-controls="invitation-browser" aria-pressed="true">邀请列表</button>
+              <button type="button" id="invitations-pending" class="secondary" aria-controls="invitation-browser" aria-pressed="false" aria-describedby="invitations-pending-hint">待审核 <span id="invitations-pending-count" aria-live="polite">—</span></button>
+              <p class="muted" id="invitations-pending-hint">查看全部待审申请，含已过期或已撤销的邀请。</p>
             </div>
             <form id="invitations-filter" class="filters">
               <label>邀请类型<select name="kind"><option value="">全部类型</option><option value="member">成员注册</option><option value="group">加入群组</option></select></label>
@@ -1682,6 +1769,19 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
             <div class="section-head"><div><h2 id="my-plans-title">我的套餐</h2><p class="page-slogan" data-page-role="seller">你出水源，我来汇流</p><p>用你自己的供应商发布套餐。提交审核、Owner 通过并上架后，其他成员可以在套餐商城购买；成交款按抽成比例扣除后记入你的现金余额。</p></div><div class="actions"><button id="my-plans-refresh" type="button" class="secondary">刷新</button><button id="my-plan-create" type="button">发布套餐</button></div></div>
             <p class="callout">修改价格、额度、周期、模型、名称或说明后要重新审核，审核期间暂停销售；修改供应商范围、上架或下架不需要审核。额度用完后超出的部分由你承担，不会扣买家的现金。<span id="my-plans-buyer-visibility">你看不到买家身份，只看到买家编号。</span></p>
             <p id="my-plans-message" class="form-message hidden" role="status" aria-live="polite"></p>
+            <section id="seller-plan-pending" class="billing-plan-pending hidden" aria-labelledby="seller-plan-pending-title" tabindex="-1">
+              <h3 id="seller-plan-pending-title">待确认的套餐操作</h3>
+              <p id="seller-plan-pending-summary"></p>
+              <small id="seller-plan-operation-id"></small>
+              <small>待确认记录仅保留在本页，刷新浏览器或退出登录后会清除。</small>
+              <p id="seller-plan-pending-status" role="status" aria-live="polite"></p>
+              <p id="seller-plan-pending-check" role="status" aria-live="polite"></p>
+              <div class="actions">
+                <button id="seller-plan-check" type="button" class="secondary">核对最新状态</button>
+                <button id="seller-plan-retry" type="button">重试原操作</button>
+                <button id="seller-plan-finish" type="button" class="secondary hidden">已核对，结束确认</button>
+              </div>
+            </section>
             <p id="my-plans-summary" class="muted" aria-live="polite">正在加载…</p>
             <div id="my-plans-list" class="billing-plan-list" aria-live="polite"></div>
             <article id="my-plan-usage" class="panel hidden" aria-labelledby="my-plan-usage-title">
@@ -2146,18 +2246,20 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
   <dialog id="seller-plan-dialog" aria-labelledby="seller-plan-dialog-title">
     <form id="seller-plan-form">
       <div class="dialog-heading"><p class="eyebrow">MY PLAN</p><h2 id="seller-plan-dialog-title">发布套餐</h2><p>新套餐保存为草稿，提交后按成员信任状态自动通过或进入 Owner 审核。</p></div>
-      <label>套餐名称<input name="name" required maxlength="100" autocomplete="off"></label>
-      <label>套餐说明<textarea name="description" maxlength="1000" rows="3" placeholder="例如：官方 OAuth 账号，工作日白天响应快"></textarea></label>
-      <label>每周期价格（USD）<input name="price_usd" required inputmode="decimal" autocomplete="off" placeholder="例如 10.00"></label>
-      <label>周期<select name="tier"><option value="day">日 · 24 小时</option><option value="week">周 · 7 天</option><option value="month">月 · 31 天</option><option value="custom">自定义天数</option></select></label>
-      <label>自定义周期天数<input name="period_days" type="number" min="1" max="3650" step="1" value="1"></label>
-      <div id="seller-plan-models" aria-label="套餐适用模型"></div>
-      <label>每周期额度（USD）<input name="allowance_usd" required inputmode="decimal" autocomplete="off" placeholder="例如 25.00"></label>
-      <label>限购数量（份）<input name="purchase_limit" type="number" required min="0" max="1000000" step="1" value="0" aria-describedby="seller-plan-limit-help"></label>
-      <small id="seller-plan-limit-help" class="muted">每份订阅固定 1 期，只能续费下一期。每买一份或续费一次均计 1 份，0 表示不限购。修改限购无需重新审核，可随时重置“已购”。</small>
-      <label><input type="checkbox" name="use_own_quota" checked aria-describedby="seller-plan-quota-help"> 使用自己的额度</label>
-      <small id="seller-plan-quota-help" class="muted">套餐供应商均不可用时，按你的 Key 的扣费顺序使用额度，包括群组额度。</small>
-      <label>上架意向<select name="active"><option value="true">审核通过后上架</option><option value="false">暂不上架</option></select></label>
+      <fieldset id="seller-plan-fields" aria-label="套餐内容">
+        <label>套餐名称<input name="name" required maxlength="100" autocomplete="off"></label>
+        <label>套餐说明<textarea name="description" maxlength="1000" rows="3" placeholder="例如：官方 OAuth 账号，工作日白天响应快"></textarea></label>
+        <label>每周期价格（USD）<input name="price_usd" required inputmode="decimal" autocomplete="off" placeholder="例如 10.00"></label>
+        <label>周期<select name="tier"><option value="day">日 · 24 小时</option><option value="week">周 · 7 天</option><option value="month">月 · 31 天</option><option value="custom">自定义天数</option></select></label>
+        <label>自定义周期天数<input name="period_days" type="number" min="1" max="3650" step="1" value="1"></label>
+        <div id="seller-plan-models" aria-label="套餐适用模型"></div>
+        <label>每周期额度（USD）<input name="allowance_usd" required inputmode="decimal" autocomplete="off" placeholder="例如 25.00"></label>
+        <label>限购数量（份）<input name="purchase_limit" type="number" required min="0" max="1000000" step="1" value="0" aria-describedby="seller-plan-limit-help"></label>
+        <small id="seller-plan-limit-help" class="muted">每份订阅固定 1 期，只能续费下一期。每买一份或续费一次均计 1 份，0 表示不限购。修改限购无需重新审核，可随时重置“已购”。</small>
+        <label><input type="checkbox" name="use_own_quota" checked aria-describedby="seller-plan-quota-help"> 使用自己的额度</label>
+        <small id="seller-plan-quota-help" class="muted">套餐供应商均不可用时，按你的 Key 的扣费顺序使用额度，包括群组额度。</small>
+        <label>上架意向<select name="active"><option value="true">审核通过后上架</option><option value="false">暂不上架</option></select></label>
+      </fieldset>
       <p id="seller-plan-review-warning" class="billing-purchase-warning hidden">修改价格、额度、周期、模型、名称或说明会重新进入审核，审核期间暂停销售。已售订阅的权益不变。</p>
       <p class="form-message hidden" role="alert"></p>
       <div class="actions"><button type="button" class="secondary" data-close>关闭</button><button id="seller-plan-submit" type="submit">保存</button></div>

@@ -161,6 +161,23 @@ test("manual, same-plan and other-plan purchases create independent subscription
   }
 });
 
+test("purchase balance preview uses exact current-user amounts, including debt and unavailable cash", () => {
+  const page = dashboard();
+  page.open();
+  const result = () => page.node("billing-purchase-summary").textContent;
+  assert.match(result(), /当前现金余额 US\$100.00.*本次应付 US\$0\.200000000002.*购买后预计余额 US\$99\.799999999998/);
+  page.run('billingDetail.cash_balance_usd = "0.200000000001"; updateBillingPurchaseSummary()');
+  assert.match(result(), /余额不足，还差 US\$0\.000000000001/);
+  page.run('billingDetail.cash_balance_usd = "-1"; updateBillingPurchaseSummary()');
+  assert.match(result(), /余额不足，还差 US\$1\.200000000002/);
+  page.run('billingDetail.cash_balance_usd = "0.200000000002"; updateBillingPurchaseSummary()');
+  assert.match(result(), /预计余额 US\$0\.00/);
+  page.run('billingDetail.user = {id:"other"}; billingDetail.cash_balance_usd = "500"; updateBillingPurchaseSummary()');
+  assert.match(result(), /余额 暂不可用/);
+  assert.doesNotMatch(result(), /500/);
+  assert.equal(page.writes.length, 0);
+});
+
 test("two copies of a three-period fixed plan are quoted and submitted separately", async () => {
   const page = dashboard();
   page.open();
@@ -278,6 +295,72 @@ test("unknown response locks the exact original payload until retry succeeds", a
   await page.run("submitBillingPurchase()");
   assert.equal(page.writes[1].body, original);
   assert.equal(page.run("billingPlanOperation"), null);
+});
+
+test("an uncertain renewal stays on its card or panel and only resumes the original order", async () => {
+  const page = dashboard("owner");
+  page.run('billingDetail.subscriptions.push({...initialSub, id:"sub-two"}); renderBillingSubscriptions(billingDetail)');
+  page.open("renewal"); page.confirm();
+  page.context.response = async () => { throw Object.assign(new Error("timeout"), {network: true}); };
+  await page.run("submitBillingPurchase()");
+  const original = page.writes[0];
+  const dialog = page.node("billing-purchase-dialog");
+  dialog.close();
+  const button = page.controls("[data-renewal-resume]")[0];
+  assert.equal(button.textContent, "查看并重试原操作");
+  assert.equal(button.parentElement.dataset.renewalFor, "sub-one");
+  assert.match(button.parentElement.textContent, /日常订阅.*结果待确认.*无法连接/);
+  assert.equal(page.node("billing-plan-pending").classList.contains("hidden"), false);
+  assert.equal(page.controls("[data-renewal-resume]").length, 1);
+  assert.ok(page.controls("[data-billing-renew]").every((control) => control.disabled));
+  page.open();
+  await page.run("openBillingRefund(initialSub)");
+  page.run('openBillingPurchase(initialPlan, "renewal", billingDetail.subscriptions[1])');
+  assert.equal(dialog.open, false);
+  assert.equal(page.node("billing-refund-dialog").open, undefined);
+  page.run('billingDetail.subscriptions = []; renderBillingSubscriptions(billingDetail); syncBillingPlanControls()');
+  const fallback = page.node("billing-renewal-message");
+  assert.match(fallback.textContent, /结果待确认.*查看并重试原操作/);
+  assert.equal(page.controls("[data-renewal-resume]").length, 1);
+  fallback.querySelector("button").listeners.click();
+  assert.equal(dialog.open, true);
+  assert.equal(page.writes.length, 1);
+  assert.match(page.message(), /沿用原订单/);
+  assert.equal(page.purchase.elements.period_count.disabled, true);
+  page.context.response = null;
+  page.purchase.elements.period_count.value = "99";
+  await page.run("submitBillingPurchase()");
+  assert.deepEqual(page.writes, [original, original]);
+  assert.match(fallback.textContent, /续费成功/);
+  assert.equal(page.controls("[data-renewal-resume]").length, 0);
+  button.listeners.click();
+  assert.equal(dialog.open, false);
+});
+
+test("a renewal with a mismatched receipt cannot be retried across account or verification changes", async () => {
+  const page = dashboard("owner");
+  page.open("renewal"); page.confirm();
+  page.context.response = async () => ({plan, subscription: {...subscription, id: "wrong"}, total_usd: "1", balance_usd: "9"});
+  await page.run("submitBillingPurchase()");
+  page.node("billing-purchase-dialog").close();
+  assert.match(page.node("billing-renewal-message").textContent, /无法核对续费/);
+  const stale = page.controls("[data-renewal-resume]")[0];
+  page.run("billingUserID = 'other'; syncBillingPlanControls()");
+  assert.equal(page.node("billing-renewal-message").textContent, "");
+  assert.equal(page.node("billing-plan-pending").classList.contains("hidden"), true);
+  stale.listeners.click();
+  assert.equal(page.node("billing-purchase-dialog").open, false);
+  page.run(`billingUserID = "self"; syncBillingPlanControls(); resumeBillingPlanOperation();
+    sensitiveAction = async (operation) => { resetBillingSourceState(); return operation(); };`);
+  assert.equal(page.node("billing-purchase-dialog").open, true);
+  await page.run("submitBillingPurchase()");
+  assert.equal(page.writes.length, 1);
+  assert.equal(page.run("billingPlanOperation.uncertain"), true);
+  page.run("identityGeneration++; resetBillingPlans(); state.user = {id:'new-user',role:'owner'}");
+  stale.listeners.click();
+  assert.equal(page.node("billing-purchase-dialog").open, false);
+  assert.equal(page.run("billingPlanOperation"), null);
+  assert.equal(page.node("billing-renewal-message").textContent, "");
 });
 
 test("unknown retry retains the operation after later permission failures or malformed success", async () => {
@@ -949,6 +1032,7 @@ test("member bindings quote only the next period and explain renewal blocks", as
   const current = {...subscription, plan: {...boundPlan, member_plan: true, purchase_limit: 2, purchases_remaining: 1},
     period_count: 4, expires_at: subscription.period_ends_at};
   const page = dashboard("member", current);
+  page.context.response = async () => ({plan: current.plan, subscription: current, total_usd: current.plan.price_usd, balance_usd: "80"});
   page.run("const binding = billingPlanBinding(initialSub); binding.querySelector('[data-billing-renew]').listeners.click()");
   assert.equal(page.purchase.elements.period_count.value, "1");
   assert.equal(page.purchase.elements.period_count.readOnly, true);

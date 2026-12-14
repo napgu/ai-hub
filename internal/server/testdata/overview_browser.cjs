@@ -61,7 +61,8 @@ async function main() {
       }
       if (url.pathname === "/admin/api-keys") {
         assert.equal(route.request().postDataJSON().device_id, "device");
-        newcomer.api_keys = [{...initial.api_keys[0], last_used_at: null}];
+        newcomer.api_keys = [{...initial.api_keys[0], last_used_at: null, expires_at: "2099-01-01T00:00:00Z",
+          secret_available: true, model_allowlist: ["test-" + "a".repeat(130)]}];
         return send({api_key: "gw_synthetic", prefix: "gw_demo"});
       }
       if (url.pathname === "/admin/usage") return send(recent);
@@ -164,6 +165,19 @@ async function main() {
     await page.evaluate(() => { location.hash = "keys"; });
     await page.locator("#resources-keys").waitFor();
     assert.ok(await page.evaluate(() => document.querySelector("#resources-keys").getBoundingClientRect().top < innerHeight));
+    const key = page.locator("#keys .key-card");
+    assert.match(await key.innerText(), /开发凭证.*|活跃/);
+    assert.match(await key.innerText(), /到期：2099/);
+    assert.equal(await key.getByRole("button", {name: "查看", exact: true}).isVisible(), true);
+    assert.equal(await key.locator(".list-detail").isVisible(), false);
+    await key.locator("summary").focus();
+    await page.keyboard.press("Enter");
+    assert.match(await key.locator(".list-detail").innerText(), /工作设备[\s\S]*test-aaa/);
+    await page.setViewportSize({width: 320, height: 844});
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await page.screenshot({path: path.join(screenshots, "key-details-320.png"), animations: "disabled"});
+    await page.evaluate(() => renderAPIKeys());
+    assert.equal(await key.locator(".list-detail").isVisible(), true);
     recent = {summary: {requests: 1}, requests: [usage.requests[3]]};
     await page.evaluate(() => { location.hash = "overview"; });
     await page.waitForFunction(() => document.querySelector("#overview-start").textContent === "查看调用记录");

@@ -289,6 +289,102 @@ test("the seller editor validates and keeps an unconfirmed operation for retry",
   assert.match(ui.node("my-plans-message").textContent, /草稿/);
 });
 
+async function sellerDashboard() {
+  const ui = dashboard("member", {enabled: true, max_plans_per_user: 5});
+  ui.responses.push(structuredClone(myPlans), mySalesResponse, mySoldResponse);
+  await ui.run("loadMySellerPlans()");
+  ui.calls.length = 0;
+  return ui;
+}
+
+test("lost listing blocks other writes and survives conflict until a successful read and explicit confirmation", async () => {
+  const ui = await sellerDashboard();
+  ui.responses.push(Object.assign(new Error("lost response"), {network: true}));
+  await assert.rejects(ui.run("setMySellerPlanListing(mySellerPlans.plans[1], false)"), /结果尚未确认/);
+  const first = ui.calls[0];
+  assert.deepEqual(first, {method: "PUT", path: "/admin/me/plans/m2/listing", body: {version: 3, active: false, operation_id: "op-1"}});
+  assert.match(ui.node("seller-plan-pending-summary").textContent, /下架「在售」/);
+  assert.equal(ui.node("my-plan-create").disabled, true);
+  for (const action of ["submitMySellerPlan", "deleteMySellerPlan", "resetMySellerPlanPurchases", "openSellerPlanEditor"]) {
+    await ui.run(`${action}(mySellerPlans.plans[0])`);
+  }
+  ui.run("openBillingPlanScope(mySellerPlans.plans[1], true); finishSellerPlanCheck()");
+  assert.equal(ui.run("billingPlanScopeEdit"), null);
+  assert.equal(ui.calls.length, 1);
+  ui.run("mySellerPlans.plans[1].version++");
+  ui.responses.push(Object.assign(new Error("changed"), {code: "billing_plan_changed", status: 409}));
+  await assert.rejects(ui.run("runSellerPlanOperation(sellerPlanOperation)"), /套餐版本已变化/);
+  assert.deepEqual(ui.calls[1], first);
+  ui.responses.push(new Error("offline"));
+  await ui.run("checkSellerPlanOperation()");
+  assert.equal(ui.node("seller-plan-finish").disabled, true);
+  const latest = structuredClone(myPlans);
+  Object.assign(latest.plans[1], {active: false, on_sale: false, version: 4});
+  ui.responses.push(latest);
+  await ui.run("checkSellerPlanOperation()");
+  assert.match(ui.node("seller-plan-pending-check").textContent, /已选择下架/);
+  ui.run("window.confirm = () => false; finishSellerPlanCheck()");
+  assert.equal(ui.run("sellerPlanOperation.id"), first.body.operation_id);
+  ui.run("window.confirm = () => true; finishSellerPlanCheck()");
+  assert.equal(ui.run("sellerPlanOperation"), null);
+  assert.equal(ui.node("my-plan-create").disabled, false);
+  assert.deepEqual(ui.calls.slice(2).map(call => call.method), ["GET", "GET"]);
+});
+
+test("writes without operation IDs allow checking only, never blind replay", async () => {
+  for (const action of ["submitMySellerPlan", "resetMySellerPlanPurchases"]) {
+    const ui = await sellerDashboard();
+    ui.responses.push(Object.assign(new Error("timeout"), {status: 408}));
+    await assert.rejects(ui.run(`${action}(mySellerPlans.plans[0])`), /结果尚未确认/);
+    assert.equal(ui.node("seller-plan-retry").classList.contains("hidden"), true);
+    await ui.run("runSellerPlanOperation(sellerPlanOperation)");
+    assert.equal(ui.calls.length, 1);
+    assert.equal("operation_id" in ui.calls[0].body, false);
+    ui.responses.push(myPlans);
+    await ui.run("checkSellerPlanOperation()");
+    assert.equal(ui.node("seller-plan-finish").disabled, false);
+    ui.run("finishSellerPlanCheck()");
+    assert.equal(ui.run("sellerPlanOperation"), null);
+  }
+});
+
+test("cancelling verification before a write releases the lock, but a previous uncertain write stays recoverable", async () => {
+  const ui = await sellerDashboard();
+  ui.run('reauthenticate = async () => { throw new Error("取消验证"); }');
+  const verify = Object.assign(new Error("verify"), {code: "recent_identity_verification_required", status: 403});
+  ui.responses.push(verify);
+  await assert.rejects(ui.run("deleteMySellerPlan(mySellerPlans.plans[1])"), /取消验证/);
+  assert.equal(ui.run("sellerPlanOperation"), null);
+  ui.run("state.recently_verified = true");
+  ui.responses.push(Object.assign(new Error("offline"), {network: true}), verify);
+  await assert.rejects(ui.run("deleteMySellerPlan(mySellerPlans.plans[1])"), /结果尚未确认/);
+  await assert.rejects(ui.run("runSellerPlanOperation(sellerPlanOperation)"), /结果尚未确认/);
+  assert.deepEqual(ui.calls[2], ui.calls[1]);
+  assert.equal(ui.node("seller-plan-retry").disabled, false);
+  ui.run("state.recently_verified = true");
+  let release;
+  ui.responses.push(() => new Promise(resolve => { release = resolve; }));
+  const sent = ui.run("runSellerPlanOperation(sellerPlanOperation)");
+  await ui.run("runSellerPlanOperation(sellerPlanOperation)");
+  assert.equal(ui.calls.length, 4);
+  assert.deepEqual(ui.calls[3], ui.calls[1]);
+  ui.run("identityGeneration++; state.user.id = 'other'; resetMySellerPlans()");
+  release({id: "m2"});
+  await sent;
+  assert.equal(ui.calls.length, 4);
+  assert.equal(ui.run("sellerPlanOperation"), null);
+  assert.equal(ui.node("seller-plan-operation-id").textContent, "");
+  assert.equal(ui.node("my-plans-message").textContent, "");
+});
+
+test("a successful seller write followed by a failed refresh cannot be replayed", async () => {
+  const ui = await sellerDashboard();
+  ui.responses.push({id: "m2"}, new Error("offline"), mySalesResponse, mySoldResponse);
+  await ui.run("deleteMySellerPlan(mySellerPlans.plans[1])");
+  assert.equal(ui.run("sellerPlanOperation"), null);
+  assert.match(ui.node("my-plans-message").textContent, /已删除.*无需重复提交/);
+});
+
 test("listing, submission and usage call the seller routes", async () => {
   const ui = dashboard("member", {enabled: true, max_plans_per_user: 3});
   ui.run("loadMySellerPlans = async () => {};");

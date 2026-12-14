@@ -44,6 +44,63 @@ function setup(script, handler, query = "?state=original-state&code=secret-code"
   return {node, run, context, calls, navigation, storage, listeners};
 }
 const registration = {result: "registration_required", flow_id: "registration-flow", masked_email: "s***@example.test", expires_at: "2099-01-01T00:00:00Z"};
+const groupLogin = () => ({result: "login", group_invitation: {group_name: "设计组", status: "active", requires_approval: true,
+  user: {username: "lin", display_name: "林同学"}, flow_id: "group-only-flow", expires_at: new Date(Date.now() + 60000).toISOString()}});
+
+test("group login waits for explicit confirmation, submits only once and never stores the handoff", async () => {
+  const pending = deferred();
+  const ui = setup(callback, (pathname) => pathname === "/auth/oidc/complete" ? groupLogin() : pending.promise);
+  await settle();
+  assert.equal(ui.calls.length, 1);
+  assert.equal(ui.node("oidc-group").hidden, false);
+  assert.match(ui.node("oidc-group-name").textContent, /设计组/);
+  assert.match(ui.node("oidc-group-account").textContent, /林同学.*lin/);
+  assert.equal(ui.storage.size, 0);
+  assert.equal(ui.navigation.length, 0);
+  const first = ui.node("oidc-group-confirm").listeners.click();
+  await ui.node("oidc-group-confirm").listeners.click();
+  assert.equal(ui.calls.length, 2);
+  assert.deepEqual(ui.calls.at(-1).body, {flow_id: "group-only-flow"});
+  assert.equal(ui.calls.at(-1).pathname, "/auth/oidc/group/confirm");
+  pending.resolve({status: "pending"});
+  await first;
+  assert.match(ui.node("oidc-message").textContent, /等待管理员审核/);
+  ui.listeners.pagehide();
+  assert.equal(ui.calls.length, 2);
+});
+
+test("page departure cancels only the group preview, never the completed login", async () => {
+  const ui = setup(callback, (pathname) => pathname === "/auth/oidc/complete" ? groupLogin() : {ok: true});
+  await settle();
+  ui.listeners.pagehide();
+  ui.listeners.pageshow({persisted: true});
+  await ui.node("oidc-group-confirm").listeners.click();
+  assert.equal(ui.calls.length, 2);
+  assert.equal(ui.calls.at(-1).pathname, "/auth/oidc/group/cancel");
+  assert.equal(ui.calls.at(-1).keepalive, true);
+  assert.equal(ui.node("oidc-group").hidden, true);
+  assert.equal(ui.node("oidc-group-account").textContent, "");
+  assert.equal(ui.node("oidc-group-return").hidden, false);
+});
+
+test("invalid, expired or wrong-session handoffs require reopening the group invitation", async () => {
+  for (const group of [null, {...groupLogin().group_invitation, expires_at: "2000-01-01"}, {...groupLogin().group_invitation, flow_id: ""}]) {
+    const ui = setup(callback, () => ({result: "login", group_invitation: group}));
+    await settle();
+    await ui.node("oidc-group-confirm").listeners.click();
+    assert.equal(ui.node("oidc-group").hidden, true);
+    assert.equal(ui.calls.length, 1);
+    assert.match(ui.node("oidc-message").textContent, /重新打开原群组邀请链接/);
+  }
+  const ui = setup(callback, (pathname) => pathname === "/auth/oidc/complete" ? groupLogin() :
+    {httpStatus: 400, error: {code: "group_confirmation_invalid", message: "group-only-flow"}});
+  await settle();
+  await ui.node("oidc-group-confirm").listeners.click();
+  await ui.node("oidc-group-confirm").listeners.click();
+  assert.equal(ui.calls.length, 2);
+  assert.doesNotMatch(ui.node("oidc-message").textContent, /group-only-flow/);
+  assert.match(ui.node("oidc-message").textContent, /重新打开原群组邀请链接/);
+});
 function fillRegistration(ui, username = "member", displayName = "中文用户") {
   ui.run("oidcOpenRegistration()");
   ui.node("oidc-register-form").elements.username.value = username;

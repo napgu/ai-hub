@@ -51,7 +51,7 @@ async function main() {
       if (url.pathname === "/admin/state") return send(initial(identity));
       if (url.pathname === "/admin/billing/me") return send(billing(identity));
       if (url.pathname === "/admin/billing/users") return send({users: [owner, member]});
-      if (url.pathname === "/admin/usage") return send(usage);
+      if (url.pathname === "/admin/usage") return send({...usage, requests: requests.map((row) => ({...row, user_id: identity.id}))});
       if (url.pathname === "/admin/usage/models") return send({models: [], total: {requests: 0, tokens: 0, charged_usd: "0"}});
       if (url.pathname === "/admin/usage/global") return send({summary: {usage: {tokens: 87654321, requests: 21456, actual_cost_usd: "246.12345", unpriced_tokens: 1200}, pricing_coverage: 0.987, active_users: 12, total_users: 16}});
       if (url.pathname === "/admin/alerts") return send({alerts: [{severity: "warning"}]});

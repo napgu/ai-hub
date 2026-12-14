@@ -877,6 +877,19 @@ nav a.active {
   font-size: .82rem;
 }
 
+.key-card .list-title { flex-wrap: wrap; }
+.key-card .list-title code { color: var(--muted); font-size: .81rem; }
+.key-main { display: grid; gap: .35rem; min-width: 0; }
+.key-main > span { font-size: .88rem; font-variant-numeric: tabular-nums; }
+.key-main small, .key-card .status-badge:is([data-status="expired"], [data-status="inactive_device"]) { color: var(--danger); }
+.key-details { grid-column: 1 / -1; min-width: 0; border-top: 1px solid var(--line); margin-top: .25rem; }
+.key-details summary { color: var(--accent-text); padding: .65rem 0 .25rem; cursor: pointer; font-size: .87rem; }
+.key-details .list-detail { display: grid; margin: .5rem 0 .8rem; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  #keys.list.panel { padding: .55rem; }
+  .key-card .list-actions button, .key-details summary { min-height: 44px; }
+}
+
 .list-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1057,6 +1070,28 @@ code {
 .guide-client {
   margin-top: 1.5rem;
 }
+
+.guide-optional {
+  margin-top: 1rem;
+}
+
+.guide-command > summary,
+.guide-optional > summary {
+  padding: .75rem 1rem;
+  color: var(--accent-text);
+  font-size: .9rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.guide-optional > summary {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.guide-command > p { margin: 0 1rem .85rem; }
+.guide-fields dt { overflow-wrap: anywhere; }
 
 .guide-client-steps {
   margin-top: 1rem;
@@ -2285,6 +2320,9 @@ code {
   scroll-margin-block: 6rem 1rem;
 }
 
+.renewal-receipt[data-kind="pending"] { color: var(--warning); }
+.renewal-receipt [data-renewal-resume] { display: block; margin-top: .5rem; }
+
 .billing-purchase-counts {
   display: grid;
   grid-auto-flow: column;
@@ -2306,6 +2344,12 @@ code {
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
+
+.purchase-balance { display: grid; gap: .4rem; border-bottom: 1px solid var(--line); padding-bottom: .5rem; }
+.purchase-balance > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem .75rem; }
+.purchase-balance strong { min-width: 0; overflow-wrap: anywhere; }
+.purchase-balance small { color: var(--muted); }
+.purchase-balance .balance-shortfall { color: var(--danger); font-weight: 700; }
 
 .billing-refund-periods {
   display: grid;
@@ -3678,7 +3722,7 @@ dialog form {
   .responsive-record-table caption { display: block; text-align: left; }
   .responsive-record-table .table-message { grid-column: 1 / -1; }
   .responsive-record-table td code { white-space: normal; overflow-wrap: anywhere; }
-  .responsive-record-table tr:has(details[open]) > .record-details-cell { grid-column: 1 / -1; }
+  .responsive-record-table tr:has(.record-details[open]) > .record-details-cell { grid-column: 1 / -1; }
   .responsive-record-table .record-details dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .panel, .section-head, .button-group, .scope-banner { min-width: 0; }
 }
@@ -3802,6 +3846,10 @@ dialog form {
 }
 
 /* Keep the selected invite's applications close to the list disclosure. */
+.invitation-views { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; margin-bottom: 1rem; }
+.invitation-views button { min-height: 44px; }
+.invitation-views .muted { margin: 0; font-size: .875rem; }
+#invitations-pending-count { font-variant-numeric: tabular-nums; font-weight: 700; }
 #invitation-browser { scroll-margin-top: 6rem; }
 #invitation-browser > summary { min-height: 44px; width: fit-content; color: var(--accent-text); font-weight: 600; }
 #invitation-browser[open] .invitation-list-expand,
@@ -4120,6 +4168,7 @@ button:hover, .button:hover, nav a:hover { text-decoration: none; }
 #join-username small { display: block; margin-top: .35rem; font-weight: 400; line-height: 1.5; }
 #join-username-error { color: var(--danger); }
 #join-username input[aria-invalid="true"] { border-color: var(--danger); }
+#oidc-group { overflow-wrap: anywhere; }
 .auth-footer {
   display: flex;
   flex-wrap: wrap;
@@ -5007,6 +5056,30 @@ button.share-bar-key:hover, .share-bar-key[aria-pressed="true"] { background: va
 .usage-model-share progress { display: block; margin-top: .3rem; }
 .usage-details-toggle { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin: 0 0 1rem; }
 .usage-details-toggle small { color: var(--muted); font-size: .8rem; }
+.usage-filter-hints { display: grid; grid-column: 2 / -1; gap: .15rem; align-self: center; }
+.usage-filter-hints small, .usage-missing p { color: var(--muted); }
+#usage-filter-status { color: var(--warning); font-size: .88rem; }
+#usage-filter-status:empty { display: none; }
+.usage-missing { margin-bottom: .8rem; font-size: .88rem; }
+#personal-scope:not(.hidden) ~ .usage-details .usage-missing { display: none; }
+.usage-help summary, .usage-missing summary { color: var(--accent-text); cursor: pointer; width: fit-content; }
+.usage-failure { min-width: 9rem; max-width: 15rem; margin-top: .3rem; white-space: normal; overflow-wrap: anywhere; }
+.usage-failure > span { font-weight: 600; }
+.usage-help p { margin: .35rem 0; }
+.usage-request-id { display: grid; justify-items: start; gap: .25rem; margin-top: .4rem; }
+.usage-request-id code { user-select: all; white-space: normal; overflow-wrap: anywhere; }
+.usage-request-id span { color: var(--muted); }
+.usage-mobile-http { display: none; }
+.overview-request-row .usage-failure { grid-column: 1 / -1; max-width: none; display: flex; flex-wrap: wrap; gap: .4rem 1rem; margin-top: 0; font-size: .88rem; }
+@media (max-width: 850px) {
+  .usage-filter-hints { grid-column: 1 / -1; }
+  .usage-help summary, .usage-missing summary, .usage-help a { display: inline-flex; align-items: center; min-height: 44px; }
+  .usage-failed-row .usage-outcome { grid-column: 1 / -1; grid-row: 2; border-top: none; padding-top: 0; }
+  .usage-failed-row td[data-label="模型"] { grid-column: 2 / 4; }
+  .usage-mobile-http { display: inline; margin-left: .55rem; color: var(--muted); }
+  .usage-failure, .overview-request-row .usage-failure { display: block; max-width: none; min-width: 0; }
+  .usage-failure > span { display: block; }
+}
 @media (max-width: 600px) {
   /* Shares are in the bar legend above; keep model, charge and requests. */
   .usage-models-table th:nth-child(3), .usage-models-table td:nth-child(3),
@@ -5124,6 +5197,14 @@ button.share-bar-key:hover, .share-bar-key[aria-pressed="true"] { background: va
   background: rgb(var(--danger-rgb) / 7%);
 }
 .billing-plan-card.seller-plan header { flex-wrap: wrap; justify-content: flex-start; }
+#seller-plan-fields { display: grid; gap: 1rem; min-width: 0; margin: 0; padding: 0; border: 0; }
+#my-plans-message { overflow-wrap: anywhere; }
+#seller-plan-pending { margin-block: 1rem; }
+#seller-plan-pending h3, #seller-plan-pending p { margin: 0; }
+#seller-plan-pending .actions { justify-content: flex-start; }
+#seller-plan-pending button { margin: 0; }
+#seller-plan-operation-id { display: block; color: var(--muted); }
+#seller-plan-pending-check { color: var(--accent-text); font-weight: 600; }
 .billing-plan-card.seller-plan header h4 { margin-right: auto; }
 .billing-plan-card .seller-plan-seller { font-size: .9rem; }
 .billing-plan-card .seller-plan-description { color: var(--text, inherit); white-space: pre-line; overflow-wrap: anywhere; }

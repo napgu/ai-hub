@@ -17,7 +17,9 @@ func TestInvitationRoutesRequireOwnerOriginAndRecentVerification(t *testing.T) {
 		{name: "review", method: http.MethodPost, path: "/admin/invitations/" + groupHandlerTestID + "/review", body: map[string]any{"application_ids": []string{groupHandlerMemberID}, "decision": "approve"}},
 		{name: "revoke", method: http.MethodPost, path: "/admin/invitations/" + groupHandlerTestID + "/revoke"},
 		{name: "list", method: http.MethodGet, path: "/admin/invitations"},
+		{name: "pending list", method: http.MethodGet, path: "/admin/invitations?pending_only=true"},
 		{name: "applications", method: http.MethodGet, path: "/admin/invitations/" + groupHandlerTestID + "/applications"},
+		{name: "pending applications", method: http.MethodGet, path: "/admin/invitations/" + groupHandlerTestID + "/applications?pending_only=true"},
 	}
 	for _, endpoint := range endpoints {
 		t.Run(endpoint.name, func(t *testing.T) {
@@ -67,14 +69,15 @@ func TestInvitationListFilter(t *testing.T) {
 	for _, query := range []string{
 		"limit=0", "limit=101", "limit=no", "offset=-1", "offset=no",
 		"include_expired=", "include_expired=1", "include_expired=%zz", "include_expired=true&include_expired=false",
+		"pending_only=", "pending_only=1", "pending_only=%zz", "pending_only=true&pending_only=false",
 	} {
 		if _, err := invitationListFilter(httptest.NewRequest("GET", "/?"+query, nil), now); err == nil {
 			t.Fatalf("accepted invitation filter %s", query)
 		}
 	}
-	for _, path := range []string{"/", "/?include_expired=true"} {
+	for _, path := range []string{"/", "/?include_expired=true", "/?pending_only=false"} {
 		filter, err := invitationListFilter(httptest.NewRequest("GET", path, nil), now)
-		if err != nil || filter.Limit != 50 || filter.Offset != 0 || filter.ExcludeExpiredAt != nil {
+		if err != nil || filter.Limit != 50 || filter.Offset != 0 || filter.ExcludeExpiredAt != nil || filter.PendingOnly {
 			t.Fatalf("defaults for %s: %+v %v", path, filter, err)
 		}
 	}
@@ -93,7 +96,7 @@ func TestInvitationPublicMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, secret := range []string{"TokenHash", "token_hash", "TargetUserID", "target_user_id", target, "secret-hash", "pending_count"} {
+	for _, secret := range []string{"TokenHash", "token_hash", "TargetUserID", "target_user_id", target, "secret-hash", "pending_count", "pending_total"} {
 		if strings.Contains(string(raw), secret) {
 			t.Fatalf("metadata leaked %s", secret)
 		}

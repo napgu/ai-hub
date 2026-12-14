@@ -33,6 +33,10 @@ async function main() {
   let signedIn = true, stateFailure = false;
   let registrationConflict = false;
   const registrationExpiry = "2099-10-03T10:05:00Z";
+  const groupToken = "synthetic-group-invite", groupFlow = "synthetic-group-confirmation";
+  const groupInvitation = {kind: "group", group_name: "设计协作组", requires_approval: true, status: "active"};
+  const groupResult = () => ({result: "login", group_invitation: {...groupInvitation, user: state.user,
+    expires_at: new Date(Date.now() + 300000).toISOString(), flow_id: groupFlow}});
   let holdComplete = false, releaseComplete, holdBegin = false, releaseBegin;
   let holdConfig = false, releaseConfig, holdReauth = false, releaseReauth;
   const server = https.createServer({key: fs.readFileSync(key), cert: fs.readFileSync(cert)}, async (req, res) => {
@@ -60,7 +64,7 @@ async function main() {
         res.setHeader("Set-Cookie", [cookie("__Host-cg_oidc", "synthetic-transaction"), cookie("__Host-cg_session", "synthetic-local-session")]);
         return send(`<a href="${center}/authorize" id="center">前往账号中心</a>`, 200, "text/html");
       }
-      if (url.pathname === "/") return file("index.html", "text/html");
+      if (url.pathname === "/" || url.pathname === "/join") return file("index.html", "text/html");
       if (url.pathname === "/static/app.js") return send(application, 200, "application/javascript");
       if (url.pathname === "/static/style.css") return file("style.css", "text/css");
       if (url.pathname === "/static/theme.js") return file("theme.js", "application/javascript");
@@ -72,6 +76,13 @@ async function main() {
         return send({enabled});
       }
       if (url.pathname === "/auth/oidc/login") return send({authorization_url: `${center}/authorize`});
+      if (url.pathname === "/auth/invitations/inspect") return send(groupInvitation);
+      if (url.pathname === "/auth/oidc/group/login") {
+        res.setHeader("Set-Cookie", cookie("__Host-cg_oidc", "synthetic-transaction"));
+        return send({authorization_url: `${center}/authorize`});
+      }
+      if (url.pathname === "/auth/oidc/group/confirm") return send({status: "pending"});
+      if (url.pathname === "/auth/oidc/group/cancel") return send({ok: true});
       if (url.pathname === "/auth/oidc/cancel") return send({ok: true});
       if (url.pathname === "/auth/oidc/register/cancel") return send({ok: true});
       if (url.pathname === "/auth/oidc/register") {
@@ -84,6 +95,7 @@ async function main() {
           external_identity: {enabled: true, linked: true, masked_email: "l***@example.com", linked_at: "2026-10-03T10:00:00Z"}};
         state.user.username = body.username;
         state.user.display_name = body.display_name;
+        if (completeMode === "group-registration") return send(groupResult());
         return send({result: "login"});
       }
       if (url.pathname === "/auth/oidc/reauth/begin") {
@@ -96,6 +108,9 @@ async function main() {
         if (body.error) return send({error: {message: "授权已取消，请重新开始。"}}, 400);
         if (!req.headers.cookie?.includes("__Host-cg_oidc=")) return send({error: {message: "授权事务无效，请重新开始。"}}, 400);
         if (completeMode === "login") return send({result: "login"});
+        if (completeMode === "group-login") {signedIn = true; return send(groupResult());}
+        if (completeMode === "group-registration") return send({result: "registration_required", group_login: true,
+          flow_id: "synthetic-registration", masked_email: "l***@example.com", expires_at: registrationExpiry});
         if (completeMode === "registration") return send({result: "registration_required", flow_id: "synthetic-registration", masked_email: "l***@example.com", expires_at: registrationExpiry});
         if (completeMode === "reauthenticated") {state.recently_verified = true; return send({result: "reauthenticated"});}
         return send({result: "confirm", flow_id: "synthetic-preview", user: {username: "lin"}, masked_email: "l***@example.com", expires_at: "2099-10-03T10:05:00Z"});
@@ -449,6 +464,53 @@ async function main() {
     assert.equal(await page.locator("html").getAttribute("data-theme"), "dark", "callback choice carries into the dashboard");
     assert.deepEqual(await page.evaluate(() => Object.keys(localStorage)), ["shuiyuan-theme"]);
     assert.equal(await page.evaluate(() => sessionStorage.length), 0);
+
+    for (const mode of ["group-login", "group-registration"]) {
+      signedIn = false; state = initial(); completeMode = mode;
+      await page.setViewportSize({width: mode === "group-login" ? 1440 : 320, height: 844});
+      await context.clearCookies();
+      const confirms = count("/auth/oidc/group/confirm"), cancellations = count("/auth/oidc/group/cancel");
+      await page.goto(`${gateway}/join#token=${groupToken}&kind=group`);
+      await page.waitForFunction(() => typeof start === "function");
+      await page.evaluate(() => start());
+      assert.equal(page.url(), gateway + "/join");
+      await page.locator("#oidc-login").click();
+      await page.locator("#authorize").waitFor();
+      assert.equal(page.url(), center + "/authorize");
+      assert.deepEqual(requests.filter((req) => req.path === "/auth/oidc/group/login").at(-1).body, {invitation_token: groupToken});
+      await page.locator("#authorize").click();
+      if (mode === "group-registration") {
+        await page.locator("#oidc-register-create").click();
+        await page.locator('#oidc-register-form input[name="username"]').fill("new_member");
+        await page.locator('#oidc-register-form input[name="display_name"]').fill("新会员");
+        await page.locator("#oidc-register-submit").click();
+      }
+      await page.locator("#oidc-group").waitFor({state: "visible"});
+      assert.equal(page.url(), gateway + "/join");
+      assert.match(await page.locator("#oidc-group-name").textContent(), /设计协作组/);
+      assert.match(await page.locator("#oidc-group-account").textContent(), mode === "group-login" ? /林同学.*lin/ : /新会员.*new_member/);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      const visible = await page.evaluate(() => [document.documentElement.outerHTML, location.href, JSON.stringify(history.state),
+        JSON.stringify(sessionStorage), JSON.stringify(localStorage), JSON.stringify(window.oidcLocationsAtFetch)].join(" "));
+      for (const key of [groupToken, groupFlow]) {
+        assert.ok(!visible.includes(key));
+        assert.ok(requests.every((request) => !(request.path + request.query + request.cookie).includes(key)));
+      }
+      assert.equal(count("/auth/oidc/group/confirm"), confirms);
+      assert.equal(count("/auth/invitations/join"), 0);
+      await page.screenshot({path: path.join(screenshots, mode + ".png"), fullPage: true});
+      if (mode === "group-login") {
+        await page.locator("#oidc-group-cancel").click();
+        await page.locator("#oidc-message").filter({hasText: "已取消入群"}).waitFor();
+        assert.equal(count("/auth/oidc/group/cancel"), cancellations + 1);
+        assert.equal(count("/auth/oidc/group/confirm"), confirms);
+      } else {
+        await page.locator("#oidc-group-confirm").click();
+        await page.locator("#oidc-message").filter({hasText: "等待管理员审核"}).waitFor();
+        assert.equal(count("/auth/oidc/group/confirm"), confirms + 1);
+        assert.deepEqual(requests.filter((req) => req.path === "/auth/oidc/group/confirm").at(-1).body, {flow_id: groupFlow});
+      }
+    }
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({browser: browser.version(), checks: "cross-site HTTPS Strict cookies, URL removal before fetch, no credential storage, desktop/mobile login/security/confirmation/registration/reauth, explicit first-login cancel/bind/create, single-use confirmation/creation, fixed local login guide, SSO-only optional credentials and unlink protection, same-tab reauth return with server refresh and no mutation replay, exact-flow late cancellation, stale sessions, bfcache, center launch, disabled OIDC and storage failure", screenshots}));
   } finally {

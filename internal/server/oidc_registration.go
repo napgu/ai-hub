@@ -107,6 +107,12 @@ func (s *Server) retryOIDCRegistration(w http.ResponseWriter, r *http.Request, f
 func (s *Server) finishOIDCLogin(w http.ResponseWriter, r *http.Request, flow oidcFlow, result identity.ExternalLoginResult, event string) {
 	flow.lifecycle.issuedSessionID = result.SessionID
 	flow.UserID, flow.SessionID = result.User.ID, result.SessionID
+	response := map[string]any{"result": "login"}
+	if flow.groupInvitationDigest != nil {
+		// A failed handoff must never submit an application or undo a valid
+		// login. A null preview tells the callback to reopen the original link.
+		response["group_invitation"] = s.oidcGroupPreview(r, flow, result.User)
+	}
 	if !flow.active(time.Now()) || r.Context().Err() != nil {
 		flow.lifecycle.cancelled.Store(true)
 		if err := s.revokeOIDCSession(r, result.SessionID); err != nil {
@@ -119,7 +125,7 @@ func (s *Server) finishOIDCLogin(w http.ResponseWriter, r *http.Request, flow oi
 	s.setOIDCCookie(w, "", -1)
 	s.writeSessionCookie(w, result.SessionToken)
 	s.oidcAudit(r, flow, event, true)
-	writeJSON(w, http.StatusOK, map[string]string{"result": "login"})
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (s *Server) cancelOIDCRegistration(w http.ResponseWriter, r *http.Request) {

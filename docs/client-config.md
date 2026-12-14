@@ -1,6 +1,9 @@
 # 客户端配置
 
-管理界面「使用指导」默认打开 OpenCode 指南。其他客户端在标签栏下方先列出公共准备（Gateway 地址常显，准备步骤可折叠），再按操作系统展示安装步骤。
+管理界面「使用指导」默认打开 OpenCode 的「快速配置」。选择客户端和操作系统后，可切换「手动配置」查看本机路径和可复制的配置示例。两种方式都不在网页中填写 Key。请先备份已有文件，保留无关字段，只在本机设置凭据。
+
+- 快速配置提供 Windows OpenCode 脚本或 Codex、Claude Code、agy 的 Node.js 命令。可展开查看命令和配置位置，再复制执行。OpenCode 在 macOS 和 Linux 没有本站自动脚本，直接按示例接入。
+- 手动配置按所选系统展示文件和变量。Codex 的 CLI 安装仍需 npm。Claude Code 与 agy 手动配置无需运行本站配置器。桌面端和 IDE 扩展的补充说明位于对应 CLI 下方。
 
 | 客户端 | CLI | 桌面端 | IDE 扩展 |
 | --- | --- | --- | --- |
@@ -10,10 +13,10 @@
 | Google Antigravity | agy CLI | 不提供 | 不提供 |
 
 所有客户端都可切换 Windows、macOS 和 Linux。OpenCode 仅在 Windows 下显示桌面端配置脚本。
-Codex、Claude 和 Google Antigravity 各自的配置命令在三种系统上相同。
+Codex、Claude 和 Google Antigravity 各自的快速配置命令在三种系统上相同。
 页面按浏览器平台（`navigator.userAgentData.platform`、
 `navigator.platform`、`userAgent`）选择初始系统，无法识别时使用 Windows。所选标签只
-保存在页面内存中，刷新数据不会重置，也不写入浏览器存储。两组标签都支持方向键、
+保存在页面内存中，刷新数据不会重置，也不写入浏览器存储。三组标签都支持方向键、
 Home 和 End。
 
 复制的一键配置命令会使用当前站点地址，并在终端提示输入 Gateway API Key；Key 不进入
@@ -40,7 +43,7 @@ macOS 和 Linux 用户按所选系统的说明[安装 OpenCode CLI](https://open
 
 ## 公共准备
 
-1. 安装 [Node.js LTS](https://nodejs.org/en/download)，其中包含 npm。
+1. 使用 npm 或本站配置命令时，安装 [Node.js LTS](https://nodejs.org/en/download)，其中包含 npm。
 2. Windows 按 Win+R，输入 `cmd` 并回车；macOS / Linux 打开终端。安装后重新打开
    终端，运行 `node --version` 和 `npm --version` 确认安装成功。
 3. 为当前设备创建独立 API Key，并确认账号与 Key 的模型权限。需要区分项目时设置

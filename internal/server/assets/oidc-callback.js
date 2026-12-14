@@ -11,6 +11,13 @@ let oidcRegistrationExpiresAt = "";
 let oidcRegistrationEditing = false;
 let oidcCancellationID = oidcParameters.get("state") || "";
 let oidcFinished = false;
+let oidcGroupID = "";
+let oidcGroupLogin = false;
+let oidcGroupExpiry = 0;
+const oidcGroup = document.getElementById("oidc-group");
+const oidcGroupConfirm = document.getElementById("oidc-group-confirm");
+const oidcGroupCancel = document.getElementById("oidc-group-cancel");
+const oidcGroupReturn = document.getElementById("oidc-group-return");
 const oidcMessage = document.getElementById("oidc-message");
 const oidcPreview = document.getElementById("oidc-preview");
 const oidcConfirm = document.getElementById("oidc-confirm");
@@ -22,6 +29,12 @@ const oidcRegisterButtons = ["oidc-register-link", "oidc-register-create", "oidc
 window.addEventListener("pagehide", () => {
   oidcPageActive = false;
   oidcFlowID = "";
+  if (oidcGroupID) {
+    // A completed login stays signed in. Only discard the unused invitation.
+    fetch("/auth/oidc/group/cancel", {method: "POST", credentials: "same-origin", cache: "no-store", keepalive: true,
+      headers: {"Content-Type": "application/json"}, body: JSON.stringify({flow_id: oidcGroupID})}).catch(() => {});
+    clearOIDCGroup();
+  }
   if (!oidcFinished && oidcCancellationID) {
     // Cancel this exact lifecycle, including an exchange still completing on the server.
     fetch("/auth/oidc/cancel", {method: "POST", credentials: "same-origin", cache: "no-store", keepalive: true,
@@ -36,6 +49,7 @@ window.addEventListener("pageshow", (event) => {
   if (event.persisted) {
     oidcPreview.classList.add("hidden");
     oidcRegistration.classList.add("hidden");
+    oidcGroupReturn.classList.remove("hidden");
     oidcMessage.textContent = "授权页面已失效，请返回百川阁重新开始。";
   }
 });
@@ -56,7 +70,83 @@ function oidcFail(error) {
   oidcPreview.classList.add("hidden");
   oidcRegistration.classList.add("hidden");
   try { sessionStorage.removeItem("cg_oidc_reauth_return"); } catch (_) { /* Navigation metadata is optional. */ }
-  if (oidcPageActive) oidcMessage.textContent = error.message || "授权未完成，请返回百川阁重新开始。";
+  if (oidcPageActive) {
+    oidcMessage.textContent = error.message || "授权未完成，请返回百川阁重新开始。";
+    oidcGroupReturn.classList.remove("hidden");
+  }
+}
+
+function clearOIDCGroup() {
+  oidcGroupID = "";
+  clearTimeout(oidcGroupExpiry);
+  oidcGroup.classList.add("hidden");
+  document.getElementById("oidc-group-name").textContent = "";
+  document.getElementById("oidc-group-account").textContent = "";
+}
+
+function finishLogin(result) {
+  oidcFinished = true;
+  oidcCancellationID = "";
+  if (!oidcGroupLogin && !Object.hasOwn(result, "group_invitation")) {
+    location.replace("/#overview");
+    return;
+  }
+  // Stay in this document. Only the clean join path may enter history.
+  history.replaceState(null, "", "/join");
+  // Reopening the original invitation in this tab only changes the fragment.
+  // Let the normal /join document consume it and clear the address bar.
+  window.addEventListener("hashchange", () => {
+    if (location.hash && location.hash !== "#oidc-title") location.reload();
+  });
+  document.title = "确认入群 · 百川阁";
+  document.getElementById("oidc-title").textContent = "申请加入群组";
+  const done = document.getElementById("oidc-return");
+  done.href = "/#overview";
+  done.textContent = "进入控制台";
+  const group = result.group_invitation;
+  const remaining = Date.parse(group?.expires_at) - Date.now();
+  if (!group?.group_name || !group.user?.username || !group.flow_id || !(remaining > 0) ||
+      !["active", "full", "expired", "revoked"].includes(group.status)) {
+    oidcMessage.textContent = "已登录，入群确认已失效。请重新打开原群组邀请链接。";
+    return;
+  }
+  oidcGroupID = group.flow_id;
+  const name = group.user.display_name || group.user.username;
+  document.getElementById("oidc-group-name").textContent = `目标群组：${group.group_name}`;
+  document.getElementById("oidc-group-account").textContent = `当前账号：${name}（${group.user.username}）`;
+  const unavailable = {full: "名额已满", expired: "邀请已过期", revoked: "邀请已撤销"}[group.status];
+  oidcMessage.textContent = "已登录，请核对群组和当前账号。";
+  const guidance = unavailable ? `${unavailable}。确认时会检查已有申请，若邀请恢复可用则会提交入群申请。` :
+    group.requires_approval ? "提交后需等待管理员审核。" : "确认后即可加入群组。";
+  document.getElementById("oidc-group-help").textContent = `${guidance}请在 ${new Date(group.expires_at).toLocaleTimeString("zh-CN")} 前确认。`;
+  oidcGroup.classList.remove("hidden");
+  oidcGroupExpiry = setTimeout(() => {
+    clearOIDCGroup();
+    oidcMessage.textContent = "入群确认已过期，请重新打开原群组邀请链接。";
+  }, remaining);
+}
+
+async function finishGroup(confirm) {
+  if (!oidcPageActive || !oidcGroupID) return;
+  const flowID = oidcGroupID;
+  clearOIDCGroup();
+  oidcMessage.textContent = confirm ? "正在处理入群申请…" : "正在取消…";
+  try {
+    const result = await oidcPost(confirm ? "/auth/oidc/group/confirm" : "/auth/oidc/group/cancel", {flow_id: flowID});
+    if (!confirm) oidcMessage.textContent = "已取消入群，当前账号仍已登录。如需继续，请重新打开原群组邀请链接。";
+    else if (result.status === "pending") oidcMessage.textContent = "入群申请已提交，请等待管理员审核。";
+    else if (result.status === "approved") oidcMessage.textContent = "入群申请已通过。已处理的申请不会重复加入群组。";
+    else throw new Error();
+  } catch (error) {
+    if (!oidcPageActive) return;
+    if (error.status === 401 || error.code === "group_confirmation_invalid") {
+      oidcMessage.textContent = "入群确认已失效或账号已切换，请重新打开原群组邀请链接。";
+    } else if (error.code === "invitation_invalid") {
+      oidcMessage.textContent = "邀请已失效或名额已满，请联系邀请人或重新打开原邀请链接。";
+    } else {
+      oidcMessage.textContent = "暂时无法确认处理结果，请重新打开原群组邀请链接核对。";
+    }
+  }
 }
 async function oidcFinish(action) {
   if (oidcBusy || !oidcFlowID || !oidcPageActive) return;
@@ -90,10 +180,11 @@ async function oidcRegister(action) {
     oidcRegistration.classList.add("hidden");
     if (action === "link") { location.replace("/?link=water5"); return; }
     if (action === "create") {
-      location.replace("/#overview");
+      finishLogin(result);
       return;
     }
     oidcMessage.textContent = "已取消开通，未创建本站账号。";
+    if (oidcGroupLogin) oidcGroupReturn.classList.remove("hidden");
     document.getElementById("oidc-return").href = "/";
   } catch (error) {
     const retryable = action === "create" && ((error.status === 400 && error.code === "invalid_profile") ||
@@ -115,6 +206,8 @@ function oidcOpenRegistration() {
   oidcRegisterButtons[1].classList.add("hidden");
   oidcRegisterForm.elements.username.focus();
 }
+oidcGroupConfirm.addEventListener("click", () => finishGroup(true));
+oidcGroupCancel.addEventListener("click", () => finishGroup(false));
 oidcConfirm.addEventListener("click", () => oidcFinish("confirm"));
 oidcCancel.addEventListener("click", () => oidcFinish("cancel"));
 oidcRegisterButtons[0].addEventListener("click", () => oidcRegister("link"));
@@ -141,12 +234,15 @@ oidcRegisterForm.addEventListener("submit", (event) => { event.preventDefault();
     return;
   }
   try { sessionStorage.removeItem("cg_oidc_reauth_return"); } catch (_) { /* No authorization data is stored. */ }
-  if (["login", "logged_in"].includes(status)) { oidcFinished = true; location.replace("/#overview"); return; }
+  if (["login", "logged_in"].includes(status)) { finishLogin(result); return; }
   if (status === "registration_required" && result.flow_id) {
     oidcFlowID = result.flow_id;
     oidcRegistrationExpiresAt = result.expires_at;
     oidcFlowKind = "registration";
-    oidcMessage.textContent = "首次使用吾水阁账号登录";
+    oidcGroupLogin = result.group_login === true;
+    oidcMessage.textContent = oidcGroupLogin
+      ? "新账号开通后将返回入群确认。如选择绑定已有账号，请在绑定后重新打开原群组邀请链接。"
+      : "首次使用吾水阁账号登录";
     document.getElementById("oidc-registration-account").textContent = `已验证吾水阁账号 ${result.masked_email || "（邮箱未提供）"}。请选择如何开通本站账号。`;
     document.getElementById("oidc-return").href = "/";
     document.getElementById("oidc-registration-expiry").textContent = `请在 ${new Date(result.expires_at).toLocaleTimeString("zh-CN")} 前完成设置，重试不会延长有效期。`;

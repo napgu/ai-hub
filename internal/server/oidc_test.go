@@ -122,6 +122,73 @@ func TestOIDCFlowStoreConcurrentTakeOnce(t *testing.T) {
 	}
 }
 
+func TestOIDCGroupConfirmationBoundToSessionAndSingleUse(t *testing.T) {
+	now := time.Now()
+	browser := oidcRandom()
+	flows := newOIDCFlowStore(1)
+	session := store.Session{ID: "issued", UserID: "account"}
+	state, _ := flows.put(oidcFlow{Kind: "login", Browser: sha256.Sum256([]byte(browser)),
+		groupInvitationDigest: []byte("digest"), Expires: now.Add(time.Minute)}, now)
+	if _, ok := flows.takeGroup(state, session, now); ok {
+		t.Fatal("login state accepted as group confirmation")
+	}
+	flow, ok := flows.take(state, browser, now)
+	if !ok || string(flow.groupInvitationDigest) != "digest" || flows.entries[flow.key].groupInvitationDigest != nil {
+		t.Fatal("invitation was lost or left on the consumed flow")
+	}
+	flow.Kind, flow.UserID, flow.SessionID = "group", session.UserID, session.ID
+	flow.lifecycle.mu.Lock()
+	flow.lifecycle.issuedSessionID = session.ID
+	id, ok := flows.confirmation(flow, now)
+	flow.lifecycle.mu.Unlock()
+	if !ok || id == state {
+		t.Fatal("failed to rotate group confirmation")
+	}
+	if _, ok := flows.take(id, browser, now); ok {
+		t.Fatal("browser transaction could consume a session-bound handoff")
+	}
+	for _, other := range []store.Session{{}, {ID: session.ID, UserID: "other"}, {ID: "other", UserID: session.UserID}} {
+		if _, ok := flows.takeGroup(id, other, now); ok {
+			t.Fatal("wrong session or account could confirm")
+		}
+	}
+	var wg sync.WaitGroup
+	var count atomic.Int32
+	for range 20 {
+		wg.Go(func() {
+			if _, ok := flows.takeGroup(id, session, now); ok {
+				count.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if count.Load() != 1 {
+		t.Fatalf("consumed group confirmation %d times", count.Load())
+	}
+	if effects, ok := flows.cancelIssuedSession(state, session, now); !ok || effects.issuedSessionID != session.ID {
+		t.Fatal("group preview broke late login cancellation")
+	}
+}
+
+func TestOIDCGroupConfirmationExpiresAndRejectsCancelledFlow(t *testing.T) {
+	now := time.Now()
+	session := store.Session{ID: "session", UserID: "member"}
+	for _, cancelled := range []bool{false, true} {
+		flows := newOIDCFlowStore(1)
+		browser := oidcRandom()
+		key, _ := flows.put(oidcFlow{Kind: "group", Browser: sha256.Sum256([]byte(browser)), UserID: session.UserID, SessionID: session.ID,
+			groupInvitationDigest: []byte("digest"), Expires: now.Add(time.Minute)}, now)
+		at := now.Add(time.Minute)
+		if cancelled {
+			flows.discardBrowser(browser)
+			at = now
+		}
+		if _, ok := flows.takeGroup(key, session, at); ok {
+			t.Fatal("expired or cancelled confirmation accepted")
+		}
+	}
+}
+
 func TestOIDCCancelOriginalStateAfterChoiceAndVerification(t *testing.T) {
 	now := time.Now()
 	browser := oidcRandom()
@@ -275,7 +342,7 @@ func TestOIDCDisabledAndOriginGuards(t *testing.T) {
 	s := &Server{mux: http.NewServeMux(), attempts: newAttemptLimiter()}
 	s.config.RPOrigins = []string{"https://gateway.example"}
 	s.oidcRoutes()
-	for _, path := range []string{"/auth/oidc/login", "/auth/oidc/complete", "/auth/oidc/register", "/auth/oidc/register/cancel", "/auth/oidc/cancel", "/auth/oidc/reauth/begin", "/admin/identity-link/begin", "/admin/identity-link/confirm", "/admin/identity-link/cancel"} {
+	for _, path := range []string{"/auth/oidc/login", "/auth/oidc/group/login", "/auth/oidc/group/confirm", "/auth/oidc/group/cancel", "/auth/oidc/complete", "/auth/oidc/register", "/auth/oidc/register/cancel", "/auth/oidc/cancel", "/auth/oidc/reauth/begin", "/admin/identity-link/begin", "/admin/identity-link/confirm", "/admin/identity-link/cancel"} {
 		r := httptest.NewRequest("POST", path, strings.NewReader("{}"))
 		r.Header.Set("Origin", "https://evil.example")
 		w := httptest.NewRecorder()
@@ -284,7 +351,7 @@ func TestOIDCDisabledAndOriginGuards(t *testing.T) {
 			t.Fatalf("origin accepted for %s: %d", path, w.Code)
 		}
 	}
-	for _, path := range []string{"/auth/oidc/login", "/auth/oidc/complete", "/auth/oidc/register", "/auth/oidc/register/cancel", "/auth/oidc/cancel"} {
+	for _, path := range []string{"/auth/oidc/login", "/auth/oidc/group/login", "/auth/oidc/complete", "/auth/oidc/register", "/auth/oidc/register/cancel", "/auth/oidc/cancel"} {
 		r := httptest.NewRequest("POST", path, strings.NewReader("{}"))
 		r.Header.Set("Origin", s.config.RPOrigins[0])
 		w := httptest.NewRecorder()

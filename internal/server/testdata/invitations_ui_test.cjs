@@ -36,6 +36,7 @@ class Element {
   matches(selector) { return selector === "button" && this.tagName === "button"; }
   reset() { this.wasReset = true; }
   close() { this.open = false; }
+  focus() { this.focused = true; }
 }
 function deferred() { let resolve, reject; const promise = new Promise((yes, no) => {resolve = yes; reject = no;}); return {promise, resolve, reject}; }
 const invitation = {id: "invite-one", kind: "member", status: "active", max_uses: 5, used_count: 2, requires_approval: true, expires_at: "2099-10-01T12:00:00Z"};
@@ -170,6 +171,61 @@ test("the expired filter preserves kind and group, returns to page one and drops
   assert.equal(ui.run("selectedInvitation"), null);
   assert.equal(ui.run("invitationApplications.length"), 0);
   assert.equal(ui.run("invitationApplicationsLoading"), false);
+});
+
+test("pending queue ignores browse filters, reviews pending applications and restores the original page", async () => {
+  let remaining = 2;
+  const ui = dashboard((pathname) => {
+    if (pathname.endsWith("/review")) { remaining--; return {updated_count: 1}; }
+    if (pathname.includes("/applications?")) {
+      assert.match(pathname, /pending_only=true/);
+      return {applications: [pending("first"), pending("second")].slice(0, remaining)};
+    }
+    const query = new URL(pathname, "https://gateway.test").searchParams;
+    if (query.get("pending_only") === "true") {
+      assert.equal(query.has("kind") || query.has("group_id"), false);
+      assert.equal(query.get("include_expired"), "true");
+      return {invitations: remaining ? [{...invitation, status: "expired", pending_count: remaining}] : [], pending_total: remaining};
+    }
+    return {invitations: [], pending_total: remaining};
+  });
+  ui.run("bindInvitationUI()");
+  ui.node("invitations-filter").elements.kind.value = "group";
+  ui.node("invitations-filter").elements.group_id.value = "group-id";
+  await ui.run("loadInvitations(50)");
+  assert.equal(ui.node("invitations-pending-count").textContent, "2 条");
+  await ui.node("invitations-pending").listeners.click();
+  assert.equal(ui.node("invitations-filter").classList.contains("hidden"), true);
+  assert.equal(ui.node("invitations-pending").getAttribute("aria-pressed"), "true");
+  assert.match(ui.node("invitation-list").textContent, /已过期/);
+  assert.equal(ui.run("invitationOffset"), 0);
+  await ui.run("loadInvitationApplications(invitationList[0])");
+  await ui.run('reviewInvitationApplications("approve", ["second"])');
+  assert.equal(ui.node("invitations-pending-count").textContent, "1 条");
+  assert.equal(ui.run("invitationApplications.length"), 1);
+  await ui.run('reviewInvitationApplications("reject", ["first"])');
+  assert.equal(ui.node("invitations-pending-count").textContent, "0 条");
+  assert.equal(ui.run("selectedInvitation"), null);
+  assert.equal(ui.node("invitation-browser").open, true);
+  assert.match(ui.node("invitation-list").textContent, /暂无待审核申请/);
+  assert.match(ui.node("invitations-message").textContent, /已拒绝/);
+  await ui.node("invitations-browse").listeners.click();
+  assert.match(ui.calls.at(-1).pathname, /offset=50&kind=group&group_id=group-id&include_expired=false/);
+  assert.equal(ui.node("invitations-filter").classList.contains("hidden"), false);
+});
+
+test("a member cannot open the pending queue or inherit a late owner count", async () => {
+  const result = deferred();
+  const ui = dashboard(() => result.promise);
+  const request = ui.run("switchInvitationView(true)");
+  ui.run('identityGeneration++; state = {user: {id: "member", role: "member"}}; resetInvitationManagement()');
+  result.resolve({pending_total: 8, invitations: [invitation]});
+  await request;
+  await ui.run("switchInvitationView(true)");
+  assert.equal(ui.calls.length, 1);
+  assert.equal(ui.node("invitations-pending-count").textContent, "—");
+  assert.equal(ui.node("invitations-pending").disabled, true);
+  assert.equal(ui.run("invitationPendingOnly"), false);
 });
 
 test("review uses immutable application IDs and refreshes released capacity", async () => {
