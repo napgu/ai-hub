@@ -2253,9 +2253,9 @@ cli_auth_credentials_store = "file"</code></pre>
   <dialog id="billing-purchase-dialog" aria-labelledby="billing-purchase-title">
     <form id="billing-purchase-form">
       <div class="dialog-heading"><p class="eyebrow">SUBSCRIPTION</p><h2 id="billing-purchase-title">购买订阅</h2><p id="billing-purchase-plan"></p></div>
-      <div class="billing-purchase-counts">
+      <div id="billing-purchase-counts" class="billing-purchase-counts">
         <label id="billing-purchase-quantity">购买数量（份）<input name="quantity" type="number" min="1" max="99" step="1" value="1"></label>
-        <label>每份周期数<input name="period_count" type="number" min="1" max="99" step="1" required value="1"></label>
+        <label id="billing-purchase-periods">每份周期数<input name="period_count" type="number" min="1" max="99" step="1" required value="1"></label>
       </div>
       <p id="billing-purchase-minimum" class="muted"></p>
       <label id="billing-purchase-amount" class="hidden">每份每期金额（美元）<input name="amount_usd" type="text" inputmode="decimal" maxlength="31" placeholder="例如 15.00" autocomplete="off"></label>
@@ -2310,7 +2310,7 @@ cli_auth_credentials_store = "file"</code></pre>
       </fieldset>
       <fieldset id="billing-plan-amount-pricing" class="billing-plan-pricing hidden" disabled>
         <legend>额度倍率</legend>
-        <p>按每份订阅每周期的支付金额计算。超过多个门槛时，取其中金额最高的一档。未超过任何门槛时按 1 倍计算。</p>
+        <p>按每份每期填写的金额计算。达到多个门槛时，取门槛最高的一档。未达到任何门槛时按 1 倍计算。</p>
         <div id="billing-plan-amount-tiers"></div>
         <button type="button" id="billing-plan-add-tier" class="secondary">添加金额档位</button>
       </fieldset>
@@ -2320,7 +2320,7 @@ cli_auth_credentials_store = "file"</code></pre>
       <fieldset id="billing-plan-models" aria-label="套餐适用模型"></fieldset>
       <label>最低购买周期数<input name="min_period_count" type="number" required min="1" max="99" step="1" value="1"></label>
       <label>限购数量（份）<input name="purchase_limit" type="number" required min="0" max="1000000" step="1" value="0" aria-describedby="billing-plan-limit-help"></label>
-      <small id="billing-plan-limit-help" class="muted">0 表示不限购。每份订阅计 1 份，续费不计入；达到数量后停止购买，可随时在套餐卡片上重置“已购”。</small>
+      <small id="billing-plan-limit-help" class="muted">0 表示不限购。限购时每份固定 1 期，每买一份或续费一次均计 1 份。可随时在套餐卡片上重置“已购”。</small>
       <label>上架状态<select name="active"><option value="false">下架</option><option value="true">上架</option></select></label>
       <p id="billing-plan-edit-warning" class="billing-purchase-warning hidden">修改保留已有绑定。新配置仅用于之后的购买和续费，已购权益保持不变。</p>
       <label>操作原因<input name="reason" required maxlength="500" autocomplete="off"></label>

@@ -195,19 +195,22 @@ test("two copies of a three-period fixed plan are quoted and submitted separatel
   assert.match(page.node("billing-plan-message").textContent, /已购买 2 个独立订阅/);
 });
 
-test("custom plan quota uses the highest strictly exceeded threshold per copy and period", async () => {
+test("custom plan quota uses the highest threshold reached per copy and period", async () => {
   const page = dashboard();
   page.run(`Object.assign(initialPlan, {tier: "custom", period_days: 10, amount_tiers: [
     {threshold_usd: "20", multiplier: "2"}, {threshold_usd: "10", multiplier: "1.5"}]});
     renderBillingPlans();`);
-  assert.match(page.node("billing-plans").textContent, /自选每期金额.*大于 US\$10\.00 为 1\.5 倍/);
+  assert.match(page.node("billing-plans").textContent, /自选每期金额.*达到 US\$10\.00 为 1\.5 倍/);
+  assert.match(page.run('planComparisonValues(initialPlan, false)["定价与额度"]'), /达到 20 USD 为 2 倍/);
   page.open();
+  assert.match(page.node("billing-purchase-rules").textContent, /达到 US\$20\.00 为 2 倍/);
   page.purchase.elements.quantity.value = "2";
   page.purchase.elements.period_count.value = "3";
   const amount = page.purchase.elements.amount_usd;
   for (const [input, multiplier, allowance] of [
-    ["10", "1", "10.000000000000"], ["10.01", "1.5", "15.015000000000"],
-    ["20", "1.5", "30.000000000000"], ["20.000000000001", "2", "40.000000000002"],
+    ["9.999999999999", "1", "9.999999999999"], ["10", "1.5", "15.000000000000"],
+    ["10.000000000001", "1.5", "15.000000000002"], ["19.999999999999", "1.5", "29.999999999999"],
+    ["20", "2", "40.000000000000"], ["20.000000000001", "2", "40.000000000002"],
   ]) {
     amount.value = input;
     const quote = page.snapshot('billingPurchaseQuote(billingPurchaseDraft, byId("billing-purchase-form"))');
@@ -1081,6 +1084,8 @@ test("buyers see what a limited plan has left and cannot buy more than that", as
   assert.equal(page.controls("[data-billing-buy]").length, 1);
   page.open();
   assert.equal(page.node("billing-purchase-dialog").open, true);
+  assert.ok(page.node("billing-purchase-periods").classList.contains("hidden"));
+  assert.match(page.node("billing-purchase-minimum").textContent, /每份固定 1 期/);
   assert.equal(page.purchase.elements.period_count.value, "1");
   assert.equal(page.purchase.elements.period_count.min, "1");
   assert.equal(page.purchase.elements.period_count.max, "1");
@@ -1112,6 +1117,24 @@ test("a sold-out plan offers no purchase or renewal", () => {
   assert.notEqual(page.node("billing-purchase-dialog").open, true);
 });
 
+test("a limited official renewal shows one period as text and restores multi-period controls afterwards", async () => {
+  const page = dashboard();
+  page.run("Object.assign(initialPlan, {purchase_limit: 5, purchases_remaining: 2}); initialSub.plan = initialPlan;");
+  page.open("renewal");
+  assert.ok(page.node("billing-purchase-counts").classList.contains("hidden"));
+  assert.match(page.node("billing-purchase-minimum").textContent, /本次续费 1 期/);
+  page.purchase.elements.period_count.value = "3";
+  page.confirm();
+  await page.run("submitBillingPurchase()");
+  assert.equal(JSON.parse(page.writes[0].body).period_count, 1);
+  page.run("initialPlan.purchase_limit = 0");
+  page.open("renewal");
+  assert.ok(!page.node("billing-purchase-counts").classList.contains("hidden"));
+  assert.ok(!page.node("billing-purchase-periods").classList.contains("hidden"));
+  assert.equal(page.purchase.elements.period_count.value, "2");
+  assert.equal(page.purchase.elements.period_count.readOnly, false);
+});
+
 test("member purchases use one period per copy and restore official checkout controls", async () => {
   const page = dashboard();
   page.run(`const memberPlan = ${JSON.stringify({...sellerPlan, purchase_limit: 4, purchases_remaining: 2})};
@@ -1119,6 +1142,7 @@ test("member purchases use one period per copy and restore official checkout con
   const text = cardFor(page, "seller-plan").textContent;
   assert.match(text, /每份 1 期.*续费只追加当前已开始周期后面的一期。购买和续费各计入 1 份限购/);
   assert.doesNotMatch(text, /期起购|99 期/);
+  assert.ok(page.node("billing-purchase-periods").classList.contains("hidden"));
   assert.equal(page.purchase.elements.period_count.value, "1");
   assert.equal(page.purchase.elements.period_count.min, "1");
   assert.equal(page.purchase.elements.period_count.max, "1");
@@ -1131,6 +1155,7 @@ test("member purchases use one period per copy and restore official checkout con
   assert.equal(JSON.parse(page.writes[0].body).period_count, 1);
   assert.equal(JSON.parse(page.writes[0].body).quantity, 2);
   page.open();
+  assert.ok(!page.node("billing-purchase-periods").classList.contains("hidden"));
   assert.equal(page.purchase.elements.period_count.value, "2");
   assert.equal(page.purchase.elements.period_count.max, "99");
   assert.equal(page.purchase.elements.period_count.readOnly, false);
@@ -1146,7 +1171,7 @@ test("member bindings quote only the next period and explain renewal blocks", as
   page.run("const binding = billingPlanBinding(initialSub); binding.querySelector('[data-billing-renew]').listeners.click()");
   assert.equal(page.purchase.elements.period_count.value, "1");
   assert.equal(page.purchase.elements.period_count.readOnly, true);
-  assert.match(page.node("billing-purchase-minimum").textContent, /仅续费当前已开始周期后的一期。续费计入限购 1 份/);
+  assert.match(page.node("billing-purchase-minimum").textContent, /本次续费 1 期，从当前周期结束时生效。续费计入限购 1 份/);
   assert.match(page.node("billing-purchase-summary").textContent, /追加 1 期/);
   page.confirm(); await page.run("submitBillingPurchase()");
   assert.equal(page.writes[0].url, "/admin/billing/me/subscriptions/sub-one/renewals");

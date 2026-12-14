@@ -38,7 +38,7 @@ func TestBillingPlanCustomAmountQuantityPostgresIntegration(t *testing.T) {
 		BillingWriteParams: billingIntegrationWrite(t, f.actor.ID, "custom amount plan", f.now),
 		Name:               "Ten days", Tier: BillingTierCustom, PeriodDays: 10, Active: true, ChannelID: channel.ID,
 		ModelIDs:    billingIntegrationSubscriptionModels(t, f.ctx, f.s),
-		AmountTiers: []BillingPlanAmountTier{{ThresholdUSD: "10", Multiplier: "1.5"}, {ThresholdUSD: "20", Multiplier: "2"}},
+		AmountTiers: []BillingPlanAmountTier{{ThresholdUSD: "15", Multiplier: "1.5"}, {ThresholdUSD: "20", Multiplier: "2"}},
 	})
 	if err != nil {
 		t.Fatal(err)

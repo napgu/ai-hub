@@ -19,7 +19,13 @@
 `can_renew` 为 `false`，并附上 `renewal_block_reason`，分别可能为 `next_period_already_paid`、`current_period_not_started` 或 `plan_sold_out`。
 提交时以事务内的有效周期和最新名额为准。
 
-## 本次验证（2026-12-14）
+## 固定期数与金额档位（2026-12-14）
+
+- [购买限购套餐](screenshots/plan-purchase-limits/official-limited-purchase-mobile.png)时，份数仍可编辑，期数以“每份固定 1 期”显示。[续费](screenshots/plan-purchase-limits/member-next-period-renewal-mobile.png)直接显示本次续费 1 期及生效时间。切换回未限购官方套餐可重新选择期数。
+- [自选金额示例](screenshots/multi-subscriptions/custom-purchase-mobile.png)中，达到 10 美元给 1.5 倍，达到 20 美元给 2 倍。填写 20 美元、购买 2 份各 3 期时，总价为 120 美元，每份每期额度为 40 美元。
+- Go 和 Node 测试覆盖两个门槛的等值及上下相差 0.000000000001 美元的报价。PostgreSQL 测试覆盖多份购买和折扣续费。Playwright 使用模拟数据在桌面和手机尺寸下验证购买、续费及切换套餐。
+
+## 限购计数验证（2026-12-14）
 
 - Go 1.26.11 下 `go test -count=1 ./...` 通过。
 - PostgreSQL 16 下完整 Store 和 Server 集成套件 `TEST_DATABASE_URL=… go test -count=1 -tags=integration ./internal/store ./internal/server` 通过。另行定向复跑了新增的限购、退款、无绑定订阅耗尽和账号并发默认值场景。
