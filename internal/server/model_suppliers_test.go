@@ -16,7 +16,90 @@ import (
 
 	"github.com/wsw/codex-gateway/internal/egress"
 	gatewayproxy "github.com/wsw/codex-gateway/internal/proxy"
+	"github.com/wsw/codex-gateway/internal/store"
 )
+
+func TestAlphaSearchSupplierEligibility(t *testing.T) {
+	s := &Server{}
+	p := preparedAPIRequest{upstreamPath: gatewayproxy.AlphaSearchPath, model: "gpt-6-astra",
+		body: &countingBody{replay: func() io.Reader { return strings.NewReader("{}") }}}
+	if s.supportsMixedRequest(p, "codex") {
+		t.Fatal("supplier dispatch was enabled without the feature switch")
+	}
+	s.config.SuppliersEnabled = true
+	if !s.supportsMixedRequest(p, "codex") || s.supportsMixedRequest(p, "anthropic") || s.supportsMixedRequest(p, "antigravity") {
+		t.Fatal("search must use only the Codex pool")
+	}
+	value := store.ModelSupplier{Enabled: true, Provider: "codex", Models: []string{p.model}}
+	if !p.acceptsSupplier(value) {
+		t.Fatal("matching supplier was skipped")
+	}
+	value.Enabled = false
+	if p.acceptsSupplier(value) {
+		t.Fatal("disabled supplier was accepted")
+	}
+	value.Enabled, value.Models = true, []string{"other-model"}
+	if p.acceptsSupplier(value) {
+		t.Fatal("supplier outside the model scope was accepted")
+	}
+	value.OwnQuota = true
+	if p.acceptsSupplier(value) {
+		t.Fatal("virtual seller quota was treated as an API key")
+	}
+	p.upstreamPath = "/v1/responses/compact"
+	if s.supportsMixedRequest(p, "codex") {
+		t.Fatal("supplier support extended to compact")
+	}
+}
+
+func TestAlphaSearchSupplierSessions(t *testing.T) {
+	root := alphaSearchConversation(nil, "root", "key")
+	headers := http.Header{"X-Codex-Parent-Thread-Id": {"root"}, "Thread-Id": {"child"}, "X-Session-Id": {"ignored"}}
+	if root == "" || root != alphaSearchConversation(headers, "other", "key") ||
+		root == alphaSearchConversation(nil, "root", "other-key") ||
+		root != mixedConversation(http.Header{"Session-Id": {"root"}}, nil, "key") ||
+		alphaSearchConversation(http.Header{"X-Session-Id": {"ignored"}}, "", "key") != "" {
+		t.Fatal("search conversation did not follow the scoped Codex hints")
+	}
+	expiry := time.Now().Add(time.Minute)
+	for _, failure := range []*gatewayproxy.Failure{nil, {Code: "supplier_unavailable"}} {
+		slots := map[string]supplierSlot{"new": {active: 1}, root: {active: 1, until: expiry}}
+		runtime := supplierRuntime{slots: map[string]map[string]supplierSlot{"account": slots}}
+		runtime.release("account", "new", keepSupplierSlot, failure)
+		runtime.release("account", root, keepSupplierSlot, failure)
+		if len(slots) != 1 || slots[root].active != 0 || !slots[root].until.Equal(expiry) {
+			t.Fatal("search retained an idle slot or changed a generation hold")
+		}
+	}
+}
+
+func TestAlphaSearchSupplierRetryPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		code   string
+		retry  bool
+	}{
+		{0, "supplier_egress_unavailable", true},
+		{401, "supplier_credentials_rejected", true},
+		{403, "supplier_credentials_rejected", true},
+		{404, "supplier_request_rejected", true},
+		{405, "supplier_unavailable", true},
+		{501, "supplier_unavailable", true},
+		{429, "supplier_rate_limited", true},
+		{400, "supplier_request_rejected", false},
+		{200, "upstream_invalid_search_response", false},
+		{0, "upstream_timeout", false},
+		{0, "upstream_unavailable", false},
+		{503, "supplier_unavailable", false},
+		{502, "upstream_allocation_unavailable", false},
+	} {
+		result := gatewayproxy.Result{StatusCode: tc.status, UpstreamAccountID: "0123456789abcdef"}
+		failure := &gatewayproxy.Failure{Status: http.StatusBadGateway, Code: tc.code}
+		if mixedRetryable(gatewayproxy.AlphaSearchPath, result, failure) != tc.retry {
+			t.Errorf("unexpected retry policy for HTTP %d, %s", tc.status, tc.code)
+		}
+	}
+}
 
 func TestDiscoverSupplierModels(t *testing.T) {
 	for _, test := range []struct {
@@ -74,11 +157,11 @@ func TestSupplierSlotsShareRootAndDrain(t *testing.T) {
 		t.Fatal("root concurrency limit not applied")
 	}
 	runtime.dropIdleLocked("account")
-	runtime.release("account", "root", true, nil)
+	runtime.release("account", "root", holdSupplierSlot, nil)
 	if runtime.active("account") != 1 {
 		t.Fatal("drain cancelled an active request")
 	}
-	runtime.release("account", "root", true, nil)
+	runtime.release("account", "root", holdSupplierSlot, nil)
 	if runtime.active("account") != 0 || !runtime.slotAvailableLocked("account", "other", 1, now) {
 		t.Fatal("drained slot was retained")
 	}

@@ -33,6 +33,14 @@ type supplierSlot struct {
 	until  time.Time
 }
 
+type supplierSlotPolicy uint8
+
+const (
+	dropSupplierSlot supplierSlotPolicy = iota
+	holdSupplierSlot
+	keepSupplierSlot
+)
+
 type mixedBinding struct {
 	account string
 	until   time.Time
@@ -123,7 +131,19 @@ func (runtime *supplierRuntime) bind(key, id string, now time.Time) {
 	runtime.bindings[key] = mixedBinding{id, now.Add(supplierStickyTTL)}
 }
 
-func (s *Server) acquireSupplier(ctx context.Context, provider, id, model, root string, limit int) (store.ModelSupplier, bool, error) {
+func (p preparedAPIRequest) acceptsSupplier(value store.ModelSupplier) bool {
+	if !value.Enabled {
+		return false
+	}
+	// Seller-quota loopbacks have no API key and are excluded from
+	// the search funding snapshot. Recheck at acquisition as well.
+	if p.upstreamPath == gatewayproxy.AlphaSearchPath && (value.OwnQuota || value.Provider != store.UpstreamProviderCodex) {
+		return false
+	}
+	return value.OwnQuota || slices.Contains(value.Models, p.model)
+}
+
+func (s *Server) acquireSupplier(ctx context.Context, provider, id string, prepared preparedAPIRequest, root string, limit int) (store.ModelSupplier, bool, error) {
 	runtime := &s.supplierRuntime
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
@@ -134,7 +154,7 @@ func (s *Server) acquireSupplier(ctx context.Context, provider, id, model, root 
 	// The caller has just checked the supplier's eligibility in a layer of
 	// this request, which is what lets a member's supplier be found here.
 	value, err := s.findRoutableModelSupplier(ctx, provider, id)
-	if errors.Is(err, store.ErrNotFound) || err == nil && (!value.Enabled || (!value.OwnQuota && !slices.Contains(value.Models, model))) {
+	if errors.Is(err, store.ErrNotFound) || err == nil && !prepared.acceptsSupplier(value) {
 		return store.ModelSupplier{}, false, nil
 	}
 	if err != nil {
@@ -148,12 +168,14 @@ func (s *Server) acquireSupplier(ctx context.Context, provider, id, model, root 
 	}
 	slot := runtime.slots[id][root]
 	slot.active++
-	slot.until = now.Add(supplierStickyTTL)
+	if prepared.upstreamPath != gatewayproxy.AlphaSearchPath {
+		slot.until = now.Add(supplierStickyTTL)
+	}
 	runtime.slots[id][root] = slot
 	return value, true, nil
 }
 
-func (runtime *supplierRuntime) release(id, root string, sticky bool, failure *gatewayproxy.Failure) {
+func (runtime *supplierRuntime) release(id, root string, policy supplierSlotPolicy, failure *gatewayproxy.Failure) {
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
 	slot := runtime.slots[id][root]
@@ -164,14 +186,28 @@ func (runtime *supplierRuntime) release(id, root string, sticky bool, failure *g
 		}
 		runtime.cooldown[id] = time.Now().Add(time.Duration(min(max(failure.RetryAfter, 5), 300)) * time.Second)
 	}
-	if slot.active == 0 && (!sticky || failure != nil || slot.until.IsZero()) {
+	// Search may borrow the slot of an existing Responses conversation.
+	// Preserve its original expiry without creating a hold for a new search.
+	drop := policy == dropSupplierSlot || failure != nil || slot.until.IsZero()
+	if policy == keepSupplierSlot {
+		drop = !slot.until.After(time.Now())
+	}
+	if slot.active == 0 && drop {
 		delete(runtime.slots[id], root)
 	} else {
-		if failure == nil && !slot.until.IsZero() {
+		if policy != keepSupplierSlot && failure == nil && !slot.until.IsZero() {
 			slot.until = time.Now().Add(supplierStickyTTL)
 		}
 		runtime.slots[id][root] = slot
 	}
+}
+
+func mixedConversationHash(scope, value string) string {
+	if scope == "" || value == "" {
+		return ""
+	}
+	fingerprint := sha256.Sum256([]byte("gateway-mixed-root\x00" + scope + "\x00" + value))
+	return "conv-" + hex.EncodeToString(fingerprint[:16])
 }
 
 func mixedConversation(header http.Header, body *countingBody, scope string) string {
@@ -182,8 +218,7 @@ func mixedConversation(header http.Header, body *countingBody, scope string) str
 		if value == "" || len(value) > 512 {
 			return ""
 		}
-		fingerprint := sha256.Sum256([]byte("gateway-mixed-root\x00" + scope + "\x00" + value))
-		return "conv-" + hex.EncodeToString(fingerprint[:16])
+		return mixedConversationHash(scope, value)
 	}
 	for _, names := range [][]string{
 		{"X-Claude-Code-Session-Id"}, {"X-Codex-Parent-Thread-Id", "Thread-Id", "Thread_id", "Session-Id", "Session_id"},
@@ -366,8 +401,13 @@ func mixedUnavailable() *gatewayproxy.Failure {
 }
 
 func (s *Server) supportsMixedRequest(prepared preparedAPIRequest, provider string) bool {
-	return s.config.SuppliersEnabled && prepared.body != nil && prepared.body.replay != nil &&
-		(prepared.anthropic || prepared.gemini || provider == store.UpstreamProviderCodex && prepared.upstreamPath == "/v1/responses")
+	if !s.config.SuppliersEnabled || prepared.body == nil || prepared.body.replay == nil {
+		return false
+	}
+	if prepared.upstreamPath == gatewayproxy.AlphaSearchPath {
+		return provider == store.UpstreamProviderCodex
+	}
+	return prepared.anthropic || prepared.gemini || provider == store.UpstreamProviderCodex && prepared.upstreamPath == "/v1/responses"
 }
 
 func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared preparedAPIRequest, provider string, options gatewayproxy.ForwardOptions, official func(http.ResponseWriter, *http.Request, gatewayproxy.ForwardOptions) (gatewayproxy.Result, *gatewayproxy.Failure)) (gatewayproxy.Result, *gatewayproxy.Failure, bool) {
@@ -375,6 +415,12 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared p
 		return gatewayproxy.Result{}, nil, false
 	}
 	ctx := r.Context()
+	search := prepared.upstreamPath == gatewayproxy.AlphaSearchPath
+	if search {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, gatewayproxy.AlphaSearchTimeout)
+		defer cancel()
+	}
 	repo := s.store.WithUpstreamProvider(provider)
 	values, err := repo.RoutableModelSuppliers(ctx, memberLayerAccounts(options.Groups))
 	if err != nil {
@@ -384,7 +430,7 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared p
 	ownQuota := make(map[string]bool)
 	var candidates []string
 	for _, value := range values {
-		if value.Enabled && (value.OwnQuota || slices.Contains(value.Models, prepared.model)) {
+		if prepared.acceptsSupplier(value) {
 			if value.OwnQuota {
 				ownQuota[value.ID] = true
 			}
@@ -445,7 +491,12 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared p
 			limits[item.ID] = item.ConcurrentLimit
 		}
 	}
-	conversation := mixedConversation(r.Header, prepared.body, options.AffinityScope)
+	var conversation string
+	if search {
+		conversation = alphaSearchConversation(r.Header, prepared.searchID, options.AffinityScope)
+	} else {
+		conversation = mixedConversation(r.Header, prepared.body, options.AffinityScope)
+	}
 	root := conversation
 	bindKey := ""
 	if root == "" {
@@ -529,7 +580,7 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared p
 		body, writer := replay.reader(), replay.writer(w)
 		incoming.Body = body
 		if suppliers[id] {
-			value, acquired, err := s.acquireSupplier(ctx, provider, id, prepared.model, root, limit)
+			value, acquired, err := s.acquireSupplier(ctx, provider, id, prepared, root, limit)
 			if err != nil {
 				_ = body.Close()
 				return result, mixedUnavailable(), true
@@ -540,7 +591,13 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared p
 			}
 			result, failure = func() (result gatewayproxy.Result, failure *gatewayproxy.Failure) {
 				defer func() {
-					s.supplierRuntime.release(id, root, conversation != "" && !prepared.countTokens && !result.CompletedAt.IsZero(), failure)
+					policy := dropSupplierSlot
+					if search {
+						policy = keepSupplierSlot
+					} else if conversation != "" && !prepared.countTokens && !result.CompletedAt.IsZero() {
+						policy = holdSupplierSlot
+					}
+					s.supplierRuntime.release(id, root, policy, failure)
 				}()
 				return s.dispatchSupplier(writer, incoming, prepared, value, conversation, groups[layerOf].GroupID)
 			}()
@@ -560,10 +617,21 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared p
 		}
 		// Once the client response has started, another attempt would write
 		// a second response, and the body may already be closed.
-		if writer.responseStarted() || !result.FirstByteAt.IsZero() || result.BytesOut != 0 || result.AbortStream || !mixedRetryable(failure) {
+		if writer.responseStarted() || !result.FirstByteAt.IsZero() || result.BytesOut != 0 || result.AbortStream || !mixedRetryable(prepared.upstreamPath, result, failure) {
 			return result, failure, true
 		}
-		if !suppliers[id] && failure.Code == "upstream_concurrency_exceeded" {
+		if search && !suppliers[id] && result.StatusCode == 0 &&
+			(failure.Code == "upstream_search_protocol_unavailable" || failure.Code == "upstream_access_protocol_unavailable") {
+			// Every official account uses the same CPA host. A failed capability
+			// check must not consume the attempt budget on identical probes.
+			for candidate := range limits {
+				if !suppliers[candidate] {
+					delete(limits, candidate)
+				}
+			}
+			continue
+		}
+		if !suppliers[id] && failure.Code == "upstream_concurrency_exceeded" && (!search || result.UpstreamAccountID == "") {
 			// CPA refused the pinned account before contacting the upstream.
 			continue
 		}
@@ -572,7 +640,10 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared p
 	return result, failure, true
 }
 
-func mixedRetryable(failure *gatewayproxy.Failure) bool {
+func mixedRetryable(path string, result gatewayproxy.Result, failure *gatewayproxy.Failure) bool {
+	if path == gatewayproxy.AlphaSearchPath {
+		return alphaSearchRetryable(result, failure)
+	}
 	switch failure.Code {
 	case "supplier_rate_limited", "supplier_egress_unavailable", "supplier_unavailable", "supplier_credentials_rejected",
 		"upstream_allocation_unavailable", "upstream_concurrency_exceeded", "upstream_access_protocol_unavailable":

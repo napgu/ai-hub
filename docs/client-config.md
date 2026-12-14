@@ -126,8 +126,9 @@ curl --fail-with-body "$GATEWAY_URL/v1/alpha/search" \
 
 请求体上限为 16 MiB，须包含唯一的顶层 `model`。支持指向 Codex 模型的用户路由。
 搜索使用非流式 JSON，请勿设置 `stream: true` 或 `service_tier`。响应包含文本 `output`，
-也可能包含 `encrypted_output` 和结构化的 `results`。搜索会话头统一为 `Session-Id`，
-同时提供两种拼写时优先使用带连字符的值。网关按 Key 隔离会话。
+也可能包含 `encrypted_output` 和结构化的 `results`。网关按 Key 隔离会话，同时提供
+`Session-Id` 和 `Session_id` 时优先使用带连字符的值。启用 [API Key 供应商](model-suppliers.md#codex-联网搜索)
+后，获授权的供应商可接收搜索正文，网关不会向它转发客户端的会话头或设备 Key。
 
 一次成功的 HTTP 请求按一次搜索收费，默认免费，仍占用请求配额。单次请求可包含多个查询。
 如返回 `503 upstream_search_protocol_unavailable`，请管理员核对网关和 CPA 插件版本。

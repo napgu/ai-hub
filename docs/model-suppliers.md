@@ -6,7 +6,7 @@ Owner 在“上游账号”页面选择协议标签页，点击“添加 API Key
 
 | 账号池 | 供应商接口 |
 |---|---|
-| Codex | `/v1/models`、`/v1/responses` |
+| Codex | `/v1/models`、`/v1/responses`、`/v1/alpha/search` |
 | Claude | `/v1/models`、`/v1/messages`、`/v1/messages/count_tokens` |
 | Gemini | `/v1beta/models`、`/v1beta/models/{model}:generateContent` 或 `:streamGenerateContent` |
 
@@ -15,6 +15,21 @@ Base URL 可包含供应商的路径前缀，例如 `https://api.example.com/com
 供应商与官方账号共用账单、权限、分组、权重、并发限制和出口绑定。Key 加密保存，换 Key 保留账号索引；删除先停用、等待进行中的请求，然后删除凭据和出口绑定，保留历史账单和权限记录。API Key 供应商没有官方订阅额度查询。并发、短期会话与冷却状态由单个 Gateway 实例维护；不要以多副本部署此功能。
 
 Gateway 核验并转发供应商请求，不向 CPA 传送供应商 URL 或凭据。官方账号仍使用原有 CPA 路径。混合池使用 CPA 现有账号列表和权限接口，官方账号的实时模型可用性仍由 CPA 在每次派发时确认；CPA 管理接口不可用时不会阻断已配置的供应商。已开始输出的请求不会切换账号。一次请求最多向上游发出 4 次尝试；CPA 因并发已满当场拒绝的官方账号，以及没有抢到名额的供应商，不计入次数，请求会继续选择其余候选，因此已满的官方账号不会挡住仍有空位的供应商。
+
+## Codex 联网搜索
+
+开启供应商功能后，支持目标模型的 Codex API Key 供应商自动参与搜索调度，无需新建 Key。
+例如，Base URL 为 `https://api.example.com/compatible/v1` 时，网关将搜索转发到
+`POST https://api.example.com/compatible/v1/alpha/search`。请向供应商确认该接口可用，
+模型列表无法证明供应商支持联网搜索。
+
+网关使用供应商保存的 Bearer Key，按非流式 JSON 转发搜索正文。供应商可看到查询、上下文及正文中的
+`id`，不会收到用户的网关 Key、Cookie、会话头或 CPA 内部凭据。成员套餐仍需买家同意第三方服务。
+独立搜索允许手动配置的本站 Key，不使用免填 Key 的“使用自己的额度”回环。
+
+网关沿用[全站搜索单价](alpha-search-validation.md#单价和结算)，默认免费。上游供应商如何向 Key
+持有人计费由双方约定。若请求尚未发出，或供应商返回 401、403、404、405、429、501，网关可尝试其他合格账号。
+请求发出后遇到超时、断连、无效的成功响应或结果不明的服务器错误时，网关停止换号，避免重复调用。
 
 ## 本站入口
 

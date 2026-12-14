@@ -216,7 +216,11 @@ CSV 使用最近一次成功查询的条件，在下载时重新读取，期间�
 也只计一次，失败和取消不收取搜索费。搜索不按 Token 计价，不乘模型倍率。付费时沿用目标模型的
 资金来源、账号池、自用规则和订阅渠道倍率。免费时无需正余额，仍校验设备 Key、模型和账号权限，
 并计入 RPM、每日请求数和并发。使用明细单独标记为 `alpha.search`。
-升级时需同时重建 `codex-compat` 与 `gateway`，见[调用示例](docs/client-config.md#codex-独立联网搜索)
+
+启用 `SUPPLIERS_ENABLED=true` 后，已配置相应模型的 [Codex API Key 供应商](docs/model-suppliers.md)
+与 OAuth 账号共同参与搜索调度。供应商需要支持原生 `POST /v1/alpha/search`，并能看到发给它的搜索正文。
+网关单价为 0 时，供应商仍可能按自己的价格向 Key 持有人收费。
+首次升级到支持搜索的版本时需同时重建 `codex-compat` 与 `gateway`，见[调用示例](docs/client-config.md#codex-独立联网搜索)
 和[升级与验证说明](docs/alpha-search-validation.md)。
 
 `codex-auto-review` 是显式的内部零价治理流量，可以在没有资金来源时创建零价

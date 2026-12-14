@@ -94,7 +94,7 @@ func TestLocalSupplierGatewayIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var calls, heldDuringStream atomic.Int32
+	var calls, searchCalls, heldDuringStream atomic.Int32
 	var noOfficial atomic.Bool
 	cpa := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -108,6 +108,14 @@ func TestLocalSupplierGatewayIntegration(t *testing.T) {
 			writeJSON(w, 200, map[string]string{"protocol": gatewayproxy.AccountAccessProtocolV1, "group_upstream_account_scope": gatewayproxy.GroupUpstreamAccountScopeV1})
 		case pluginPath("upstream-accounts/funding-layers"):
 			writeJSON(w, 200, map[string]string{"protocol": gatewayproxy.GroupUpstreamAccountLayersV1})
+		case pluginPath("upstream-accounts/alpha-search"):
+			writeJSON(w, 200, map[string]string{"protocol": "alpha_search_v1"})
+		case pluginPath("upstream-accounts/alpha-search/complete"):
+			writeJSON(w, 200, map[string]string{"status": "ok"})
+		case gatewayproxy.AlphaSearchPath:
+			searchCalls.Add(1)
+			reportAllocation(t, s, "codex", r, officialID)
+			writeJSON(w, 200, map[string]string{"output": "search result"})
 		case "/v1/models":
 			writeJSON(w, 200, map[string]any{"object": "list", "data": []map[string]string{{"id": model, "object": "model"}}})
 		case "/v1/responses":
@@ -314,8 +322,26 @@ func TestLocalSupplierGatewayIntegration(t *testing.T) {
 		if err != nil || matched != 1 {
 			t.Fatalf("linked subscription and group charges=%d: %v", matched, err)
 		}
+		search := func(token, session string) *httptest.ResponseRecorder {
+			t.Helper()
+			r := httptest.NewRequest(http.MethodPost, gatewayproxy.AlphaSearchPath, strings.NewReader(`{"id":"`+session+`","model":"`+model+`","commands":{"search_query":[{"q":"test"}]}}`))
+			r.Header.Set("Authorization", "Bearer "+token)
+			r.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			s.Handler().ServeHTTP(w, r)
+			return w
+		}
+		if _, err := s.store.SetAlphaSearchPrice(ctx, store.AlphaSearchPriceWriteParams{
+			BillingWriteParams: write(f.owner.ID), USDPerRequest: "0.0123", Revision: 1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// A virtual seller quota route has no supplier key.
+		if w := search(buyerToken, "buyer-search"); w.Code < 400 || searchCalls.Load() != 0 {
+			t.Fatalf("search used virtual seller quota: %d %s", w.Code, w.Body)
+		}
 		// A sticky fallback must yield to a newly available normal supplier.
-		sellerToken, _ := makeKey(seller.ID, "normal loopback")
+		sellerToken, sellerKeyID := makeKey(seller.ID, "normal loopback")
 		const normalID = "5555555555555555"
 		encrypted, err := security.EncryptSupplierKey(pepper, normalID, sellerToken)
 		if err != nil {
@@ -336,11 +362,33 @@ func TestLocalSupplierGatewayIntegration(t *testing.T) {
 		if err != nil || matched != 1 {
 			t.Fatalf("normal supplier was not preferred: %d %v", matched, err)
 		}
+		// Both the buyer's consented plan and the seller's self-use can use
+		// the real supplier key. Each inner hop skips that same supplier
+		// and charges the seller's authorized group exactly once.
+		for _, tc := range []struct{ token, session string }{{buyerToken, "buyer-search"}, {sellerToken, "seller-search"}} {
+			if w := search(tc.token, tc.session); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "search result") {
+				t.Fatalf("local supplier search: %d %s", w.Code, w.Body)
+			}
+		}
+		var paid, free, groupCharges int
+		err = s.store.DB().QueryRowContext(ctx, `SELECT
+			count(*) FILTER(WHERE u.api_key_id=$1 AND u.upstream_account_id=$2 AND b.charged_usd=0.0123),
+			count(*) FILTER(WHERE u.api_key_id=$3 AND u.upstream_account_id=$2 AND b.charged_usd=0),
+			count(*) FILTER(WHERE u.api_key_id=$3 AND u.upstream_account_id=$4 AND b.charged_usd=0.0123 AND b.group_id=$5)
+			FROM usage_requests u JOIN billing_reservations b USING(request_id)
+			WHERE u.endpoint='alpha.search' AND u.state='completed' AND b.state='settled'`,
+			buyerKeyID, normalID, sellerKeyID, officialID, group.ID).Scan(&paid, &free, &groupCharges)
+		if err != nil || paid != 1 || free != 1 || groupCharges != 2 || searchCalls.Load() != 2 {
+			t.Fatalf("search paid=%d self=%d group=%d calls=%d: %v", paid, free, groupCharges, searchCalls.Load(), err)
+		}
 		if _, err = s.store.SetThirdPartyConsent(ctx, store.SetThirdPartyConsentParams{UserID: buyer.ID, SubscriptionID: tx.Subscription.ID, Acknowledged: false}); err != nil {
 			t.Fatal(err)
 		}
 		if w := sendWith(buyerToken); w.Code < 400 || calls.Load() != before+2 {
 			t.Fatalf("withdrawn consent: %d %s", w.Code, w.Body)
+		}
+		if w := search(buyerToken, "buyer-search"); w.Code < 400 || searchCalls.Load() != 2 {
+			t.Fatalf("withdrawn search consent: %d %s", w.Code, w.Body)
 		}
 		if err = repo.SetModelSupplierEnabled(ctx, normalID, false); err != nil {
 			t.Fatal(err)

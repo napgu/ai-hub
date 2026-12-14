@@ -241,9 +241,6 @@ func TestAlphaSearchRequiresSupportedRouteAndPlugin(t *testing.T) {
 			t.Errorf("accepted model %q", model)
 		}
 	}
-	if _, failure := ForwardSupplier(t.Context(), httptest.NewRecorder(), req, primary.http, "codex", AlphaSearchPath, "gpt-6-astra", "", ""); failure == nil {
-		t.Fatal("supplier accepted search request")
-	}
 	if _, failure := primary.ForwardWithOptions(t.Context(), httptest.NewRecorder(), req, AlphaSearchPath, searchOptions()); failure == nil {
 		t.Fatal("missing ledger accepted")
 	}
