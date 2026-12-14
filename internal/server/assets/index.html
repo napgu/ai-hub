@@ -795,6 +795,7 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
             <p id="billing-source-message" class="form-message billing-source-message hidden" role="status" aria-live="polite"></p>
             <article class="panel billing-period-panel">
               <div class="panel-heading"><div><h3>订阅额度</h3></div><div class="quota-freshness"><time id="billing-subscriptions-time" class="quota-freshness-time">数据时间：尚未加载</time><button type="button" class="text-button quota-refresh" data-billing-refresh aria-label="刷新订阅额度">刷新</button></div></div>
+              <p id="billing-renewal-message" class="form-message renewal-receipt hidden" role="status" aria-live="polite"></p>
               <p id="billing-refund-message" class="form-message hidden" role="status" aria-live="polite"></p>
               <p id="billing-refund-pending" class="billing-plan-pending hidden" role="status">退款结果待确认。<button id="billing-refund-resume" type="button" class="secondary">查看原操作</button></p>
               <div id="billing-subscriptions" class="subscription-list loading" aria-live="polite" aria-busy="true">正在加载周期额度…</div>
@@ -850,7 +851,7 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
                       </label>
                     </div>
                     <label>自定义周期天数<input name="period_days" type="number" min="1" max="3650" step="1" value="1"></label>
-                    <div id="billing-batch-models" aria-label="订阅适用模型"></div>
+                    <fieldset id="billing-batch-models" aria-label="订阅适用模型" disabled></fieldset>
                     <label>周期数（0 表示无限期）
                       <input name="period_count" required type="number" min="0" max="99" step="1" value="1" inputmode="numeric" autocomplete="off">
                     </label>
@@ -913,31 +914,35 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
 
                 <details class="billing-operation">
                   <summary>为所选用户充值</summary>
-                <form id="billing-recharge-form" class="panel billing-form">
-                  <div><p>按当前全局汇率换算并保存汇率快照。</p></div>
+                <form id="billing-recharge-form" class="panel billing-form" data-billing-cash-form="recharge">
+                  <div class="billing-cash-preview" role="status" aria-atomic="true"></div>
+                  <button type="button" class="secondary hidden" id="billing-cash-rate-refresh">重新获取汇率</button>
                   <label>充值金额（CNY）
-                    <input name="cny_amount" required inputmode="decimal" pattern="(0|[1-9][0-9]*)([.][0-9]{1,6})?" autocomplete="off" placeholder="100.00">
+                    <input name="cny_amount" required inputmode="decimal" maxlength="25" pattern="(0|[1-9][0-9]*)([.][0-9]{1,6})?" autocomplete="off" placeholder="100.00">
                   </label>
                   <label>操作原因
                     <input name="reason" required maxlength="500" autocomplete="off" placeholder="说明充值来源或用途">
                   </label>
                   <p class="form-message hidden" role="alert"></p>
-                  <button type="submit">为所选用户充值</button>
+                  <button type="button" class="secondary hidden" data-cash-return>返回原用户核对</button>
+                  <button type="submit" disabled>确认充值</button>
                 </form>
                 </details>
 
                 <details class="billing-operation">
                   <summary>调整所选用户余额</summary>
-                <form id="billing-adjustment-form" class="panel billing-form">
-                  <div><p>输入带正负号的 USD 金额。扣款可以使余额为负，后续入账优先抵扣欠款。</p></div>
+                <form id="billing-adjustment-form" class="panel billing-form" data-billing-cash-form="adjustment">
+                  <div class="billing-cash-preview" role="status" aria-atomic="true"></div>
                   <label>调整金额（USD）
-                    <input name="usd_amount" required inputmode="decimal" pattern="[-+]?(0|[1-9][0-9]*)([.][0-9]{1,6})?" autocomplete="off" placeholder="-5.00">
+                    <input name="usd_amount" required maxlength="26" pattern="[+\-]?(0|[1-9][0-9]*)([.][0-9]{1,6})?" autocomplete="off" placeholder="-5.00">
+                    <small>正数增加，负数扣减。余额可为负，后续入账优先抵扣欠款。</small>
                   </label>
                   <label>操作原因
                     <input name="reason" required maxlength="500" autocomplete="off" placeholder="说明纠错依据">
                   </label>
                   <p class="form-message hidden" role="alert"></p>
-                  <button type="submit">调整所选用户余额</button>
+                  <button type="button" class="secondary hidden" data-cash-return>返回原用户核对</button>
+                  <button type="submit" disabled>确认调整</button>
                 </form>
                 </details>
               </div>
@@ -1393,26 +1398,32 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
               <p id="protocol-conversion-meta" class="protocol-conversion-meta" aria-live="polite"></p>
             </article>
             <div id="model-access-loading" class="inline-loading hidden" role="status">正在加载模型权限…</div>
-            <div class="model-access-grid">
+            <fieldset id="model-access-controls" class="model-access-grid" aria-label="模型权限设置">
               <article class="panel model-access-settings">
                 <div class="panel-heading"><div><p class="eyebrow">MODEL DEFAULT</p><h3>模型与新用户默认值</h3></div></div>
                 <p id="model-access-model-count" role="status">已选 0 个模型</p>
                 <div id="model-access-model-select" class="model-access-model-list" role="group" aria-label="管理模型（多选）"><p>正在加载模型…</p></div>
+                <button id="model-access-models-retry" type="button" class="secondary hidden">重新加载模型目录</button>
                 <div class="metrics compact model-access-metrics">
                   <article><span>已启用权限组合</span><strong id="model-access-enabled-count">—</strong></article>
                   <article><span>已禁用权限组合</span><strong id="model-access-disabled-count">—</strong></article>
                 </div>
                 <form id="model-access-default-form" class="model-access-form">
-                  <label class="switch-control" for="model-access-default-enabled">
-                    <input id="model-access-default-enabled" name="enabled" type="checkbox">
-                    <span><strong>所选模型：新用户默认启用</strong><small>修改不会影响任何已有用户。</small></span>
-                  </label>
-                  <p id="model-access-default-state" role="status">请选择要管理的模型。</p>
+                  <fieldset class="model-access-defaults" aria-describedby="model-access-default-state">
+                    <legend>新用户默认权限</legend>
+                    <p id="model-access-default-state" role="status">请选择要管理的模型。</p>
+                    <div class="model-access-options">
+                      <label><input id="model-access-default-enabled" name="enabled" type="radio" value="true" required disabled>全部启用</label>
+                      <label><input id="model-access-default-disabled" name="enabled" type="radio" value="false" required disabled>全部禁用</label>
+                    </div>
+                    <p id="model-access-default-impact" role="status"></p>
+                    <small>仅影响之后注册的新用户，已有用户权限不变。</small>
+                  </fieldset>
                   <label>操作原因
                     <input name="reason" required maxlength="500" autocomplete="off" placeholder="说明修改默认权限的原因">
                   </label>
                   <p class="form-message hidden" role="alert"></p>
-                  <button type="submit">保存新用户默认值</button>
+                  <button type="submit" aria-describedby="model-access-default-impact" disabled>保存新用户默认值</button>
                 </form>
               </article>
 
@@ -1426,24 +1437,25 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
                     <input name="reason" required maxlength="500" autocomplete="off" placeholder="说明启用或禁用的原因">
                   </label>
                   <div class="button-group model-access-selected-actions">
-                    <button id="model-access-enable-selected" type="button">启用选中用户</button>
-                    <button id="model-access-disable-selected" type="button" class="secondary">禁用选中用户</button>
+                    <button id="model-access-enable-selected" type="button" disabled>启用选中用户</button>
+                    <button id="model-access-disable-selected" type="button" class="secondary" disabled>禁用选中用户</button>
                   </div>
                   <div class="button-group model-access-all-actions" aria-label="全部现有用户操作">
-                    <button id="model-access-enable-all" type="button" class="secondary">启用全部现有用户</button>
-                    <button id="model-access-disable-all" type="button" class="danger">禁用全部现有用户</button>
+                    <button id="model-access-enable-all" type="button" class="secondary" disabled>启用全部现有用户</button>
+                    <button id="model-access-disable-all" type="button" class="danger" disabled>禁用全部现有用户</button>
                   </div>
                   <p class="form-message hidden" role="alert"></p>
                 </form>
                 <div class="table-wrap model-access-table-wrap">
                   <table>
                     <caption>权限记录直接从服务端读取；停用账号仍可在这里预先配置。</caption>
-                    <thead><tr><th class="model-access-check-cell"><label class="sr-only" for="model-access-select-all">选择全部用户</label><input id="model-access-select-all" class="model-access-checkbox" type="checkbox"></th><th>用户</th><th>角色 / 状态</th><th>所选模型权限</th><th>所选模型操作</th></tr></thead>
+                    <thead><tr><th class="model-access-check-cell"><label class="sr-only" for="model-access-select-all">选择当前搜索结果中的全部用户</label><input id="model-access-select-all" class="model-access-checkbox" type="checkbox" disabled></th><th>用户</th><th>角色 / 状态</th><th>所选模型权限</th><th>所选模型操作</th></tr></thead>
                     <tbody id="model-access-user-rows"><tr><td colspan="5" class="table-message">选择模型后加载用户。</td></tr></tbody>
                   </table>
                 </div>
+                <button id="model-access-users-retry" type="button" class="secondary hidden">重新加载用户权限</button>
               </article>
-            </div>
+            </fieldset>
           </section>
 
           <section class="view owner-only hidden" data-section="versions" aria-labelledby="versions-title">

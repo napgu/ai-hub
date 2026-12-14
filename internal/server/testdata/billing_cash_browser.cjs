@@ -1,0 +1,131 @@
+"use strict";
+
+// Synthetic, intercepted owner session. No billing request leaves the browser.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
+const assets = path.join(__dirname, "../assets");
+const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../../docs/screenshots/billing-cash");
+const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
+const owner = {id: "owner", username: "lin", display_name: "林同学", role: "owner", status: "active"};
+const member = {id: "member", username: "chen", display_name: "陈同学", role: "member", status: "active"};
+const session = {user: owner, recently_verified: true, devices: [], projects: [], api_keys: [], passkeys: []};
+
+async function main() {
+  fs.mkdirSync(screenshots, {recursive: true});
+  const browser = await chromium.launch({headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});
+  try {
+    const page = await browser.newPage({viewport: {width: 1440, height: 1024}, locale: "zh-CN"});
+    const errors = [], writes = [], ledger = new Map();
+    page.on("pageerror", (error) => errors.push(error.message));
+    page.setDefaultTimeout(6000);
+    let rate = "", balance = "10.123456789012";
+    await page.route("**/*", async (route) => {
+      const request = route.request(), url = new URL(request.url());
+      const send = (value, contentType = "application/json") => route.fulfill({contentType, body: typeof value === "string" ? value : JSON.stringify(value)});
+      if (url.pathname === "/") return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), "text/html");
+      if (url.pathname.startsWith("/static/")) {
+        const name = path.basename(url.pathname);
+        return send(name === "app.js" ? app : fs.readFileSync(path.join(assets, name), "utf8"),
+          name.endsWith("css") ? "text/css" : name.endsWith("svg") ? "image/svg+xml" : "application/javascript");
+      }
+      if (request.method() === "GET") {
+        if (url.pathname === "/admin/billing/settings") return send({usd_per_cny: rate, model_ids: []});
+        if (url.pathname === "/admin/billing/users") return send({users: [owner, member]});
+        if (["/admin/billing/me", "/admin/billing/users/member"].includes(url.pathname)) {
+          return send({user: url.pathname.endsWith("/me") ? owner : member, cash_balance_usd: balance,
+            subscriptions: [], ledger_entries: [], pagination: {offset: 0, limit: 50, has_more: false}});
+        }
+        if (url.pathname === "/admin/billing/plans") return send({plans: []});
+        if (url.pathname === "/admin/model-catalog") return send({models: []});
+        return send({});
+      }
+      const data = request.postDataJSON(), id = data.operation_id;
+      writes.push({path: url.pathname, body: request.postData()});
+      if (!ledger.has(id)) {
+        balance = data.cny_amount ? "30.123456789012" : "-9.876543210988";
+        ledger.set(id, {user_id: member.id, operation_id: id, entry_type: data.cny_amount ? "recharge" : "adjustment",
+          amount_usd: data.cny_amount ? "20" : "-40", balance_after_usd: balance, usd_per_cny_snapshot: data.cny_amount ? rate : undefined});
+        return route.abort("failed"); // server committed, but the response was lost
+      }
+      return send(ledger.get(id));
+    });
+
+    await page.goto("http://127.0.0.1:8765/#billing");
+    await page.evaluate(async (state) => {
+      bindUI(); initializeDateFilters(); renderState(state);
+      await Promise.all([loadBillingDetail(), loadBillingUsers(), loadBillingSettings()]);
+      setConnection("已连接", "ok");
+    }, session);
+    const select = async (user) => {
+      await page.locator("#billing-user-search").fill(user.username);
+      await page.locator("#billing-user-search-results [role=option]").first().click();
+      await page.waitForFunction((id) => billingUserReady() && selectedBillingUserID() === id, user.id);
+    };
+    const recharge = page.locator("#billing-recharge-form"), adjust = page.locator("#billing-adjustment-form");
+    const fill = async (form, field, value) => {
+      await form.locator(`[name="${field}"]`).fill(value);
+      await form.locator('[name="reason"]').fill("对账核实");
+    };
+    const snapshot = async (form, name) => {
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      assert.doesNotMatch(await form.innerText(), /null|undefined/);
+      await form.locator("..").screenshot({path: path.join(screenshots, `${name}.png`)});
+    };
+    await page.locator("summary", {hasText: "为所选用户充值"}).click();
+    await page.locator("summary", {hasText: "调整所选用户余额"}).click();
+    await fill(recharge, "cny_amount", "105.25");
+    await fill(adjust, "usd_amount", "-5.25");
+    assert.ok(await recharge.locator('[type="submit"]').isDisabled());
+    rate = "0.125";
+    await page.locator("#billing-cash-rate-refresh").click();
+    await recharge.getByText(/预计余额/).waitFor();
+    await select(member);
+    for (const form of [recharge, adjust]) {
+      assert.deepEqual(await form.locator("input").evaluateAll((inputs) => inputs.map((input) => input.value)), ["", ""]);
+      assert.ok(await form.locator('[type="submit"]').isDisabled());
+      assert.match(await form.locator(".billing-cash-preview").innerText(), /陈同学（chen）/);
+    }
+    await fill(recharge, "cny_amount", "100");
+    rate = "0.2";
+    await recharge.getByRole("button", {name: "确认充值"}).click();
+    await recharge.getByText(/汇率已变化/).waitFor();
+    assert.equal(writes.length, 0);
+    assert.match(await recharge.locator(".billing-cash-preview").innerText(), /预计余额 US\$30\.123456789012/);
+    await snapshot(recharge, "recharge-rate-desktop");
+
+    for (const [form, kind] of [[recharge, "recharges"], [adjust, "adjustments"]]) {
+      if (kind === "adjustments") {
+        await page.setViewportSize({width: 390, height: 844});
+        await fill(adjust, "usd_amount", "-40");
+        assert.match(await adjust.locator(".billing-cash-preview").innerText(), /预计余额 -US\$9\.876543210988（欠款）/);
+        await snapshot(adjust, "adjustment-mobile");
+      }
+      const before = writes.length;
+      await form.locator('[type="submit"]').click();
+      await form.getByText(/结果待确认/).waitFor();
+      assert.ok(await form.locator('[name="reason"]').isDisabled());
+      assert.equal(writes[before].path, `/admin/billing/users/member/${kind}`);
+      assert.ok(JSON.parse(writes[before].body).operation_id);
+      await snapshot(form, `${kind}-retry`);
+      await select(owner);
+      assert.ok(await form.locator('[type="submit"]').isDisabled());
+      assert.equal(await form.locator('[name="reason"]').inputValue(), "");
+      await form.getByRole("button", {name: "返回原用户核对"}).click();
+      await page.waitForFunction(() => billingUserReady() && selectedBillingUserID() === "member");
+      assert.equal(writes.length, before + 1);
+      await form.getByRole("button", {name: "重试原操作"}).click();
+      await page.waitForFunction(() => !billingCashOperations.size && billingUserReady());
+      assert.deepEqual(writes[before], writes[before + 1]);
+      assert.equal(ledger.size, before / 2 + 1);
+      assert.equal(await form.locator('[name="reason"]').inputValue(), "");
+      assert.ok(await form.locator('[type="submit"]').isDisabled());
+    }
+    assert.deepEqual(errors, []);
+    console.log("Single-user billing: target changes, rate review, signed USD and idempotent recovery passed.");
+  } finally { await browser.close(); }
+}
+
+main().catch((error) => { console.error(error); process.exitCode = 1; });

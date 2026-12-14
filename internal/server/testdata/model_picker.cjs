@@ -107,9 +107,79 @@ test("search preserves selections and single mode cannot accumulate selections",
   assert.deepEqual(ui.values(), ["different-id"]);
   ui.run('byId("picker").modelPicker.filter("opaque")');
   assert.deepEqual(ui.values(), ["different-id"]);
+  assert.match(host.textContent, /其中 1 项已隐藏/);
+  assert.equal(descendants(host).find((node) => node.textContent === "清除选择").disabled, true);
   assert.equal(descendants(host).find((node) => node.className === "model-picker-family-group" && descendants(node).some((child) => child.dataset.brand === "Gemini")).hidden, true);
   ui.run('byId("picker").modelPicker.filter("")');
   assert.equal(descendants(host).find((node) => node.className === "model-picker-family-group" && descendants(node).some((child) => child.dataset.brand === "Gemini")).hidden, false);
+});
+
+test("filtered toolbar, group toggles and clear keep unmatched models unchanged", () => {
+  const ui = dashboard(); ui.context.candidates = candidates;
+  const changes = [];
+  ui.context.onChange = (ids) => changes.push([...ids]);
+  ui.run('renderModelPicker(byId("picker"), candidates, {selected: ["opaque-two", "different-id"], onChange})');
+  const host = ui.node("picker");
+  const all = find(host, "全选当前目录模型"), gpt = find(host, "全选 GPT 模型");
+  const clear = descendants(host).find((node) => node.textContent === "清空");
+  host.modelPicker.filter(" ONE ");
+  assert.equal(changes.length, 0);
+  assert.equal(find(host, "全选匹配的 1 项"), all);
+  assert.equal(find(host, "全选 GPT 匹配的 1 项"), gpt);
+  assert.equal(all.indeterminate, false);
+  assert.equal(gpt.checked, false);
+  assert.equal(clear.disabled, true);
+  assert.match(host.textContent, /其中 2 项已隐藏/);
+  change(all, true);
+  assert.equal(gpt.checked, true);
+  assert.deepEqual(changes.at(-1), ["opaque-two", "different-id", "opaque-one"]);
+  change(gpt, false);
+  assert.deepEqual(ui.values(), ["opaque-two", "different-id"]);
+  host.modelPicker.filter("-id");
+  assert.equal(all.indeterminate, true);
+  assert.equal(all.attributes["aria-checked"], "mixed");
+  assert.match(host.textContent, /其中 1 项已隐藏/);
+  change(all, true);
+  assert.deepEqual(ui.values(), ["opaque-two", "different-id", "final-id"]);
+  assert.equal(clear.textContent, "清空匹配项");
+  clear.listeners.click();
+  assert.deepEqual(ui.values(), ["opaque-two"]);
+  host.modelPicker.filter("");
+  assert.equal(all.attributes["aria-label"], "全选当前目录模型");
+  assert.equal(gpt.indeterminate, true);
+  assert.equal(clear.disabled, false);
+  assert.doesNotMatch(host.textContent, /已隐藏/);
+  assert.equal(changes.length, 4);
+});
+
+test("a search cannot change family scope or select pending or absent matches", () => {
+  const ui = dashboard(); ui.context.candidates = candidates;
+  ui.run('renderModelPicker(byId("picker"), candidates, {families: true, selected: ["family:gpt", "final-id"]})');
+  const host = ui.node("picker");
+  const all = find(host, "全选当前目录模型"), family = find(host, "GPT 全系");
+  const clear = descendants(host).find((node) => node.textContent === "清空");
+  host.modelPicker.filter("opaque");
+  assert.equal(family.disabled, true);
+  assert.equal(family.checked, true);
+  assert.equal(all.disabled, true);
+  assert.equal(all.checked, true);
+  assert.equal(clear.disabled, true);
+  host.modelPicker.filter("t"); // Both GPT models, plus the editable Gemini model.
+  assert.equal(all.attributes["aria-label"], "全选匹配的 1 项");
+  change(all, true);
+  assert.deepEqual(ui.values(), ["family:gpt", "final-id", "different-id"]);
+  change(all, false);
+  assert.deepEqual(ui.values(), ["family:gpt", "final-id"]);
+  host.modelPicker.filter("neon");
+  assert.equal(all.disabled, true);
+  assert.match(host.textContent, /匹配的模型均待定价/);
+  host.modelPicker.filter("does-not-exist");
+  assert.equal(all.disabled, true);
+  assert.equal(clear.disabled, true);
+  assert.match(host.textContent, /没有匹配的模型/);
+  host.modelPicker.filter("");
+  assert.equal(family.disabled, false);
+  assert.deepEqual(ui.values(), ["family:gpt", "final-id"]);
 });
 
 test("late catalog response after replacing a form or identity cannot overwrite the current selection", async () => {

@@ -38,10 +38,16 @@ function picker() {
 }
 
 function reply(pathname, options) {
-  if (options.method === "POST") return {};
+  if (options.method === "POST") {
+    const payload = JSON.parse(options.body);
+    return {operation_id: payload.operation_id, user_id: pathname.split("/").at(-2),
+      entry_type: pathname.endsWith("/recharges") ? "recharge" : "adjustment",
+      amount_usd: payload.usd_amount || payload.cny_amount, balance_after_usd: "6.00"};
+  }
+  if (pathname === "/admin/billing/settings") return {usd_per_cny: "1.000000000000"};
   if (pathname === "/admin/billing/users") return {users: [{id: "target-user", username: "target"}]};
   const userID = decodeURIComponent(pathname.split("?")[0].split("/").pop());
-  return {user: {id: userID, username: userID}, subscriptions: {}, ledger: []};
+  return {user: {id: userID, username: userID}, cash_balance_usd: "10.15", subscriptions: {}, ledger: []};
 }
 
 function app(respond = reply) {
@@ -75,6 +81,7 @@ function app(respond = reply) {
   const run = (code) => vm.runInContext(code, context);
   run(`
     state = {user: {id: "owner", username: "owner", role: "owner"}};
+    billingSettings = {usd_per_cny: "1"};
     billingUserID = "target-user";
     billingUserSearch = search;
     globalUserSearch = globalSearch;
@@ -132,10 +139,13 @@ test("an old recharge completion preserves the newly selected user's details and
   const harness = app((pathname, options) => options.method === "POST" ? write.promise : reply(pathname, options));
   await harness.run("loadBillingDetail()");
   const recharge = harness.run("rechargeBillingUser({currentTarget: form})");
+  await new Promise(setImmediate);
+  const {pathname, options} = harness.requests.at(-1);
+  assert.equal(options.method, "POST");
   harness.run('billingUserID = "new-user"');
   await harness.run("loadBillingDetail()");
   const beforeCompletion = harness.requests.length;
-  write.resolve({});
+  write.resolve(reply(pathname, options));
   await recharge;
   assert.deepEqual(harness.requests.slice(beforeCompletion).map(({pathname}) => pathname), ["/admin/billing/users"]);
   assert.equal(harness.run("billingDetail.user.id"), "new-user");
@@ -163,6 +173,8 @@ test("recharge completion during logout cannot start new reads or refill search"
   const harness = app((pathname, options) => options.method === "POST" ? write.promise : reply(pathname, options));
   await harness.run("loadBillingDetail()");
   const recharge = harness.run("rechargeBillingUser({currentTarget: form})");
+  await new Promise(setImmediate);
+  assert.equal(harness.requests.at(-1).options.method, "POST");
   harness.run("loggingOut = true; resetBillingUserSearch(); globalUserSearch.reset()");
   const beforeCompletion = harness.requests.length;
   write.resolve({});
@@ -172,4 +184,97 @@ test("recharge completion during logout cannot start new reads or refill search"
   assert.equal(harness.requests.length, beforeCompletion);
   assert.deepEqual(harness.search.users, []);
   assert.equal(harness.search.disabled, true);
+});
+
+test("single cash previews use exact signed USD, half-up CNY rounding and debt", () => {
+  const {run} = app();
+  assert.equal(run('billingCashQuote("recharge", "0.5", "0.000000000002", "0.000000000001").after'), "US$0.000000000003");
+  assert.equal(run('billingCashQuote("recharge", "9007199254740993.000001", "0.000000000001", "1").after'),
+    "US$9,007,199,254,740,993.000001000001");
+  assert.equal(run('billingCashQuote("adjustment", "+0.123456", "-0.123456000001").after'), "-US$0.000000000001");
+  assert.equal(run('billingCashQuote("adjustment", "-1.5", "1.49").debt'), true);
+  for (const amount of ["0", "-1", "+1", "1.0000001", "01", "8e3", "1000000000000000000"]) {
+    assert.throws(() => run(`billingCashQuote("recharge", "${amount}", "1", "1")`), /充值金额/);
+  }
+  assert.throws(() => run('billingCashQuote("recharge", "0.1", "0", "0.000000000001")'), /最小入账/);
+  assert.throws(() => run('billingCashQuote("recharge", "10", "0", "")'), /汇率不可用/);
+  assert.throws(() => run('billingCashQuote("adjustment", "1", null)'), /余额不可用/);
+  assert.throws(() => run('billingCashQuote("adjustment", "-1", "-999999999999999999")'), /超出支持范围/);
+});
+
+test("selection changes during verification or a rate check cancel the original write, even after returning", async (t) => {
+  for (const phase of ["verification", "rate"]) {
+    await t.test(phase, async () => {
+      const wait = deferred();
+      const ui = app((path, options) => phase === "rate" && path.endsWith("/settings") ? wait.promise : reply(path, options));
+      await ui.run("loadBillingDetail()");
+      if (phase === "verification") {
+        ui.form.wait = wait.promise;
+        ui.run("sensitiveAction = async (operation) => { await form.wait; return operation(); }");
+      }
+      const action = ui.run("rechargeBillingUser({currentTarget: form})");
+      await ui.run('selectBillingUser({id: "another-user"})');
+      await ui.run('selectBillingUser({id: "target-user"})');
+      wait.resolve({usd_per_cny: "1"});
+      await action;
+      assert.equal(ui.requests.filter(({options}) => options.method === "POST").length, 0);
+      assert.equal(ui.run("billingCashOperations.size"), 0);
+    });
+  }
+});
+
+test("cash retries keep the exact target and original body through further errors, duplicate clicks and editing", async (t) => {
+  for (const kind of ["recharge", "adjustment"]) {
+    await t.test(kind, async () => {
+      let count = 0;
+      const ui = app((path, options) => {
+        if (options.method === "POST") {
+          if (++count === 1) return {}; // unusable receipt is not a confirmed write
+          if (count === 2) throw Object.assign(new Error("timeout"), {status: 408});
+        }
+        return reply(path, options);
+      });
+      ui.run('let ids = 0; crypto.randomUUID = () => "operation-" + ++ids');
+      ui.form.values.usd_amount = "-3.50";
+      await ui.run("loadBillingDetail()");
+      const action = () => ui.run(`submitBillingCash(form, "${kind}")`);
+      const first = action();
+      await action();
+      await assert.rejects(first, /无法核对/);
+      assert.equal(ui.run("billingCashOperations.size"), 1);
+      await ui.run('selectBillingUser({id: "another-user"})');
+      await assert.rejects(action(), /返回原用户/);
+      await ui.run('selectBillingUser({id: "target-user"})');
+      ui.form.values = {usd_amount: "-888", cny_amount: "999", reason: "later draft"};
+      await assert.rejects(action(), /timeout/);
+      await action();
+      const writes = ui.requests.filter(({options}) => options.method === "POST");
+      assert.equal(writes.length, 3);
+      assert.deepEqual(writes[0], writes[1]);
+      assert.deepEqual(writes[0], writes[2]);
+      assert.equal(ui.run("ids"), 1);
+      assert.equal(ui.run("billingCashOperations.size"), 0);
+      assert.equal(ui.form.resets, 1);
+    });
+  }
+});
+
+test("a definitive rejection leaves the form editable, a late failure cannot restore a logged-out operation", async () => {
+  const wait = deferred();
+  let posts = 0;
+  const ui = app((path, options) => {
+    if (options.method !== "POST") return reply(path, options);
+    if (++posts === 1) throw Object.assign(new Error("invalid amount"), {status: 400});
+    return wait.promise;
+  });
+  await ui.run("loadBillingDetail()");
+  ui.form.values.usd_amount = "-3.50";
+  await assert.rejects(ui.run("adjustBillingUser({currentTarget: form})"), /invalid amount/);
+  assert.equal(ui.run("billingCashOperations.size"), 0);
+  assert.equal(ui.form.resets, 0);
+  const action = ui.run("adjustBillingUser({currentTarget: form})");
+  ui.run("handleUnauthorized()");
+  wait.reject(Object.assign(new Error("network"), {network: true}));
+  await action;
+  assert.equal(ui.run("billingCashOperations.size"), 0);
 });

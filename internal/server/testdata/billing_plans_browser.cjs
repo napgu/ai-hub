@@ -146,6 +146,12 @@ async function main() {
     await page.locator('#billing-purchase-form [name="confirmed"]').check(); await page.locator("#billing-purchase-submit").click(); await settled();
     assert.equal(writes.at(-1).path, "/admin/billing/me/subscriptions/sub-one/renewals"); assert.equal(writes.at(-1).body.subscription_config_version, 8);
     assert.equal(subscriptions[0].remaining_usd, "61.25");
+    const receipt = page.locator('[data-subscription-id="sub-one"] .renewal-receipt');
+    await receipt.waitFor();
+    assert.match(await receipt.innerText(), /已购月卡.*续费成功.*已扣款 US\$20\.000000000001.*现金余额 US\$8\.00.*新到期时间：2099\/05\/05/);
+    assert.equal(await page.locator(".renewal-receipt:visible").count(), 1);
+    assert.equal(await page.locator("#page-title").innerText(), "额度与订阅");
+    await snapshot("renewal-receipt-desktop");
     await page.evaluate(() => { location.hash = "plans"; }); await page.waitForSelector('[data-section="plans"]:visible'); await settled();
     await snapshot("plans-desktop");
     await page.locator('[data-billing-buy="plan-custom"]').click();

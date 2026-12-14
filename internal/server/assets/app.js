@@ -157,6 +157,9 @@ let billingDetailLoading = false;
 let billingSourceOperation = null;
 let billingSourceGeneration = 0;
 let billingUserSearch = null;
+// Single-user writes live in this login only. Keep an uncertain write even
+// when its target is no longer selected, but never reuse an editable draft.
+const billingCashOperations = new Map();
 let billingBatch = null;
 let billingBatchSelectedIDs = new Set();
 let billingBatchUsersReady = false;
@@ -173,8 +176,8 @@ let userUpstreamSaving = null;
 const userUpstreamSelectedUsers = new Set();
 const userUpstreamSelectedAccounts = new Set();
 let modelAccessModels = [];
-let modelAccessUsers = [];
-let modelAccessUserEntries = [];
+let modelAccessSnapshot = null;
+let modelAccessSaving = null;
 let modelAccessSelectedModels = new Set();
 let modelAccessSelectedUsers = new Set();
 let modelAccessSelectionInitialized = false;
@@ -371,7 +374,8 @@ function renderModelPicker(host, candidates, options = {}) {
   const models = [...new Map(candidates.filter((item) => item && typeof item.id === "string" && item.id)
     .map((item) => [item.id, item])).values()]
     .filter((item) => !modelHiddenFromPickers(item.id) || chosen.has(item.id));
-  const available = new Set(models.map((item) => item.id));
+  const catalogIDs = models.map((item) => item.id);
+  const available = new Set(catalogIDs);
   const selected = new Set((options.selected || []).filter((id) => available.has(id)).slice(0, single ? 1 : undefined));
   const families = new Set(familyMode ? (options.selected || []).filter((id) => modelFamilyScopes.some((family) => family.token === id)) : []);
   const familyOf = (brand) => modelFamilyScopes.find((family) => family.group === brand) || null;
@@ -379,46 +383,92 @@ function renderModelPicker(host, candidates, options = {}) {
   const name = `_model_picker_${++modelPickerCounter}`;
   const search = element("input", {type: "search", className: "model-picker-search", attributes: {placeholder: "搜索模型", "aria-label": "搜索候选模型", autocomplete: "off"}});
   const count = element("small", {className: "model-picker-count", attributes: {"aria-live": "polite"}});
-  const clear = element("button", {type: "button", className: "secondary", text: single ? "清除选择" : "清空"});
-  const selectAll = element("input", {type: "checkbox", attributes: {"aria-label": "全选当前目录模型"}});
+  const clear = element("button", {type: "button", className: "secondary"});
+  const resetSearch = element("button", {type: "button", className: "text-button model-picker-reset", text: "清除搜索，查看全部"});
+  const selectAll = element("input", {type: "checkbox"});
+  const selectAllLabel = element("span");
   const rows = [], groups = [], pendingRows = [];
   const brandOf = new Map();
+  // A null filter targets the catalog. An empty set targets nothing. Family
+  // tokens cover future models too, so a search must never edit their scope.
+  let matches = null;
+  const inScope = (ids) => matches ? ids.filter((id) => matches.has(id) && !familyCovers(brandOf.get(id))) : ids;
   const isCovered = (id) => selected.has(id) || familyCovers(brandOf.get(id));
   const values = () => [
     ...modelFamilyScopes.filter((family) => families.has(family.token)).map((family) => family.token),
     ...[...selected].filter((id) => !familyCovers(brandOf.get(id))),
   ];
+  const syncToggle = (input, label, ids, brand = "") => {
+    const scope = inScope(ids);
+    const checked = scope.filter(isCovered).length;
+    const lockedByFamily = matches && !scope.length && ids.some((id) => matches.has(id));
+    input.checked = lockedByFamily || (scope.length > 0 && checked === scope.length);
+    input.indeterminate = checked > 0 && checked < scope.length;
+    input.disabled = !scope.length || familyCovers(brand);
+    input.setAttribute("aria-checked", input.indeterminate ? "mixed" : String(input.checked));
+    if (lockedByFamily) {
+      label.textContent = "全系已包含匹配项";
+      input.setAttribute("aria-label", label.textContent);
+    } else if (matches) {
+      const suffix = scope.length ? `匹配的 ${scope.length} 项` : "匹配项";
+      label.textContent = brand ? `全选 ${brand} ${suffix}` : `全选${suffix}`;
+      input.setAttribute("aria-label", label.textContent);
+    } else {
+      label.textContent = brand ? `全选 ${brand} 模型` : "全选当前目录";
+      input.setAttribute("aria-label", brand ? `全选 ${brand} 模型` : "全选当前目录模型");
+    }
+  };
   const sync = () => {
-    const covered = models.filter((item) => isCovered(item.id)).length;
+    const covered = catalogIDs.filter(isCovered);
     const labels = modelFamilyScopes.filter((family) => families.has(family.token)).map((family) => family.label);
-    count.textContent = `已选 ${covered} / ${models.length}${labels.length ? ` · ${labels.join("、")}（含以后新增）` : ""}`;
-    selectAll.checked = models.length > 0 && covered === models.length;
-    selectAll.indeterminate = covered > 0 && covered < models.length;
-    selectAll.disabled = models.length === 0;
-    selectAll.setAttribute("aria-checked", selectAll.indeterminate ? "mixed" : String(selectAll.checked));
+    const summary = [`已选 ${covered.length} / ${models.length}`];
+    if (labels.length) summary.push(`${labels.join("、")}（含以后新增）`);
+    if (matches) {
+      const hidden = covered.filter((id) => !matches.has(id)).length;
+      if (hidden) summary.push(`其中 ${hidden} 项已隐藏`);
+      if (!matches.size) summary.push(pendingRows.some((row) => !row.label.hidden) ? "匹配的模型均待定价" : "没有匹配的模型");
+      if (familyMode) summary.push("清除搜索后可调整全系");
+    }
+    count.textContent = summary.join(" · ");
+    resetSearch.hidden = !matches;
+    clear.textContent = single ? "清除选择" : matches ? "清空匹配项" : "清空";
+    clear.disabled = matches ? !inScope(covered).length : !covered.length && !families.size;
+    syncToggle(selectAll, selectAllLabel, catalogIDs);
     for (const row of rows) {
       row.input.checked = isCovered(row.id);
       row.input.disabled = familyCovers(row.brand);
     }
     for (const group of groups) {
-      const n = group.ids.filter((id) => isCovered(id)).length;
-      group.toggle.checked = n > 0 && n === group.ids.length;
-      group.toggle.indeterminate = n > 0 && n < group.ids.length;
-      group.toggle.disabled = group.ids.length === 0 || familyCovers(group.brand);
-      group.toggle.setAttribute("aria-checked", group.toggle.indeterminate ? "mixed" : String(group.toggle.checked));
-      group.meta.textContent = familyCovers(group.brand) ? `全系 · ${group.ids.length} 个`
-        : single ? `${group.ids.length} 个${n ? " · 已选" : ""}` : `已选 ${n} / ${group.ids.length}`;
+      syncToggle(group.toggle, group.toggleLabel, group.ids, group.brand);
+      const visible = matches ? group.ids.filter((id) => matches.has(id)) : group.ids;
+      const n = visible.filter(isCovered).length;
+      group.meta.textContent = familyCovers(group.brand) ? `全系 · ${visible.length} 个`
+        : single ? `${visible.length} 个${n ? " · 已选" : ""}` : `已选 ${n} / ${visible.length}`;
       if (group.family) {
+        group.family.disabled = Boolean(matches);
         group.family.checked = familyCovers(group.brand);
         group.family.setAttribute("aria-checked", String(group.family.checked));
       }
     }
   };
   const changed = () => { sync(); options.onChange?.(values()); };
+  const selectRange = (ids, checked) => {
+    for (const id of inScope(ids)) {
+      if (checked) selected.add(id); else selected.delete(id);
+    }
+    changed();
+  };
   const controls = element("div", {className: "model-picker-toolbar"}, search,
-    single ? null : element("label", {className: "model-picker-select-all"}, selectAll, element("span", {text: "全选"})), clear, count);
-  clear.addEventListener("click", () => { selected.clear(); families.clear(); changed(); });
-  selectAll.addEventListener("change", () => { selected.clear(); if (selectAll.checked) models.forEach((item) => selected.add(item.id)); else families.clear(); changed(); });
+    single ? null : element("label", {className: "model-picker-select-all"}, selectAll, selectAllLabel), clear, count, resetSearch);
+  const selectCatalog = (checked) => {
+    if (!matches) {
+      selected.clear();
+      if (!checked) families.clear();
+    }
+    selectRange(catalogIDs, checked);
+  };
+  clear.addEventListener("click", () => selectCatalog(false));
+  selectAll.addEventListener("change", () => selectCatalog(selectAll.checked));
   const groupNames = ["GPT", "Gemini", "Claude"];
   if (models.some((item) => !groupNames.includes(item.group))) groupNames.push("其他");
   const sections = groupNames.map((brand) => {
@@ -426,7 +476,8 @@ function renderModelPicker(host, candidates, options = {}) {
     const members = models.filter((item) => (groupNames.includes(item.group) ? item.group : "其他") === brand)
       .sort((a, b) => compareModels(a.id, b.id));
     members.forEach((item) => brandOf.set(item.id, brand));
-    const toggle = element("input", {type: "checkbox", attributes: {"aria-label": `全选 ${brand} 模型`}});
+    const toggle = element("input", {type: "checkbox"});
+    const toggleLabel = element("span");
     const family = familyMode ? familyOf(brand) : null;
     const familyToggle = family ? element("input", {type: "checkbox", attributes: {"aria-label": family.label, value: family.token}}) : null;
     const children = members.map((item) => {
@@ -452,14 +503,15 @@ function renderModelPicker(host, candidates, options = {}) {
     // The family-wide scope stays visible above its collapsed model group.
     const section = element("details", {className: "model-picker-brand", dataset: {brand}},
       element("summary", {}, element("span", {className: "model-picker-brand-name", text: brand}), meta),
-      single ? null : element("label", {className: "model-picker-select-all model-picker-brand-all"}, toggle, element("span", {text: "全选"})),
+      single ? null : element("label", {className: "model-picker-select-all model-picker-brand-all"}, toggle, toggleLabel),
       element("div", {className: "model-picker-options", attributes: {role: single ? "radiogroup" : "group", "aria-label": `${brand} 模型`}}, ...children, ...pending));
     const familyChoice = familyToggle ? element("label", {className: "model-picker-select-all model-picker-family"}, familyToggle,
       element("span", {text: `${family.label}（自动包含以后新增的 ${brand} 模型）`})) : null;
     const familyGroup = element("div", {className: "model-picker-family-group"}, familyChoice, section);
     // Groups start closed so long catalogs stay short; the summary shows what is selected.
     section.open = false;
-    toggle.addEventListener("change", () => { members.forEach((item) => { if (toggle.checked) selected.add(item.id); else selected.delete(item.id); }); changed(); });
+    const ids = members.map((item) => item.id);
+    toggle.addEventListener("change", () => selectRange(ids, toggle.checked));
     // Leaving a family keeps today's models selected one by one, so the scope
     // never shrinks by surprise; the Owner removes models explicitly.
     familyToggle?.addEventListener("change", () => {
@@ -467,17 +519,30 @@ function renderModelPicker(host, candidates, options = {}) {
       else { families.delete(family.token); members.forEach((item) => selected.add(item.id)); }
       changed();
     });
-    groups.push({ids: members.map((item) => item.id), toggle, section, familyGroup, brand, family: familyToggle, meta});
+    groups.push({ids, toggle, toggleLabel, section, familyGroup, brand, family: familyToggle, meta});
     return familyGroup;
   });
   search.addEventListener("input", () => {
     const query = search.value.trim().toLowerCase();
-    const matches = (row) => [row.id, row.name, row.brand].some((text) => text.toLowerCase().includes(query));
-    [...rows, ...pendingRows].forEach((row) => { row.label.hidden = !matches(row); });
+    const matchesSearch = (row) => [row.id, row.name, row.brand].some((text) => text.toLowerCase().includes(query));
+    [...rows, ...pendingRows].forEach((row) => { row.label.hidden = !matchesSearch(row); });
+    matches = query ? new Set(rows.filter((row) => !row.label.hidden).map((row) => row.id)) : null;
     groups.forEach((group) => {
       group.familyGroup.hidden = Boolean(query) && ![...rows, ...pendingRows].some((row) => row.brand === group.brand && !row.label.hidden);
       if (query && !group.familyGroup.hidden) group.section.open = true;
     });
+    sync();
+  });
+  const clearSearch = () => { host.modelPicker.filter(""); search.focus(); };
+  resetSearch.addEventListener("click", clearSearch);
+  search.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
+    // Searching inside a form must not create a key or submit a billing change.
+    if (event.key === "Enter") event.preventDefault();
+    if (event.key === "Escape" && search.value) {
+      event.preventDefault();
+      clearSearch();
+    }
   });
   host.classList.add("model-picker");
   host.setAttribute("aria-busy", "false");
@@ -1513,8 +1578,17 @@ function handleUnauthorized() {
   billingLedgerOffset = 0;
   billingLedgerNextOffset = 0;
   modelAccessModels = [];
-  modelAccessUsers = [];
-  modelAccessUserEntries = [];
+  modelAccessSnapshot = null;
+  if (modelAccessSaving) setBusy(modelAccessSaving.button, false);
+  modelAccessSaving = null;
+  byId("model-access-controls").disabled = false;
+  byId("model-access-default-form").reset();
+  byId("model-access-users-form").reset();
+  setLocalMessage(byId("model-access-default-form"));
+  setLocalMessage(byId("model-access-users-form"));
+  byId("model-access-default-impact").textContent = "";
+  hide("model-access-models-retry");
+  hide("model-access-users-retry");
   modelAccessSelectedModels.clear();
   modelAccessSelectedUsers.clear();
   modelAccessSelectionInitialized = false;
@@ -4232,6 +4306,8 @@ function renderBillingSubscriptions(detail) {
       element("small", {className: "subscription-models", text: `适用模型：${billingModelText(billingModels(subscription)) || "无"}`}),
       subscription.provider_scope ? element("small", {className: "subscription-scope", text: billingSubscriptionScopeText(subscription.provider_scope)}) : null,
       billingThirdPartyConsentBlock(detail, subscription),
+      element("p", {className: "form-message renewal-receipt hidden", dataset: {renewalFor: subscription.id},
+        attributes: {role: "status", "aria-live": "polite"}}),
       billingPlanBinding(subscription), billingSourceControl(subscription.id),
       element("details", {className: "subscription-period-details"}, element("summary", {text: "已购权益详情"}),
         element("small", {text: `${billingPeriodProgress(subscription)} · 额度不结转`}),
@@ -5299,6 +5375,9 @@ function renderBillingUsers(result) {
 }
 
 function resetBillingUserSearch() {
+  billingCashOperations.clear();
+  billingSettings = null;
+  resetBillingCashForms();
   resetBillingPlans();
   resetBillingSourceState();
   billingUserID = "";
@@ -5322,7 +5401,8 @@ function syncBillingUserControls() {
   syncBillingPlanControls();
   const ready = billingUserReady();
   if (byId("billing-subscription-create")) byId("billing-subscription-create").disabled = !ready;
-  all("#billing-recharge-form, #billing-adjustment-form, .billing-subscription-form").forEach((form) => {
+  syncBillingCashForms();
+  all(".billing-subscription-form").forEach((form) => {
     const busy = form.dataset.busy === "true";
     all("input, button", form).forEach((control) => {
       const tier = control.dataset.disableSubscription;
@@ -5337,12 +5417,18 @@ function syncBillingUserControls() {
 }
 
 function billingWriteUserID() {
-  if (!billingUserReady()) throw new Error("请等待所选用户的额度加载成功后再操作。");
+  if (loggingOut || !billingUserReady()) throw new Error("请等待所选用户的额度加载成功后再操作。");
   return selectedBillingUserID();
 }
 
 async function selectBillingUser(user) {
-  if (user.id !== selectedBillingUserID()) { resetBillingSourceState(); billingSubscriptionEdit = null; if (byId("billing-subscription-models")) byId("billing-subscription-models").modelPickerRequest = null; if (byId("billing-subscription-dialog")?.open) byId("billing-subscription-dialog").close(); }
+  if (user.id !== selectedBillingUserID()) {
+    resetBillingCashForms();
+    resetBillingSourceState();
+    billingSubscriptionEdit = null;
+    if (byId("billing-subscription-models")) byId("billing-subscription-models").modelPickerRequest = null;
+    if (byId("billing-subscription-dialog")?.open) byId("billing-subscription-dialog").close();
+  }
   if (user.id !== state?.user?.id && byId("billing-purchase-dialog")?.open) byId("billing-purchase-dialog").close();
   if (user.id !== state?.user?.id && byId("billing-refund-dialog")?.open) byId("billing-refund-dialog").close();
   billingUserID = user.id;
@@ -5354,6 +5440,7 @@ async function selectBillingUser(user) {
 function renderBillingSettings(result) {
   const previousModels = Array.isArray(billingSettings?.model_ids) ? billingSettings.model_ids : null;
   billingSettings = result?.settings || result || {};
+  syncBillingCashForms();
   const rate = billingSettings.usd_per_cny;
   byId("billing-current-rate").textContent = rate == null ? "—" : String(rate);
   const input = byId("billing-rate-form").elements.usd_per_cny;
@@ -6141,6 +6228,24 @@ function billingRefundMessage(message = "", error = true) {
   node.classList.toggle("hidden", !message || selectedBillingUserID() !== state?.user?.id);
 }
 
+// Keep the receipt in the subscription the member acted on. If refreshing
+// failed or a conflicting change removed it, use the panel's live region.
+function billingRenewalMessage(subscription, message = "", error = true) {
+  const fallback = byId("billing-renewal-message");
+  if (!fallback) return;
+  const slots = all("[data-renewal-for]");
+  const target = slots.find((slot) => slot.dataset.renewalFor === subscription?.id) || fallback;
+  for (const slot of [...slots, fallback]) {
+    slot.classList.add("hidden");
+    slot.textContent = "";
+  }
+  if (!message || selectedBillingUserID() !== state?.user?.id) return;
+  target.dataset.kind = error ? "error" : "ok";
+  target.classList.remove("hidden");
+  target.textContent = `「${subscription.name || "当前订阅"}」${message}`;
+  target.scrollIntoView?.({block: "nearest"});
+}
+
 function resetBillingPlans() {
   billingPlansSequence++;
   billingPlanChannelSequence++;
@@ -6162,6 +6267,7 @@ function resetBillingPlans() {
   byId("billing-plans")?.replaceChildren(element("p", {className: "muted", text: "登录后加载套餐。"}));
   billingPlanMessage();
   billingRefundMessage();
+  billingRenewalMessage();
   syncBillingPlanControls();
 }
 
@@ -6212,6 +6318,7 @@ function syncBillingPlanControls() {
   byId("billing-refund-pending")?.classList.toggle("hidden", !visiblePending || pending?.kind !== "refund");
   const refundMessage = byId("billing-refund-message");
   if (refundMessage) refundMessage.classList.toggle("hidden", !self || !refundMessage.textContent);
+  if (!self) billingRenewalMessage();
   const resume = byId("billing-plan-resume");
   if (resume) resume.disabled = Boolean(pending?.busy);
   const refundResume = byId("billing-refund-resume");
@@ -7128,8 +7235,11 @@ function openBillingPurchase(plan, kind = "purchase", subscription = null) {
   if (!billingSourceReady() || billingPlanOperation || !plan || kind === "purchase" && (!plan.active || planSoldOut(plan))) return;
   if (kind === "renewal" && (!subscription?.can_renew || subscription.plan?.id !== plan.id)) return;
   const version = subscription?.config_version ?? 0;
+  if (kind === "renewal") billingRenewalMessage();
   if (!Number.isSafeInteger(version) || !Number.isSafeInteger(plan.version)) {
-    billingPlanMessage("订阅或套餐版本不可用，请刷新后重试。");
+    const message = "订阅或套餐版本不可用，请刷新后重试。";
+    if (kind === "renewal") billingRenewalMessage(subscription, message);
+    else billingPlanMessage(message);
     return;
   }
   // A seller plan a member's API supplier may serve needs the buyer's consent;
@@ -7458,7 +7568,14 @@ async function executeBillingPlanOperation(operation) {
   const kind = billingPlanOperationKind(operation.kind);
   const form = byId(`billing-${kind}-form`);
   const dialog = byId(`billing-${kind}-dialog`);
-  const messageForOperation = kind === "refund" ? billingRefundMessage : billingPlanMessage;
+  const renewal = operation.kind === "renewal" ? billingPurchaseDraft : null;
+  const messageForOperation = (message, error = true) => {
+    if (loggingOut || state?.user?.id !== operation.userID || identityGeneration !== operation.generation) return;
+    if (renewal) {
+      if (renewal === billingPurchaseDraft) billingRenewalMessage(renewal.subscription, message, error);
+    } else if (kind === "refund") billingRefundMessage(message, error);
+    else billingPlanMessage(message, error);
+  };
   const current = () => billingPlanOperationCurrent(operation);
   const allowed = () => current() && (operation.kind === "plan" ? state.user.role === "owner" : selectedBillingUserID() === operation.userID);
   if (!allowed()) throw new Error("请回到本人账务后重试原操作。");
@@ -7489,7 +7606,8 @@ async function executeBillingPlanOperation(operation) {
       : kind === "plan" ? "套餐已保存。已有订阅权益保持有效。"
       : `${operation.kind === "renewal" ? "续费成功" : `已购买 ${quantity} 个独立订阅`}，已扣款 ${formatUSD(result.total_usd)}${billingDiscountNote(result.discount)}，现金余额 ${formatUSD(result.balance_usd)}。`;
     const refreshed = await refreshBillingPlanData();
-    if (state?.user?.id === operation.userID && identityGeneration === operation.generation) messageForOperation(message + (refreshed ? "" : " 部分数据刷新失败，请刷新核对，已完成的操作无需重复提交。"), !refreshed);
+    const expiry = renewal && result.subscription.expires_at ? `新到期时间：${formatDateTime(result.subscription.expires_at)}。` : "";
+    messageForOperation(message + expiry + (refreshed ? "" : " 部分数据刷新失败，请刷新核对，已完成的操作无需重复提交。"), !refreshed);
   } catch (error) {
     if (!billingPlanOperationCurrent(operation)) return;
     const uncertain = operation.uncertain || operation.sent && (error.network || !error.status || error.status >= 500 || error.status === 408);
@@ -7582,7 +7700,12 @@ function syncBillingBatchControls() {
   const selectedMatches = matches.filter((user) => billingBatchSelectedIDs.has(user.id)).length;
   const selectAll = byId("billing-batch-select-all");
   const panel = byId("billing-batch-panel");
-  all("input, select", panel).forEach((control) => { control.disabled = locked; });
+  // Lock the picker as a fieldset so changing users cannot unlock pending
+  // models or the family controls disabled while searching.
+  byId("billing-batch-models").disabled = locked;
+  all("input, select", panel).forEach((control) => {
+    if (!control.closest("#billing-batch-models")) control.disabled = locked;
+  });
   all("button[type=submit]", panel).forEach((control) => {
     control.disabled = locked || billingBatchSelectedIDs.size === 0;
   });
@@ -7952,30 +8075,195 @@ async function updateBillingRate(event) {
   reportBillingMutation(form, "充值汇率已更新；历史充值汇率快照保持不变。", refreshed);
 }
 
-async function rechargeBillingUser(event) {
-  const form = event.currentTarget;
-  const userID = billingWriteUserID();
-  const data = new FormData(form);
-  await billingMutation(`/admin/billing/users/${encodeURIComponent(userID)}/recharges`, "POST", {
-    cny_amount: String(data.get("cny_amount") || "").trim(),
-    reason: billingReason(form),
-  });
-  if (userID === selectedBillingUserID()) form.reset();
-  const refreshed = await refreshManagedBilling(userID);
-  reportBillingMutation(form, "充值已入账并记录汇率快照。", refreshed);
+function billingCashRate(value = billingSettings?.usd_per_cny) {
+  return billingPlanDecimalPattern.test(value) && decimalUnits(value) > 0n ? editablePlanDecimal(value) : "";
 }
 
-async function adjustBillingUser(event) {
-  const form = event.currentTarget;
-  const userID = billingWriteUserID();
-  const data = new FormData(form);
-  await billingMutation(`/admin/billing/users/${encodeURIComponent(userID)}/adjustments`, "POST", {
-    usd_amount: String(data.get("usd_amount") || "").trim(),
-    reason: billingReason(form),
+// Match billing.ParseInput and MultiplyToAmount: positive CNY, signed USD,
+// six input decimals and one rounding step at twelve ledger decimals.
+function billingCashQuote(kind, amount, balance, rate) {
+  const recharge = kind === "recharge";
+  if (!/^[+-]?(0|[1-9]\d{0,17})(\.\d{1,6})?$/.test(amount) || !/[1-9]/.test(amount) || (recharge && /^[+-]/.test(amount))) {
+    throw new Error(`${recharge ? "充值金额须大于 0" : "调整金额不能为 0"}，最多 18 位整数和 6 位小数。`);
+  }
+  if (balance == null || !billingPlanDecimalPattern.test(String(balance).replace(/^-/, ""))) throw new Error("余额不可用，请刷新额度后重试。");
+  const change = decimalUnits(amount.replace(/^\+/, ""));
+  const scale = 10n ** BigInt(decimalScale);
+  if (recharge && !billingCashRate(rate ?? "")) throw new Error("充值汇率不可用，请重新获取后核对。");
+  const delta = recharge ? (change * decimalUnits(rate) + scale / 2n) / scale : change;
+  const after = decimalUnits(balance) + delta;
+  const limit = 10n ** 30n;
+  if (!delta) throw new Error("换算后不足最小入账金额，请调整充值金额。");
+  if (delta >= limit || after >= limit || after <= -limit) throw new Error("入账金额或余额超出支持范围。");
+  const summary = recharge ? `充值 ${amount} CNY，预计入账 ${formatUSD(decimalString(delta))}`
+    : `${delta < 0n ? "扣减" : "增加"} ${amount.replace(/^[+-]/, "")} USD`;
+  return {summary, after: formatUSD(decimalString(after)), debt: after < 0n};
+}
+
+function resetBillingCashForms() {
+  all("[data-billing-cash-form]").forEach((form) => {
+    form.reset();
+    setLocalMessage(form);
   });
-  if (userID === selectedBillingUserID()) form.reset();
+}
+
+function syncBillingCashForms() {
+  const ready = !loggingOut && billingUserReady();
+  const user = ready ? billingUserForDetail() : null;
+  const balance = billingDetail?.cash_balance_usd ?? billingDetail?.account?.cash_balance_usd;
+  const rate = billingCashRate();
+  all("[data-billing-cash-form]").forEach((form) => {
+    const kind = form.dataset.billingCashForm, recharge = kind === "recharge";
+    const operation = billingCashOperations.get(kind);
+    const elsewhere = operation && operation.user.id !== selectedBillingUserID();
+    const submit = form.querySelector("button[type=submit]");
+    const preview = form.querySelector(".billing-cash-preview");
+    const input = form.elements[recharge ? "cny_amount" : "usd_amount"];
+    const back = form.querySelector("[data-cash-return]");
+    back.classList.toggle("hidden", !elsewhere);
+    back.disabled = Boolean(operation?.busy);
+    submit.classList.toggle("hidden", Boolean(elsewhere));
+    form.dataset.cashPending = String(Boolean(operation));
+    all("input", form).forEach((control) => { control.disabled = !ready || Boolean(operation); });
+    if (recharge) byId("billing-cash-rate-refresh").classList.toggle("hidden", !ready || Boolean(operation) || Boolean(rate));
+    if (operation) {
+      submit.disabled = !ready || Boolean(elsewhere) || operation.busy;
+      submit.textContent = operation.busy ? "正在确认…" : "重试原操作";
+      const status = operation.uncertain ? "结果待确认" : "正在处理";
+      preview.replaceChildren(...[
+        element("strong", {text: `${status} · ${operation.name}`}),
+        element("span", {text: operation.quote.summary}),
+        element("small", {text: `操作原因：${operation.reason}`}),
+        operation.uncertain ? element("small", {text: "可能已经入账。请保留本页，使用原操作重试，避免重复记账。"}) : null,
+        elsewhere ? element("small", {text: "这笔操作属于其他用户。返回该用户后才能重试。"}) : null].filter(Boolean));
+      return;
+    }
+    const amount = input.value.trim();
+    let quote, error = "";
+    if (ready && amount) {
+      try { quote = billingCashQuote(kind, amount, balance, rate); }
+      catch (cause) { error = cause.message; }
+    }
+    submit.disabled = !quote;
+    submit.textContent = recharge ? "确认充值" : "确认调整";
+    preview.replaceChildren(...[
+      element("strong", {text: user ? `操作对象 · ${billingCashName(user)}` : "等待用户额度加载"}),
+      ready && balance != null ? element("span", {text: `当前余额 ${formatUSD(balance)}`}) : null,
+      ready && recharge ? element("small", {text: rate ? `1 CNY = ${rate} USD，实际以入账时汇率为准。` : "暂未获取有效的充值汇率。"}) : null,
+      error ? element("span", {className: "cash-warning", text: error}) : null,
+      quote ? element("span", {text: quote.summary}) : null,
+      quote ? element("strong", {className: quote.debt ? "cash-warning" : "", text: `预计余额 ${quote.after}${quote.debt ? "（欠款）" : ""}`}) : null].filter(Boolean));
+  });
+}
+
+function billingCashName(user) {
+  return user.display_name && user.username ? `${user.display_name}（${user.username}）` : user.username || user.id;
+}
+
+async function submitBillingCash(form, kind) {
+  const userID = billingWriteUserID();
+  const recharge = kind === "recharge";
+  let operation = billingCashOperations.get(kind);
+  if (operation?.busy) return;
+  if (operation && operation.user.id !== userID) throw new Error("请返回原用户核对待确认操作。");
+  if (!operation) {
+    if (!crypto?.randomUUID) throw new Error("当前浏览器无法生成安全的操作 ID，请升级浏览器后重试。");
+    const user = billingUserForDetail();
+    const field = recharge ? "cny_amount" : "usd_amount";
+    const amount = String(new FormData(form).get(field) || "").trim();
+    const balance = billingDetail.cash_balance_usd ?? billingDetail.account?.cash_balance_usd;
+    const rate = billingCashRate(), quote = billingCashQuote(kind, amount, balance, rate);
+    const reason = billingReason(form), id = crypto.randomUUID();
+    const path = `/admin/billing/users/${encodeURIComponent(userID)}` + (recharge ? "/recharges" : "/adjustments");
+    operation = {user, name: billingCashName(user), quote, rate, reason, id, path,
+      body: JSON.stringify({[field]: amount, reason, operation_id: id}), uncertain: false};
+    billingCashOperations.set(kind, operation);
+  }
+  const identity = modelSelectionIdentityCurrent(), selection = billingSourceGeneration;
+  const current = () => billingCashOperations.get(kind) === operation && identity() && state.user.role === "owner";
+  const selected = () => selectedBillingUserID() === userID && billingSourceGeneration === selection;
+  let sent = false;
+  // Once sent, resolve the original write even if the owner starts inspecting
+  // another user. A selection change before sending invalidates verification.
+  const allowed = () => current() && (sent || selected());
+  operation.busy = true;
+  syncBillingCashForms();
+  let entry;
+  try {
+    entry = await sensitiveAction(async () => {
+      sent = false;
+      requireCurrentRequest(allowed);
+      if (recharge && !operation.uncertain) {
+        const settings = await api("/admin/billing/settings", undefined, allowed);
+        requireCurrentRequest(allowed);
+        const rate = billingCashRate((settings?.settings || settings)?.usd_per_cny ?? "");
+        if (!rate || rate !== operation.rate || rate !== billingCashRate()) {
+          billingSettings = {...billingSettings, usd_per_cny: rate};
+          byId("billing-current-rate").textContent = rate || "—";
+          throw new Error(rate ? "充值汇率已变化，尚未入账。请核对新金额后重新确认。" : "汇率不可用，尚未入账。请重新获取汇率。");
+        }
+      }
+      if (!billingUserReady()) throw new Error("请等待所选用户的额度加载成功后再操作。");
+      sent = true;
+      try { return await api(operation.path, {method: "POST", body: operation.body}, current); }
+      catch (error) {
+        if (error.code === "recent_identity_verification_required") sent = false;
+        throw error;
+      }
+    }, allowed);
+    if (!current()) return;
+    const validMoney = (value) => typeof value === "string" && billingPlanDecimalPattern.test(value.replace(/^-/, ""));
+    if (entry?.operation_id !== operation.id || entry.user_id !== userID || entry.entry_type !== kind ||
+      !validMoney(entry.amount_usd) || !validMoney(entry.balance_after_usd)) {
+      throw new Error("无法核对服务器返回的账务流水。");
+    }
+    billingCashOperations.delete(kind);
+    if (userID === selectedBillingUserID()) form.reset();
+  } catch (error) {
+    if (!current()) return;
+    operation.uncertain ||= sent && (error.network || !error.status || error.status === 408 || error.status >= 500);
+    if (!operation.uncertain) billingCashOperations.delete(kind);
+    if (selected()) throw error;
+    return;
+  } finally {
+    operation.busy = false;
+    if (identity()) syncBillingCashForms();
+  }
   const refreshed = await refreshManagedBilling(userID);
-  reportBillingMutation(form, "余额调整已记入不可变账务流水。", refreshed);
+  if (!identity() || !selected()) return;
+  const snapshot = recharge && billingCashRate(entry.usd_per_cny_snapshot ?? "");
+  const note = snapshot && snapshot !== operation.rate ? `实际入账汇率为 1 CNY = ${snapshot} USD。` : "";
+  const message = `${operation.name} 已${recharge ? "充值" : "调整"} ${formatUSD(entry.amount_usd)}，入账后余额 ${formatUSD(entry.balance_after_usd)}。${note}`;
+  reportBillingMutation(form, message, refreshed);
+}
+
+function rechargeBillingUser(event) {
+  return submitBillingCash(event.currentTarget, "recharge");
+}
+
+function adjustBillingUser(event) {
+  return submitBillingCash(event.currentTarget, "adjustment");
+}
+
+function bindBillingCashForms() {
+  bindAsync("billing-cash-rate-refresh", "click", loadBillingSettings, "正在获取…");
+  all("[data-billing-cash-form]").forEach((form) => {
+    const kind = form.dataset.billingCashForm;
+    form.addEventListener("input", (event) => {
+      setLocalMessage(form);
+      if (event.target.name !== "reason") syncBillingCashForms();
+    });
+    form.querySelector("[data-cash-return]").addEventListener("click", async () => {
+      const operation = billingCashOperations.get(kind);
+      if (operation && !operation.busy) await selectBillingUser(operation.user).catch((error) => setLocalMessage(form, friendlyError(error)));
+    });
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      setLocalMessage(form);
+      try { await (kind === "recharge" ? rechargeBillingUser : adjustBillingUser)(event); }
+      catch (error) { setLocalMessage(form, friendlyError(error)); }
+    });
+  });
 }
 
 let billingSubscriptionEdit = null;
@@ -8054,68 +8342,83 @@ function selectedModelAccessModels() {
   return modelAccessModels.filter((item) => modelAccessSelectedModels.has(item.model)).map((item) => item.model);
 }
 
-function modelAccessReason() {
-  const form = byId("model-access-users-form");
-  const reason = String(form.elements.reason.value || "").trim();
-  if (Array.from(reason).length < 1 || Array.from(reason).length > 500) {
-    setLocalMessage(form, "请填写 1–500 字的操作原因。");
-    throw new Error("请填写 1–500 字的操作原因。");
-  }
-  return reason;
-}
-
-function selectedModelAccessUserIDs() {
-  return [...modelAccessSelectedUsers];
-}
-
 function syncModelAccessSelection() {
   const checkboxes = all(".model-access-user-select", byId("model-access-user-rows"));
   const selected = checkboxes.filter((input) => input.checked).length;
   const models = selectedModelAccessModels().length;
   const users = modelAccessSelectedUsers.size;
+  const ready = modelAccessSnapshot?.current() && modelAccessSnapshot.users.length > 0;
   const selectAll = byId("model-access-select-all");
-  selectAll.disabled = checkboxes.length === 0;
+  selectAll.disabled = !ready || checkboxes.length === 0;
   selectAll.checked = checkboxes.length > 0 && selected === checkboxes.length;
   selectAll.indeterminate = selected > 0 && selected < checkboxes.length;
   byId("model-access-selected-count").textContent = `已选 ${formatInteger(models)} 个模型 × ${formatInteger(users)} 位用户 · ${formatInteger(models * users)} 项权限`;
-  byId("model-access-enable-selected").disabled = users === 0 || models === 0;
-  byId("model-access-disable-selected").disabled = users === 0 || models === 0;
+  byId("model-access-enable-selected").disabled = !ready || !users;
+  byId("model-access-disable-selected").disabled = !ready || !users;
+  byId("model-access-enable-all").disabled = !ready;
+  byId("model-access-disable-all").disabled = !ready;
+}
+
+function modelAccessDefaultPlan() {
+  const value = byId("model-access-default-form").elements.enabled.value;
+  const enabled = value === "true" ? true : value === "false" ? false : null;
+  const selected = modelAccessModels.filter((item) => modelAccessSelectedModels.has(item.model));
+  const changed = enabled === null ? 0 : selected.filter((item) => item.default_enabled !== enabled).length;
+  return {enabled, changed, total: selected.length};
+}
+
+function syncModelAccessDefault() {
+  const {enabled, changed, total} = modelAccessDefaultPlan();
+  byId("model-access-default-impact").textContent = !total ? ""
+    : enabled === null ? "当前默认值不同，请先选择全部启用或全部禁用。"
+    : changed ? `将${enabled ? "启用" : "禁用"} ${formatInteger(changed)} 个模型，${formatInteger(total - changed)} 个保持不变。`
+    : "与当前默认值一致，无需保存。";
+  byId("model-access-default-form").querySelector("button[type=submit]").disabled = !changed || !modelAccessSnapshot?.current();
 }
 
 function renderModelAccessSummary() {
   const selected = modelAccessModels.filter((item) => modelAccessSelectedModels.has(item.model));
   const hasModel = selected.length > 0;
   const enabledDefaults = selected.filter((item) => item.default_enabled).length;
-  const checkbox = byId("model-access-default-enabled");
-  checkbox.disabled = !hasModel;
-  checkbox.checked = hasModel && enabledDefaults === selected.length;
-  checkbox.indeterminate = enabledDefaults > 0 && enabledDefaults < selected.length;
-  byId("model-access-default-form").querySelector("button[type=submit]").disabled = !hasModel;
-  byId("model-access-enable-all").disabled = !hasModel;
-  byId("model-access-disable-all").disabled = !hasModel;
+  const enable = byId("model-access-default-enabled"), disable = byId("model-access-default-disabled");
+  enable.disabled = disable.disabled = !hasModel;
+  // A mixed selection has no preset action. Re-evaluate whenever the model set changes.
+  enable.checked = hasModel && enabledDefaults === selected.length;
+  disable.checked = hasModel && enabledDefaults === 0;
   byId("model-access-default-state").textContent = hasModel
-    ? `所选模型当前默认值：${checkbox.indeterminate ? "部分启用" : checkbox.checked ? "全部启用" : "全部禁用"}。保存将统一应用勾选状态。`
+    ? `当前默认启用 ${formatInteger(enabledDefaults)} 个，禁用 ${formatInteger(selected.length - enabledDefaults)} 个。`
     : "请选择要管理的模型。";
   byId("model-access-model-count").textContent = `已选 ${formatInteger(selected.length)} / ${formatInteger(modelAccessModels.length)} 个模型`;
   byId("model-access-enabled-count").textContent = hasModel ? formatInteger(selected.reduce((total, item) => total + item.enabled_user_count, 0)) : "—";
   byId("model-access-disabled-count").textContent = hasModel ? formatInteger(selected.reduce((total, item) => total + item.disabled_user_count, 0)) : "—";
-  syncModelAccessSelection();
+  syncModelAccessDefault();
 }
 
-function renderModelAccessUsers(result) {
-  modelAccessUserEntries = Array.isArray(result?.users) ? result.users : [];
-  const grouped = new Map();
-  for (const entry of modelAccessUserEntries) {
-    const user = grouped.get(entry.user_id) || {...entry, enabled_count: 0, model_count: 0};
+function modelAccessUsersFrom(result, models) {
+  const invalid = () => new Error("权限数据与所选模型不一致，请重新加载。");
+  if (JSON.stringify(result?.models) !== JSON.stringify(models) || !Array.isArray(result?.users)) throw invalid();
+  const requested = new Set(models), grouped = new Map();
+  for (const entry of result.users) {
+    if (!entry?.user_id || !requested.has(entry.model) || typeof entry.enabled !== "boolean") throw invalid();
+    const user = grouped.get(entry.user_id) || {...entry, enabled_count: 0, models: new Set()};
+    if (user.models.has(entry.model)) throw invalid();
+    user.models.add(entry.model);
     user.enabled_count += entry.enabled ? 1 : 0;
-    user.model_count++;
     if (entry.updated_at > user.updated_at) user.updated_at = entry.updated_at;
     grouped.set(entry.user_id, user);
   }
-  modelAccessUsers = [...grouped.values()];
-  modelAccessSelectedUsers = new Set([...modelAccessSelectedUsers].filter((id) => grouped.has(id)));
-  const query = byId("model-access-user-search")?.value || "";
-  const visibleUsers = matchingUsers(query, modelAccessUsers);
+  // Keep the server's search fields, but do not retain the full user × model matrix.
+  return [...grouped.values()].map(({models: seen, ...user}) => {
+    if (seen.size !== models.length) throw invalid();
+    return {...user, model_count: seen.size};
+  });
+}
+
+function filterModelAccessUsers() {
+  const snapshot = modelAccessSnapshot;
+  if (!snapshot?.current()) return;
+  const query = byId("model-access-user-search").value;
+  const visibleUsers = matchingUsers(query, snapshot.users);
   const rows = visibleUsers.map((user) => {
     const checkbox = element("input", {
       type: "checkbox", className: "model-access-checkbox model-access-user-select",
@@ -8123,6 +8426,7 @@ function renderModelAccessUsers(result) {
     });
     checkbox.checked = modelAccessSelectedUsers.has(user.user_id);
     checkbox.addEventListener("change", () => {
+      if (!snapshot.current()) return;
       if (checkbox.checked) modelAccessSelectedUsers.add(user.user_id);
       else modelAccessSelectedUsers.delete(user.user_id);
       syncModelAccessSelection();
@@ -8138,9 +8442,9 @@ function renderModelAccessUsers(result) {
         text: enabled ? "启用" : "禁用",
       });
       button.disabled = enabled ? fullyEnabled : user.enabled_count === 0;
-      button.addEventListener("click", () => runButton(button, async () => {
-        await mutateUserModelAccess(enabled, "selected", [user.user_id]);
-      }, enabled ? "启用中…" : "禁用中…"));
+      button.addEventListener("click", () => {
+        if (snapshot.current()) saveModelAccess(button, "selected", enabled, [user.user_id]);
+      });
       return button;
     });
     const identity = element("div", {className: "model-access-user-identity"},
@@ -8161,15 +8465,11 @@ function renderModelAccessUsers(result) {
   byId("model-access-user-rows").closest("table").parentElement.setAttribute("aria-busy", "false");
 }
 
-function filterModelAccessUsers() {
-  /* Re-render from the raw latest response so filtering never fabricates
-     permission rows or drops the server-provided pinyin search fields. */
-  renderModelAccessUsers({users: modelAccessUserEntries});
-}
-
 function renderModelAccessModels(result) {
-  if (!Array.isArray(result?.models)) throw new Error("模型权限目录响应格式无效。");
-  modelAccessModels = result.models.filter((item) => item && typeof item.model === "string" && item.model);
+  if (!Array.isArray(result?.models) || result.models.some((item) => !item?.model || typeof item.default_enabled !== "boolean")) {
+    throw new Error("模型权限目录响应格式无效。");
+  }
+  modelAccessModels = result.models;
   const available = new Set(modelAccessModels.map((item) => item.model));
   modelAccessSelectedModels = new Set([...modelAccessSelectedModels].filter((model) => available.has(model)));
   if (!modelAccessSelectionInitialized && modelAccessModels.length) {
@@ -8182,52 +8482,75 @@ function renderModelAccessModels(result) {
   renderModelAccessSummary();
 }
 
+function clearModelAccessRows(message, loading = false) {
+  modelAccessSnapshot = null;
+  if (modelAccessSaving && reauthRequestCurrent && !reauthRequestCurrent()) cancelReauthentication();
+  const rows = byId("model-access-user-rows");
+  rows.closest("table").parentElement.setAttribute("aria-busy", String(loading));
+  rows.replaceChildren(tableMessage(5, message));
+  hide("model-access-users-retry");
+  syncModelAccessSelection();
+  syncModelAccessDefault();
+}
+
 async function loadModelAccessUsers() {
   const identityCurrent = modelSelectionIdentityCurrent();
   const sequence = ++modelAccessUsersRequestSequence;
-  const current = () => identityCurrent() && sequence === modelAccessUsersRequestSequence;
   const models = selectedModelAccessModels();
-  const tableWrap = byId("model-access-user-rows").closest("table").parentElement;
+  const key = JSON.stringify(models);
+  const current = () => identityCurrent() && state.user.role === "owner" && sequence === modelAccessUsersRequestSequence &&
+    key === JSON.stringify(selectedModelAccessModels());
+  if (!current()) return;
   if (!models.length) {
-    tableWrap.setAttribute("aria-busy", "false");
-    byId("model-access-user-rows").replaceChildren(tableMessage(5, "选择模型后加载用户。已选用户会保留。"));
-    syncModelAccessSelection();
+    clearModelAccessRows("选择模型后加载用户。已选用户会保留。");
     return;
   }
-  tableWrap.setAttribute("aria-busy", "true");
-  byId("model-access-user-rows").replaceChildren(tableMessage(5, "正在加载用户权限…"));
-  syncModelAccessSelection();
+  clearModelAccessRows("正在加载用户权限…", true);
   try {
     const query = new URLSearchParams();
     models.forEach((model) => query.append("models", model));
     const result = await api(`/admin/model-access/users?${query}`, {}, current);
-    if (!current() || JSON.stringify(models) !== JSON.stringify(selectedModelAccessModels())) return;
-    renderModelAccessUsers(result);
+    if (!current()) return;
+    const users = modelAccessUsersFrom(result, models);
+    modelAccessSnapshot = {users, models, current};
+    modelAccessSelectedUsers = new Set(users.map((user) => user.user_id).filter((id) => modelAccessSelectedUsers.has(id)));
+    filterModelAccessUsers();
+    syncModelAccessDefault();
   } catch (error) {
-    if (current()) {
-      tableWrap.setAttribute("aria-busy", "false");
-      byId("model-access-user-rows").replaceChildren(tableMessage(5, friendlyError(error)));
-      syncModelAccessSelection();
-      throw error;
-    }
+    if (!current()) return;
+    clearModelAccessRows(`用户权限加载失败：${friendlyError(error)}`);
+    show("model-access-users-retry");
   }
 }
 
 async function loadModelAccess() {
-  const current = modelSelectionIdentityCurrent();
+  const identityCurrent = modelSelectionIdentityCurrent();
   const sequence = ++modelAccessModelsRequestSequence;
+  const current = () => identityCurrent() && state.user.role === "owner" && sequence === modelAccessModelsRequestSequence;
+  if (!current()) return;
+  modelAccessUsersRequestSequence++;
+  modelAccessModels = [];
+  const picker = byId("model-access-model-select");
+  picker.modelPicker = null;
+  picker.replaceChildren(element("p", {text: "正在加载模型…"}));
+  renderModelAccessSummary();
+  clearModelAccessRows("正在加载模型目录…", true);
+  hide("model-access-models-retry");
   show("model-access-loading");
   loadProtocolConversion();
   try {
     const [result, catalog] = await Promise.all([api("/admin/model-access/models", {}, current), modelCatalog("manageable")]);
-    if (!current() || sequence !== modelAccessModelsRequestSequence) return;
+    if (!current()) return;
     const groups = new Map(catalog.map((item) => [item.id, item.group]));
     renderModelAccessModels({models: result.models.map((item) => ({...item, group: groups.get(item.model)}))});
     await loadModelAccessUsers();
   } catch (error) {
-    if (current()) throw error;
+    if (!current()) return;
+    picker.replaceChildren(element("p", {text: `模型目录加载失败：${friendlyError(error)}`, attributes: {role: "alert"}}));
+    clearModelAccessRows("请先重新加载模型目录。");
+    show("model-access-models-retry");
   } finally {
-    if (current() && sequence === modelAccessModelsRequestSequence) hide("model-access-loading");
+    if (current()) hide("model-access-loading");
   }
 }
 
@@ -8292,55 +8615,60 @@ async function toggleProtocolConversion() {
   }
 }
 
-async function updateModelAccessDefault(event) {
-  const current = modelSelectionIdentityCurrent();
-  const form = event.currentTarget;
-  const models = selectedModelAccessModels();
-  const reason = String(form.elements.reason.value || "").trim();
-  if (!models.length) throw new Error("请先选择模型。");
-  if (Array.from(reason).length < 1 || Array.from(reason).length > 500) throw new Error("请填写 1–500 字的操作原因。");
-  const enabled = form.elements.enabled.checked;
+async function saveModelAccess(button, scope, enabled, userIDs = []) {
+  const snapshot = modelAccessSnapshot;
+  if (modelAccessSaving || !snapshot?.current()) return;
+  const {models, users} = snapshot;
+  const defaults = scope === "defaults";
+  const form = byId(defaults ? "model-access-default-form" : "model-access-users-form");
+  const reason = form.elements.reason.value.trim();
+  if (!reason || Array.from(reason).length > 500) {
+    setLocalMessage(form, "请填写 1–500 字的操作原因。");
+    form.elements.reason.focus();
+    return;
+  }
+  if (defaults) {
+    const plan = modelAccessDefaultPlan();
+    if (!plan.changed || plan.enabled === null) return;
+    enabled = plan.enabled;
+  } else {
+    if (!users.length) return;
+    if (scope === "selected" && (userIDs.length < 1 || userIDs.length > 5000)) {
+      setLocalMessage(form, "请选择 1–5000 个用户。");
+      return;
+    }
+    if (scope === "all" && !enabled && !window.confirm(`确认禁用全部现有用户的 ${models.length} 个所选模型权限？下一次请求将立即被拒绝。`)) return;
+  }
+
+  const payload = defaults ? {models, enabled, reason} : {models, enabled, scope, reason};
+  if (scope === "selected") payload.user_ids = [...new Set(userIDs)];
+  const path = defaults ? "/admin/model-access/defaults" : "/admin/model-access/users";
+  // Bind both verification and its retry to the same selection and identity.
+  const operation = {button};
+  const current = () => modelAccessSaving === operation && modelAccessSnapshot === snapshot && snapshot.current();
+  modelAccessSaving = operation;
+  setLocalMessage(form);
+  setBusy(button, true, defaults ? "保存中…" : enabled ? "启用中…" : "禁用中…");
+  byId("model-access-controls").disabled = true;
   try {
-    const result = await sensitiveAction(() => api("/admin/model-access/defaults", {
-      method: "PUT", body: JSON.stringify({models, enabled, reason}),
-    }, current), current);
+    const result = await sensitiveAction(() => api(path, {method: "PUT", body: JSON.stringify(payload)}, current), current);
     if (!current()) return;
     form.elements.reason.value = "";
-    notice(`已更新 ${formatInteger(models.length)} 个模型的新用户默认权限；实际变更 ${formatInteger(result.changed_count)} 项。`, "ok");
+    const message = defaults ? `已更新 ${formatInteger(models.length)} 个模型的新用户默认权限`
+      : `${enabled ? "已启用" : "已禁用"} ${formatInteger(models.length)} 个模型的 ${formatInteger(result.target_count)} 项用户权限`;
+    notice(`${message}，实际变更 ${formatInteger(result.changed_count)} 项。`, "ok");
     await loadModelAccess();
   } catch (error) {
-    if (current()) { renderModelAccessSummary(); throw error; }
-  }
-}
-
-async function mutateUserModelAccess(enabled, scope, userIDs = []) {
-  const current = modelSelectionIdentityCurrent();
-  const models = selectedModelAccessModels();
-  if (!models.length) throw new Error("请先选择模型。");
-  if (scope === "selected" && (userIDs.length < 1 || userIDs.length > 5000)) throw new Error("请选择 1–5000 个用户。");
-  const payload = {models, enabled, scope, reason: modelAccessReason()};
-  if (scope === "selected") payload.user_ids = [...new Set(userIDs)];
-  const result = await sensitiveAction(() => api("/admin/model-access/users", {
-    method: "PUT", body: JSON.stringify(payload),
-  }, current), current);
-  if (!current()) return;
-  byId("model-access-users-form").elements.reason.value = "";
-  notice(`${enabled ? "已启用" : "已禁用"} ${formatInteger(models.length)} 个模型的 ${formatInteger(result.target_count)} 项用户权限；实际变更 ${formatInteger(result.changed_count)} 项。`, "ok");
-  await loadModelAccess();
-}
-
-async function mutateSelectedModelAccess(enabled) {
-  const current = modelSelectionIdentityCurrent();
-  try {
-    await mutateUserModelAccess(enabled, "selected", selectedModelAccessUserIDs());
+    if (current()) setLocalMessage(form, friendlyError(error));
   } finally {
-    window.setTimeout(() => { if (current()) syncModelAccessSelection(); }, 0);
+    if (modelAccessSaving === operation) {
+      modelAccessSaving = null;
+      setBusy(button, false);
+      byId("model-access-controls").disabled = false;
+      syncModelAccessSelection();
+      syncModelAccessDefault();
+    }
   }
-}
-
-async function mutateAllModelAccess(enabled) {
-  if (!enabled && !window.confirm(`确认禁用全部现有用户的 ${selectedModelAccessModels().length} 个所选模型权限？下一次请求将立即被拒绝。`)) return;
-  await mutateUserModelAccess(enabled, "all");
 }
 
 function changedModelAccessSelection() {
@@ -8348,7 +8676,7 @@ function changedModelAccessSelection() {
   renderModelAccessSummary();
   setLocalMessage(byId("model-access-default-form"));
   setLocalMessage(byId("model-access-users-form"));
-  loadModelAccessUsers().catch((error) => notice(`用户模型权限加载失败：${friendlyError(error)}`, "error"));
+  loadModelAccessUsers();
 }
 
 function usageNameMaps() {
@@ -15364,18 +15692,22 @@ function bindUI() {
   byId("model-prices-search").addEventListener("input", renderModelPrices);
   bindAsync("billing-rate-form", "submit", updateBillingRate, "更新中…");
   bindAsync("billing-cash-models-form", "submit", updateBillingCashModels, "保存中…", modelSelectionIdentityCurrent);
-  bindAsync("billing-recharge-form", "submit", rechargeBillingUser, "充值中…");
-  bindAsync("billing-adjustment-form", "submit", adjustBillingUser, "调整中…");
-  for (const [id, eventName, action, label] of [
-    ["model-access-default-form", "submit", updateModelAccessDefault, "保存中…"],
-    ["model-access-enable-selected", "click", () => mutateSelectedModelAccess(true), "启用中…"],
-    ["model-access-disable-selected", "click", () => mutateSelectedModelAccess(false), "禁用中…"],
-    ["model-access-enable-all", "click", () => mutateAllModelAccess(true), "启用中…"],
-    ["model-access-disable-all", "click", () => mutateAllModelAccess(false), "禁用中…"],
-  ]) bindAsync(id, eventName, async (event) => {
-    const current = modelSelectionIdentityCurrent();
-    try { await action(event); } finally { window.setTimeout(() => { if (current()) renderModelAccessSummary(); }, 0); }
-  }, label, modelSelectionIdentityCurrent);
+  bindBillingCashForms();
+  byId("model-access-models-retry").addEventListener("click", loadModelAccess);
+  byId("model-access-users-retry").addEventListener("click", loadModelAccessUsers);
+  for (const id of ["model-access-default-enabled", "model-access-default-disabled"]) {
+    byId(id).addEventListener("change", syncModelAccessDefault);
+  }
+  byId("model-access-default-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    saveModelAccess(event.currentTarget.querySelector("button[type=submit]"), "defaults");
+  });
+  for (const scope of ["selected", "all"]) {
+    for (const action of ["enable", "disable"]) {
+      const button = byId(`model-access-${action}-${scope}`);
+      button.addEventListener("click", () => saveModelAccess(button, scope, action === "enable", [...modelAccessSelectedUsers]));
+    }
+  }
   const subscriptionEditorCurrent = () => {
     const draft = billingSubscriptionEdit;
     return () => draft && billingSubscriptionEditCurrent(draft);
@@ -15490,6 +15822,7 @@ function bindUI() {
   byId("upstream-account-filter").elements.range.addEventListener("change", syncUpstreamAccountRange);
   byId("model-access-user-search").addEventListener("input", filterModelAccessUsers);
   byId("model-access-select-all").addEventListener("change", (event) => {
+    if (!modelAccessSnapshot?.current()) return;
     all(".model-access-user-select", byId("model-access-user-rows")).forEach((input) => {
       input.checked = event.currentTarget.checked;
       if (input.checked) modelAccessSelectedUsers.add(input.value);

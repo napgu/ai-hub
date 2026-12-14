@@ -309,6 +309,28 @@ test("stale confirmation refreshes, closes the dialog and requires a new confirm
   assert.notEqual(JSON.parse(page.writes[0].body).operation_id, JSON.parse(page.writes[1].body).operation_id);
 });
 
+test("renewal conflict stays on the subscription panel when the refreshed card is gone", async () => {
+  const page = dashboard("owner");
+  page.open("renewal"); page.confirm();
+  page.context.response = async () => { throw Object.assign(new Error("订阅已停用"), {status: 409}); };
+  await page.run("submitBillingPurchase()");
+  assert.equal(page.node("billing-purchase-dialog").open, false);
+  assert.match(page.node("billing-renewal-message").textContent, /日常订阅.*订阅已停用.*重新选择并确认/);
+  assert.equal(page.node("billing-plan-message").textContent, "");
+  page.run("billingUserID = 'other'; syncBillingPlanControls()");
+  assert.equal(page.node("billing-renewal-message").textContent, "");
+});
+
+test("lost refresh does not turn a paid renewal into another order", async () => {
+  const page = dashboard();
+  page.open("renewal"); page.confirm();
+  page.run("refreshBillingPlanData = async () => false");
+  await page.run("submitBillingPurchase()");
+  assert.match(page.node("billing-renewal-message").textContent, /续费成功.*新到期时间.*刷新失败.*无需重复提交/);
+  assert.equal(page.writes.length, 1);
+  assert.equal(page.run("billingPlanOperation"), null);
+});
+
 test("insufficient balance is a definitive failure with no success refresh", async () => {
   const page = dashboard(); page.open(); page.confirm();
   page.context.response = async () => { throw Object.assign(new Error("余额不足"), {status: 402}); };
@@ -622,7 +644,7 @@ test("purchase and renewal confirm the frozen discounted quote and send its rati
     assert.equal(body.discount_ratio, "0.8");
     assert.equal(body.period_count, 3);
     assert.equal(page.writes[0].url, kind === "purchase" ? "/admin/billing/me/purchases" : "/admin/billing/me/subscriptions/sub-one/renewals");
-    assert.match(page.node("billing-plan-message").textContent, /(?:续费成功|已购买 1 个独立订阅)，已扣款 US\$24\.00（原价 US\$30\.00，官方 8 折），现金余额 US\$76\.00。/);
+    assert.match(page.node(kind === "renewal" ? "billing-renewal-message" : "billing-plan-message").textContent, /(?:续费成功|已购买 1 个独立订阅)，已扣款 US\$24\.00（原价 US\$30\.00，官方 8 折），现金余额 US\$76\.00。/);
   }
 });
 

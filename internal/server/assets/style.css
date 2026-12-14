@@ -2255,6 +2255,15 @@ code {
   overflow-wrap: anywhere;
 }
 
+.renewal-receipt {
+  margin: .35rem 0;
+  padding: .6rem .75rem;
+  border-left: 3px solid currentColor;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+  scroll-margin-block: 6rem 1rem;
+}
+
 .billing-purchase-counts {
   display: grid;
   grid-auto-flow: column;
@@ -2642,6 +2651,10 @@ code {
 
 .model-access-grid {
   display: grid;
+  min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
   grid-template-columns: minmax(18rem, .38fr) minmax(0, 1fr);
   align-items: start;
   gap: 1rem;
@@ -2658,6 +2671,24 @@ code {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   margin: 0;
 }
+
+.model-access-defaults {
+  min-width: 0;
+  margin: 0;
+  padding: .75rem;
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+  background: var(--surface-soft);
+}
+
+.model-access-defaults legend { font-weight: 600; padding: 0 .3rem; }
+.model-access-defaults p { margin: 0; line-height: 1.5; }
+.model-access-defaults small { display: block; color: var(--muted); margin-top: .3rem; }
+.model-access-options { display: flex; gap: .4rem 1rem; flex-wrap: wrap; margin: .4rem 0; }
+.model-access-options label { display: inline-flex; align-items: center; gap: .4rem; cursor: pointer; min-height: 2.5rem; }
+.model-access-options input { width: 1.15rem; height: 1.15rem; padding: 0; margin: 0; }
+#model-access-default-impact { font-weight: 600; font-size: .9rem; }
+#model-access-users-retry { margin-top: .75rem; }
 
 .switch-control {
   display: flex;
@@ -2698,7 +2729,10 @@ code {
 
 .model-access-users-panel .panel-heading {
   align-items: flex-start;
+  flex-wrap: wrap;
 }
+
+.model-access-users-panel .panel-heading > div { flex: 1 1 18rem; }
 
 .model-access-users-panel .panel-heading p {
   margin: .25rem 0 0;
@@ -3715,6 +3749,24 @@ dialog form {
   box-shadow: none;
 }
 
+.billing-cash-preview {
+  display: grid;
+  gap: .3rem;
+  padding: .8rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: .88rem;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.billing-cash-preview strong { color: var(--accent-text); }
+.billing-cash-preview .cash-warning,
+[data-cash-pending="true"] .billing-cash-preview strong { color: var(--warning); }
+[data-cash-pending="true"] > label { display: none; }
+[data-billing-cash-form] > .form-message { overflow-wrap: anywhere; }
+
 .billing-subscription-admin .panel-heading { margin-bottom: .8rem; }
 .billing-ledger-panel td { overflow-wrap: anywhere; }
 
@@ -4398,10 +4450,13 @@ body:has(#auth:not(.hidden)) #site-footer { border: 0; padding-top: 0; }
 /* Explicit model sets, shared across selection contexts. */
 .model-picker { min-width: 0; width: 100%; border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
 .model-picker-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
-.model-picker-search { flex: 1 1 160px; min-width: 0; }
+.model-picker-search { flex: 1 1 160px; min-width: 0; margin: 0; }
 .model-picker-toolbar button { padding: 8px 12px; }
+.model-picker-toolbar .model-picker-reset { padding-inline: 0; font-size: .86rem; }
+.model-picker-reset[hidden] { display: none; }
+.model-picker-count { color: var(--muted); overflow-wrap: anywhere; }
 .model-picker-select-all, .model-picker-choice { display: flex; align-items: center; gap: 8px; margin: 0; cursor: pointer; }
-.model-picker input[type=checkbox], .model-picker input[type=radio] { width: 18px; height: 18px; min-width: 18px; margin: 0; }
+.model-picker input[type=checkbox], .model-picker input[type=radio] { width: 18px; height: 18px; min-width: 18px; min-height: 0; margin: 0; padding: 0; }
 .model-picker-brand { border-top: 1px solid var(--line); padding: 10px 0; }
 .model-picker-brand summary { cursor: pointer; font-weight: 600; }
 .model-picker-family-group { border-top: 1px solid var(--line); padding: 10px 0; }
@@ -4409,7 +4464,7 @@ body:has(#auth:not(.hidden)) #site-footer { border: 0; padding-top: 0; }
 .model-picker-family-group > .model-picker-family { padding: 2px 0 8px; font-weight: 600; }
 .model-picker-family-group .model-picker-brand { border-top: 0; padding: 0; }
 .model-picker-brand > .model-picker-brand-all { padding: 8px 0; }
-.model-picker-choice:has(input:disabled) { cursor: default; opacity: .72; }
+.model-picker-choice:has(input:disabled), .model-picker-select-all:has(input:disabled) { cursor: default; opacity: .72; }
 .model-picker-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 8px; padding-top: 10px; }
 .model-picker-choice { min-height: 36px; padding: 6px; border-radius: 6px; overflow-wrap: anywhere; }
 .model-picker-choice:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -4424,6 +4479,8 @@ body:has(#auth:not(.hidden)) #site-footer { border: 0; padding-top: 0; }
 #billing-subscription-entitlements { max-height: 200px; overflow: auto; }
 @media (max-width: 680px) {
   .model-picker-toolbar { gap: 8px; }
+  .model-picker-toolbar > .model-picker-select-all, .model-picker-toolbar > .secondary { font-size: .875rem; }
+  .model-picker-toolbar > .secondary { padding-inline: 8px; }
   .model-picker-search { flex-basis: 100%; }
   .model-picker-options { grid-template-columns: 1fr; }
   .billing-source-control { align-items: stretch; }
@@ -5168,6 +5225,9 @@ details.collapsible[open] > summary::before,
 }
 .model-picker-brand > .model-picker-brand-all input,
 .plan-scope-provider > summary .plan-scope-group-label input { width: 14px; height: 14px; min-width: 14px; min-height: 0; margin: 0; padding: 0; }
+@media (max-width: 850px) {
+  .model-picker-brand > summary, .model-picker .model-picker-choice, .model-picker .model-picker-select-all { min-height: 44px; }
+}
 .plan-scope-all-label { font-weight: 600; }
 
 /* Usage filters: one model field the same height as its neighbours, with suggestions. */
