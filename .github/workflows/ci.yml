@@ -285,12 +285,14 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - name: Install deployment validation tools
+      # Use the hosted runner's tools without refreshing unrelated APT sources.
+      # lock-images.sh checks for Skopeo, crane or Docker Buildx itself.
+      - name: Check deployment validation tools
         shell: bash
         run: |
           set -eu
-          sudo apt-get update
-          sudo apt-get install --yes jq skopeo python3
+          jq --version
+          python3 --version
       - name: Verify committed image locks
         shell: bash
         run: |
