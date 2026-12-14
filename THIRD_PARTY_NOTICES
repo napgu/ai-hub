@@ -1,11 +1,11 @@
 CLIProxyAPI
 ===========
 
-This distribution builds and runs CLIProxyAPI v8.1.22 from the immutable
+This distribution builds and runs CLIProxyAPI v8.1.25 from the immutable
 upstream commit:
 
   https://github.com/router-for-me/CLIProxyAPI
-  f54522960e1330dbc1f7431bc9c68d0f2ad31972
+  4481f79016da72643d06e06989b570cef92de95e
 
 CLIProxyAPI is licensed under the MIT License. Its copyright remains with the
 upstream authors and contributors. The license text supplied by the upstream
