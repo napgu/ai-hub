@@ -261,7 +261,11 @@ async function sellerRecovery(page, name) {
         await page.locator("#seller-plan-models").getByLabel("GPT 全系", {exact: true}).check();
         await page.waitForTimeout(400);
         await page.screenshot({path: path.join(output, `marketplace-seller-editor-${name}.png`)});
+        let prompt = "";
+        page.once("dialog", (dialog) => { prompt = dialog.message(); return dialog.accept(); });
         await page.keyboard.press("Escape");
+        await page.locator("#seller-plan-dialog").waitFor({state: "hidden"});
+        assert.match(prompt, /放弃修改/);
       }
       await sellerRecovery(page, name);
       assert.deepEqual(errors, []);
@@ -311,10 +315,14 @@ async function sellerRecovery(page, name) {
       assert.equal(await page.locator("#market-review-badge").textContent(), "1");
       assert.ok(await page.locator("#market-settings-form input[name=sellers_see_buyer_names]").isChecked());
       const bobRow = page.locator("#market-seller-plans-body tr", {hasText: "Bob 的 GPT 日卡"});
+      await bobRow.getByRole("button", {name: "强制下架"}).click();
+      await bobRow.locator(".action-feedback", {hasText: "请填写原因"}).waitFor();
+      assert.equal(writes.length, 0);
       await bobRow.getByRole("button", {name: "设为信任成员"}).click();
       await page.locator("#market-message", {hasText: "已信任卖家「Bob」"}).waitFor();
       assert.deepEqual(writes[0], {path: "/admin/market/sellers/bob-id/trust", method: "PUT", body: {trusted: true}});
       await page.locator("#market-seller-plans-body tr", {hasText: "Bob 的 GPT 日卡"}).getByRole("button", {name: "取消信任"}).waitFor();
+      assert.equal(await page.locator(".action-feedback").count(), 0);
       await page.screenshot({path: path.join(output, `marketplace-owner-${name}.png`), fullPage: true});
       await page.locator('[aria-labelledby="market-seller-plans-title"]').screenshot({path: path.join(output, `marketplace-owner-trust-${name}.png`)});
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));

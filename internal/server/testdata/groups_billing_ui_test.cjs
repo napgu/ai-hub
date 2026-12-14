@@ -241,6 +241,57 @@ test("usage ledger displays group and personal splits including zero funding", (
   assert.doesNotMatch(rows[2].textContent, /群组支付|个人支付/);
 });
 
+test("group selection preserves hidden people and confirms only the actual removal targets", async () => {
+  const ui = memberDashboard();
+  ui.node("group-member-search").value = "carol";
+  ui.run('groupSelectedUsers = new Set(["alice", "carol", "bob"]); renderGroupMembers()');
+  assert.match(ui.node("group-selected-count").textContent, /已选 3 人.*当前可见 1 人.*隐藏 2 人/);
+  assert.match(ui.node("group-selected-users").textContent, /alice.*可移除.*已隐藏.*bob.*可移除.*已隐藏.*carol.*可加入/);
+  assert.match(ui.node("group-member-impact").textContent, /预算组.*可加入 1 人.*可移除 2 人/);
+  await ui.run('changeGroupMembers("remove")');
+  assert.match(ui.confirmations[0], /预算组.*2 人.*隐藏.*2 人[\s\S]*alice.*bob/);
+  assert.doesNotMatch(ui.confirmations[0], /carol/);
+  assert.deepEqual(ui.requests[0].body.user_ids, ["alice", "bob"]);
+  assert.equal(ui.requests[0].body.action, "remove");
+  assert.equal(ui.run("groupSelectedUsers.size"), 0);
+});
+
+test("clearing hidden choices keeps matches and changing groups drops the old reason and selection", async () => {
+  const ui = memberDashboard();
+  ui.node("group-member-search").value = "carol";
+  ui.run('groupSelectedUsers = new Set(["alice", "carol"]); renderGroupMembers(); clearHiddenGroupMembers()');
+  assert.deepEqual([...ui.run("groupSelectedUsers")], ["carol"]);
+  assert.equal(ui.node("group-members-remove").disabled, true);
+  await ui.run('changeGroupMembers("remove")');
+  assert.equal(ui.requests.length, 0);
+  ui.run("renderGroupDetail(managedGroup)");
+  assert.equal(ui.memberForm.elements.reason.value, "清空当前群组");
+  ui.memberForm.dataset.operationPayload = "old reason";
+  ui.run('renderGroupDetail({...managedGroup, id: "other", name: "研发组"})');
+  assert.equal(ui.memberForm.elements.reason.value, "");
+  assert.equal(ui.memberForm.dataset.operationPayload, undefined);
+  assert.equal(ui.node("group-member-search").value, "");
+  assert.equal(ui.node("group-selected-users").textContent, "");
+  assert.equal(ui.run("groupSelectedUsers.size"), 0);
+  assert.equal(ui.node("group-member-impact").textContent, "");
+});
+
+test("hidden group additions need confirmation and respect disabled controls", async () => {
+  const ui = memberDashboard();
+  ui.node("group-member-search").value = "no match";
+  ui.run('groupSelectedUsers.add("carol"); renderGroupMembers()');
+  assert.equal(ui.node("group-select-visible").disabled, true);
+  ui.context.window.confirm = message => { ui.confirmations.push(message); return false; };
+  await ui.run('changeGroupMembers("add")');
+  assert.match(ui.confirmations[0], /预算组.*加入.*1 人.*隐藏[\s\S]*carol/);
+  ui.run("groupOperation = true; syncGroupControls(); clearHiddenGroupMembers()");
+  assert.equal(ui.run("groupSelectedUsers.size"), 1);
+  assert.equal(ui.node("group-clear-hidden").disabled, true);
+  assert.equal(ui.requests.length, 0);
+  ui.run("groupOperation = false; groupUsers.pop(); renderGroupMembers()");
+  assert.equal(ui.run("groupSelectedUsers.size"), 0);
+});
+
 test("remove all members ignores searches and selections and refreshes local membership", async () => {
   const ui = memberDashboard();
   ui.node("group-member-search").value = "alice";
@@ -255,6 +306,7 @@ test("remove all members ignores searches and selections and refreshes local mem
   assert.equal("user_ids" in request.body, false);
   assert.match(request.body.operation_id, /^[0-9a-f-]{36}$/);
   assert.match(ui.confirmations[0], /预算组.*全部成员.*执行时.*账号和历史用量会保留/);
+  assert.match(ui.confirmations[0], /不受搜索或勾选限制.*2 人[\s\S]*alice.*bob/);
   assert.equal(ui.run("managedGroup.member_count"), 0);
   assert.equal(ui.run("managedGroups[0].member_count"), 0);
   assert.equal(ui.run("groupSelectedUsers.size"), 0);

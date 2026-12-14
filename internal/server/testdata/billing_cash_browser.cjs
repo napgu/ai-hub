@@ -131,8 +131,38 @@ async function main() {
       assert.equal(await form.locator('[name="reason"]').inputValue(), "");
       assert.ok(await form.locator('[type="submit"]').isDisabled());
     }
+    const beforeBatch = writes.length;
+    await page.locator("#billing-batch-title").click();
+    const batch = page.locator("#billing-batch-panel");
+    for (const [name, width] of [["mobile", 390], ["desktop", 1440]]) {
+      await page.setViewportSize({width, height: 970});
+      await batch.locator("#billing-batch-search").fill("");
+      await batch.getByLabel("选择用户 lin", {exact: true}).check();
+      await batch.locator("#billing-batch-search").fill("chen");
+      await batch.locator("#billing-batch-select-all").check();
+      assert.match(await batch.locator("#billing-batch-selected-count").innerText(), /已选 2 人.*当前可见 1 人.*隐藏 1 人/);
+      await batch.locator("#billing-batch-selected summary").click();
+      assert.match(await batch.locator("#billing-batch-selected-users").textContent(), /林同学（lin）.*已隐藏/);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await batch.screenshot({path: path.join(screenshots, `billing-batch-selection-${name}.png`), style: "#notice { visibility: hidden; }"});
+      const form = batch.locator("#billing-batch-recharge-form");
+      await fill(form, "cny_amount", "16.25");
+      await form.locator('button[type="submit"]').click();
+      await batch.locator("#billing-batch-result").waitFor();
+      assert.match(await batch.locator("#billing-batch-summary").innerText(), /2 位用户.*隐藏的 1 人[\s\S]*合计 32.5 CNY/);
+      assert.equal(await batch.locator("#billing-batch-result-rows tr").count(), 2);
+      assert.match(await batch.locator("#billing-batch-result-rows tr", {hasText: "林同学"}).innerText(), /预览时已隐藏/);
+      assert.ok(await batch.locator("#billing-batch-clear-hidden").isDisabled());
+      await batch.locator("#billing-batch-reset").click();
+      await batch.locator("#billing-batch-clear-hidden").click();
+      assert.match(await batch.locator("#billing-batch-selected-count").innerText(), /已选 1 人.*隐藏 0 人/);
+      assert.ok(await batch.getByLabel("选择用户 chen", {exact: true}).isChecked());
+      await batch.locator("#billing-batch-clear-selection").click();
+      assert.equal(await batch.locator("#billing-batch-selected").isVisible(), false);
+    }
+    assert.equal(writes.length, beforeBatch, "preview and cancellation do not change balances");
     assert.deepEqual(errors, []);
-    console.log("Single-user billing: target changes, rate review, signed USD and idempotent recovery passed.");
+    console.log("Billing: single-user recovery and filtered batch preview passed.");
   } finally { await browser.close(); }
 }
 

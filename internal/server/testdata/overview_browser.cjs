@@ -24,6 +24,51 @@ const usage = {summary: {requests: 128, tokens: 180234, error_rate: 2 / 128, cha
     RequestedAt: `2026-09-29T06:${String(50 - index).padStart(2, "0")}:00Z`, State: index === 3 ? "failed" : "completed", HTTPStatus: index === 3 ? 503 : 200,
     DeviceID: "device", APIKeyID: "key", KeyPrefix: "gw_demo", InputTokens: 110, OutputTokens: 45}))};
 
+async function checkMoneyDialog(page) {
+  const cash = page.locator("#overview-cash button");
+  const dialog = page.locator("#money-dialog");
+  await page.evaluate(() => {
+    window.originalCopyText = copyText;
+    window.copiedAmounts = [];
+    copyText = async (value) => { window.copiedAmounts.push(value); };
+  });
+  await cash.press("Enter");
+  assert.equal(await dialog.isVisible(), true);
+  assert.equal(await dialog.locator("#money-currency").innerText(), "USD");
+  assert.equal(await dialog.locator("#money-value").innerText(), "123.456789123456");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "money-copy");
+  await page.keyboard.press("Enter");
+  await dialog.getByText("已复制完整数值。").waitFor();
+  assert.equal(await dialog.locator(".form-message").getAttribute("data-kind"), "ok");
+  assert.deepEqual(await page.evaluate(() => window.copiedAmounts), ["123.456789123456"]);
+  await page.screenshot({path: path.join(screenshots, "money-exact-desktop.png"), animations: "disabled"});
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.getElementById("money-value").textContent);
+  assert.equal(await cash.evaluate((node) => document.activeElement === node), true);
+
+  await page.setViewportSize({width: 320, height: 700});
+  await page.evaluate(() => {
+    copyText = async () => { throw new Error("untrusted exception"); };
+    renderOverviewBilling({cash_balance_usd: "999999999999999999.999999999999"});
+  });
+  assert.equal(await cash.textContent(), "≈US$1,000,000,000,000,000,000.00");
+  await cash.click();
+  await dialog.locator("#money-copy").click();
+  await dialog.getByText(/复制失败/).waitFor();
+  assert.doesNotMatch(await dialog.innerText(), /untrusted/);
+  assert.equal(await dialog.locator("#money-value").textContent(), "999999999999999999.999999999999");
+  assert.equal(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth), true);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.screenshot({path: path.join(screenshots, "money-exact-320.png"), animations: "disabled"});
+  await dialog.locator("[data-close]").click();
+  await page.waitForFunction(() => !document.getElementById("money-value").textContent);
+  await page.evaluate(() => {
+    copyText = window.originalCopyText;
+    renderOverviewBilling(overviewSnapshots.billing);
+  });
+  await page.setViewportSize({width: 1440, height: 1080});
+}
+
 async function main() {
   fs.mkdirSync(screenshots, {recursive: true});
   const browser = await chromium.launch({headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});
@@ -77,7 +122,9 @@ async function main() {
     await page.goto("http://127.0.0.1:8765/#overview");
     await page.evaluate((value) => { bindUI(); initializeDateFilters(); renderState(value); setConnection("已连接", "ok"); }, initial);
     await page.waitForFunction(() => Object.values(overviewSnapshots).filter(Boolean).length === 7);
-    assert.equal(await page.locator("#overview-cash").textContent(), "US$123.456789123456");
+    assert.equal(await page.locator("#overview-cash").textContent(), "≈US$123.46");
+    assert.match(await page.locator("#overview-cash button").getAttribute("title"), /US\$123\.456789123456/);
+    await checkMoneyDialog(page);
     assert.equal(await page.locator("#overview-recent-requests .overview-request-row").count(), 5);
     assert.equal(await page.locator("#onboarding-complete").isVisible(), true);
     assert.match(await page.locator("#overview-codex-accounts").textContent(), /1 可用.*1 不可用/);
@@ -85,7 +132,7 @@ async function main() {
     await page.evaluate(() => { billingUserID = "other"; billingDetail = {user: {id: "other"}, cash_balance_usd: "99999"}; upstreamAccountProvider = "antigravity"; });
     await page.locator("#overview-refresh").click();
     await page.waitForFunction(() => document.getElementById("overview-refresh").disabled === false);
-    assert.equal(await page.locator("#overview-cash").textContent(), "US$123.456789123456");
+    assert.match(await page.locator("#overview-cash button").getAttribute("title"), /US\$123\.456789123456/);
     assert.equal(await page.evaluate(() => billingUserID), "other");
     for (const width of [1440, 390, 320]) {
       await page.setViewportSize({width, height: width === 1440 ? 1080 : 844});

@@ -92,18 +92,19 @@ func parseBillingPlanQuery(r *http.Request) (bool, error) {
 
 type billingPlanInput struct {
 	billingOperationInput
-	Name           string
-	ChannelID      string
-	PriceUSD       string
-	Tier           string
-	PeriodDays     int
-	ModelIDs       []string
-	AllowanceUSD   string
-	AmountTiers    []store.BillingPlanAmountTier
-	MinPeriodCount *int
-	Active         *bool
-	Version        *int64
-	PurchaseLimit  *int
+	Name                  string
+	ChannelID             string
+	PriceUSD              string
+	Tier                  string
+	PeriodDays            int
+	ModelIDs              []string
+	AllowanceUSD          string
+	AmountTiers           []store.BillingPlanAmountTier
+	MinPeriodCount        *int
+	Active                *bool
+	Version               *int64
+	PurchaseLimit         *int
+	ExpectedPurchaseLimit *int
 }
 
 func (s *Server) decodeBillingPlan(w http.ResponseWriter, r *http.Request, updating bool) (billingPlanInput, bool) {
@@ -120,12 +121,13 @@ func (s *Server) decodeBillingPlan(w http.ResponseWriter, r *http.Request, updat
 	}
 	if updating {
 		fields["version"] = &input.Version
+		fields["expected_purchase_limit"] = &input.ExpectedPurchaseLimit
 	}
 	if !s.decodeBillingPlanFields(w, r, fields) {
 		return input, false
 	}
 	if validateBillingOperation(input.OperationID, input.Reason) != nil || !validBillingResourceID(input.ChannelID) ||
-		!validPlanPurchaseLimit(input.PurchaseLimit) ||
+		!validPlanPurchaseLimit(input.PurchaseLimit, input.ExpectedPurchaseLimit) ||
 		(input.MinPeriodCount != nil && (*input.MinPeriodCount < 1 || *input.MinPeriodCount > 99)) ||
 		(updating && (input.Version == nil || *input.Version < 1 || input.MinPeriodCount == nil || input.Active == nil)) {
 		s.billingInputError(w, r)
@@ -190,6 +192,7 @@ func (s *Server) updateBillingPlan(w http.ResponseWriter, r *http.Request) {
 		Name: input.Name, PriceUSD: input.PriceUSD, Tier: input.Tier, AllowanceUSD: input.AllowanceUSD,
 		PeriodDays: input.PeriodDays, ModelIDs: input.ModelIDs, ChannelID: input.ChannelID, AmountTiers: input.AmountTiers,
 		MinPeriodCount: *input.MinPeriodCount, Active: *input.Active, PurchaseLimit: input.PurchaseLimit,
+		ExpectedPurchaseLimit: input.ExpectedPurchaseLimit,
 	})
 	if err != nil {
 		s.billingStoreError(w, r, "update billing plan", err)

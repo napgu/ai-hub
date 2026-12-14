@@ -222,44 +222,76 @@
           <div><strong>百川阁</strong><small>众源成流，聚流成渊</small></div>
         </div>
         <button id="navigation-close" class="secondary navigation-close" type="button"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>关闭菜单</button>
-        <nav aria-label="控制台分区">
+        <div class="nav-tools">
+          <div class="nav-search">
+            <input type="search" id="nav-search" placeholder="搜索菜单" aria-label="搜索菜单" autocomplete="off" aria-controls="nav-sections" spellcheck="false">
+            <button type="button" id="nav-fold" class="quiet" aria-controls="nav-sections">收起</button>
+          </div>
+          <div id="nav-shortcuts" role="group" aria-label="常用功能"></div>
+          <span id="nav-result" class="sr-only" role="status"></span>
+        </div>
+        <nav id="nav-sections" aria-label="控制台分区">
           <div class="nav-group" aria-labelledby="nav-workspace">
-          <p id="nav-workspace" class="nav-group-title">工作台</p>
-          <a href="#overview" data-view="overview"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>概览</a>
-          <a href="#resources" data-view="resources"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>设备与 API Keys</a>
-          <a href="#guide" data-view="guide"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5Q7 2 3 4v15q5-2 9 1 4-3 9-1V4q-4-2-9 1Zm0 0v15"/></svg>使用指导</a>
+            <button type="button" id="nav-workspace" class="nav-group-title quiet" aria-controls="links-workspace" aria-expanded="true">工作台</button>
+            <div class="nav-links" id="links-workspace">
+              <a href="#overview" data-view="overview"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>概览</a>
+              <a href="#resources" data-view="resources"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>设备与 API Keys</a>
+              <a href="#guide" data-view="guide"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5Q7 2 3 4v15q5-2 9 1 4-3 9-1V4q-4-2-9 1Zm0 0v15"/></svg>使用指导</a>
+            </div>
           </div>
           <div class="nav-group" aria-labelledby="nav-billing">
-          <p id="nav-billing" class="nav-group-title">用量与账务</p>
-          <a href="#usage" data-view="usage"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3v18h17M8 16v-4m5 4V7m5 9V4"/></svg>使用统计</a>
-          <a href="#billing" data-view="billing"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 9h18m-5 6h2"/></svg>额度与订阅</a>
-          <a href="#plans" data-view="plans"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 9h16M9 9v11"/></svg>套餐</a>
-          <a href="#billing-channels" data-view="billing-channels" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h5m5 0h6M4 12h10m5 0h1M4 18h2m5 0h9"/><circle cx="11.5" cy="6" r="2.5"/><circle cx="16.5" cy="12" r="2.5"/><circle cx="8.5" cy="18" r="2.5"/></svg>渠道管理</a>
-          <a href="#model-pricing" data-view="model-pricing" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 10h16M10 5v14M15 10v9"/></svg>模型定价</a>
-          <a href="#model-multipliers" data-view="model-multipliers" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>模型倍率</a>
-          <a href="#groups" data-view="groups" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7" r="3"/><path d="M3 21v-4a6 6 0 0 1 12 0v4M16 4a3 3 0 0 1 0 6m2 4a5 5 0 0 1 3 5v2"/></svg>群组额度</a>
+            <button type="button" id="nav-billing" class="nav-group-title quiet" aria-controls="links-billing" aria-expanded="true">用量与账务</button>
+            <div class="nav-links" id="links-billing">
+              <a href="#usage" data-view="usage"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3v18h17M8 16v-4m5 4V7m5 9V4"/></svg>使用统计</a>
+              <a href="#billing" data-view="billing"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 9h18m-5 6h2"/></svg>额度与订阅</a>
+              <a href="#plans" data-view="plans"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 9h16M9 9v11"/></svg>套餐</a>
+            </div>
           </div>
           <div class="nav-group member-market hidden" aria-labelledby="nav-providers">
-          <p id="nav-providers" class="nav-group-title">我的供应商</p>
-          <a href="#providers" data-view="providers"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6h.1M7 17h.1"/></svg>我的供应商</a>
-          <a href="#egress-servers" data-view="egress-servers"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM8 10h8m-4 0v4m-2-2 2 2 2-2"/></svg>我的出口</a>
-          <a href="#my-plans" data-view="my-plans"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v13H4zM8 7V4h8v3M9 13h6"/></svg>我的套餐</a>
+            <button type="button" id="nav-providers" class="nav-group-title quiet" aria-controls="links-providers" aria-expanded="true">我的供应商</button>
+            <div class="nav-links" id="links-providers">
+              <a href="#providers" data-view="providers"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6h.1M7 17h.1"/></svg>我的供应商</a>
+              <a href="#egress-servers" data-view="egress-servers"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM8 10h8m-4 0v4m-2-2 2 2 2-2"/></svg>我的出口</a>
+              <a href="#my-plans" data-view="my-plans"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v13H4zM8 7V4h8v3M9 13h6"/></svg>我的套餐</a>
+            </div>
           </div>
           <div class="nav-group owner-only hidden" aria-labelledby="nav-management">
-          <p id="nav-management" class="nav-group-title">管理</p>
-          <a href="#egress-servers" data-view="egress-servers" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM8 10h8m-4 0v4m-2-2 2 2 2-2"/></svg>出口服务器</a>
-          <a href="#invitations" data-view="invitations" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="m3 6 9 7 9-7"/></svg>邀请管理</a>
-          <a href="#site-settings" data-view="site-settings" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4zm4 4h8m-8 3h5"/></svg>站点设置</a>
-          <a href="#monitoring" data-view="monitoring" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>请求监控</a>
-          <a href="#upstream-accounts" data-view="upstream-accounts" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6h.1M7 17h.1m5-11h5m-5 11h5"/></svg>上游账号</a>
-          <a href="#market" data-view="market" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9 5 4h14l2 5M3 9h18v11H3zM9 20v-6h6v6"/></svg>商城管理<span id="market-review-badge" class="nav-badge hidden"></span></a>
-          <a href="#tenant-providers" data-view="tenant-providers" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M2 20v-2a6 6 0 0 1 12 0v2"/><rect x="14" y="10" width="8" height="4" rx="1"/><rect x="14" y="16" width="8" height="4" rx="1"/></svg>租户供应商</a>
-          <a href="#model-access" data-view="model-access" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 3v6q0 6-8 10-8-4-8-10V6Zm-4 9 3 3 5-6"/></svg>模型权限</a>
-          <a href="#user-upstream-access" data-view="user-upstream-access" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 8a5 5 0 1 1-3-4.6M9 8l10 10m-3-3 3-3m0 6 3-3"/></svg>账号权限</a>
-          <a href="#model-identification" data-view="model-identification" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6m-3-3v6"/></svg>模型鉴别</a>
-          <a href="#information" data-view="information" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></svg>数据维护</a>
-          <a href="#versions" data-view="versions" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M6 8v8M18 8c0 5-12 1-12 8"/></svg>版本管理</a>
+            <button type="button" id="nav-management" class="nav-group-title quiet" aria-controls="links-management" aria-expanded="true">用户管理</button>
+            <div class="nav-links" id="links-management">
+              <a href="#invitations" data-view="invitations" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="m3 6 9 7 9-7"/></svg>邀请管理</a>
+              <a href="#groups" data-view="groups" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7" r="3"/><path d="M3 21v-4a6 6 0 0 1 12 0v4M16 4a3 3 0 0 1 0 6m2 4a5 5 0 0 1 3 5v2"/></svg>群组额度</a>
+              <a href="#model-access" data-view="model-access" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 3v6q0 6-8 10-8-4-8-10V6Zm-4 9 3 3 5-6"/></svg>模型权限</a>
+              <a href="#user-upstream-access" data-view="user-upstream-access" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 8a5 5 0 1 1-3-4.6M9 8l10 10m-3-3 3-3m0 6 3-3"/></svg>账号权限</a>
+            </div>
           </div>
+          <div class="nav-group owner-only hidden" aria-labelledby="nav-models">
+            <button type="button" id="nav-models" class="nav-group-title quiet" aria-controls="links-models" aria-expanded="true">模型与供应商</button>
+            <div class="nav-links" id="links-models">
+              <a href="#upstream-accounts" data-view="upstream-accounts" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6h.1M7 17h.1m5-11h5m-5 11h5"/></svg>上游账号</a>
+              <a href="#egress-servers" data-view="egress-servers" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM8 10h8m-4 0v4m-2-2 2 2 2-2"/></svg>出口服务器</a>
+              <a href="#tenant-providers" data-view="tenant-providers" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M2 20v-2a6 6 0 0 1 12 0v2"/><rect x="14" y="10" width="8" height="4" rx="1"/><rect x="14" y="16" width="8" height="4" rx="1"/></svg>租户供应商</a>
+              <a href="#model-identification" data-view="model-identification" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6m-3-3v6"/></svg>模型鉴别</a>
+            </div>
+          </div>
+          <div class="nav-group owner-only hidden" aria-labelledby="nav-pricing">
+            <button type="button" id="nav-pricing" class="nav-group-title quiet" aria-controls="links-pricing" aria-expanded="true">定价与商城</button>
+            <div class="nav-links" id="links-pricing">
+              <a href="#billing-channels" data-view="billing-channels" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h5m5 0h6M4 12h10m5 0h1M4 18h2m5 0h9"/><circle cx="11.5" cy="6" r="2.5"/><circle cx="16.5" cy="12" r="2.5"/><circle cx="8.5" cy="18" r="2.5"/></svg>渠道管理</a>
+              <a href="#model-pricing" data-view="model-pricing" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 10h16M10 5v14M15 10v9"/></svg>模型定价</a>
+              <a href="#model-multipliers" data-view="model-multipliers" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>模型倍率</a>
+              <a href="#market" data-view="market" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9 5 4h14l2 5M3 9h18v11H3zM9 20v-6h6v6"/></svg>商城管理<span id="market-review-badge" class="nav-badge hidden"></span></a>
+            </div>
+          </div>
+          <div class="nav-group owner-only hidden" aria-labelledby="nav-operations">
+            <button type="button" id="nav-operations" class="nav-group-title quiet" aria-controls="links-operations" aria-expanded="true">系统运维</button>
+            <div class="nav-links" id="links-operations">
+              <a href="#monitoring" data-view="monitoring" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>请求监控</a>
+              <a href="#site-settings" data-view="site-settings" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4zm4 4h8m-8 3h5"/></svg>站点设置</a>
+              <a href="#information" data-view="information" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></svg>数据维护</a>
+              <a href="#versions" data-view="versions" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M6 8v8M18 8c0 5-12 1-12 8"/></svg>版本管理</a>
+            </div>
+          </div>
+          <p id="nav-empty" class="muted hidden">没有匹配的菜单，请换个关键词。</p>
         </nav>
         <div class="profile">
           <div><strong id="whoami">—</strong><small id="role">—</small></div>
@@ -278,6 +310,10 @@
           </div>
           <div class="workspace-tools">
             <span id="connection" class="connection" data-state="loading">正在连接</span>
+            <div class="page-tools hidden" id="page-tools" role="group" aria-label="页面快捷操作">
+              <button id="page-menu" type="button" aria-label="搜索菜单与常用功能" title="搜索菜单与常用功能"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></svg></button>
+              <button id="page-top" type="button" aria-label="返回顶部" title="返回顶部"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14M6 14l6-6 6 6m-6-6v13"/></svg></button>
+            </div>
             <div class="theme-switcher" role="group" aria-label="显示模式">
               <button type="button" data-theme-choice="light" aria-label="浅色模式" aria-pressed="false">浅色</button>
               <button type="button" data-theme-choice="dark" aria-label="深色模式" aria-pressed="false">深色</button>
@@ -912,7 +948,7 @@ cli_auth_credentials_store = "file"</code></pre>
                 <summary id="billing-batch-title">批量充值与开通订阅</summary>
                 <div class="panel-heading">
                   <div><p>勾选用户，为每人设置相同的充值金额或订阅参数。搜索时会保留已选用户。</p></div>
-                  <span id="billing-batch-selected-count" class="badge" role="status" aria-live="polite">已选 0 人</span>
+                  <span id="billing-batch-selected-count" class="badge user-selection-count" role="status" aria-live="polite">已选 0 人</span>
                 </div>
                 <div class="billing-batch-toolbar">
                   <label class="billing-batch-search">搜索用户
@@ -920,11 +956,16 @@ cli_auth_credentials_store = "file"</code></pre>
                   </label>
                   <div class="billing-batch-selection-actions">
                     <label class="billing-batch-select-all"><input id="billing-batch-select-all" class="billing-batch-checkbox" type="checkbox" disabled>全选当前搜索结果</label>
+                    <button id="billing-batch-clear-hidden" type="button" class="secondary hidden" disabled>取消隐藏项选择</button>
                     <button id="billing-batch-clear-selection" type="button" class="secondary" disabled>清空选择</button>
                     <button id="billing-batch-refresh-users" type="button" class="secondary" disabled>刷新账务数据</button>
                   </div>
                 </div>
                 <p id="billing-batch-users-status" class="billing-batch-note" role="status" aria-live="polite">正在加载用户…</p>
+                <details id="billing-batch-selected" class="user-selection-review hidden">
+                  <summary>查看全部已选</summary>
+                  <ul id="billing-batch-selected-users" tabindex="0" aria-label="已选账务用户"></ul>
+                </details>
                 <div class="table-wrap billing-batch-users-table" tabindex="0" role="region" aria-label="批量操作用户列表">
                   <table>
                     <caption class="sr-only">勾选要批量充值或开通订阅的用户；此选择与单人管理互不影响。</caption>
@@ -1432,10 +1473,19 @@ cli_auth_credentials_store = "file"</code></pre>
                   <div id="group-account-stats" class="group-account-stats" aria-live="polite"></div>
                 </section>
                 <form id="group-members-form" class="group-members-form">
-                  <div class="panel-heading"><h4>成员管理</h4><span id="group-selected-count" class="badge">已选 0 人</span></div>
-                  <label>搜索用户<input id="group-member-search" type="search" autocomplete="off" placeholder="用户名、显示名或拼音"></label>
-                  <div class="button-group"><button id="group-select-visible" type="button" class="secondary">选择搜索结果</button><button id="group-clear-selection" type="button" class="secondary">清空选择</button></div>
+                  <div class="panel-heading"><h4>成员管理</h4><span id="group-selected-count" class="badge user-selection-count" role="status" aria-live="polite">已选 0 人</span></div>
+                  <label>搜索用户<input id="group-member-search" type="search" autocomplete="off" placeholder="用户名、显示名或拼音" aria-controls="group-member-list" aria-describedby="group-selected-count"></label>
+                  <div class="button-group">
+                    <button id="group-select-visible" type="button" class="secondary">选择搜索结果</button>
+                    <button id="group-clear-hidden" type="button" class="secondary hidden" disabled>取消隐藏项选择</button>
+                    <button id="group-clear-selection" type="button" class="secondary">清空选择</button>
+                  </div>
+                  <details id="group-selected" class="user-selection-review hidden">
+                    <summary>查看全部已选</summary>
+                    <ul id="group-selected-users" tabindex="0" aria-label="已选群组用户"></ul>
+                  </details>
                   <div id="group-member-list" class="user-check-list" aria-live="polite"></div>
+                  <p id="group-member-impact" class="muted" role="status"></p>
                   <label>操作原因<input name="reason" required maxlength="500" autocomplete="off" placeholder="说明成员变更或归档原因"></label>
                   <div class="button-group"><button id="group-members-add" type="button">加入所选用户</button><button id="group-members-remove" type="button" class="secondary">移除所选成员</button><button id="group-members-remove-all" type="button" class="danger">移除全部成员</button><button id="group-archive" type="button" class="danger">归档空群组</button></div>
                   <p class="form-message hidden" role="alert"></p>
@@ -1459,6 +1509,13 @@ cli_auth_credentials_store = "file"</code></pre>
                   <label class="billing-batch-select-all"><input id="user-upstream-user-select-all" class="billing-batch-checkbox" type="checkbox" disabled>全选当前搜索结果</label>
                   <button id="user-upstream-user-clear" type="button" class="secondary" disabled>清空选择</button>
                 </div>
+                <div id="user-upstream-user-review" class="access-review hidden">
+                  <p id="user-upstream-user-visibility" role="status"></p>
+                  <div class="button-group">
+                    <button id="user-upstream-user-remove-hidden" type="button" class="secondary" disabled>取消隐藏选择</button>
+                  </div>
+                  <details class="collapsible"><summary>查看全部已选用户</summary><p id="user-upstream-user-names"></p></details>
+                </div>
                 <div id="user-upstream-user-list" class="user-check-list" role="group" aria-label="批量设置的用户"><p class="empty">打开页面后加载用户。</p></div>
               </article>
               <article class="panel user-upstream-picker" aria-labelledby="user-upstream-accounts-title">
@@ -1467,6 +1524,13 @@ cli_auth_credentials_store = "file"</code></pre>
                 <div class="user-upstream-selection-actions">
                   <label class="billing-batch-select-all"><input id="user-upstream-account-select-all" class="billing-batch-checkbox" type="checkbox" disabled>全选当前搜索结果</label>
                   <button id="user-upstream-account-clear" type="button" class="secondary" disabled>清空选择</button>
+                </div>
+                <div id="user-upstream-account-review" class="access-review hidden">
+                  <p id="user-upstream-account-visibility" role="status"></p>
+                  <div class="button-group">
+                    <button id="user-upstream-account-remove-hidden" type="button" class="secondary" disabled>取消隐藏选择</button>
+                  </div>
+                  <details class="collapsible"><summary>查看全部已选账号</summary><p id="user-upstream-account-names"></p></details>
                 </div>
                 <div id="user-upstream-account-list" class="user-check-list" role="group" aria-label="批量设置的账号"><p class="empty">打开页面后加载账号。</p></div>
               </article>
@@ -1491,6 +1555,7 @@ cli_auth_credentials_store = "file"</code></pre>
                   <label><input id="user-upstream-provider-anthropic" type="checkbox" value="anthropic" disabled>Claude</label>
                 </fieldset>
                 <p id="user-upstream-preview" class="user-upstream-preview" role="status" aria-live="polite">请先勾选用户。</p>
+                <p id="user-upstream-impact" class="muted" role="status"></p>
                 <p class="muted">禁用“全部账号”用户的某个账号时，该用户会改为“仅指定账号”，今后新增账号不会自动加入。启用后仍须满足账号专属授权、模型权限、账号状态、额度及并发限制；可选择当前不可用的已登记账号。已有会话的下一次请求使用新权限，正在执行的请求继续完成。</p>
                 <label>操作原因<input id="user-upstream-reason" name="reason" required maxlength="500" autocomplete="off" placeholder="说明调整原因" disabled></label>
                 <button id="user-upstream-submit" type="submit" disabled>执行批量操作</button>
@@ -1502,6 +1567,7 @@ cli_auth_credentials_store = "file"</code></pre>
           <section class="view owner-only hidden" data-section="model-access" aria-labelledby="model-access-title">
             <div class="section-head">
               <div><p class="eyebrow">OWNER ONLY</p><h2 id="model-access-title">模型权限</h2><p>控制每位用户可调用的定价目录模型，以及新用户注册时获得的默认权限。</p></div>
+              <button type="button" class="secondary" id="model-access-refresh">刷新模型与权限</button>
             </div>
             <p class="callout model-access-note" role="note">新用户默认值只在注册时复制；批量操作只影响当前已经存在的用户，两者互不追溯。</p>
             <article class="panel protocol-conversion" aria-labelledby="protocol-conversion-title">
@@ -1521,6 +1587,14 @@ cli_auth_credentials_store = "file"</code></pre>
                 <div class="panel-heading"><div><p class="eyebrow">MODEL DEFAULT</p><h3>模型与新用户默认值</h3></div></div>
                 <p id="model-access-model-count" role="status">已选 0 个模型</p>
                 <div id="model-access-model-select" class="model-access-model-list" role="group" aria-label="管理模型（多选）"><p>正在加载模型…</p></div>
+                <div id="model-access-model-review" class="access-review hidden">
+                  <p id="model-access-model-visibility" role="status"></p>
+                  <div class="button-group">
+                    <button id="model-access-model-remove-hidden" type="button" class="secondary" disabled>取消隐藏选择</button>
+                    <button id="model-access-model-clear" type="button" class="secondary" disabled>清空选择</button>
+                  </div>
+                  <details class="collapsible"><summary>查看全部已选模型</summary><p id="model-access-model-names"></p></details>
+                </div>
                 <button id="model-access-models-retry" type="button" class="secondary hidden">重新加载模型目录</button>
                 <div class="metrics compact model-access-metrics">
                   <article><span>已启用权限组合</span><strong id="model-access-enabled-count">—</strong></article>
@@ -1550,6 +1624,15 @@ cli_auth_credentials_store = "file"</code></pre>
                 <label class="model-access-user-search">搜索用户
                   <input id="model-access-user-search" type="search" autocomplete="off" placeholder="用户名、显示名或拼音">
                 </label>
+                <div id="model-access-user-review" class="access-review hidden">
+                  <p id="model-access-user-visibility" role="status"></p>
+                  <div class="button-group">
+                    <button id="model-access-user-remove-hidden" type="button" class="secondary" disabled>取消隐藏选择</button>
+                    <button id="model-access-user-clear" type="button" class="secondary" disabled>清空选择</button>
+                  </div>
+                  <details class="collapsible"><summary>查看全部已选用户</summary><p id="model-access-user-names"></p></details>
+                </div>
+                <p id="model-access-users-impact" class="muted" role="status"></p>
                 <form id="model-access-users-form" class="model-access-bulk-form">
                   <label>操作原因
                     <input name="reason" required maxlength="500" autocomplete="off" placeholder="说明启用或禁用的原因">
@@ -1850,8 +1933,18 @@ cli_auth_credentials_store = "file"</code></pre>
             <div class="section-head"><div><p class="eyebrow">OWNER · SITE</p><h2 id="site-settings-title">站点设置</h2><p>编辑登录页与概览页的交流群卡片，以及额度与订阅页的充值卡片。</p></div><button id="site-settings-refresh" type="button" class="secondary">刷新设置</button></div>
             <p class="callout" role="note"><strong>充值不会自动到账。</strong>用户付款后，请先核对付款备注中的用户名与金额，再到额度与订阅页为该用户充值。</p>
             <p id="site-settings-status" class="muted" aria-live="polite">打开页面后加载站点设置。</p>
+            <section id="site-settings-review" class="panel site-review hidden" aria-labelledby="site-review-title" tabindex="-1">
+              <h3 id="site-review-title">核对未保存的文字设置</h3>
+              <p id="site-review-info"></p>
+              <div id="site-review-differences"></div>
+              <p class="muted">保留草稿只保留你修改过的字段，其他字段采用服务器版本。确认内容后仍需点击“保存文字设置”。图片不受影响。</p>
+              <div class="actions">
+                <button type="button" id="site-review-keep">保留我的改动</button>
+                <button type="button" id="site-review-discard" class="secondary">放弃草稿，使用服务器版本</button>
+              </div>
+            </section>
             <form id="site-settings-form" class="site-settings-form" autocomplete="off">
-              <fieldset class="panel site-settings-group">
+              <fieldset class="panel site-settings-group" disabled>
                 <legend>交流群</legend>
                 <label class="check-label"><input name="community_enabled" type="checkbox">在登录页和概览页显示交流群卡片</label>
                 <label>卡片标题<input name="community_title" maxlength="40" placeholder="加入交流群"></label>
@@ -1860,7 +1953,7 @@ cli_auth_credentials_store = "file"</code></pre>
                 <label>说明（可选）<textarea name="community_note" maxlength="500" rows="3" placeholder="例如：使用问题、公告与客服都在群里"></textarea></label>
                 <p class="muted">开启时至少填写 QQ 群号或加群链接。群二维码在登录页公开显示。</p>
               </fieldset>
-              <fieldset class="panel site-settings-group">
+              <fieldset class="panel site-settings-group" disabled>
                 <legend>充值</legend>
                 <label class="check-label"><input name="recharge_enabled" type="checkbox">在额度与订阅页显示充值卡片</label>
                 <p class="muted">卡片固定提示三点：付款备注填写用户名；管理员确认后到账；建议先在交流群联系客服确认。收款码仅向已登录用户显示。</p>
@@ -1868,7 +1961,10 @@ cli_auth_credentials_store = "file"</code></pre>
                 <label>补充说明（可选）<textarea name="recharge_note" maxlength="1000" rows="4" placeholder="例如：最低充值 10 元，通常 24 小时内到账"></textarea></label>
               </fieldset>
               <p class="form-message hidden" role="alert"></p>
-              <div class="actions"><button type="submit">保存文字设置</button></div>
+              <div class="actions">
+                <button id="site-settings-save" type="submit" disabled>保存文字设置</button>
+                <span id="site-draft-status" class="muted" role="status"></span>
+              </div>
             </form>
             <article class="panel site-images-panel" aria-labelledby="site-images-title">
               <div class="panel-heading"><div><h3 id="site-images-title">图片</h3><p>仅支持 PNG 或 JPEG，最大 5 MiB、4096×4096 像素。上传后立即生效；服务器会重新编码图片并去除 EXIF 等元数据。</p></div></div>
@@ -2228,6 +2324,7 @@ cli_auth_credentials_store = "file"</code></pre>
       <label>上架状态<select name="active"><option value="false">下架</option><option value="true">上架</option></select></label>
       <p id="billing-plan-edit-warning" class="billing-purchase-warning hidden">修改保留已有绑定。新配置仅用于之后的购买和续费，已购权益保持不变。</p>
       <label>操作原因<input name="reason" required maxlength="500" autocomplete="off"></label>
+      <section id="billing-plan-conflict" class="plan-conflict hidden" tabindex="-1" aria-live="polite" aria-label="套餐版本对照"></section>
       <p class="form-message hidden" role="alert"></p>
       <div class="actions"><button type="button" class="secondary" data-close>关闭</button><button id="billing-plan-submit" type="submit">创建套餐</button></div>
     </form>
@@ -2261,6 +2358,7 @@ cli_auth_credentials_store = "file"</code></pre>
         <label>上架意向<select name="active"><option value="true">审核通过后上架</option><option value="false">暂不上架</option></select></label>
       </fieldset>
       <p id="seller-plan-review-warning" class="billing-purchase-warning hidden">修改价格、额度、周期、模型、名称或说明会重新进入审核，审核期间暂停销售。已售订阅的权益不变。</p>
+      <section id="seller-plan-conflict" class="plan-conflict hidden" tabindex="-1" aria-live="polite" aria-label="套餐版本对照"></section>
       <p class="form-message hidden" role="alert"></p>
       <div class="actions"><button type="button" class="secondary" data-close>关闭</button><button id="seller-plan-submit" type="submit">保存</button></div>
     </form>
@@ -2390,6 +2488,14 @@ cli_auth_credentials_store = "file"</code></pre>
       <p class="form-message hidden" role="alert"></p>
       <div class="actions"><button type="button" class="secondary" data-close>取消</button><button type="submit">保存使用权限</button></div>
     </form>
+  </dialog>
+
+  <dialog id="money-dialog" aria-labelledby="money-title" aria-describedby="money-value money-help">
+    <div class="dialog-heading"><h2 id="money-title">完整金额（<span id="money-currency"></span>）</h2></div>
+    <code id="money-value"></code>
+    <p id="money-help" class="muted">复制仅包含数值，保留全部小数位。</p>
+    <p class="form-message hidden" role="status"></p>
+    <div class="actions"><button type="button" data-close>关闭</button><button type="button" id="money-copy" autofocus>复制完整金额</button></div>
   </dialog>
 
   <dialog id="secret-dialog" class="secret-dialog" aria-labelledby="secret-title">

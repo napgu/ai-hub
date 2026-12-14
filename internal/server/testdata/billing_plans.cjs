@@ -615,14 +615,124 @@ test("Owner cannot submit empty, ambiguous or out-of-range amount tiers", async 
   assert.equal(page.writes.length, 0);
 });
 
+test("plan drafts ignore loaded defaults and reverted fields but include channels, tiers and the raw reason", async () => {
+  const page = dashboard("owner");
+  await page.run('bindPlanDraftGuard("billing"); openBillingPlanEditor(initialPlan)');
+  const dirty = () => page.run("hasUnsavedPlanEdits()");
+  assert.equal(dirty(), false);
+  page.editor.elements.channel_id.value = channel.id;
+  assert.equal(dirty(), true);
+  page.editor.elements.channel_id.value = customChannel.id;
+  page.editor.elements.reason.value = "输入中";
+  assert.equal(dirty(), true);
+  page.editor.elements.reason.value = "";
+  assert.equal(dirty(), false);
+  page.run("addBillingPlanTier()");
+  assert.equal(dirty(), true);
+  page.run("resetBillingPlans()");
+  assert.equal(dirty(), false);
+  assert.equal(page.editor.planDraft, null);
+});
+
+test("a rejected edit keeps the draft, reads the same plan and requires explicit reload before saving", async () => {
+  const page = dashboard("owner");
+  await page.run("openBillingPlanEditor(initialPlan)");
+  const latest = {...plan, version: 5, name: "服务器改名", purchase_limit: 7};
+  page.context.latest = latest;
+  page.editor.elements.name.value = "本地输入";
+  page.editor.elements.reason.value = "原因不应出现在差异中";
+  page.context.response = async () => { throw Object.assign(new Error("changed"), {status: 409, code: "billing_plan_changed"}); };
+  page.run(`let readCount = 0; api = async (url, options) => {
+    if (options?.method || url === "/admin/billing/channels") return request(url, options);
+    if (!readCount++) throw new Error("catalog unavailable");
+    return {plans: [{...latest, id: "other", name: "另一套餐"}, latest]};
+  }`);
+  await page.run("submitBillingPlan()");
+  const panel = page.node("billing-plan-conflict");
+  assert.equal(page.node("billing-plan-dialog").open, true);
+  assert.equal(page.node("billing-plan-submit").disabled, true);
+  assert.match(panel.textContent, /读取最新版本失败/);
+  assert.equal(page.editor.elements.name.value, "本地输入");
+  assert.equal(page.editor.elements.reason.value, "原因不应出现在差异中");
+  assert.equal(page.run("hasUnsavedPlanEdits()"), true);
+  await panel.querySelector("button").listeners.click();
+  assert.match(panel.textContent, /本地输入.*服务器改名.*7 份/);
+  assert.doesNotMatch(panel.textContent, /另一套餐|原因不应出现/);
+  await page.run("submitBillingPlan()");
+  assert.equal(page.writes.length, 1);
+  assert.equal(page.run("billingPlanEdit.version"), 4);
+  assert.equal("purchase_limit" in JSON.parse(page.writes[0].body), false);
+  page.context.window.confirm = () => false;
+  panel.querySelectorAll("button").at(-1).listeners.click();
+  assert.equal(page.editor.elements.name.value, "本地输入");
+  page.context.window.confirm = () => true;
+  panel.querySelectorAll("button").at(-1).listeners.click();
+  assert.equal(page.run("billingPlanEdit.version"), 5);
+  assert.equal(page.editor.elements.name.value, latest.name);
+  assert.equal(page.editor.elements.purchase_limit.value, "7");
+  assert.equal(page.writes.length, 1);
+});
+
+test("cancelling a required verification leaves an editable plan without a pending write", async () => {
+  const page = dashboard("owner");
+  await page.run("openBillingPlanEditor(initialPlan)");
+  page.editor.elements.reason.value = "调整套餐";
+  page.context.response = async () => { throw Object.assign(new Error("需要验证"), {status: 403, code: "recent_identity_verification_required"}); };
+  page.run('reauthenticate = async () => { throw new Error("已取消验证"); };');
+  await page.run("submitBillingPlan()");
+  assert.equal(page.run("billingPlanOperation"), null);
+  assert.equal(page.node("billing-plan-submit").disabled, false);
+  assert.equal(page.editor.elements.reason.value, "调整套餐");
+  assert.match(page.message(page.editor), /已取消验证/);
+});
+
+test("limit-only conflicts compare the values even when the plan version is unchanged", async () => {
+  const page = dashboard("owner");
+  await page.run("openBillingPlanEditor(initialPlan)");
+  page.editor.elements.purchase_limit.value = "12";
+  page.editor.elements.reason.value = "修改限购";
+  page.context.response = async () => { throw Object.assign(new Error("changed"), {status: 409, code: "billing_plan_changed"}); };
+  page.run('api = (url, options) => url.includes("include_inactive") ? {plans: [{...initialPlan, purchase_limit: 7}]} : request(url, options)');
+  await page.run("submitBillingPlan()");
+  assert.equal(JSON.parse(page.writes[0].body).expected_purchase_limit, 0);
+  assert.match(page.node("billing-plan-conflict").textContent, /限购数已变化.*12 份.*7 份/);
+  assert.equal(page.node("billing-plan-submit").disabled, true);
+  assert.equal(page.editor.elements.purchase_limit.value, "12");
+});
+
+test("a stale conflict lookup cannot populate a different draft", async () => {
+  const page = dashboard("owner");
+  await page.run("openBillingPlanEditor(initialPlan)");
+  page.editor.elements.reason.value = "改名";
+  page.context.response = async () => { throw Object.assign(new Error("gone"), {status: 404}); };
+  let finish;
+  const lookup = new Promise((resolve) => { finish = resolve; });
+  page.context.lookup = lookup;
+  page.run('api = (url, options) => url.includes("include_inactive") ? lookup : request(url, options)');
+  const pending = page.run("submitBillingPlan()");
+  while (!page.editor.planDraft.conflict) await new Promise((resolve) => setImmediate(resolve));
+  page.run("resetBillingPlans(); identityGeneration++; state.user.id = 'next'");
+  await page.run("openBillingPlanEditor()");
+  page.editor.elements.name.value = "新操作员输入";
+  finish({plans: [{...plan, version: 5, name: "上一身份的数据"}]});
+  await pending;
+  assert.equal(page.editor.elements.name.value, "新操作员输入");
+  assert.equal(page.node("billing-plan-conflict").textContent, "");
+  assert.equal(page.node("billing-plan-submit").disabled, false);
+});
+
 test("uncertain Owner edits retry the original frozen fields", async () => {
   const page = dashboard("owner"); await page.run("openBillingPlanEditor(initialPlan)");
   page.editor.elements.reason.value = "更新价格";
   page.context.response = async () => { throw Object.assign(new Error("timeout"), {status: 503}); };
   await page.run("submitBillingPlan()");
   assert.equal(page.editor.elements.price_usd.disabled, true);
+  page.run('byId("billing-plan-dialog").close()');
+  assert.equal(page.run("hasUnsavedPlanEdits()"), true);
+  page.run("resumeBillingPlanOperation()");
   page.editor.elements.price_usd.value = "999";
   page.context.response = null; await page.run("submitBillingPlan()");
+  assert.equal(page.run("hasUnsavedPlanEdits()"), false);
   assert.equal(page.writes[0].body, page.writes[1].body);
   assert.equal(page.confirmations.length, 0);
 });
@@ -1072,4 +1182,5 @@ test("the Owner sees the purchased count, sets a limit and resets the count", as
   const body = JSON.parse(page.writes.at(-1).body);
   assert.equal(page.writes.at(-1).method, "PUT");
   assert.equal(body.purchase_limit, 20);
+  assert.equal(body.expected_purchase_limit, 5);
 });

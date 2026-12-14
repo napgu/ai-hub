@@ -87,13 +87,16 @@ test("overview uses independent self and monthly snapshots despite other-user fi
   const ui = dashboard();
   ui.run(`billingUserID = "another-user"; billingDetail = {user: {id: "another-user"}, cash_balance_usd: "999999"}; upstreamAccountProvider = "antigravity"; upstreamAccounts = [{id: "editing-account"}];`);
   await ui.run("loadOverview()");
-  assert.equal(ui.node("overview-cash").textContent, "US$123.000000000123");
-  assert.match(ui.node("overview-subscriptions").textContent, /US\$9\.000000000001/);
+  assert.equal(ui.node("overview-cash").textContent, "≈US$123.00");
+  assert.match(ui.node("overview-cash").children[0].attributes.title, /US\$123\.000000000123/);
+  assert.match(ui.node("overview-subscriptions").textContent, /≈US\$9\.00/);
+  assert.match(ui.node("overview-subscriptions").children[0].children[1].children[0].attributes.title, /US\$9\.000000000001/);
   assert.doesNotMatch(ui.node("overview-subscriptions").textContent, /周订阅/);
   assert.match(ui.node("overview-next-expiry").textContent, /2099\/10\/01/);
   assert.equal(ui.node("metric-requests").textContent, "7");
   assert.equal(ui.node("metric-global-tokens").textContent, "17,000");
-  assert.equal(ui.node("metric-global-cost").textContent, "US$10.123456789123");
+  assert.equal(ui.node("metric-global-cost").textContent, "≈US$10.12");
+  assert.match(ui.node("metric-global-cost").children[0].attributes.title, /US\$10\.123456789123/);
   assert.equal(ui.node("overview-recent-requests").children.length, 5);
   assert.match(ui.node("overview-codex-accounts").textContent, /1 可用 \/ 1 个账号/);
   assert.match(ui.node("overview-antigravity-accounts").textContent, /0 可用 \/ 1 个账号 · 1 不可用/);
@@ -174,9 +177,28 @@ test("a newer refresh wins and late failure cannot replace its successful result
   await ui.run("loadOverview()");
   pending.reject(new Error("old request failure"));
   await old;
-  assert.equal(ui.node("overview-cash").textContent, "US$123.000000000123");
+  assert.match(ui.node("overview-cash").children[0].attributes.title, /US\$123\.000000000123/);
   assert.equal(ui.node("metric-requests").textContent, "7");
   assert.equal(ui.node("overview-recent-requests").attributes["aria-busy"], "false");
+});
+
+test("money summaries round decimal strings, distinguish tiny amounts and keep full detail available", () => {
+  const ui = dashboard();
+  for (const [raw, preview] of [
+    ["0", "US$0.00"], ["0.100000000000", "US$0.10"], ["0.0001", "US$0.0001"],
+    ["0.000000000001", "< US$0.0001"], ["-0.000000000001", "> -US$0.0001"],
+    ["0.000199999999", "≈US$0.0002"], ["0.999990000000", "≈US$1.00"], ["10.005", "≈US$10.01"],
+    ["-8.995", "≈-US$9.00"], ["999999999999999999.999999999999", "≈US$1,000,000,000,000,000,000.00"],
+  ]) {
+    const control = ui.run(`moneySummary("${raw}")`);
+    assert.equal(control.textContent, preview, raw);
+    assert.equal(control.attributes["aria-haspopup"], "dialog");
+    assert.ok(control.attributes.title.startsWith(ui.run(`formatUSD("${raw}")`)));
+  }
+  assert.equal(ui.run('moneySummary("9.995", "CNY")').textContent, "≈¥10.00");
+  assert.equal(ui.run("moneySummary(null)").textContent, "—");
+  assert.equal(ui.run('moneySummary("invalid", "USD", "数据不可用")').textContent, "数据不可用");
+  assert.equal(ui.run('formatUSD("123.456789123456")'), "US$123.456789123456");
 });
 
 test("unlimited subscriptions, missing remaining values and incomplete onboarding stay distinct", () => {

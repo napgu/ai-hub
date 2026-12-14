@@ -230,3 +230,85 @@ test("uploads send only PNG or JPEG bodies with their own content type", async (
   assert.equal(page.calls[0].options.headers["Content-Type"], "image/jpeg");
   assert.equal(input.value, "");
 });
+
+function loadedOwner(handler) {
+  const page = dashboard({role: "owner", handler});
+  page.context.loaded = {revision: 10, settings: {...fields}, images: {}};
+  page.context.event = {currentTarget: page.form};
+  page.run("applySiteSettings(loaded, true); loadSiteContent = async () => {};");
+  return page;
+}
+
+test("refresh compares edits started in flight, accepts server only by choice, and clears drafts on reset", async () => {
+  let finish;
+  const page = loadedOwner(() => new Promise((resolve) => { finish = resolve; }));
+  const request = page.run("loadSiteSettings()");
+  const input = page.form.elements.community_note;
+  assert.equal(page.run("hasUnsavedSiteSettings()"), false);
+  input.value = "<img src=x> 尚未保存";
+  finish({revision: 11, settings: {...fields, community_note: "线上版本"}});
+  await request;
+  assert.equal(page.run("hasUnsavedSiteSettings() && siteSettingsReview"), true);
+  const differences = page.node("site-review-differences");
+  assert.match(differences.textContent, /双方已修改.*<img src=x> 尚未保存.*线上版本/);
+  assert.equal(images(differences).length, 0);
+  await assert.rejects(page.run("saveSiteSettings(event)"), /请先核对/);
+  page.run("resolveSiteReview(false)");
+  assert.equal(input.value, "线上版本");
+  assert.equal(page.run("hasUnsavedSiteSettings()"), false);
+  assert.equal(page.calls.length, 1);
+  page.form.elements.recharge_enabled.checked = false;
+  assert.equal(page.run("hasUnsavedSiteSettings()"), true);
+  page.run("applySiteSettings(loaded, false); resetSiteSettings()");
+  assert.equal(page.run("hasUnsavedSiteSettings() || siteSettingsReview"), false);
+  assert.equal(differences.textContent, "");
+  assert.equal(input.value, "");
+});
+
+test("a conflict fetches server fields and rebases only the Owner's edits after explicit review", async () => {
+  const server = {revision: 12, settings: {...fields, community_title: "服务端标题", recharge_contact: "新客服"}};
+  const page = loadedOwner((url, options) => {
+    if (!options.method) return server;
+    const {revision, ...settings} = JSON.parse(options.body);
+    if (revision !== server.revision) throw Object.assign(new Error("conflict"), {code: "site_settings_conflict", status: 409});
+    return {revision: 13, settings};
+  });
+  page.form.elements.community_title.value = "本地标题";
+  page.form.elements.community_enabled.checked = false;
+  await page.run("saveSiteSettings(event)");
+  assert.equal(page.run("siteSettingsReview"), true);
+  assert.equal(page.run("siteSettingsRevision"), 10);
+  assert.equal(page.form.elements.community_title.value, "本地标题");
+  page.run("resolveSiteReview(true)");
+  assert.equal(page.calls.length, 2);
+  assert.equal(page.form.elements.community_enabled.checked, false);
+  assert.equal(page.form.elements.recharge_contact.value, "新客服");
+  assert.equal(page.run("hasUnsavedSiteSettings()"), true);
+  await page.run("saveSiteSettings(event)");
+  const body = JSON.parse(page.calls.at(-1).options.body);
+  assert.equal(body.revision, 12);
+  assert.equal(body.community_title, "本地标题");
+  assert.equal(body.recharge_contact, "新客服");
+  assert.equal(page.run("hasUnsavedSiteSettings()"), false);
+});
+
+test("failed saves, an image revision, and edits typed while saving preserve live form values", async () => {
+  let finish, calls = 0;
+  const page = loadedOwner(() => {
+    if (++calls === 1) throw new Error("写入失败");
+    return new Promise((resolve) => { finish = resolve; });
+  });
+  const input = page.form.elements.community_title;
+  input.value = "提交内容";
+  await assert.rejects(page.run("saveSiteSettings(event)"), /草稿已保留/);
+  page.run("applySiteSettings({...loaded,revision:11}, false)");
+  assert.equal(page.run("siteSettingsRevision"), 11);
+  assert.equal(input.value, "提交内容");
+  const request = page.run("saveSiteSettings(event)");
+  input.value = "后续修改";
+  finish({revision: 12, settings: {...fields, community_title: "提交内容"}});
+  await request;
+  assert.equal(input.value, "后续修改");
+  assert.equal(page.run("siteSettingsBase.community_title"), "提交内容");
+  assert.equal(page.run("hasUnsavedSiteSettings()"), true);
+});

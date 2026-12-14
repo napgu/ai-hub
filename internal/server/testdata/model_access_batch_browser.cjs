@@ -53,7 +53,7 @@ async function main() {
       if (request.method() === "PUT" && ["/admin/model-access/users", "/admin/model-access/defaults"].includes(url.pathname)) {
         const body = request.postDataJSON();
         writes.push({path: url.pathname, body});
-        if (failWrite) return send({error: {message: "模拟批量操作失败"}}, 503);
+        if (failWrite) return send({error: {message: "模拟批量操作失败"}}, failWrite === "conflict" ? 409 : 503);
         let changed = 0, target = 0;
         for (const model of body.models) {
           if (url.pathname.endsWith("/defaults")) { target++; changed += defaults.get(model) !== body.enabled ? 1 : 0; defaults.set(model, body.enabled); continue; }
@@ -136,6 +136,26 @@ async function main() {
     await search.fill("");
     assert.equal(writes.length, 0);
     assert.equal(await userCheck("user-1").isChecked(), true, "model changes preserve users");
+    await userCheck("user-2").check();
+    await search.fill("bob");
+    assert.match(await page.locator("#model-access-user-visibility").innerText(), /可见 1，隐藏 1/);
+    await page.locator("#model-access-user-review summary").click();
+    assert.match(await page.locator("#model-access-user-names").innerText(), /Alice.*已隐藏/);
+    assert.match(await page.locator("#model-access-users-impact").innerText(), /已选 2 人，预计可启用 2 项，或禁用 2 项/);
+    const cancelHidden = page.waitForEvent("dialog").then(async (dialog) => {
+      assert.match(dialog.message(), /隐藏的 1 位用户.*预计禁用 2 项权限/s);
+      await dialog.dismiss();
+    });
+    await page.locator("#model-access-disable-selected").click();
+    await cancelHidden;
+    assert.equal(writes.length, 0);
+    await page.locator("#model-access-user-remove-hidden").click();
+    assert.equal(await userCheck("user-2").isChecked(), true);
+    await search.fill("");
+    assert.equal(await userCheck("user-1").isChecked(), false);
+    await page.locator("#model-access-user-clear").click();
+    assert.equal(await userCheck("user-2").isChecked(), false);
+    await userCheck("user-1").check();
     assert.match(await row("user-1").textContent(), /部分启用/);
     assert.match(await page.locator("#model-access-selected-count").textContent(), /2 个模型 × 1 位用户.*2 项权限/);
     assert.equal(await defaultEnable.isChecked(), false);
@@ -155,6 +175,11 @@ async function main() {
     await page.locator('#model-access-model-select input[type="search"]').fill("gamma");
     assert.equal(await page.locator("#model-access-model-select .model-picker-choice:visible").count(), 1);
     assert.match(await page.locator("#model-access-model-count").textContent(), /已选 2/);
+    assert.match(await page.locator("#model-access-model-visibility").textContent(), /可见 0，隐藏 2/);
+    page.once("dialog", (dialog) => dialog.dismiss());
+    await page.locator("#model-access-model-remove-hidden").click();
+    assert.equal(await defaultEnable.isChecked(), true);
+    assert.equal(await page.locator("#model-access-model-select .model-picker-checkbox:checked").count(), 2);
     await page.locator('#model-access-model-select input[type="search"]').fill("");
     await page.locator('#model-access-users-form input[name="reason"]').fill("Enable selected pairs");
     await page.locator("#model-access-enable-selected").click();
@@ -163,13 +188,20 @@ async function main() {
     assert.equal(permissions.get("gpt-beta/user-2"), false, "unselected users are unaffected");
     assert.equal(await userCheck("user-1").isChecked(), true, "successful refresh preserves users");
     assert.equal(await page.locator("#model-access-model-select .model-picker-checkbox:checked").count(), 2);
+    assert.ok(await page.evaluate(() => hasUnsavedAccessChanges()));
+    assert.equal(await defaultReason.inputValue(), "为新用户开放模型试用");
+    assert.ok(await defaultEnable.isChecked(), "saving user permissions preserves a different default draft");
+    await page.locator("#model-access-refresh").click(); await ready();
+    assert.ok(await defaultEnable.isChecked(), "refresh preserves the default draft");
+    page.once("dialog", (dialog) => dialog.accept());
     await page.locator("#model-access-model-select button", {hasText: "清空"}).click(); await ready();
+    assert.equal(await defaultReason.inputValue(), "");
     await search.fill("bob"); await assertLocked();
     await search.fill("");
     await page.getByLabel("全选当前目录模型", {exact: true}).check(); await ready();
     assert.equal(await userCheck("user-1").isChecked(), true, "clearing models preserves users");
     await page.locator('#model-access-users-form input[name="reason"]').fill("Disable all selected models");
-    page.once("dialog", (dialog) => dialog.accept());
+    page.once("dialog", (dialog) => { assert.match(dialog.message(), /全部现有用户.*2 人 × 3 个模型.*预计禁用 5 项/s); dialog.accept(); });
     await page.locator("#model-access-disable-all").click();
     await page.waitForFunction(() => !byId("model-access-users-form").elements.reason.value); await ready();
     assert.equal(writes[1].body.scope, "all");
@@ -195,6 +227,9 @@ async function main() {
     assert.equal(writes[2].path, "/admin/model-access/defaults");
     assert.ok([...defaults.values()].every(Boolean));
     assert.ok([...permissions.values()].every((enabled) => !enabled), "defaults do not change existing users");
+    assert.equal(await page.evaluate(() => hasUnsavedAccessChanges()), false);
+    assert.ok(await page.locator("#model-access-disable-selected").isDisabled());
+    assert.ok(await page.locator("#model-access-disable-all").isDisabled());
     failWrite = true;
     await page.locator('#model-access-users-form input[name="reason"]').fill("Failure preserves selection");
     await page.locator("#model-access-enable-selected").click();
@@ -202,6 +237,17 @@ async function main() {
     assert.equal(await userCheck("user-1").isChecked(), true);
     assert.equal(await page.locator("#model-access-model-select .model-picker-checkbox:checked").count(), 3);
     assert.match(await row("user-1").textContent(), /全部禁用/);
+    failWrite = "conflict";
+    await page.locator("#model-access-enable-selected").click();
+    await page.waitForFunction(() => modelAccessConflict && !modelAccessSaving);
+    assert.ok(await page.locator("#model-access-enable-selected").isDisabled());
+    assert.equal(await page.locator('#model-access-users-form input[name="reason"]').inputValue(), "Failure preserves selection");
+    permissions.set("gpt-beta/user-1", true);
+    await page.locator("#model-access-refresh").click(); await ready();
+    assert.match(await page.locator("#model-access-users-impact").innerText(), /已选 1 人，预计可启用 2 项，或禁用 1 项/);
+    assert.equal(await page.locator('#model-access-users-form input[name="reason"]').inputValue(), "Failure preserves selection");
+    assert.ok(await page.locator("#model-access-enable-selected").isEnabled());
+    failWrite = false;
     await page.evaluate(async () => {
       await loadModelAccess();
       setLocalMessage(byId("model-access-users-form"));
@@ -237,6 +283,8 @@ async function main() {
     assert.ok(await page.locator("#reauth-dialog").isHidden());
     assert.equal(writes.length, beforeReload);
     await page.evaluate(() => handleUnauthorized());
+    assert.equal(await page.evaluate(() => hasUnsavedAccessChanges()), false);
+    assert.equal(await page.locator("#model-access-user-names").textContent(), "");
     assert.equal(await defaultReason.inputValue(), "");
     assert.equal(await userCheck("user-1").count(), 0);
     assert.deepEqual(errors, []);

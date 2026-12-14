@@ -237,6 +237,36 @@ test("sellers see sold subscriptions like the buyer, with used-up ones archived"
   assert.match(empty.node("my-sold-summary").textContent, /还没有人购买/);
 });
 
+test("seller plan edits compare with the seller catalog and never silently adopt a different version", async () => {
+  const ui = dashboard("member");
+  const form = ui.form("seller-plan-form", Object.fromEntries(["name", "description", "price_usd", "tier", "period_days", "allowance_usd",
+    "purchase_limit", "active", "use_own_quota"].map((name) => [name, ""])));
+  ui.node("seller-plan-models").modelPicker = {values: () => sellerPlan.model_ids};
+  ui.context.original = {...sellerPlan, purchase_limit: 5};
+  ui.run("loadFormModelPicker = () => {}; openSellerPlanEditor(original)");
+  assert.equal(ui.run("hasUnsavedPlanEdits()"), false);
+  form.elements.use_own_quota.checked = true;
+  assert.equal(ui.run("hasUnsavedPlanEdits()"), true);
+  form.elements.description.value = "本地套餐说明";
+  const latest = {...sellerPlan, description: "服务端套餐说明", version: 4, purchase_limit: 7};
+  ui.responses.push(Object.assign(new Error("changed"), {status: 409, code: "billing_plan_changed"}), {plans: [latest]});
+  await ui.run("submitSellerPlan()");
+  assert.deepEqual(ui.calls.map((call) => [call.method, call.path]), [["PUT", "/admin/me/plans/s1"], ["GET", "/admin/me/plans"]]);
+  assert.equal("purchase_limit" in ui.calls[0].body, false);
+  assert.equal(ui.node("seller-plan-dialog").open, true);
+  assert.equal(ui.node("seller-plan-submit").disabled, true);
+  assert.equal(ui.run("sellerPlanEdit.version"), 3);
+  const panel = ui.node("seller-plan-conflict");
+  assert.match(panel.textContent, /本地套餐说明.*服务端套餐说明/);
+  await ui.run("submitSellerPlan()");
+  assert.equal(ui.calls.length, 2);
+  panel.querySelectorAll("button").at(-1).listeners.click();
+  assert.equal(ui.run("sellerPlanEdit.version"), 4);
+  assert.equal(form.elements.description.value, latest.description);
+  assert.equal(ui.run("hasUnsavedPlanEdits()"), false);
+  assert.equal(ui.calls.length, 2);
+});
+
 test("the seller editor defaults new plans on and restores each saved setting", () => {
   const ui = dashboard("member");
   ui.form("seller-plan-form", Object.fromEntries(["name", "description", "price_usd", "tier", "period_days", "allowance_usd",
@@ -329,6 +359,15 @@ test("lost listing blocks other writes and survives conflict until a successful 
   assert.equal(ui.run("sellerPlanOperation"), null);
   assert.equal(ui.node("my-plan-create").disabled, false);
   assert.deepEqual(ui.calls.slice(2).map(call => call.method), ["GET", "GET"]);
+});
+
+test("seller recovery shows changed quota settings and ignores an untouched purchase limit", () => {
+  const ui = dashboard("member");
+  ui.context.currentPlan = {...sellerPlan, use_own_quota: false, purchase_limit: 9};
+  const result = ui.run(`sellerOperationSnapshot({planID: currentPlan.id, editor: true,
+    body: JSON.stringify({...currentPlan, purchase_limit: undefined, use_own_quota: true})}, {plans: [currentPlan]})`);
+  assert.match(result, /使用自己的额度.*提交：是，当前：否/);
+  assert.doesNotMatch(result, /限购/);
 });
 
 test("writes without operation IDs allow checking only, never blind replay", async () => {

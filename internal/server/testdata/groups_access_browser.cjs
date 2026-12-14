@@ -167,8 +167,23 @@ async function main() {
     await page.getByLabel("选择用户 alice", {exact: true}).check();
     await page.locator("#group-member-search").fill("bob");
     await page.getByLabel("选择用户 bob", {exact: true}).check();
-    assert.match(await page.locator("#group-selected-count").textContent(), /2/);
+    assert.match(await page.locator("#group-selected-count").textContent(), /已选 2 人.*当前可见 1 人.*隐藏 1 人/);
+    await page.locator("#group-selected summary").click();
+    assert.match(await page.locator("#group-selected-users").textContent(), /alice.*可移除.*已隐藏.*bob.*可加入/);
+    assert.match(await page.locator("#group-member-impact").textContent(), /产品设计团队.*可加入 1 人.*可移除 1 人/);
+    await page.locator("#group-members-form input[name=reason]").fill("检查隐藏选择");
+    dismissNextDialog = true;
+    await page.locator("#group-members-remove").click();
+    assert.match(dialogs.at(-1), /产品设计团队.*移除.*1 人.*隐藏.*1 人[\s\S]*alice/);
+    assert.doesNotMatch(dialogs.at(-1), /bob/);
+    assert.equal(writes.length, 0);
+    await page.locator("#group-members-form").screenshot({path: path.join(screenshots, "groups-member-selection-desktop.png")});
+    await page.locator("#group-clear-hidden").click();
+    assert.equal(await page.locator("#group-members-remove").isDisabled(), true);
+    assert.equal(await page.locator("#group-members-add").isEnabled(), true);
+    assert.equal(await page.getByLabel("选择用户 bob", {exact: true}).isChecked(), true);
     await page.locator("#group-member-search").fill("");
+    await page.getByLabel("选择用户 alice", {exact: true}).check();
     assert.equal(await page.getByLabel("选择用户 carol", {exact: true}).isDisabled(), false, "members of other groups can also join");
     await page.locator("#group-members-form input[name=reason]").fill("加入产品团队");
     await page.locator("#group-members-add").click();
@@ -236,6 +251,7 @@ async function main() {
     assert.equal(writes.at(-1).body.period_count, 1);
 
     await page.waitForFunction(() => managedGroup?.id === "new-team");
+    assert.equal(await page.locator("#group-members-form input[name=reason]").inputValue(), "", "a new group never inherits the previous reason");
     await page.locator("#group-edit").click();
     await page.locator("#group-form input[name=limit_usd]").fill("0");
     await page.locator("#group-form input[name=member_limit_usd]").fill("0");
@@ -325,7 +341,17 @@ async function main() {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await poolShot("groups-upstream-pool-mobile.png");
 
+    await page.locator("#group-member-search").fill("");
+    await page.locator("#group-select-visible").click();
+    await page.locator("#group-member-search").fill("nobody");
+    assert.match(await page.locator("#group-selected-count").textContent(), /当前可见 0 人.*隐藏 3 人/);
+    assert.ok(await page.locator("#group-select-visible").isDisabled());
+    await page.locator("#group-selected summary").click();
+    await page.locator("#group-selected-users").waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await page.locator("#group-members-form").screenshot({path: path.join(screenshots, "groups-member-selection-mobile.png")});
     await page.locator("#group-clear-selection").click();
+    assert.equal(await page.locator("#group-selected").isVisible(), false);
     await page.locator("#group-member-search").fill("alice");
     await page.locator("#group-members-form input[name=reason]").fill("");
     const beforeRemoveAll = writes.length, beforeRemoveDialogs = dialogs.length;

@@ -211,7 +211,7 @@ async function main() {
     assert.equal(writes.length, 1);
     assert.equal(await currentTheme(page), "dark");
     assert.match(await page.locator("#sidebar .brand").textContent(), /百川阁\s*众源成流，聚流成渊/);
-    assert.match(await page.locator("#overview-cash").textContent(), /12\.345678/);
+    assert.match(await page.locator("#overview-cash button").getAttribute("title"), /12\.345678/);
     assert.match(await page.locator("#overview-subscriptions").textContent(), /标准月额度.*165\.25/);
     await page.locator(".overview-welcome .button").click();
     await page.locator('[data-section="guide"]').waitFor({state: "visible"});

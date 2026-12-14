@@ -60,7 +60,11 @@ func (s *Server) resetPlanPurchases(w http.ResponseWriter, r *http.Request, sell
 	writeJSON(w, http.StatusOK, counter)
 }
 
-// validPlanPurchaseLimit checks an optional purchase limit from a plan write.
-func validPlanPurchaseLimit(limit *int) bool {
-	return limit == nil || (*limit >= 0 && *limit <= store.MaxPlanPurchaseLimit)
+// An expected value guards a limit change, not an edit that leaves it alone.
+func validPlanPurchaseLimit(limit, expected *int) bool {
+	if limit == nil {
+		return expected == nil
+	}
+	return *limit >= 0 && *limit <= store.MaxPlanPurchaseLimit &&
+		(expected == nil || (*expected >= 0 && *expected <= store.MaxPlanPurchaseLimit))
 }

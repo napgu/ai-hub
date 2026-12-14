@@ -237,6 +237,42 @@ test("search matches usernames and display names while select-all affects only v
   assert.equal(harness.run("billingBatchSelectedIDs.size"), 0);
 });
 
+test("hidden batch targets are reviewable and clearing them never expands the selection", () => {
+  const harness = app();
+  harness.select("alpha", "beta");
+  harness.getNode("billing-batch-search").value = "张";
+  harness.run("renderBillingBatchUsers()");
+  assert.match(harness.getNode("billing-batch-selected-count").textContent, /已选 2 人.*当前可见 1 人.*隐藏 1 人/);
+  assert.match(harness.getNode("billing-batch-selected-users").textContent, /爱丽丝（alpha）.*已隐藏.*张三（beta）/);
+  assert.doesNotMatch(harness.getNode("billing-batch-selected-users").textContent, /gamma/);
+  assert.equal(harness.getNode("billing-batch-select-all").indeterminate, true);
+  harness.run("clearHiddenBillingBatchUsers()");
+  assert.deepEqual(harness.snapshot("Array.from(billingBatchSelectedIDs)"), ["beta"]);
+  harness.getNode("billing-batch-search").value = "no matches";
+  harness.run("renderBillingBatchUsers(); clearHiddenBillingBatchUsers()");
+  assert.equal(harness.run("billingBatchSelectedIDs.size"), 0);
+  assert.equal(harness.getNode("billing-batch-selected").classList.contains("hidden"), true);
+  assert.equal(harness.getNode("billing-batch-selected-users").textContent, "");
+});
+
+test("billing preview freezes hidden targets and their visibility until cancellation", () => {
+  for (const kind of ["recharge", "subscription"]) {
+    const harness = app();
+    harness.select("alpha", "beta");
+    harness.getNode("billing-batch-search").value = "张";
+    harness.prepare(kind);
+    assert.equal(harness.getNode("billing-batch-clear-hidden").disabled, true);
+    assert.match(harness.getNode("billing-batch-summary").textContent, /2 位用户.*隐藏的 1 人/);
+    assert.match(harness.getNode("billing-batch-result-rows").textContent, /alpha.*预览时已隐藏.*beta/);
+    harness.run("clearHiddenBillingBatchUsers()");
+    assert.deepEqual(harness.snapshot("Array.from(billingBatchSelectedIDs)"), ["alpha", "beta"]);
+    assert.deepEqual(harness.snapshot("billingBatch.items.map(item => item.hidden)"), [true, false]);
+    harness.run("finishBillingBatch(); clearHiddenBillingBatchUsers()");
+    assert.deepEqual(harness.snapshot("Array.from(billingBatchSelectedIDs)"), ["beta"]);
+    assert.equal(harness.writes().length, 0);
+  }
+});
+
 test("selection renders accessible checkboxes and locks during a prepared batch", () => {
   const harness = app();
   harness.run("renderBillingBatchUsers()");

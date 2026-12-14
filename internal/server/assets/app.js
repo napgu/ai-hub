@@ -178,11 +178,14 @@ let userUpstreamSequence = 0;
 let userUpstreamLoading = false;
 let userUpstreamSnapshot = null;
 let userUpstreamSaving = null;
+let userUpstreamConflict = false;
 const userUpstreamSelectedUsers = new Set();
 const userUpstreamSelectedAccounts = new Set();
 let modelAccessModels = [];
 let modelAccessSnapshot = null;
 let modelAccessSaving = null;
+let modelAccessDefaultDraft = null;
+let modelAccessConflict = false;
 let modelAccessSelectedModels = new Set();
 let modelAccessSelectedUsers = new Set();
 let modelAccessSelectionInitialized = false;
@@ -233,6 +236,7 @@ let siteSettingsRevision = 0;
 let siteSettingsSequence = 0;
 let siteSettingsOperation = null;
 let siteSettingsLoaded = false;
+let siteSettingsReview = false;
 let upstreamAccountRequestSequence = 0;
 let upstreamAccounts = [];
 let upstreamAccountSyncHealthy = false;
@@ -552,7 +556,7 @@ function renderModelPicker(host, candidates, options = {}) {
   host.classList.add("model-picker");
   host.setAttribute("aria-busy", "false");
   host.replaceChildren(controls, ...sections, ...(models.length ? [] : [element("p", {text: "没有可选模型。"})]));
-  host.modelPicker = {values, set: (ids) => {
+  host.modelPicker = {values, initialValues: values().sort(), set: (ids) => {
     selected.clear(); families.clear();
     ids.filter((id) => available.has(id)).slice(0, single ? 1 : undefined).forEach((id) => selected.add(id));
     if (familyMode) ids.filter((id) => modelFamilyScopes.some((family) => family.token === id)).forEach((id) => families.add(id));
@@ -803,6 +807,55 @@ function formatMoney(value, currency) {
 function formatUSD(value, fallback = "—") {
   if (value == null || String(value).trim() === "") return fallback;
   return formatMoney(String(value), "USD");
+}
+
+// Only for dashboard summaries. Keep quotes, receipts and ledger amounts exact.
+// Round the decimal digits directly, including carries above Number.MAX_SAFE_INTEGER.
+function moneyPreview(raw, currency) {
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(raw);
+  if (!match) return null;
+  const [, sign, whole, fraction = ""] = match;
+  const places = /^0+$/.test(whole) ? 4 : 2;
+  if (!/[1-9]/.test(fraction.slice(places))) return formatMoney(raw, currency);
+  const units = BigInt(whole + fraction.slice(0, places));
+  if (units === 0n) {
+    return sign ? `> ${formatMoney("-0.0001", currency)}` : `< ${formatMoney("0.0001", currency)}`;
+  }
+  const rounded = (units + (fraction[places] >= "5" ? 1n : 0n)).toString().padStart(places + 1, "0");
+  return `≈${formatMoney(sign + rounded.slice(0, -places) + "." + rounded.slice(-places), currency)}`;
+}
+
+function moneySummary(value, currency = "USD", fallback = "—") {
+  const raw = String(value ?? "").trim();
+  const preview = moneyPreview(raw, currency);
+  if (!preview) return element("span", {text: fallback});
+  const button = element("button", {type: "button", className: "money-summary", text: preview, attributes: {
+    "aria-haspopup": "dialog", "aria-label": `${preview}，查看并复制完整金额`,
+    title: `${formatMoney(raw, currency)} · 查看并复制完整金额`,
+  }});
+  button.addEventListener("click", () => {
+    byId("money-currency").textContent = currency;
+    byId("money-value").textContent = raw;
+    openDialog("money-dialog");
+  });
+  return button;
+}
+
+function bindMoneyDialog() {
+  const dialog = byId("money-dialog");
+  const amount = byId("money-value");
+  dialog.addEventListener("close", () => { amount.textContent = ""; });
+  byId("money-copy").addEventListener("click", async () => {
+    const raw = amount.textContent;
+    if (!dialog.open || !raw) return;
+    const current = () => dialog.open && amount.textContent === raw;
+    try {
+      await copyText(raw);
+      if (current()) setLocalMessage(dialog, "已复制完整数值。", "ok");
+    } catch {
+      if (current()) setLocalMessage(dialog, "复制失败，请手动选择并复制金额。");
+    }
+  });
 }
 
 function formatDateTime(value, fallback = "从未使用") {
@@ -1410,12 +1463,33 @@ function friendlyError(error) {
   return error.message || "操作失败，请重试。";
 }
 
+// Controls outside a form still need feedback that survives the temporary notice.
+function reportActionError(control, error) {
+  const message = friendlyError(error);
+  // The subscription and ledger panels already retain this load error.
+  if (control.matches?.("[data-billing-refresh]")) return notice(message, "error");
+  if (setLocalMessage(control, message)) return;
+  const scope = control.isConnected && control.closest("dialog, .list-row, .panel, .view");
+  if (!scope || scope.closest(".hidden")) return notice(message, "error");
+  const feedback = element("div", {className: "action-feedback form-message", dataset: {kind: "error"}, attributes: {role: "alert"}});
+  const dismiss = element("button", {type: "button", className: "text-button", text: "关闭提示"});
+  dismiss.addEventListener("click", () => {
+    feedback.remove();
+    control.focus({preventScroll: true});
+  });
+  feedback.append(element("span", {text: message}), dismiss);
+  control.actionFeedback = feedback;
+  const anchor = control.closest(".actions, .button-group, .panel-heading, .section-head, .list-actions") || control;
+  anchor.after(feedback);
+  feedback.scrollIntoView({block: "nearest"});
+}
+
 function setLocalMessage(host, message = "", kind = "error") {
   if (!host) return false;
   if (message && kind === "error") {
     for (let details = host.closest?.("details"); details; details = details.parentElement?.closest("details")) details.open = true;
   }
-  let scope = host.matches?.("form") ? host : host.closest?.("form, .tool-block, .auth-card, dialog");
+  let scope = host.matches?.("form") ? host : host.closest?.("form, .tool-block, .auth-card, dialog, #invitation-detail, .market-review");
   if (!scope && host.querySelector) scope = host;
   const target = scope?.querySelector?.(".form-message");
   if (!target) return false;
@@ -1459,14 +1533,14 @@ function bindAsync(id, eventName, handler, busyLabel = "处理中…", requestCu
     if (host.dataset.busy === "true") return;
     const current = requestCurrent?.();
     if (eventName === "submit") event.preventDefault();
+    host.actionFeedback?.remove();
     setLocalMessage(host);
     setBusy(host, true, busyLabel);
     try {
       await handler(event);
     } catch (error) {
       if (current && !current()) return;
-      const message = friendlyError(error);
-      if (!setLocalMessage(host, message)) notice(message, "error");
+      reportActionError(host, error);
     } finally {
       if (!current || current()) setBusy(host, false);
     }
@@ -1475,12 +1549,12 @@ function bindAsync(id, eventName, handler, busyLabel = "处理中…", requestCu
 
 async function runButton(button, handler, busyLabel = "处理中…") {
   if (button.dataset.busy === "true") return;
+  button.actionFeedback?.remove();
   setBusy(button, true, busyLabel);
   try {
     await handler();
   } catch (error) {
-    const message = friendlyError(error);
-    if (!setLocalMessage(button, message)) notice(message, "error");
+    reportActionError(button, error);
   } finally {
     setBusy(button, false);
   }
@@ -1581,21 +1655,7 @@ function handleUnauthorized() {
   billingSettings = null;
   billingLedgerOffset = 0;
   billingLedgerNextOffset = 0;
-  modelAccessModels = [];
-  modelAccessSnapshot = null;
-  if (modelAccessSaving) setBusy(modelAccessSaving.button, false);
-  modelAccessSaving = null;
-  byId("model-access-controls").disabled = false;
-  byId("model-access-default-form").reset();
-  byId("model-access-users-form").reset();
-  setLocalMessage(byId("model-access-default-form"));
-  setLocalMessage(byId("model-access-users-form"));
-  byId("model-access-default-impact").textContent = "";
-  hide("model-access-models-retry");
-  hide("model-access-users-retry");
-  modelAccessSelectedModels.clear();
-  modelAccessSelectedUsers.clear();
-  modelAccessSelectionInitialized = false;
+  resetModelAccess();
   all("dialog[open]").forEach((dialog) => dialog.close());
   clearSensitiveDOM();
   hide("dashboard");
@@ -2298,6 +2358,13 @@ function overviewUpdated(at = new Date()) {
 }
 
 function resetOverview() {
+  if (navigationMedia) {
+    byId("nav-search").value = "";
+    foldedMenus.clear();
+    byId("nav-shortcuts").replaceChildren();
+    all(".action-feedback").forEach((message) => message.remove());
+  }
+  if (byId("money-dialog")?.open) byId("money-dialog").close();
   overviewRequestSequence++;
   dashboardEntry = 0;
   dashboardScroll.clear();
@@ -2316,10 +2383,10 @@ function resetOverview() {
 }
 
 function renderOverviewBilling(detail, receivedAt = new Date()) {
-  byId("overview-cash").textContent = formatUSD(detail?.cash_balance_usd ?? detail?.account?.cash_balance_usd);
+  byId("overview-cash").replaceChildren(moneySummary(detail?.cash_balance_usd ?? detail?.account?.cash_balance_usd));
   const active = billingSubscriptions(detail).filter(billingSubscriptionEnabled);
   byId("overview-subscriptions").replaceChildren(...(active.length ? active.map((subscription) =>
-    element("div", {}, element("span", {text: subscription.name || "订阅"}), element("b", {text: formatUSD(subscription.remaining_usd, "数据不可用")}))) : [element("small", {text: "当前没有有效订阅"})]));
+    element("div", {}, element("span", {text: subscription.name || "订阅"}), element("b", {}, moneySummary(subscription.remaining_usd, "USD", "数据不可用")))) : [element("small", {text: "当前没有有效订阅"})]));
   const expiries = active.map((subscription) => subscription.expires_at).filter(Boolean).sort((a, b) => new Date(a) - new Date(b));
   byId("overview-next-expiry").textContent = expiries.length ? `最近到期：${formatDateTime(expiries[0])}` : active.some((subscription) => subscription.period_count !== 0 && !subscription.expires_at) ? "到期时间：数据不可用" : active.length ? "有效订阅均为无限期" : "可在套餐页面购买订阅";
   const freshness = `数据时间：${formatDataTime(receivedAt)}`;
@@ -3312,9 +3379,11 @@ function renderState(value) {
   if (!state.user) throw new Error("管理台状态缺少当前用户信息。");
   const owner = state.user.role === "owner";
   if (previousUser && (previousUser.id !== state.user.id || previousUser.role !== state.user.role)) {
+    resetSiteSettings();
     resetVersions();
     resetCPAErrors();
     resetUserUpstreamAccess();
+    resetModelAccess();
     resetBrowserHandoff();
     closeNavigationDrawer(false);
     resetOverview();
@@ -4543,8 +4612,8 @@ function renderBillingSubscriptions(detail) {
     const name = subscription.name || "订阅";
     const card = element("article", {className: "subscription-card", dataset: {subscriptionId: subscription.id}},
       element("header", {}, element("strong", {text: name}), element("span", {className: "status-badge", text: "订阅有效", dataset: {status: "active"}})),
-      element("small", {text: "本周期剩余额度"}), element("strong", {className: "subscription-remaining", text: display.remaining}),
-      element("small", {text: `每 ${billingPeriodDays(subscription)} 天 · 周期额度 ${display.quota}`}),
+      element("small", {text: "本周期剩余额度"}), element("strong", {className: "subscription-remaining"}, moneySummary(subscription.remaining_usd, "USD", display.remaining)),
+      element("small", {text: `每 ${billingPeriodDays(subscription)} 天 · 周期额度 `}, moneySummary(subscription.quota_usd, "USD", display.quota)),
       ratio == null ? null : element("progress", {className: "subscription-progress", attributes: {value: ratio, max: 100, "aria-label": `${name}剩余额度比例`}}),
       element("small", {text: `${billingPeriodEndLabel(subscription)}：${display.ends}`}),
       element("small", {text: `最终到期：${display.expires}`}),
@@ -4758,7 +4827,7 @@ function renderBillingDetail(detail, receivedAt = new Date()) {
   renderBillingGroup(detail?.group, detail);
   const user = billingUserForDetail(detail);
   const cash = detail?.cash_balance_usd ?? detail?.account?.cash_balance_usd;
-  byId("billing-cash-balance").textContent = formatUSD(cash, "数据不可用");
+  byId("billing-cash-balance").replaceChildren(moneySummary(cash, "USD", "数据不可用"));
   byId("billing-cash-source").replaceChildren(billingSourceControl("cash"));
   if (state?.user?.role === "owner") {
     byId("billing-scope-name").textContent = user.id === state.user.id
@@ -5066,6 +5135,42 @@ function syncUpstreamScopeForm(form, disabled, saving) {
   form.setAttribute("aria-busy", String(saving));
 }
 
+// Review and removal must use the same search result as "select all".
+function hiddenAccessIDs(selected, visible) {
+  const ids = new Set(visible);
+  return [...selected].filter((id) => !ids.has(id));
+}
+
+function syncAccessReview(prefix, selected, visible, labels, locked, ignored = false) {
+  const host = byId(`${prefix}-review`);
+  if (!host) return;
+  const hidden = new Set(hiddenAccessIDs(selected, visible));
+  host.classList.toggle("hidden", !selected.size);
+  host.dataset.hidden = String(hidden.size > 0);
+  const note = ignored ? "（按类型恢复时忽略账号勾选）" : hidden.size ? "（仍计入操作）" : "";
+  byId(`${prefix}-visibility`).textContent = `已选范围 · 可见 ${selected.size - hidden.size}，隐藏 ${hidden.size}${note}`;
+  byId(`${prefix}-remove-hidden`).disabled = locked || !hidden.size;
+  const clear = byId(`${prefix}-clear`);
+  if (clear) clear.disabled = locked || !selected.size;
+  const details = host.querySelector("details");
+  if (details && !selected.size) details.open = false;
+  const names = byId(`${prefix}-names`);
+  names.textContent = [...selected].map((id) => `${labels.get(id) || id}${hidden.has(id) ? "（已隐藏）" : ""}`).join("\n");
+}
+
+function accessUserLabel(user) {
+  return user.display_name && user.username ? `${user.display_name}（${user.username}）` : user.display_name || user.username || user.user_id || user.id;
+}
+
+function hasUnsavedAccessChanges() {
+  if (loggingOut || state?.user?.role !== "owner") return false;
+  if (modelAccessDefaultDraft !== null || byId("model-access-default-form")?.elements?.reason?.value.trim() ||
+      byId("model-access-users-form")?.elements?.reason?.value.trim() || byId("user-upstream-reason")?.value.trim()) return true;
+  if (!userUpstreamReady || !userUpstreamSnapshot) return false;
+  const draft = userUpstreamDraft();
+  return userUpstreamBatchPlan(userUpstreamSnapshot, draft.userIDs, draft.action, draft.accountIDs, draft.providers).changes.length > 0;
+}
+
 function userUpstreamMessage(message = "", kind = "error") {
   const node = byId("user-upstream-message");
   if (!node) return;
@@ -5081,6 +5186,7 @@ function resetUserUpstreamAccess() {
   userUpstreamUsers = [];
   userUpstreamSnapshot = null;
   userUpstreamSaving = null;
+  userUpstreamConflict = false;
   userUpstreamSelectedUsers.clear();
   userUpstreamSelectedAccounts.clear();
   for (const id of ["user-upstream-user-search", "user-upstream-account-search", "user-upstream-reason"]) {
@@ -5146,7 +5252,7 @@ function userUpstreamBatchPlan(snapshot, userIDs, action, accountIDs, providers)
     }
   }
   const targets = upstreamScopeProviders.filter((provider) => action === "all" ? providers.includes(provider) : selected.has(provider));
-  const plan = {providers: targets, changes: [], unchanged: 0, converted: 0, emptied: 0};
+  const plan = {providers: targets, changes: [], unchanged: 0, converted: 0, emptied: 0, changedPairs: 0};
   for (const userID of userIDs) {
     for (const provider of targets) {
       const previous = userUpstreamRule(snapshot, userID, provider);
@@ -5165,6 +5271,10 @@ function userUpstreamBatchPlan(snapshot, userIDs, action, accountIDs, providers)
         continue;
       }
       plan.changes.push({user_id: userID, provider, previous, next});
+      const total = snapshot.providers.find((row) => row.provider === provider).accounts.length;
+      const before = previous.mode === "all" ? total : previous.account_ids.length;
+      const after = next.mode === "all" ? total : next.account_ids.length;
+      plan.changedPairs += Math.abs(after - before);
       if (previous.mode === "all" && next.mode === "selected") plan.converted++;
       if (next.mode === "selected" && !next.account_ids.length) plan.emptied++;
     }
@@ -5197,6 +5307,16 @@ function userUpstreamPreviewText(draft, plan) {
 
 function userUpstreamUserMatches() {
   return matchingUsers(byId("user-upstream-user-search")?.value || "", userUpstreamUsers);
+}
+
+function userUpstreamImpact(draft, plan) {
+  if (!plan?.changes.length) return "";
+  const hiddenUsers = hiddenAccessIDs(draft.userIDs, userUpstreamUserMatches().map((user) => user.id)).length;
+  const hiddenAccounts = hiddenAccessIDs(draft.accountIDs, userUpstreamAccountMatches().map((account) => account.id)).length;
+  const types = plan.providers.map((provider) => upstreamScopeProviderNames[provider]).join("、");
+  const scope = draft.action === "all" ? `恢复 ${types} 全部账号，忽略账号勾选` : `${draft.accountIDs.length} 个账号（${types}）`;
+  const hidden = hiddenUsers || hiddenAccounts ? `，含搜索隐藏的 ${hiddenUsers} 人${draft.action === "all" ? "" : `、${hiddenAccounts} 个账号`}` : "";
+  return `范围为 ${draft.userIDs.length} 人，${scope}${hidden}。预计${draft.action === "disable" ? "禁用" : "启用"} ${plan.changedPairs} 项用户与账号权限。`;
 }
 
 function userUpstreamAccountMatches() {
@@ -5241,6 +5361,11 @@ function syncUserUpstreamControls() {
   }
   const userMatches = userUpstreamReady ? userUpstreamUserMatches() : [];
   const accountMatches = userUpstreamReady ? userUpstreamAccountMatches() : [];
+  syncAccessReview("user-upstream-user", userUpstreamSelectedUsers, userMatches.map((user) => user.id),
+    new Map(userUpstreamUsers.map((user) => [user.id, accessUserLabel(user)])), locked);
+  syncAccessReview("user-upstream-account", userUpstreamSelectedAccounts, accountMatches.map((account) => account.id),
+    new Map((userUpstreamSnapshot?.providers || []).flatMap((row) => row.accounts.map((account) =>
+      [account.id, `${upstreamScopeProviderNames[row.provider]} · ${upstreamAccountLabel(account)} · ${account.email_masked || account.id}`]))), locked, draft.action === "all");
   syncUserUpstreamSelectAll("user-upstream-user-select-all", userMatches, userUpstreamSelectedUsers);
   syncUserUpstreamSelectAll("user-upstream-account-select-all", accountMatches, userUpstreamSelectedAccounts);
   if (byId("user-upstream-user-select-all")) byId("user-upstream-user-select-all").disabled = locked || !userMatches.length;
@@ -5256,10 +5381,12 @@ function syncUserUpstreamControls() {
     preview.dataset.warning = String(Boolean(plan?.converted || plan?.emptied));
   }
   const refresh = byId("user-upstream-refresh");
+  const impact = byId("user-upstream-impact");
+  if (impact) impact.textContent = userUpstreamConflict ? "当前权限已变化。请先刷新账号与设置，再核对预计变更。" : userUpstreamImpact(draft, plan);
   if (refresh) refresh.disabled = !owner || userUpstreamLoading || Boolean(userUpstreamSaving);
   const submit = byId("user-upstream-submit");
   if (submit) {
-    submit.disabled = locked || !plan?.changes.length;
+    submit.disabled = locked || userUpstreamConflict || !plan?.changes.length;
     submit.textContent = userUpstreamSaving ? "保存中…" : "执行批量操作";
   }
   byId("user-upstream-batch-form")?.setAttribute("aria-busy", String(Boolean(userUpstreamSaving)));
@@ -5377,6 +5504,8 @@ async function loadUserUpstreamAccess() {
     userUpstreamUsers = users.users.filter((user) => user.status !== "pending");
     userUpstreamSnapshot = snapshot;
     userUpstreamReady = true;
+    const recheck = userUpstreamConflict || Boolean(byId("user-upstream-reason")?.value.trim());
+    userUpstreamConflict = false;
     // Selections survive a refresh unless their user or account is gone.
     const userIDs = new Set(userUpstreamUsers.map((user) => user.id));
     const accountIDs = userUpstreamAccountProviders(snapshot);
@@ -5384,6 +5513,7 @@ async function loadUserUpstreamAccess() {
     for (const id of userUpstreamSelectedUsers) if (!userIDs.has(id)) { userUpstreamSelectedUsers.delete(id); pruned = true; }
     for (const id of userUpstreamSelectedAccounts) if (!accountIDs.has(id)) { userUpstreamSelectedAccounts.delete(id); pruned = true; }
     userUpstreamMessage(pruned ? "部分已选用户或账号已不存在，已从选择中移除。" : "", "ok");
+    if (recheck) setLocalMessage(byId("user-upstream-batch-form"), "已加载最新权限并保留操作原因，请核对当前权限和预计变更后再提交。", "ok");
     renderUserUpstreamAccess();
   } catch (error) {
     if (current()) userUpstreamMessage(`账号权限加载失败：${friendlyError(error)}${userUpstreamReady ? "；已保留上次加载的数据和选择。" : ""}`);
@@ -5397,14 +5527,16 @@ async function loadUserUpstreamAccess() {
 
 async function saveUserUpstreamBatch(form) {
   const identityCurrent = groupIdentityCurrent();
-  if (!identityCurrent() || !userUpstreamReady || userUpstreamLoading || userUpstreamSaving) return;
+  if (!identityCurrent() || !userUpstreamReady || userUpstreamLoading || userUpstreamSaving || userUpstreamConflict) return;
   const draft = userUpstreamDraft();
   if (!["enable", "disable", "all"].includes(draft.action)) { setLocalMessage(form, "请选择有效的批量操作。"); return; }
   const reason = byId("user-upstream-reason").value.trim();
   const plan = userUpstreamBatchPlan(userUpstreamSnapshot, draft.userIDs, draft.action, draft.accountIDs, draft.providers);
   if (!plan.changes.length) { setLocalMessage(form, userUpstreamPreviewText(draft, plan)); return; }
   if (!reason) { setLocalMessage(form, "必须填写操作原因。"); return; }
-  if ((plan.converted || plan.emptied) && !window.confirm(`${userUpstreamPreviewText(draft, plan)}\n确定继续？`)) return;
+  const hidden = hiddenAccessIDs(draft.userIDs, userUpstreamUserMatches().map((user) => user.id)).length ||
+    hiddenAccessIDs(draft.accountIDs, userUpstreamAccountMatches().map((account) => account.id)).length;
+  if ((plan.converted || plan.emptied || hidden) && !window.confirm(`${userUpstreamImpact(draft, plan)}\n${userUpstreamPreviewText(draft, plan)}\n确定继续？`)) return;
   const payload = {user_ids: draft.userIDs, action: draft.action, account_ids: draft.accountIDs, providers: draft.providers, reason};
   const operation = {payload};
   const sequence = userUpstreamSequence;
@@ -5429,7 +5561,8 @@ async function saveUserUpstreamBatch(form) {
     setLocalMessage(form, `已更新 ${Number(result.changed_count) || 0} 项设置；已有会话的下一次请求使用新权限，正在执行的请求继续完成。`, "ok");
   } catch (error) {
     if (current()) {
-      setLocalMessage(form, error.status === 409
+      userUpstreamConflict = error.status === 409;
+      setLocalMessage(form, userUpstreamConflict
         ? "用户或账号已变化，请刷新后重试；输入已保留。"
         : `保存未确认：${friendlyError(error)}；输入已保留，请核对后重试。`);
     }
@@ -5450,6 +5583,13 @@ function selectUserUpstreamMatches(selected, matches, checked) {
 }
 
 function bindUserUpstreamAccess() {
+  for (const [prefix, selected, matches] of [["user-upstream-user", userUpstreamSelectedUsers, userUpstreamUserMatches],
+    ["user-upstream-account", userUpstreamSelectedAccounts, userUpstreamAccountMatches]]) {
+    byId(`${prefix}-remove-hidden`)?.addEventListener("click", () => {
+      const hidden = hiddenAccessIDs(selected, matches().map((item) => item.id));
+      selectUserUpstreamMatches(selected, hidden.map((id) => ({id})), false);
+    });
+  }
   byId("user-upstream-refresh")?.addEventListener("click", () => loadUserUpstreamAccess());
   byId("user-upstream-user-search")?.addEventListener("input", () => { renderUserUpstreamUsers(); syncUserUpstreamControls(); });
   byId("user-upstream-account-search")?.addEventListener("input", () => { renderUserUpstreamAccounts(); syncUserUpstreamControls(); });
@@ -6536,6 +6676,7 @@ function resetBillingPlans() {
   billingRefundDraft = null;
   billingPlanEdit = null;
   billingPlanOperation = null;
+  clearPlanDraft("billing");
   billingPlanScopes = null;
   billingPlanScopeCandidates = [];
   billingPlanScopeEdit = null;
@@ -6618,7 +6759,7 @@ function syncBillingPlanControls() {
     const button = byId("billing-" + kind + "-submit");
     if (!button) continue;
     button.disabled = Boolean(pending?.busy) || Boolean(pending && !matches) || (kind === "plan"
-      ? !owner || !matches && !billingPlanEdit?.delete && !billingPlanChannelsReady : !billingSourceReady() || kind === "refund" && !matches && !billingRefundDraft?.quote);
+      ? !owner || Boolean(form.planDraft?.conflict) || !matches && !billingPlanEdit?.delete && !billingPlanChannelsReady : !billingSourceReady() || kind === "refund" && !matches && !billingRefundDraft?.quote);
     button.textContent = matches ? pending.busy ? "正在确认结果…" : "重试原操作" : kind === "plan"
       ? billingPlanEdit?.delete ? "确认删除" : billingPlanEdit ? "保存套餐" : "创建套餐"
       : kind === "refund" ? "确认退款" : billingPurchaseDraft?.kind === "renewal" ? "确认续费" : "确认购买";
@@ -7639,7 +7780,8 @@ async function loadBillingPlanChannels(plan) {
   const sequence = ++billingPlanChannelSequence;
   const dialog = byId("billing-plan-dialog");
   const current = () => identity() && sequence === billingPlanChannelSequence && dialog.open;
-  const select = byId("billing-plan-form").elements.channel_id;
+  const form = byId("billing-plan-form");
+  const select = form.elements.channel_id;
   billingPlanChannelsReady = false;
   hide("billing-plan-channel-retry");
   select.replaceChildren(element("option", {text: "正在加载渠道…", attributes: {value: ""}}));
@@ -7650,6 +7792,7 @@ async function loadBillingPlanChannels(plan) {
     select.replaceChildren(element("option", {text: "请选择渠道", attributes: {value: ""}}), ...channels.map((channel) =>
       element("option", {text: channel.name, attributes: {value: channel.id}})));
     select.value = plan ? plan.channel_id || plan.channel?.id || "" : channels.find((channel) => channel.is_default)?.id || "";
+    if (form.planDraft) form.planDraft.channel = select.value;
     billingPlanChannelsReady = channels.length > 0;
     if (!billingPlanChannelsReady) throw new Error("渠道列表为空。");
   } catch (error) {
@@ -7705,6 +7848,168 @@ function readBillingPlanAmountTiers() {
   return tiers.sort((left, right) => decimalUnits(left.threshold_usd) < decimalUnits(right.threshold_usd) ? -1 : 1);
 }
 
+// Keep the baseline on this editor only. Channels and model pickers load
+// separately, so their arrival must not mark the form dirty or erase typing.
+function planEditorFields(prefix) {
+  const fields = byId(`${prefix}-plan-form`).elements;
+  const values = ["name", "price_usd", "allowance_usd", "tier", "period_days", "active", "purchase_limit", "description",
+    "pricing_mode", "min_period_count", "reason"].map((name) => fields[name]?.value);
+  if (prefix === "seller") values.push(fields.use_own_quota.checked);
+  else values.push(all(".billing-plan-tier-row", byId("billing-plan-amount-tiers")).map((row) =>
+    [row.querySelector(".tier-threshold").value, row.querySelector(".tier-multiplier").value]));
+  return JSON.stringify(values);
+}
+
+function beginPlanDraft(prefix) {
+  const userID = state.user.id;
+  const identity = prefix === "billing" ? billingOwnerCurrent() : mySellerPlansCurrent();
+  byId(`${prefix}-plan-form`).planDraft = {
+    current: () => identity() && userID === state?.user?.id,
+    fields: planEditorFields(prefix),
+  };
+  const panel = byId(`${prefix}-plan-conflict`);
+  panel.replaceChildren();
+  panel.classList.add("hidden");
+  byId(`${prefix}-plan-submit`).disabled = false;
+}
+
+function clearPlanDraft(prefix) {
+  const form = byId(`${prefix}-plan-form`);
+  if (!form?.planDraft) return;
+  form.planDraft = null;
+  form.reset();
+  const models = byId(`${prefix}-plan-models`);
+  models.modelPickerRequest = null;
+  models.modelPicker = null;
+  models.replaceChildren();
+  byId(`${prefix}-plan-conflict`).replaceChildren();
+  byId(`${prefix}-plan-conflict`).classList.add("hidden");
+}
+
+function planDraftChanged(prefix) {
+  const form = byId(`${prefix}-plan-form`), draft = form?.planDraft;
+  if (!draft?.current() || !byId(`${prefix}-plan-dialog`).open) return false;
+  if (draft.fields !== planEditorFields(prefix)) return true;
+  if (prefix === "billing" && billingPlanChannelsReady && form.elements.channel_id.value !== draft.channel) return true;
+  const picker = byId(`${prefix}-plan-models`).modelPicker;
+  return Boolean(picker?.initialValues && JSON.stringify(picker.values().sort()) !== JSON.stringify(picker.initialValues));
+}
+
+function planDraftOperation(prefix) {
+  if (prefix === "billing") return billingPlanOperation?.kind === "plan" && billingPlanOperation.method !== "DELETE" ? billingPlanOperation : null;
+  return sellerPlanOperation?.editor ? sellerPlanOperation : null;
+}
+
+function hasUnsavedPlanEdits() {
+  return ["billing", "seller"].some((prefix) => {
+    const operation = planDraftOperation(prefix);
+    return planDraftChanged(prefix) || Boolean(operation && !loggingOut && operation.userID === state?.user?.id &&
+      operation.generation === identityGeneration);
+  });
+}
+
+function bindPlanDraftGuard(prefix) {
+  const dialog = byId(`${prefix}-plan-dialog`);
+  const guard = (event) => {
+    const operation = planDraftOperation(prefix);
+    // An uncertain write can be resumed after closing this dialog.
+    if (operation) {
+      if (operation.uncertain && !operation.busy) return;
+    } else if (!planDraftChanged(prefix) || window.confirm("套餐有未保存的修改，关闭后将丢失。确定放弃修改并关闭？")) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  dialog.addEventListener("cancel", guard);
+  dialog.addEventListener("click", (event) => {
+    if (event.target.closest("[data-close]")) guard(event);
+  }, true);
+  dialog.addEventListener("close", () => {
+    if (!dialog.open && !planDraftOperation(prefix)?.uncertain) clearPlanDraft(prefix);
+  });
+}
+
+function applyPlanEditVersion(payload, edit) {
+  payload.version = edit.version;
+  // Limit-only changes do not advance version. Compare only when editing it.
+  const originalLimit = planPurchaseLimit(edit);
+  if (payload.purchase_limit === originalLimit) delete payload.purchase_limit;
+  else payload.expected_purchase_limit = originalLimit;
+}
+
+function isPlanEditConflict(error) {
+  return error.status === 404 || error.status === 409 && (!error.code || error.code === "billing_plan_changed");
+}
+
+function planComparisonValues(plan, seller) {
+  const pricing = plan.amount_tiers?.length ? plan.amount_tiers.map((tier) =>
+    `超过 ${editablePlanDecimal(tier.threshold_usd)} USD 为 ${editablePlanDecimal(tier.multiplier)} 倍`).join("，")
+    : `每期 ${editablePlanDecimal(plan.price_usd)} USD，额度 ${editablePlanDecimal(plan.allowance_usd)} USD`;
+  const period = {day: "日 · 24 小时", week: "周 · 7 天", month: "月 · 31 天"}[plan.tier] || `自定义 · ${plan.period_days} 天`;
+  const values = {"套餐名称": plan.name, "周期": period, "定价与额度": pricing,
+    "适用模型": billingModelText([...billingModels(plan)].sort()), "限购": planPurchaseLimit(plan) ? `${planPurchaseLimit(plan)} 份` : "不限购",
+    [seller ? "上架意向" : "上架状态"]: plan.active ? "上架" : "下架"};
+  if (seller) return {...values, "套餐说明": plan.description || "无", "使用自己的额度": plan.use_own_quota ? "是" : "否"};
+  const channelID = plan.channel_id || plan.channel?.id;
+  const channelName = plan.channel?.name || all("option", byId("billing-plan-form").elements.channel_id).find((option) => option.value === channelID)?.textContent;
+  return {...values, "渠道": channelName || channelID, "最低购买周期数": `${plan.min_period_count || 1} 期`};
+}
+
+async function showPlanEditConflict(prefix, edit, operation) {
+  const form = byId(`${prefix}-plan-form`), draft = form.planDraft;
+  const seller = prefix === "seller";
+  const current = () => draft && form.planDraft === draft && draft.current() && byId(`${prefix}-plan-dialog`).open;
+  if (!edit || !current()) return;
+  draft.conflict = true;
+  byId(`${prefix}-plan-submit`).disabled = true;
+  const panel = byId(`${prefix}-plan-conflict`);
+  panel.classList.remove("hidden");
+  panel.replaceChildren(element("strong", {text: "套餐已变化，修改未保存。正在读取最新版本…"}));
+  panel.focus?.();
+  const retry = element("button", {type: "button", className: "secondary", text: "重新读取"});
+  retry.addEventListener("click", () => showPlanEditConflict(prefix, edit, operation));
+  const actions = element("div", {className: "actions"}, retry);
+  try {
+    const result = await api(seller ? "/admin/me/plans" : "/admin/billing/plans?include_inactive=true", undefined, current);
+    if (!current()) return;
+    if (!Array.isArray(result?.plans)) throw new Error("套餐列表格式异常。");
+    const latest = result.plans.find((plan) => plan.id === edit.id);
+    if (!latest) {
+      panel.replaceChildren(element("p", {text: "此套餐已被删除或不可见。草稿保留在本页，请复制需要的内容后再关闭。"}), actions);
+      return;
+    }
+    const limitChanged = planPurchaseLimit(latest) !== planPurchaseLimit(edit);
+    if (!Number.isSafeInteger(latest.version) || latest.version < edit.version ||
+        (latest.version === edit.version && !limitChanged)) throw new Error("暂未读到更新的套餐版本。");
+    const original = planComparisonValues({purchase_limit: edit.purchase_limit, ...JSON.parse(operation.body)}, seller);
+    const updated = planComparisonValues(latest, seller);
+    const differences = element("dl");
+    for (const [label, value] of Object.entries(updated)) {
+      if (original[label] === value) continue;
+      differences.append(element("dt", {text: label}),
+        element("dd", {}, element("small", {text: "本次提交"}), element("span", {text: original[label]})),
+        element("dd", {}, element("small", {text: "最新版本"}), element("span", {text: value})));
+    }
+    const reload = element("button", {type: "button", text: "载入最新版本"});
+    reload.addEventListener("click", () => {
+      if (!current() || !window.confirm("载入最新版本会放弃当前草稿。确定继续？")) return;
+      if (seller) openSellerPlanEditor(latest);
+      else openBillingPlanEditor(latest);
+      if (differences.children.length) {
+        panel.replaceChildren(element("details", {}, element("summary", {text: "查看上次提交与当前版本的差异"}), differences));
+        panel.classList.remove("hidden");
+      }
+      form.elements.name.focus?.();
+    });
+    actions.append(reload);
+    const title = latest.version === edit.version ? "套餐限购数已变化，修改未保存。" : `套餐已从版本 ${edit.version} 更新到 ${latest.version}，修改未保存。`;
+    panel.replaceChildren(element("strong", {text: title}),
+      element("p", {text: "草稿仍在上方。载入最新版本后，可参考本次提交的差异重新编辑。"}),
+      differences.children.length ? differences : element("p", {text: "本次提交的配置与最新版本一致。"}), actions);
+  } catch (error) {
+    if (current()) panel.replaceChildren(element("p", {text: `修改未保存，草稿已保留。读取最新版本失败：${friendlyError(error)}`}), actions);
+  }
+}
+
 function openBillingPlanEditor(plan = null, deleting = false) {
   if (loggingOut || state?.user?.role !== "owner" || billingPlanOperation) return;
   billingPlanEdit = plan ? {...plan, delete: deleting} : null;
@@ -7726,6 +8031,7 @@ function openBillingPlanEditor(plan = null, deleting = false) {
   hide("billing-plan-channel-retry");
   byId("billing-plan-channel-help").classList.toggle("hidden", deleting);
   setLocalMessage(form);
+  if (!deleting) beginPlanDraft("billing");
   syncBillingPlanControls();
   byId("billing-plan-dialog").showModal();
   loadFormModelPicker("billing-plan-models", "manageable", billingModels(plan), {families: true});
@@ -7844,6 +8150,7 @@ async function submitBillingPlan() {
   }
   if (state?.user?.role !== "owner" || loggingOut) return;
   const form = byId("billing-plan-form"), data = new FormData(form);
+  if (form.planDraft?.conflict || form.planDraft && !form.planDraft.current()) return;
   if (billingPlanEdit?.delete) {
     billingPlanOperation = makeBillingPlanOperation("plan", `/admin/billing/plans/${encodeURIComponent(billingPlanEdit.id)}`, "DELETE", {version: billingPlanEdit.version, reason: billingReason(form)});
     await executeBillingPlanOperation(billingPlanOperation);
@@ -7864,7 +8171,7 @@ async function submitBillingPlan() {
     billingPlanTotal(payload.allowance_usd, 1);
   }
 
-  if (billingPlanEdit) payload.version = billingPlanEdit.version;
+  if (billingPlanEdit) applyPlanEditVersion(payload, billingPlanEdit);
   billingPlanOperation = makeBillingPlanOperation("plan", `/admin/billing/plans${billingPlanEdit ? `/${encodeURIComponent(billingPlanEdit.id)}` : ""}`,
     billingPlanEdit ? "PUT" : "POST", payload);
   await executeBillingPlanOperation(billingPlanOperation);
@@ -7898,10 +8205,15 @@ async function executeBillingPlanOperation(operation) {
   setLocalMessage(form);
   syncBillingPlanControls();
   try {
-    const result = await sensitiveAction(() => {
+    const result = await sensitiveAction(async () => {
       if (!allowed()) throw new Error("登录身份或查看的用户已变化，操作已停止。");
       operation.sent = true;
-      return api(operation.path, {method: operation.method, body: operation.body}, current);
+      try {
+        return await api(operation.path, {method: operation.method, body: operation.body}, current);
+      } catch (error) {
+        if (error.code === "recent_identity_verification_required" && allowed()) operation.sent = false;
+        throw error;
+      }
     }, allowed);
     if (!billingPlanOperationCurrent(operation)) return;
     const plan = result?.plan || (kind === "plan" ? result : null);
@@ -7932,10 +8244,13 @@ async function executeBillingPlanOperation(operation) {
     if (uncertain) {
       operation.uncertain = true;
       if (renewal) operation.reason ||= friendlyError(error);
-      setLocalMessage(form, `结果尚未确认：${friendlyError(error)} 原请求和操作 ID 已保留，仅可重试原操作。请勿刷新或关闭整个页面。`);
+      setLocalMessage(form, `结果尚未确认：${friendlyError(error)} 原请求和操作 ID 已保留，仅可重试原操作。请勿刷新或关闭整个页面。`, "pending");
     } else {
       billingPlanOperation = null;
-      if (error.status === 409 || error.status === 404) {
+      if (kind === "plan" && operation.method !== "DELETE") {
+        if (operation.method === "PUT" && isPlanEditConflict(error)) await showPlanEditConflict("billing", billingPlanEdit, operation);
+        else setLocalMessage(form, friendlyError(error));
+      } else if (error.status === 409 || error.status === 404) {
         dialog.close();
         await refreshBillingPlanData();
         messageForOperation(kind === "refund" ? `退款未执行：${friendlyError(error)} 请重新获取报价并确认。`
@@ -7955,13 +8270,15 @@ function resumeBillingPlanOperation() {
   if (!billingPlanOperationCurrent(operation) || (operation.kind !== "plan" && selectedBillingUserID() !== operation.userID)) return;
   const dialog = byId(`billing-${billingPlanOperationKind(operation.kind)}-dialog`);
   if (operation.renewal && operation.uncertain) {
-    setLocalMessage(byId("billing-purchase-form"), `续费结果待确认。${operation.reason} 重试将沿用原订单，已入账的续费不会重复扣款。`);
+    setLocalMessage(byId("billing-purchase-form"), `续费结果待确认。${operation.reason} 重试将沿用原订单，已入账的续费不会重复扣款。`, "pending");
   }
   if (!dialog.open) dialog.showModal();
   syncBillingPlanControls();
 }
 
 function bindBillingPlanUI() {
+  bindPlanDraftGuard("billing");
+  bindPlanDraftGuard("seller");
   byId("billing-plan-create")?.addEventListener("click", () => openBillingPlanEditor());
   byId("billing-plan-channel-retry")?.addEventListener("click", () => loadBillingPlanChannels(billingPlanEdit));
   byId("billing-plan-form")?.elements.pricing_mode.addEventListener("change", (event) => {
@@ -8018,6 +8335,30 @@ function billingBatchMatches() {
   return matchingUsers(byId("billing-batch-search").value, billingUsers);
 }
 
+// A search only changes the rows on screen. Keep the complete selection
+// available for review before either a membership change or a billing batch.
+function renderUserSelection(prefix, selected, visibleIDs, locked, members = null) {
+  const hidden = selected.filter((user) => !visibleIDs.has(user.id)).length;
+  const count = byId(`${prefix}-selected-count`);
+  count.textContent = `已选 ${selected.length} 人 · 当前可见 ${selected.length - hidden} 人 · 隐藏 ${hidden} 人`;
+  count.dataset.hidden = String(hidden > 0);
+  const clear = byId(`${prefix}-clear-hidden`);
+  clear.classList.toggle("hidden", !hidden);
+  clear.disabled = locked || !hidden;
+  const review = byId(`${prefix}-selected`);
+  if (!selected.length) review.open = false;
+  review.classList.toggle("hidden", !selected.length);
+  byId(`${prefix}-selected-users`).replaceChildren(...selected.map((user) =>
+    element("li", {}, element("span", {text: billingCashName(user)}),
+      members ? element("span", {text: members.has(user.id) ? " · 可移除" : " · 可加入"}) : null,
+      visibleIDs.has(user.id) ? null : element("strong", {text: " · 已隐藏"}))));
+}
+
+function removeHiddenUsers(selectedIDs, matches) {
+  const visible = new Set(matches.map((user) => user.id));
+  for (const id of selectedIDs) if (!visible.has(id)) selectedIDs.delete(id);
+}
+
 function syncBillingBatchControls() {
   const owner = !loggingOut && state?.user?.role === "owner";
   const locked = !owner || !billingBatchUsersReady || Boolean(billingBatch);
@@ -8040,7 +8381,8 @@ function syncBillingBatchControls() {
   byId("billing-batch-clear-selection").disabled = locked || billingBatchSelectedIDs.size === 0;
   byId("billing-batch-refresh-users").disabled = !owner || billingBatchRefreshing || Boolean(billingBatch?.running);
   byId("billing-batch-refresh-users").textContent = billingBatchRefreshing ? "刷新中…" : "刷新账务数据";
-  byId("billing-batch-selected-count").textContent = `已选 ${billingBatchSelectedIDs.size} 位用户`;
+  const selected = billingBatch ? billingBatch.items.map((item) => item.user) : billingUsers.filter((user) => billingBatchSelectedIDs.has(user.id));
+  renderUserSelection("billing-batch", owner ? selected : [], new Set(matches.map((user) => user.id)), locked);
   const preview = billingBatch?.phase === "preview";
   const running = Boolean(billingBatch?.running);
   byId("billing-batch-start").disabled = !owner || !billingBatchUsersReady || !preview || running;
@@ -8074,6 +8416,13 @@ function clearBillingBatchSelection() {
   if (loggingOut || state?.user?.role !== "owner" || !billingBatchUsersReady || billingBatch) return;
   billingBatchSelectedIDs.clear();
   renderBillingBatchUsers();
+}
+
+function clearHiddenBillingBatchUsers() {
+  if (loggingOut || state?.user?.role !== "owner" || !billingBatchUsersReady || billingBatch) return;
+  removeHiddenUsers(billingBatchSelectedIDs, billingBatchMatches());
+  renderBillingBatchUsers();
+  byId("billing-batch-search").focus();
 }
 
 function billingBatchIdentity(user) {
@@ -8158,11 +8507,12 @@ function prepareBillingBatch(event, kind) {
     payload = {name: String(data.get("name") || "").trim(), tier, period_days: billingFormPeriodDays(form), model_ids: selectedPickerModels("billing-batch-models"), quota_usd: billingBatchAmount(data.get("quota_usd")), period_count: billingPeriodCount(form), reason};
     if (!payload.name) throw new Error("请输入订阅名称。");
   } else throw new Error("批量操作类型无效。");
+  const visible = new Set(billingBatchMatches().map((user) => user.id));
   billingBatch = {
     kind, tier, payload: Object.freeze(payload), actorUserID: state.user.id,
     generation: billingBatchGeneration, phase: "preview", running: false, message: "",
     items: selected.map((user) => ({
-      user: Object.freeze({...user}), operationID: crypto.randomUUID(), status: "pending", message: "",
+      user: Object.freeze({...user}), hidden: !visible.has(user.id), operationID: crypto.randomUUID(), status: "pending", message: "",
     })),
   };
   renderBillingBatchResult();
@@ -8192,13 +8542,15 @@ function renderBillingBatchResult() {
   const specification = batch.kind === "recharge"
     ? `每人 ${batch.payload.cny_amount} CNY，合计 ${billingBatchTotal(batch.payload.cny_amount, count)} CNY。各笔充值按入账时的汇率换算。`
     : `${billingTiers.find((tier) => tier.id === batch.tier).label}：每人每周期 ${batch.payload.quota_usd} USD，${batch.payload.period_count === 0 ? "无限期" : `共 ${batch.payload.period_count} 个周期`}。\n为每位用户新增一个独立订阅，已有订阅继续有效。`;
-  byId("billing-batch-summary").textContent = `${action} · ${count} 位用户\n${specification}\n操作原因：${batch.payload.reason}`;
+  const hidden = batch.items.filter((item) => item.hidden).length;
+  const scope = hidden ? `，含预览时被搜索隐藏的 ${hidden} 人` : "";
+  byId("billing-batch-summary").textContent = `${action} · ${count} 位用户${scope}\n${specification}\n操作原因：${batch.payload.reason}`;
   const counts = {pending: 0, running: 0, success: 0, failed: 0, unknown: 0};
   const labels = {pending: "待处理", running: "处理中", success: "成功", failed: "失败", unknown: "结果待确认"};
   const rows = batch.items.map((item) => {
     counts[item.status]++;
     return element("tr", {},
-      element("td", {}, billingBatchIdentity(item.user)),
+      element("td", {}, billingBatchIdentity(item.user), item.hidden ? element("small", {text: "预览时已隐藏"}) : null),
       element("td", {}, element("span", {className: "billing-batch-status", text: labels[item.status], dataset: {status: item.status}})),
       element("td", {text: item.message || (batch.phase === "preview" ? "确认后执行" : "等待处理")}));
   });
@@ -8673,8 +9025,52 @@ async function changeBillingLedgerPage(offset) {
   announce("账务流水已更新。");
 }
 
+function resetModelAccess() {
+  modelAccessModels = [];
+  modelAccessSnapshot = null;
+  if (modelAccessSaving) setBusy(modelAccessSaving.button, false);
+  modelAccessSaving = null;
+  modelAccessDefaultDraft = null;
+  modelAccessConflict = false;
+  modelAccessSelectedModels.clear();
+  modelAccessSelectedUsers.clear();
+  modelAccessSelectionInitialized = false;
+  byId("model-access-controls").disabled = false;
+  byId("model-access-refresh").disabled = false;
+  byId("model-access-default-form").reset();
+  byId("model-access-users-form").reset();
+  setLocalMessage(byId("model-access-default-form"));
+  setLocalMessage(byId("model-access-users-form"));
+  byId("model-access-default-impact").textContent = "";
+  byId("model-access-users-impact").textContent = "";
+  byId("model-access-user-search").value = "";
+  byId("model-access-user-rows").replaceChildren();
+  byId("model-access-model-select").replaceChildren();
+  for (const prefix of ["model-access-user", "model-access-model"]) syncAccessReview(prefix, new Set(), [], new Map(), true);
+  hide("model-access-models-retry");
+  hide("model-access-users-retry");
+}
+
 function selectedModelAccessModels() {
   return modelAccessModels.filter((item) => modelAccessSelectedModels.has(item.model)).map((item) => item.model);
+}
+
+function visibleModelAccessIDs() {
+  return all(".model-picker-choice:not([hidden]) .model-picker-checkbox", byId("model-access-model-select")).map((input) => input.value);
+}
+
+function syncModelAccessReview() {
+  const selected = selectedModelAccessModels();
+  syncAccessReview("model-access-model", new Set(selected), visibleModelAccessIDs(), new Map(), Boolean(modelAccessSaving));
+}
+
+function modelAccessUserPlan(users, selection = null) {
+  const targets = selection ? users.filter((user) => selection.has(user.user_id)) : users;
+  const disable = targets.reduce((count, user) => count + user.enabled_count, 0);
+  const total = targets.reduce((count, user) => count + user.model_count, 0);
+  const enabledUsers = targets.filter((user) => user.enabled_count < user.model_count).length;
+  const disabledUsers = targets.filter((user) => user.enabled_count > 0).length;
+  return {users: targets.length, total, enable: total - disable, disable, enabledUsers, disabledUsers};
 }
 
 function syncModelAccessSelection() {
@@ -8682,16 +9078,25 @@ function syncModelAccessSelection() {
   const selected = checkboxes.filter((input) => input.checked).length;
   const models = selectedModelAccessModels().length;
   const users = modelAccessSelectedUsers.size;
-  const ready = modelAccessSnapshot?.current() && modelAccessSnapshot.users.length > 0;
+  const rows = modelAccessSnapshot?.current() ? modelAccessSnapshot.users : [];
+  const ready = rows.length > 0 && !modelAccessConflict;
+  const plan = modelAccessUserPlan(rows, modelAccessSelectedUsers);
+  const everyone = modelAccessUserPlan(rows);
   const selectAll = byId("model-access-select-all");
   selectAll.disabled = !ready || checkboxes.length === 0;
   selectAll.checked = checkboxes.length > 0 && selected === checkboxes.length;
   selectAll.indeterminate = selected > 0 && selected < checkboxes.length;
   byId("model-access-selected-count").textContent = `已选 ${formatInteger(models)} 个模型 × ${formatInteger(users)} 位用户 · ${formatInteger(models * users)} 项权限`;
-  byId("model-access-enable-selected").disabled = !ready || !users;
-  byId("model-access-disable-selected").disabled = !ready || !users;
-  byId("model-access-enable-all").disabled = !ready;
-  byId("model-access-disable-all").disabled = !ready;
+  syncAccessReview("model-access-user", rows.length ? modelAccessSelectedUsers : new Set(), checkboxes.map((input) => input.value),
+    new Map(rows.map((user) => [user.user_id, accessUserLabel(user)])), !ready || Boolean(modelAccessSaving));
+  const describe = (label, value) => `${label} ${value.users} 人，预计可启用 ${value.enable} 项，或禁用 ${value.disable} 项。`;
+  byId("model-access-users-impact").textContent = ready
+    ? [plan.users ? describe("已选", plan) : "", describe("全部现有用户", everyone) + "全部操作不受搜索或勾选限制。"].filter(Boolean).join("\n")
+    : modelAccessConflict ? "权限已变化，请刷新模型与权限后重新核对。" : "";
+  byId("model-access-enable-selected").disabled = !ready || !plan.enable;
+  byId("model-access-disable-selected").disabled = !ready || !plan.disable;
+  byId("model-access-enable-all").disabled = !ready || !everyone.enable;
+  byId("model-access-disable-all").disabled = !ready || !everyone.disable;
 }
 
 function modelAccessDefaultPlan() {
@@ -8708,7 +9113,7 @@ function syncModelAccessDefault() {
     : enabled === null ? "当前默认值不同，请先选择全部启用或全部禁用。"
     : changed ? `将${enabled ? "启用" : "禁用"} ${formatInteger(changed)} 个模型，${formatInteger(total - changed)} 个保持不变。`
     : "与当前默认值一致，无需保存。";
-  byId("model-access-default-form").querySelector("button[type=submit]").disabled = !changed || !modelAccessSnapshot?.current();
+  byId("model-access-default-form").querySelector("button[type=submit]").disabled = modelAccessConflict || !changed || !modelAccessSnapshot?.current();
 }
 
 function renderModelAccessSummary() {
@@ -8718,14 +9123,16 @@ function renderModelAccessSummary() {
   const enable = byId("model-access-default-enabled"), disable = byId("model-access-default-disabled");
   enable.disabled = disable.disabled = !hasModel;
   // A mixed selection has no preset action. Re-evaluate whenever the model set changes.
-  enable.checked = hasModel && enabledDefaults === selected.length;
-  disable.checked = hasModel && enabledDefaults === 0;
+  enable.checked = hasModel && (modelAccessDefaultDraft ?? (enabledDefaults === selected.length));
+  disable.checked = hasModel && (modelAccessDefaultDraft === null ? enabledDefaults === 0 : !modelAccessDefaultDraft);
+  if (hasModel && !modelAccessDefaultPlan().changed) modelAccessDefaultDraft = null;
   byId("model-access-default-state").textContent = hasModel
     ? `当前默认启用 ${formatInteger(enabledDefaults)} 个，禁用 ${formatInteger(selected.length - enabledDefaults)} 个。`
     : "请选择要管理的模型。";
   byId("model-access-model-count").textContent = `已选 ${formatInteger(selected.length)} / ${formatInteger(modelAccessModels.length)} 个模型`;
   byId("model-access-enabled-count").textContent = hasModel ? formatInteger(selected.reduce((total, item) => total + item.enabled_user_count, 0)) : "—";
   byId("model-access-disabled-count").textContent = hasModel ? formatInteger(selected.reduce((total, item) => total + item.disabled_user_count, 0)) : "—";
+  syncModelAccessReview();
   syncModelAccessDefault();
 }
 
@@ -8776,7 +9183,7 @@ function filterModelAccessUsers() {
         type: "button", className: enabled ? "model-access-toggle" : "secondary model-access-toggle",
         text: enabled ? "启用" : "禁用",
       });
-      button.disabled = enabled ? fullyEnabled : user.enabled_count === 0;
+      button.disabled = modelAccessConflict || (enabled ? fullyEnabled : user.enabled_count === 0);
       button.addEventListener("click", () => {
         if (snapshot.current()) saveModelAccess(button, "selected", enabled, [user.user_id]);
       });
@@ -8806,15 +9213,37 @@ function renderModelAccessModels(result) {
   }
   modelAccessModels = result.models;
   const available = new Set(modelAccessModels.map((item) => item.model));
+  if ([...modelAccessSelectedModels].some((model) => !available.has(model))) {
+    modelAccessDefaultDraft = null;
+    setLocalMessage(byId("model-access-default-form"), "部分已选模型已移出目录。操作原因已保留，请重新核对模型和默认值。");
+  }
   modelAccessSelectedModels = new Set([...modelAccessSelectedModels].filter((model) => available.has(model)));
   if (!modelAccessSelectionInitialized && modelAccessModels.length) {
     modelAccessSelectedModels.add(modelAccessModels[0].model);
     modelAccessSelectionInitialized = true;
   }
   renderModelPicker(byId("model-access-model-select"), modelAccessModels.map((item) => ({id: item.model, group: item.group})), {
-    selected: [...modelAccessSelectedModels], onChange: (values) => { modelAccessSelectedModels = new Set(values); changedModelAccessSelection(); },
+    selected: [...modelAccessSelectedModels], onChange: changeModelAccessModels,
   });
   renderModelAccessSummary();
+}
+
+function changeModelAccessModels(values) {
+  const picker = byId("model-access-model-select").modelPicker;
+  const reason = byId("model-access-default-form").elements.reason;
+  const changed = values.length !== modelAccessSelectedModels.size || values.some((id) => !modelAccessSelectedModels.has(id));
+  if (!changed) return;
+  if (modelAccessSaving || state?.user?.role !== "owner" || loggingOut ||
+      ((modelAccessDefaultDraft !== null || reason.value.trim()) &&
+        !window.confirm("切换模型会放弃未保存的新用户默认值和对应的操作原因。确定切换？"))) {
+    picker.set([...modelAccessSelectedModels]);
+    return;
+  }
+  modelAccessDefaultDraft = null;
+  reason.value = "";
+  modelAccessSelectedModels = new Set(values);
+  picker.set(values);
+  changedModelAccessSelection();
 }
 
 function clearModelAccessRows(message, loading = false) {
@@ -8863,6 +9292,7 @@ async function loadModelAccess() {
   const sequence = ++modelAccessModelsRequestSequence;
   const current = () => identityCurrent() && state.user.role === "owner" && sequence === modelAccessModelsRequestSequence;
   if (!current()) return;
+  byId("model-access-refresh").disabled = true;
   modelAccessUsersRequestSequence++;
   modelAccessModels = [];
   const picker = byId("model-access-model-select");
@@ -8877,6 +9307,12 @@ async function loadModelAccess() {
     const [result, catalog] = await Promise.all([api("/admin/model-access/models", {}, current), modelCatalog("manageable")]);
     if (!current()) return;
     const groups = new Map(catalog.map((item) => [item.id, item.group]));
+    if (modelAccessConflict) {
+      modelAccessConflict = false;
+      for (const id of ["model-access-default-form", "model-access-users-form"]) {
+        setLocalMessage(byId(id), "已刷新权限并保留输入，请重新核对变更范围。", "ok");
+      }
+    }
     renderModelAccessModels({models: result.models.map((item) => ({...item, group: groups.get(item.model)}))});
     await loadModelAccessUsers();
   } catch (error) {
@@ -8885,7 +9321,10 @@ async function loadModelAccess() {
     clearModelAccessRows("请先重新加载模型目录。");
     show("model-access-models-retry");
   } finally {
-    if (current()) hide("model-access-loading");
+    if (current()) {
+      hide("model-access-loading");
+      byId("model-access-refresh").disabled = Boolean(modelAccessSaving);
+    }
   }
 }
 
@@ -8952,7 +9391,7 @@ async function toggleProtocolConversion() {
 
 async function saveModelAccess(button, scope, enabled, userIDs = []) {
   const snapshot = modelAccessSnapshot;
-  if (modelAccessSaving || !snapshot?.current()) return;
+  if (modelAccessSaving || modelAccessConflict || !snapshot?.current()) return;
   const {models, users} = snapshot;
   const defaults = scope === "defaults";
   const form = byId(defaults ? "model-access-default-form" : "model-access-users-form");
@@ -8966,13 +9405,25 @@ async function saveModelAccess(button, scope, enabled, userIDs = []) {
     const plan = modelAccessDefaultPlan();
     if (!plan.changed || plan.enabled === null) return;
     enabled = plan.enabled;
+    const hidden = hiddenAccessIDs(models, visibleModelAccessIDs()).length;
+    if (hidden && !window.confirm(`已选 ${models.length} 个模型，其中 ${hidden} 个已被搜索隐藏。确定为新用户默认${enabled ? "启用" : "禁用"} ${plan.changed} 个模型？`)) return;
   } else {
     if (!users.length) return;
     if (scope === "selected" && (userIDs.length < 1 || userIDs.length > 5000)) {
       setLocalMessage(form, "请选择 1–5000 个用户。");
       return;
     }
-    if (scope === "all" && !enabled && !window.confirm(`确认禁用全部现有用户的 ${models.length} 个所选模型权限？下一次请求将立即被拒绝。`)) return;
+    const selected = scope === "selected" ? new Set(userIDs) : null;
+    const plan = modelAccessUserPlan(users, selected);
+    const changes = enabled ? plan.enable : plan.disable;
+    if (!changes || (selected && plan.users !== selected.size)) return;
+    const visible = all(".model-access-user-select", byId("model-access-user-rows")).map((input) => input.value);
+    const hidden = selected ? hiddenAccessIDs(selected, visible).length : users.length - visible.length;
+    const hiddenModels = hiddenAccessIDs(models, visibleModelAccessIDs()).length;
+    const scopeText = scope === "all" ? "全部现有用户（不受搜索或勾选限制）" : "所选用户";
+    const warning = hidden || hiddenModels ? `包含当前搜索隐藏的 ${hidden} 位用户、${hiddenModels} 个模型。\n` : "";
+    if ((scope === "all" || warning || (!enabled && plan.users > 1)) &&
+        !window.confirm(`${scopeText}，${plan.users} 人 × ${models.length} 个模型。\n${warning}预计${enabled ? "启用" : "禁用"} ${changes} 项权限，涉及 ${enabled ? plan.enabledUsers : plan.disabledUsers} 人，${plan.total - changes} 项不变。下一次请求生效。确定继续？`)) return;
   }
 
   const payload = defaults ? {models, enabled, reason} : {models, enabled, scope, reason};
@@ -8985,21 +9436,29 @@ async function saveModelAccess(button, scope, enabled, userIDs = []) {
   setLocalMessage(form);
   setBusy(button, true, defaults ? "保存中…" : enabled ? "启用中…" : "禁用中…");
   byId("model-access-controls").disabled = true;
+  byId("model-access-refresh").disabled = true;
   try {
     const result = await sensitiveAction(() => api(path, {method: "PUT", body: JSON.stringify(payload)}, current), current);
     if (!current()) return;
     form.elements.reason.value = "";
+    if (defaults) modelAccessDefaultDraft = null;
     const message = defaults ? `已更新 ${formatInteger(models.length)} 个模型的新用户默认权限`
       : `${enabled ? "已启用" : "已禁用"} ${formatInteger(models.length)} 个模型的 ${formatInteger(result.target_count)} 项用户权限`;
     notice(`${message}，实际变更 ${formatInteger(result.changed_count)} 项。`, "ok");
     await loadModelAccess();
   } catch (error) {
-    if (current()) setLocalMessage(form, friendlyError(error));
+    if (current()) {
+      modelAccessConflict = error.status === 409;
+      setLocalMessage(form, modelAccessConflict ? "权限已变化，输入已保留。请刷新模型与权限，核对最新变更后再提交。" : friendlyError(error));
+      if (modelAccessConflict) filterModelAccessUsers();
+    }
   } finally {
     if (modelAccessSaving === operation) {
       modelAccessSaving = null;
       setBusy(button, false);
       byId("model-access-controls").disabled = false;
+      byId("model-access-refresh").disabled = false;
+      syncModelAccessReview();
       syncModelAccessSelection();
       syncModelAccessDefault();
     }
@@ -9187,7 +9646,7 @@ function renderPersonalUsage(result, otherUser = false) {
   const summary = result.summary || {};
   byId("usage-requests").textContent = formatInteger(summary.requests);
   byId("usage-tokens").textContent = formatInteger(summary.tokens);
-  byId("usage-charged-usd").textContent = formatMoney(summary.charged_usd, "USD");
+  byId("usage-charged-usd").replaceChildren(moneySummary(summary.charged_usd, "USD"));
   byId("metric-cache").textContent = formatPercent(summary.cache_rate);
   byId("metric-cache-write").textContent = formatInteger(summary.cache_write_tokens);
   const cacheDetail = byId("metric-cache-write-detail");
@@ -9269,11 +9728,12 @@ let usageModelsExpanded = false;
 function renderUsageModels(result, receivedAt = new Date()) {
   const models = (Array.isArray(result?.models) ? result.models : []).filter((model) => model && typeof model === "object");
   const total = result?.total || {};
-  const totalCharge = decimalUnits(total.charged_usd) == null ? sumDecimals(models.map(usageModelCharge)) : String(total.charged_usd);
+  const totalCharge = total.charged_usd != null && decimalUnits(total.charged_usd) != null
+    ? String(total.charged_usd) : result?.truncated ? null : sumDecimals(models.map(usageModelCharge));
   const scale = Number(totalCharge) || 0;
   setQuotaFreshness("usage-models-time", receivedAt);
   byId("usage-models-period").textContent = `统计区间：${formatDataTime(result?.from, "—")} — ${formatDataTime(result?.until, "—")}`;
-  byId("usage-models-charged").textContent = formatMoney(totalCharge, "USD");
+  byId("usage-models-charged").replaceChildren(moneySummary(totalCharge));
   byId("usage-models-requests").textContent = formatInteger(total.requests ?? models.reduce((sum, model) => sum + Number(model.requests || 0), 0));
   byId("usage-models-count").textContent = `${formatInteger(models.length)} 个模型${result?.truncated ? "（仅列出前 200 个）" : ""}`;
   byId("usage-models-tokens").textContent = formatInteger(total.tokens ?? models.reduce((sum, model) => sum + Number(model.tokens || 0), 0));
@@ -9451,7 +9911,7 @@ function renderGlobalOverview(result) {
   const usage = summary.usage || {};
   const coverage = summary.pricing_coverage;
   byId("metric-global-tokens").textContent = usage.tokens == null ? "数据不可用" : formatInteger(usage.tokens);
-  byId("metric-global-cost").textContent = formatUSD(usage.actual_cost_usd ?? usage.estimated_usd);
+  byId("metric-global-cost").replaceChildren(moneySummary(usage.actual_cost_usd ?? usage.estimated_usd));
   byId("metric-global-coverage").textContent = `计价覆盖：${coverage == null ? "数据不可用" : formatPercent(coverage)}`;
   const container = byId("global-overview");
   container.classList.remove("loading");
@@ -9511,9 +9971,9 @@ function renderGlobalUsage(result) {
   renderCleanedHistory(result.cleaned_before);
   const summary = result.summary || {};
   const usage = summary.usage || {};
-  byId("global-usd").textContent = formatMoney(usage.actual_cost_usd ?? usage.estimated_usd, "USD");
-  byId("global-charge-detail").textContent = `已扣 ${formatMoney(usage.charged_usd, "USD")} · 未覆盖 ${formatMoney(usage.uncovered_usd, "USD")}`;
-  byId("global-cny").textContent = formatMoney(usage.estimated_cny, "CNY");
+  byId("global-usd").replaceChildren(moneySummary(usage.actual_cost_usd ?? usage.estimated_usd));
+  byId("global-charge-detail").replaceChildren("已扣 ", moneySummary(usage.charged_usd), " · 未覆盖 ", moneySummary(usage.uncovered_usd));
+  byId("global-cny").replaceChildren(moneySummary(usage.estimated_cny, "CNY"));
   byId("global-total-tokens").textContent = formatInteger(usage.tokens);
   byId("global-coverage").textContent = `${formatPercent(summary.pricing_coverage)} 已定价 · ${formatInteger(usage.unpriced_tokens)} 未定价 Token`;
   byId("global-request-users").textContent = `${formatInteger(usage.requests)} / ${formatInteger(summary.active_users)} · ${formatInteger(summary.total_users)}`;
@@ -9667,7 +10127,7 @@ function resetGroupManagement() {
   managedGroups = [];
   managedGroup = null;
   groupUsers = [];
-  groupSelectedUsers.clear();
+  resetGroupMemberSelection();
   upstreamAccessSelected.clear();
   upstreamAccessAccount = null;
   upstreamAccessUsers = [];
@@ -9760,7 +10220,7 @@ function groupMetrics(group) {
   return [
     ["周期额度", group.limit_usd], ["群组已用", group.used_usd], ["群组剩余", group.remaining_usd],
     ["单个成员周期上限", group.member_limit_usd, "不限"],
-  ].map(([label, value, empty]) => element("article", {}, element("span", {text: label}), element("strong", {text: formatUSD(value, empty)})));
+  ].map(([label, value, empty]) => element("article", {}, element("span", {text: label}), element("strong", {}, moneySummary(value, "USD", empty))));
 }
 
 function groupModelLabel(group) {
@@ -9836,8 +10296,8 @@ function renderBillingGroup(group, detail = {}) {
       element("p", {className: "muted", text: `${groupPeriodProgress(group)} · ${groupExpiryLabel(group)} · ${groupPeriodLabel(group)}`}),
       element("div", {className: "metrics compact"}, ...groupMetrics(group)),
       element("div", {className: "metrics compact"},
-        element("article", {}, element("span", {text: "本用户本期群组已用"}), element("strong", {text: formatUSD(memberUsed, "数据不可用")})),
-        element("article", {}, element("span", {text: "本用户本期上限剩余"}), element("strong", {text: group.member_limit_usd == null ? "不限" : formatUSD(memberRemaining, "数据不可用")})),
+        element("article", {}, element("span", {text: "本用户本期群组已用"}), element("strong", {}, moneySummary(memberUsed, "USD", "数据不可用"))),
+        element("article", {}, element("span", {text: "本用户本期上限剩余"}), element("strong", {}, group.member_limit_usd == null ? element("span", {text: "不限"}) : moneySummary(memberRemaining, "USD", "数据不可用"))),
       ), controls,
       element("p", {className: "muted", text: `${formatDateTime(group.period_starts_at)} — ${formatDateTime(group.period_ends_at)}。${groupModelLabel(group)}。群组优先支付；群组额度不可用时回退下一个群组或个人额度。`}),
       element("section", {className: "billing-account-usage hidden", dataset: {groupId: group.id}, attributes: {"aria-live": "polite"}}),
@@ -10020,7 +10480,7 @@ async function applyGroupListFilters() {
   }
   groupDetailSequence++;
   managedGroup = null;
-  groupSelectedUsers.clear();
+  resetGroupMemberSelection();
   hide("group-detail");
   renderGroupList();
 }
@@ -10044,7 +10504,7 @@ async function loadGroups(preferredID = managedGroup?.id || "") {
   setQuotaFreshness("groups-list-time", new Date());
   renderGroupList();
   if (id) await loadGroupDetail(id);
-  else { managedGroup = null; hide("group-detail"); }
+  else { managedGroup = null; resetGroupMemberSelection(); hide("group-detail"); }
 }
 
 async function loadGroupDetail(id) {
@@ -10063,7 +10523,7 @@ async function loadGroupDetail(id) {
 
 function renderGroupDetail(group, receivedAt = new Date()) {
   if (managedGroup?.id !== group.id) {
-    groupSelectedUsers.clear();
+    resetGroupMemberSelection();
     groupUsagePeriodID = "";
   }
   managedGroup = group;
@@ -10567,7 +11027,32 @@ function groupUserAvailable(user) {
   return true;
 }
 
+function resetGroupMemberSelection() {
+  groupSelectedUsers.clear();
+  byId("group-member-search").value = "";
+  byId("group-member-impact").textContent = "";
+  renderUserSelection("group", [], new Set(), true);
+  const form = byId("group-members-form");
+  if (form.elements?.reason) form.elements.reason.value = "";
+  delete form.dataset.operationId;
+  delete form.dataset.operationPayload;
+  setLocalMessage(form);
+}
+
+function groupMembersEditable() {
+  return Boolean(managedGroup && !managedGroup.archived_at && !groupOperation && !loggingOut && state?.user?.role === "owner");
+}
+
+function clearHiddenGroupMembers() {
+  if (!groupMembersEditable()) return;
+  removeHiddenUsers(groupSelectedUsers, matchingManagedUsers(byId("group-member-search").value));
+  renderGroupMembers();
+  byId("group-member-search").focus?.();
+}
+
 function renderGroupMembers() {
+  // A refresh can remove users entirely. A search must never do so.
+  removeHiddenUsers(groupSelectedUsers, groupUsers);
   const members = new Map((managedGroup?.members || []).map((member) => [member.user_id, member]));
   const rows = matchingManagedUsers(byId("group-member-search").value).sort((a, b) => {
     const am = members.get(a.id), bm = members.get(b.id);
@@ -10581,8 +11066,9 @@ function renderGroupMembers() {
     const member = members.get(user.id);
     const checkbox = element("input", {type: "checkbox", attributes: {"aria-label": `选择用户 ${user.username || user.id}`}});
     checkbox.checked = groupSelectedUsers.has(user.id);
-    checkbox.disabled = groupOperation || !groupUserAvailable(user) || Boolean(managedGroup?.archived_at);
+    checkbox.dataset.unavailable = String(!groupUserAvailable(user));
     checkbox.addEventListener("change", () => {
+      if (!groupMembersEditable() || !groupUserAvailable(user)) return;
       if (checkbox.checked) groupSelectedUsers.add(user.id); else groupSelectedUsers.delete(user.id);
       syncGroupControls();
     });
@@ -10597,12 +11083,17 @@ function renderGroupMembers() {
 }
 
 function syncGroupControls() {
-  const unavailable = groupOperation || !managedGroup || Boolean(managedGroup.archived_at) || loggingOut || state?.user?.role !== "owner";
+  const unavailable = !groupMembersEditable();
   const members = new Set((managedGroup?.members || []).map((member) => member.user_id));
-  const selected = [...groupSelectedUsers];
-  byId("group-selected-count").textContent = `已选 ${selected.length} 人`;
-  byId("group-members-add").disabled = unavailable || !selected.some((id) => !members.has(id));
-  byId("group-members-remove").disabled = unavailable || !selected.some((id) => members.has(id));
+  const matches = matchingManagedUsers(byId("group-member-search").value);
+  const selected = groupUsers.filter((user) => groupSelectedUsers.has(user.id) && groupUserAvailable(user));
+  renderUserSelection("group", selected, new Set(matches.map((user) => user.id)), unavailable, members);
+  const removable = selected.filter((user) => members.has(user.id)).length;
+  const addable = selected.length - removable;
+  byId("group-member-impact").textContent = selected.length && managedGroup
+    ? `群组「${managedGroup.name}」 · 可加入 ${addable} 人 · 可移除 ${removable} 人` : "";
+  byId("group-members-add").disabled = unavailable || !addable || byId("group-members-add").dataset.busy === "true";
+  byId("group-members-remove").disabled = unavailable || !removable || byId("group-members-remove").dataset.busy === "true";
   byId("group-members-remove-all").disabled = unavailable || members.size === 0 || byId("group-members-remove-all").dataset.busy === "true";
   byId("group-archive").disabled = unavailable || members.size > 0;
   byId("group-edit").disabled = unavailable;
@@ -10611,8 +11102,11 @@ function syncGroupControls() {
   byId("groups-refresh").disabled = groupOperation;
   byId("groups-list-refresh").disabled = groupOperation;
   byId("group-detail-refresh").disabled = groupOperation || !managedGroup || loggingOut;
-  byId("group-select-visible").disabled = unavailable;
-  byId("group-clear-selection").disabled = groupOperation;
+  byId("group-select-visible").disabled = unavailable || !matches.some((user) => groupUserAvailable(user) && !groupSelectedUsers.has(user.id));
+  byId("group-clear-selection").disabled = unavailable || !selected.length;
+  for (const input of all("input", byId("group-member-list"))) input.disabled = unavailable || input.dataset.unavailable === "true";
+  const reason = byId("group-members-form").elements?.reason;
+  if (reason) reason.disabled = unavailable;
   const pools = byId("group-upstream-providers");
   for (const form of pools ? all(".group-upstream-form", pools) : []) {
     syncUpstreamScopeForm(form, unavailable || groupUpstreamLoading, groupUpstreamSaving === form.dataset.provider);
@@ -10721,15 +11215,26 @@ async function saveGroup(event) {
 
 async function changeGroupMembers(action) {
   const group = managedGroup;
-  if (!group || groupOperation) return;
+  if (!groupMembersEditable() || !["add", "remove"].includes(action)) return;
   const members = new Set(group.members.map((member) => member.user_id));
-  const ids = [...groupSelectedUsers].filter((id) => action === "add" ? !members.has(id) : members.has(id));
+  const users = new Map(groupUsers.filter(groupUserAvailable).map((user) => [user.id, user]));
+  const ids = [...groupSelectedUsers].filter((id) => users.has(id) && (action === "add" ? !members.has(id) : members.has(id)));
   if (!ids.length) return;
   const form = byId("group-members-form");
-  const result = await groupMutation(form, `/admin/groups/${encodeURIComponent(group.id)}/members`, "PUT", {action, user_ids: ids, reason: billingReason(form)});
+  const reason = billingReason(form);
+  const visible = new Set(matchingManagedUsers(byId("group-member-search").value).map((user) => user.id));
+  const hidden = ids.filter((id) => !visible.has(id)).length;
+  if (action === "remove" || hidden) {
+    const summary = action === "remove" ? `从群组「${group.name}」移除` : `向群组「${group.name}」加入`;
+    const extra = hidden ? `（含隐藏的 ${hidden} 人）` : "";
+    const names = ids.map((id) => billingCashName(users.get(id))).join("、");
+    if (!window.confirm(`确认${summary}以下 ${ids.length} 人${extra}？\n${names}`)) return;
+  }
+  const result = await groupMutation(form, `/admin/groups/${encodeURIComponent(group.id)}/members`, "PUT", {action, user_ids: ids, reason});
   if (!result) return;
   groupSelectedUsers.clear();
-  await refreshGroupsAfterWrite(group.id, `已${action === "add" ? "加入" : "移除"} ${ids.length} 位成员。`);
+  renderGroupMembers();
+  await refreshGroupsAfterWrite(group.id, `群组「${group.name}」已${action === "add" ? "加入" : "移除"} ${ids.length} 位成员。`);
 }
 
 async function archiveSelectedGroup() {
@@ -10748,7 +11253,9 @@ async function removeAllGroupMembers() {
   if (!group || !group.members.length || group.archived_at || groupOperation || loggingOut || state?.user?.role !== "owner") return;
   const form = byId("group-members-form");
   const reason = billingReason(form);
-  if (!window.confirm(`确认移除群组“${group.name}”的全部成员？以执行时的成员为准，用户账号和历史用量会保留。`)) return;
+  const users = new Map(groupUsers.map((user) => [user.id, user]));
+  const names = group.members.map((member) => billingCashName(users.get(member.user_id) || member) || member.user_id);
+  if (!window.confirm(`确认移除群组“${group.name}”的全部成员？以执行时的成员为准，用户账号和历史用量会保留。\n不受搜索或勾选限制，当前共 ${names.length} 人。\n${names.join("、")}`)) return;
   const result = await groupMutation(form, `/admin/groups/${encodeURIComponent(group.id)}/members`, "PUT", {action: "remove_all", reason});
   if (!result) return;
   groupSelectedUsers.clear();
@@ -10855,10 +11362,16 @@ function bindGroupUI() {
   byId("group-form").elements.period.addEventListener("change", syncGroupPeriodInput);
   byId("group-member-search").addEventListener("input", renderGroupMembers);
   byId("group-select-visible").addEventListener("click", () => {
+    if (!groupMembersEditable()) return;
     matchingManagedUsers(byId("group-member-search").value).filter(groupUserAvailable).forEach((user) => groupSelectedUsers.add(user.id));
     renderGroupMembers();
   });
-  byId("group-clear-selection").addEventListener("click", () => { groupSelectedUsers.clear(); renderGroupMembers(); });
+  byId("group-clear-hidden").addEventListener("click", clearHiddenGroupMembers);
+  byId("group-clear-selection").addEventListener("click", () => {
+    if (!groupMembersEditable()) return;
+    groupSelectedUsers.clear();
+    renderGroupMembers();
+  });
   byId("group-members-form").addEventListener("submit", (event) => event.preventDefault());
   bindAsync("groups-refresh", "click", async () => { await loadGroups(); groupMessage("群组用量已刷新。"); }, "刷新中…", groupIdentityCurrent);
   bindAsync("groups-list-refresh", "click", async () => { await loadGroups(); groupMessage("群组用量已刷新。"); }, "刷新中…", groupIdentityCurrent);
@@ -13511,7 +14024,12 @@ function upstreamOwnerTransferBlock(account) {
 }
 
 const siteImageSlots = ["community_qr", "recharge_wechat", "recharge_alipay"];
-const siteTextFields = ["community_title", "community_qq_group", "community_join_url", "community_note", "recharge_contact", "recharge_note"];
+const siteFieldLabels = {
+  community_enabled: "显示交流群卡片", community_title: "卡片标题", community_qq_group: "QQ 群号",
+  community_join_url: "加群链接", community_note: "交流群说明", recharge_enabled: "显示充值卡片",
+  recharge_contact: "客服联系方式", recharge_note: "充值补充说明",
+};
+const siteFields = Object.keys(siteFieldLabels);
 
 function siteLink(value) {
   return typeof value === "string" && /^https:\/\/[^\s/]+\S*$/i.test(value) ? value : "";
@@ -13650,6 +14168,59 @@ function renderSiteImageSlot(slot, image) {
   remove.textContent = "移除";
 }
 
+function siteSettingsDraft() {
+  const inputs = byId("site-settings-form").elements;
+  return Object.fromEntries(siteFields.map((name) => [name, inputs[name].type === "checkbox" ? inputs[name].checked : inputs[name].value]));
+}
+
+// The draft lives only in the Owner's form. The shared navigation guard can
+// query it without persisting contact details or image data.
+function hasUnsavedSiteSettings() {
+  if (!siteSettingsLoaded || !siteSettingsBase) return false;
+  const draft = siteSettingsDraft();
+  return siteFields.some((name) => draft[name] !== siteSettingsBase[name]);
+}
+
+function siteReviewColumn(label, value) {
+  const text = typeof value === "boolean" ? (value ? "开启" : "关闭") : value || "（空）";
+  return element("div", {}, element("dt", {text: label}), element("dd", {text}));
+}
+
+function syncSiteDraft() {
+  const status = byId("site-draft-status");
+  const panel = byId("site-settings-review");
+  const save = byId("site-settings-save");
+  const differences = byId("site-review-differences");
+  if (!status || !panel || !save || !differences) return;
+  status.textContent = siteSettingsReview ? "请先核对上方版本差异。" :
+    hasUnsavedSiteSettings() ? "文字改动尚未保存，仅保留在当前页面。" : "";
+  panel.classList.toggle("hidden", !siteSettingsReview);
+  save.classList.toggle("hidden", siteSettingsReview);
+  differences.replaceChildren();
+  if (!siteSettingsReview) return;
+  const draft = siteSettingsDraft(), remote = siteSettingsResult.settings;
+  byId("site-review-info").textContent = `本地草稿基于版本 ${siteSettingsRevision}。服务器版本 ${siteSettingsResult.revision} 与草稿的差异如下。`;
+  for (const name of siteFields) {
+    if (draft[name] === remote[name]) continue;
+    const localChanged = draft[name] !== siteSettingsBase[name];
+    const remoteChanged = remote[name] !== siteSettingsBase[name];
+    const source = localChanged ? (remoteChanged ? "双方已修改" : "本地已修改") : "服务器已修改";
+    differences.append(element("div", {className: "site-review-field"},
+      element("h4", {text: `${siteFieldLabels[name]} · ${source}`}),
+      element("dl", {}, siteReviewColumn("本地草稿", draft[name]), siteReviewColumn("服务器版本", remote[name]))));
+  }
+  if (!differences.childElementCount) differences.textContent = "文字设置完全相同。";
+}
+
+function resolveSiteReview(keepEdits) {
+  if (!siteSettingsReview || loggingOut || state?.user?.role !== "owner") return;
+  // Rebase only fields the Owner edited. Saving remains a separate PUT.
+  applySiteSettings(siteSettingsResult, true, keepEdits ? siteSettingsBase : null);
+  const dirty = hasUnsavedSiteSettings();
+  setLocalMessage(byId("site-settings-form"), dirty ? "已保留本地改动，请核对后保存。" : "已采用服务器版本。", "ok");
+  byId("site-settings-save").focus?.();
+}
+
 function resetSiteSettings() {
   siteSettingsSequence++;
   siteSettingsResult = null;
@@ -13657,12 +14228,21 @@ function resetSiteSettings() {
   siteSettingsRevision = 0;
   siteSettingsOperation = null;
   siteSettingsLoaded = false;
+  siteSettingsReview = false;
   const form = byId("site-settings-form");
   if (form) {
     form.reset();
     setLocalMessage(form);
+    setBusy(form, false);
+    for (const group of all(".site-settings-group")) group.disabled = true;
+    const save = byId("site-settings-save");
+    if (save) save.disabled = true;
   }
+  setBusy(byId("site-settings-refresh"), false);
+  syncSiteDraft();
   for (const slot of siteImageSlots) {
+    const input = siteImageHost(slot)?.querySelector("[data-site-image-file]");
+    if (input) input.value = "";
     renderSiteImageSlot(slot, null);
     siteImageMessage(siteImageHost(slot));
   }
@@ -13672,26 +14252,37 @@ function resetSiteSettings() {
 // The form keeps the revision it was filled from. An image write advances the
 // revision too; it is adopted only while the text fields are still unchanged,
 // so a text edit saved from another tab cannot be silently overwritten.
-function applySiteSettings(result, fillForm) {
+function applySiteSettings(result, fillForm, preserveChangesSince = null, review = false) {
   if (!result?.settings || !Number.isInteger(result.revision)) throw new Error("站点设置响应格式异常。");
+  const form = byId("site-settings-form");
   siteSettingsResult = result;
   if (fillForm) {
+    const draft = preserveChangesSince && siteSettingsDraft();
     siteSettingsBase = result.settings;
     siteSettingsRevision = result.revision;
-    const form = byId("site-settings-form");
-    for (const name of ["community_enabled", "recharge_enabled"]) form.elements[name].checked = result.settings[name] === true;
-    for (const name of siteTextFields) form.elements[name].value = result.settings[name] ?? "";
-  } else if (JSON.stringify(result.settings) === JSON.stringify(siteSettingsBase)) {
+    siteSettingsReview = false;
+    siteSettingsLoaded = true;
+    for (const name of siteFields) {
+      if (draft && draft[name] !== preserveChangesSince[name]) continue;
+      const input = form.elements[name];
+      if (input.type === "checkbox") input.checked = result.settings[name] === true;
+      else input.value = result.settings[name] ?? "";
+    }
+    for (const group of all(".site-settings-group")) group.disabled = false;
+    byId("site-settings-save").disabled = form.dataset.busy === "true";
+  } else if (!review && !siteSettingsReview && siteFields.every((name) => result.settings[name] === siteSettingsBase[name])) {
     siteSettingsRevision = result.revision;
-  }
+  } else siteSettingsReview = true;
   for (const slot of siteImageSlots) renderSiteImageSlot(slot, result.images?.[slot] || null);
-  siteSettingsStatus(siteSettingsRevision === result.revision
-    ? `版本 ${result.revision} · 更新于 ${formatDateTime(result.updated_at, "—")}`
-    : "文字设置已在其他页面修改，请刷新设置后再保存。");
+  syncSiteDraft();
+  siteSettingsStatus(!siteSettingsReview ? `版本 ${result.revision} · 更新于 ${formatDateTime(result.updated_at, "—")}`
+    : siteSettingsRevision === result.revision ? "本地草稿已保留，请核对后再继续。" : "站点设置已在其他页面修改，请核对后再继续。");
+  if (siteSettingsReview) byId("site-settings-review").focus?.();
 }
 
 async function loadSiteSettings() {
   if (loggingOut || state?.user?.role !== "owner") return;
+  if (siteSettingsOperation) throw new Error("正在保存站点设置，请稍后再刷新。");
   const identity = siteSettingsIdentityCurrent();
   const sequence = ++siteSettingsSequence;
   const current = () => identity() && sequence === siteSettingsSequence;
@@ -13699,10 +14290,13 @@ async function loadSiteSettings() {
   try {
     const result = await api("/admin/site-settings", undefined, current);
     if (!current()) return;
-    applySiteSettings(result, true);
-    siteSettingsLoaded = true;
+    // Check on arrival too: editing may have started while the GET was in flight.
+    const review = hasUnsavedSiteSettings() || siteSettingsReview;
+    applySiteSettings(result, !review, null, review);
+    setLocalMessage(byId("site-settings-form"));
   } catch (error) {
-    if (current()) siteSettingsStatus(`站点设置加载失败：${friendlyError(error)}`);
+    if (!current()) return;
+    siteSettingsStatus(`站点设置加载失败：${friendlyError(error)}`);
     throw error;
   }
 }
@@ -13710,23 +14304,34 @@ async function loadSiteSettings() {
 async function saveSiteSettings(event) {
   if (siteSettingsOperation) return;
   if (!siteSettingsLoaded) throw new Error("站点设置尚未加载，请先刷新设置。");
+  if (siteSettingsReview) throw new Error("请先核对本地草稿和服务器版本。");
   const form = event.currentTarget;
+  const submitted = siteSettingsDraft();
   const payload = {revision: siteSettingsRevision};
-  for (const name of ["community_enabled", "recharge_enabled"]) payload[name] = form.elements[name].checked;
-  for (const name of siteTextFields) payload[name] = form.elements[name].value.trim();
+  for (const [name, value] of Object.entries(submitted)) payload[name] = typeof value === "string" ? value.trim() : value;
   if (payload.community_enabled && !payload.community_qq_group && !payload.community_join_url) {
     throw new Error("开启交流群时，请至少填写 QQ 群号或加群链接。");
   }
   const operation = {};
   const identity = siteSettingsIdentityCurrent();
   const current = () => identity() && siteSettingsOperation === operation;
+  siteSettingsSequence++;
   siteSettingsOperation = operation;
   try {
     const result = await sensitiveAction(() => api("/admin/site-settings", {method: "PUT", body: JSON.stringify(payload)}, current), current);
     if (!current()) return;
-    applySiteSettings(result, true);
-    setLocalMessage(form, "已保存，各页面立即显示新内容。", "ok");
+    applySiteSettings(result, true, submitted);
+    setLocalMessage(form, hasUnsavedSiteSettings() ? "已保存提交时的内容，之后的改动仍在草稿中。" : "已保存，各页面立即显示新内容。", "ok");
     loadSiteContent().catch(() => {});
+  } catch (error) {
+    if (!current()) return;
+    if (error.code !== "site_settings_conflict") throw new Error(`${friendlyError(error)} 本地草稿已保留。`);
+    try {
+      const latest = await api("/admin/site-settings", undefined, current);
+      if (current()) applySiteSettings(latest, false, null, true);
+    } catch {
+      if (current()) throw new Error("服务器版本已变化，暂时无法获取最新内容。草稿已保留，请点击“刷新设置”重试。");
+    }
   } finally {
     if (siteSettingsOperation === operation) siteSettingsOperation = null;
   }
@@ -13738,6 +14343,7 @@ async function writeSiteImage(host, request, message) {
   const operation = {};
   const identity = siteSettingsIdentityCurrent();
   const current = () => identity() && siteSettingsOperation === operation;
+  siteSettingsSequence++;
   siteSettingsOperation = operation;
   try {
     const result = await sensitiveAction(() => request(current), current);
@@ -13788,6 +14394,12 @@ async function runSiteImageAction(button, action, busyLabel) {
 function bindSiteSettings() {
   bindAsync("site-settings-refresh", "click", () => loadSiteSettings(), "刷新中…", siteSettingsIdentityCurrent);
   bindAsync("site-settings-form", "submit", saveSiteSettings, "保存中…", siteSettingsIdentityCurrent);
+  byId("site-settings-form").addEventListener("input", (event) => {
+    setLocalMessage(event.currentTarget);
+    syncSiteDraft();
+  });
+  byId("site-review-keep").addEventListener("click", () => resolveSiteReview(true));
+  byId("site-review-discard").addEventListener("click", () => resolveSiteReview(false));
   for (const host of all("[data-site-image-slot]")) {
     const upload = host.querySelector("[data-site-image-upload]");
     const remove = host.querySelector("[data-site-image-remove]");
@@ -15169,6 +15781,109 @@ function showUsageTab(tab) {
 
 let navigationMedia = null;
 let navigationDrawerOpen = false;
+const foldedMenus = new Set();
+
+function filterNavigation() {
+  const normalize = (value) => value.toLowerCase().replace(/\s+/g, "");
+  const term = normalize(byId("nav-search").value);
+  const aliases = {
+    resources: "密钥 凭证 令牌", guide: "接入 配置 OpenCode Codex Claude Antigravity",
+    billing: "充值 续费 调账 余额", usage: "用量 记录 费用 CSV", invitations: "注册 审核",
+    monitoring: "监控 实时", "model-access": "授权", "user-upstream-access": "上游授权",
+  };
+  const groups = all("#nav-sections .nav-group:not(.hidden)");
+  const matches = [];
+  for (const group of groups) {
+    const title = group.querySelector(".nav-group-title");
+    const links = group.querySelector(".nav-links");
+    const start = matches.length;
+    for (const link of all("a[data-view]", links)) {
+      const section = link.dataset.view;
+      const visible = !link.classList.contains("hidden") && sectionAllowed(section) &&
+        (!term || [title.textContent, link.textContent, section, aliases[section] || ""].some((s) => normalize(s).includes(term)));
+      link.classList.toggle("nav-unmatched", !visible);
+      if (visible) matches.push(link);
+    }
+    group.classList.toggle("nav-unmatched", start === matches.length);
+    const open = Boolean(term) || !foldedMenus.has(title.id);
+    title.setAttribute("aria-expanded", String(open));
+    title.disabled = Boolean(term);
+    links.classList.toggle("hidden", !open);
+  }
+  const account = byId("sidebar").querySelector('[data-view="security"]');
+  if (term && sectionAllowed("security") && normalize(account.textContent).includes(term)) matches.push(account);
+  byId("nav-empty").classList.toggle("hidden", !term || matches.length > 0);
+  byId("nav-result").textContent = term ? `找到 ${matches.length} 个菜单项` : "";
+  byId("nav-fold").textContent = term ? "清除" : groups.every((group) => foldedMenus.has(group.getAttribute("aria-labelledby"))) ? "展开" : "收起";
+  return matches;
+}
+
+function syncNavigation(navigating) {
+  if (!navigationMedia) return;
+  const shortcuts = byId("nav-shortcuts");
+  const targets = state.user.role === "owner" ? ["billing", "upstream-accounts", "monitoring"] : ["resources", "usage", "billing"];
+  const labels = {billing: "账务", usage: "用量", resources: "密钥", monitoring: "监控", "upstream-accounts": "上游"};
+  if (shortcuts.dataset.role !== state.user.role || !shortcuts.childElementCount) {
+    shortcuts.dataset.role = state.user.role;
+    shortcuts.replaceChildren(...targets.filter(sectionAllowed).map((section) => element("button", {
+      type: "button", className: "secondary", text: labels[section], dataset: {shortcut: section},
+      attributes: {title: sectionTitles[section], "aria-label": `快速打开${sectionTitles[section]}`},
+    })));
+  }
+  if (navigating) {
+    byId("nav-search").value = "";
+    const active = byId("nav-sections").querySelector('.nav-group:not(.hidden) a.active:not(.hidden)');
+    if (active) foldedMenus.delete(active.closest(".nav-group").getAttribute("aria-labelledby"));
+  }
+  filterNavigation();
+  syncPageTools();
+}
+
+function syncPageTools() {
+  byId("page-tools").classList.toggle("hidden", window.scrollY < Math.max(360, window.innerHeight * .65));
+}
+
+function bindNavigationSearch() {
+  const search = byId("nav-search");
+  const filter = () => {
+    byId("nav-sections").scrollTop = 0;
+    return filterNavigation();
+  };
+  const clear = () => { search.value = ""; filter(); search.focus(); };
+  search.addEventListener("input", filter);
+  search.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
+    if (event.key === "Escape" && search.value) {
+      event.preventDefault();
+      event.stopPropagation();
+      clear();
+    } else if (event.key === "Enter" && search.value.trim()) {
+      event.preventDefault();
+      filter()[0]?.click();
+    }
+  });
+  byId("nav-fold").addEventListener("click", () => {
+    if (search.value.trim()) return clear();
+    const groups = all("#nav-sections .nav-group:not(.hidden) .nav-group-title");
+    const fold = groups.some((title) => !foldedMenus.has(title.id));
+    groups.forEach((title) => fold ? foldedMenus.add(title.id) : foldedMenus.delete(title.id));
+    filter();
+  });
+  all(".nav-group-title").forEach((title) => title.addEventListener("click", () => {
+    if (foldedMenus.has(title.id)) foldedMenus.delete(title.id); else foldedMenus.add(title.id);
+    filterNavigation();
+  }));
+  byId("page-menu").addEventListener("click", () => {
+    if (navigationMedia.matches) openNavigationDrawer();
+    byId("sidebar").scrollTop = 0;
+    search.focus({preventScroll: true});
+  });
+  byId("page-top").addEventListener("click", () => {
+    byId("content").focus({preventScroll: true});
+    window.scrollTo({top: 0, behavior: "instant"});
+  });
+  window.addEventListener("scroll", syncPageTools, {passive: true});
+}
 
 function closeNavigationDrawer(restoreFocus = true) {
   const wasOpen = navigationDrawerOpen;
@@ -15209,6 +15924,15 @@ function openNavigationDrawer() {
 
 function bindNavigation() {
   navigationMedia = window.matchMedia("(max-width: 850px)");
+  bindNavigationSearch();
+  window.addEventListener("beforeunload", (event) => {
+    if (!state || loggingOut) return;
+    const pending = (sellerPlanOperation?.uncertain && sellerOperationCurrent(sellerPlanOperation)) ||
+      (billingPlanOperation?.uncertain && billingPlanOperationCurrent(billingPlanOperation));
+    if (!pending && !hasUnsavedSiteSettings() && !hasUnsavedPlanEdits() && !hasUnsavedAccessChanges()) return;
+    event.preventDefault();
+    event.returnValue = true;
+  });
   byId("navigation-toggle").addEventListener("click", openNavigationDrawer);
   byId("navigation-close").addEventListener("click", () => closeNavigationDrawer());
   byId("navigation-backdrop").addEventListener("click", () => closeNavigationDrawer());
@@ -15220,10 +15944,22 @@ function bindNavigation() {
     else if (!navigationMedia.matches && wasOpen) (byId("sidebar").querySelector('[aria-current="page"]') || byId("content")).focus({preventScroll: true});
   });
   byId("sidebar").addEventListener("click", (event) => {
-    const link = event.target.closest("a[data-view]");
-    if (!link || !navigationDrawerOpen) return;
-    closeNavigationDrawer(false);
-    byId("content").focus({preventScroll: true});
+    const link = event.target.closest("a[data-view], button[data-shortcut]");
+    if (!link || !state || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const target = link.dataset.shortcut || link.dataset.view;
+    if (!sectionAllowed(target)) return;
+    if (navigationDrawerOpen) {
+      closeNavigationDrawer(false);
+      byId("content").focus({preventScroll: true});
+    }
+    if (link.dataset.shortcut === "resources") {
+      location.hash = "keys";
+    } else if (location.hash === "#" + target) {
+      event.preventDefault();
+      syncNavigation(true);
+      byId("content").focus({preventScroll: true});
+      window.scrollTo({top: 0, behavior: "instant"});
+    } else if (link.dataset.shortcut) location.hash = target;
   });
   document.addEventListener("keydown", (event) => {
     if (!navigationDrawerOpen) return;
@@ -15231,7 +15967,7 @@ function bindNavigation() {
       event.preventDefault();
       closeNavigationDrawer();
     } else if (event.key === "Tab") {
-      const controls = all('a[href], button:not(:disabled), [tabindex="0"]', byId("sidebar"))
+      const controls = all('a[href], input:not(:disabled), button:not(:disabled), [tabindex="0"]', byId("sidebar"))
         .filter((node) => node.getClientRects().length && !node.closest(".hidden"));
       const first = controls[0], last = controls[controls.length - 1];
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
@@ -15295,6 +16031,7 @@ function routeFromHash(focusContent = true) {
   }
   if (alias && section === alias.section) byId(alias.anchor)?.scrollIntoView({block: "start"});
   else if (navigating) window.scrollTo({top: restore, behavior: "instant"});
+  syncNavigation(navigating);
   const providerChanged = selectUpstreamAccountProvider(section);
   if (providerChanged || (["upstream-accounts", "antigravity-accounts", "anthropic-accounts"].includes(section) && !upstreamAccounts.length && !upstreamAccountListLoading)) {
     loadUpstreamAccounts(upstreamAccountQueryFromForm()).catch((error) => {
@@ -15637,6 +16374,7 @@ function resetMySellerPlans() {
   mySoldSubscriptions = null;
   sellerPlanEdit = null;
   sellerPlanOperation = null;
+  clearPlanDraft("seller");
   if (byId("seller-plan-dialog")?.open) byId("seller-plan-dialog").close();
   byId("seller-plan-form")?.reset?.();
   const models = byId("seller-plan-models");
@@ -15834,6 +16572,7 @@ function openSellerPlanEditor(plan = null) {
   byId("seller-plan-dialog-title").textContent = plan ? "编辑套餐" : "发布套餐";
   byId("seller-plan-review-warning").classList.toggle("hidden", !plan || plan.review_status === "draft");
   setLocalMessage(form);
+  beginPlanDraft("seller");
   byId("seller-plan-dialog").showModal();
   loadFormModelPicker("seller-plan-models", "api_key", plan ? billingModels(plan) : null, {families: true});
 }
@@ -15872,7 +16611,7 @@ function syncSellerPlanControls() {
   if (fields) fields.disabled = locked;
   const save = byId("seller-plan-submit");
   if (save) {
-    save.disabled = locked && (!operation.editor || operation.busy);
+    save.disabled = (locked && (!operation.editor || operation.busy)) || Boolean(byId("seller-plan-form")?.planDraft?.conflict);
     save.textContent = operation?.editor ? operation.busy ? "正在处理…" : "重试原操作" : "保存";
   }
   const scope = byId("billing-plan-scope-submit");
@@ -15952,9 +16691,13 @@ async function runSellerPlanOperation(operation) {
     }
     sellerPlanOperation = null;
     syncSellerPlanControls();
+    if (operation.kind === "edit" && isPlanEditConflict(error)) return showPlanEditConflict("seller", sellerPlanEdit, operation);
     throw error;
   }
-  if (operation.editor) byId("seller-plan-dialog").close();
+  if (operation.editor) {
+    byId("seller-plan-dialog").close();
+    clearPlanDraft("seller");
+  }
   if (operation.kind === "scope") {
     billingPlanScopeEdit = null;
     byId("billing-plan-scope-dialog").close();
@@ -15986,7 +16729,14 @@ function sellerOperationSnapshot(operation, data) {
   if (plans.length > 1) return `最新列表中有 ${plans.length} 个同名套餐，请逐一核对。`;
   const plan = plans[0];
   const summary = [`最新状态：${sellerPlanStatusText(plan)}`, plan.active ? "已选择上架" : "已选择下架"];
-  if (operation.editor) summary.push(`每期 ${formatUSD(plan.price_usd)}`, `额度 ${formatUSD(plan.allowance_usd)}`);
+  if (operation.editor) {
+    const submitted = JSON.parse(operation.body);
+    const expected = planComparisonValues({purchase_limit: plan.purchase_limit, ...submitted}, true);
+    const latest = planComparisonValues(plan, true);
+    const differences = Object.keys(latest).filter((key) => latest[key] !== expected[key]);
+    summary.push(differences.length ? differences.map((key) =>
+      `${key}（提交：${expected[key]}，当前：${latest[key]}）`).join("；") : "提交的配置与当前一致");
+  }
   if (operation.kind === "scope") summary.push(sellerScopeText(data.scopes[plan.id]));
   if (operation.kind === "reset") summary.push(`已购 ${formatInteger(plan.purchased_count)} 份`);
   return summary.join(" · ");
@@ -16025,6 +16775,7 @@ function finishSellerPlanCheck() {
   const operation = sellerPlanOperation;
   if (!sellerOperationCurrent(operation) || operation.busy || !operation.checked) return;
   if (!window.confirm(`已核对${operation.summary}？结束确认后将清除本页记录，无法再从这里重试，也不会撤销已生效的操作。`)) return;
+  if (operation.editor) clearPlanDraft("seller");
   sellerPlanOperation = null;
   syncSellerPlanControls();
   mySellerPlansMessage("已结束核对。未再次提交或撤销任何操作。", false);
@@ -16038,8 +16789,9 @@ async function submitSellerPlan() {
     return;
   }
   const edit = sellerPlanEdit;
+  if (form.planDraft?.conflict || form.planDraft && !form.planDraft.current()) return;
   const payload = sellerPlanPayload(form, selectedPickerModels("seller-plan-models"));
-  if (edit) payload.version = edit.version;
+  if (edit) applyPlanEditVersion(payload, edit);
   const success = edit ? (edit.review_status === "draft" ? "套餐已保存。" : edit.seller_trusted
     ? "套餐已保存，修改自动通过。" : "套餐已保存；如修改了价格、额度、周期、模型、名称或说明，需重新审核。")
     : "套餐已创建为草稿，提交后按成员信任状态自动通过或进入审核。";
@@ -16282,11 +17034,12 @@ function bindMarketplaceUI() {
     try { await submitSellerPlan(); }
     catch (error) {
       if (!current()) return;
-      if (byId("seller-plan-dialog").open) setLocalMessage(byId("seller-plan-form"), friendlyError(error));
+      if (byId("seller-plan-dialog").open) setLocalMessage(byId("seller-plan-form"), friendlyError(error), sellerPlanOperation?.uncertain ? "pending" : "error");
       else if (!sellerPlanOperation) mySellerPlansMessage(friendlyError(error));
     }
   });
   byId("seller-plan-dialog")?.addEventListener("close", () => {
+    if (byId("seller-plan-dialog").open) return;
     sellerPlanEdit = null;
     if (sellerPlanOperation?.uncertain) byId("seller-plan-pending")?.focus();
   });
@@ -16396,6 +17149,7 @@ function bindUI() {
   byId("billing-batch-search").addEventListener("input", () => renderBillingBatchUsers());
   byId("billing-batch-select-all").addEventListener("change", (event) => selectBillingBatchMatches(event.currentTarget.checked));
   byId("billing-batch-clear-selection").addEventListener("click", clearBillingBatchSelection);
+  byId("billing-batch-clear-hidden").addEventListener("click", clearHiddenBillingBatchUsers);
   bindBillingBatchAction("billing-batch-recharge-form", "submit", (event) => prepareBillingBatch(event, "recharge"));
   bindBillingBatchAction("billing-batch-subscription-form", "submit", (event) => prepareBillingBatch(event, "subscription"));
   bindBillingBatchAction("billing-batch-start", "click", startBillingBatch);
@@ -16469,10 +17223,27 @@ function bindUI() {
   bindAsync("billing-rate-form", "submit", updateBillingRate, "更新中…");
   bindAsync("billing-cash-models-form", "submit", updateBillingCashModels, "保存中…", modelSelectionIdentityCurrent);
   bindBillingCashForms();
+  byId("model-access-refresh").addEventListener("click", loadModelAccess);
   byId("model-access-models-retry").addEventListener("click", loadModelAccess);
+  byId("model-access-model-select").addEventListener("input", syncModelAccessReview);
+  byId("model-access-model-clear").addEventListener("click", () => changeModelAccessModels([]));
+  byId("model-access-model-remove-hidden").addEventListener("click", () =>
+    changeModelAccessModels(visibleModelAccessIDs().filter((id) => modelAccessSelectedModels.has(id))));
+  for (const action of ["clear", "remove-hidden"]) {
+    byId(`model-access-user-${action}`).addEventListener("click", () => {
+      if (!modelAccessSnapshot?.current() || modelAccessSaving) return;
+      const keep = action === "clear" ? [] : all(".model-access-user-select", byId("model-access-user-rows")).map((input) => input.value);
+      for (const id of hiddenAccessIDs(modelAccessSelectedUsers, keep)) modelAccessSelectedUsers.delete(id);
+      filterModelAccessUsers();
+    });
+  }
   byId("model-access-users-retry").addEventListener("click", loadModelAccessUsers);
   for (const id of ["model-access-default-enabled", "model-access-default-disabled"]) {
-    byId(id).addEventListener("change", syncModelAccessDefault);
+    byId(id).addEventListener("change", () => {
+      const plan = modelAccessDefaultPlan();
+      modelAccessDefaultDraft = plan.changed ? plan.enabled : null;
+      syncModelAccessDefault();
+    });
   }
   byId("model-access-default-form").addEventListener("submit", (event) => {
     event.preventDefault();
@@ -16534,6 +17305,7 @@ function bindUI() {
   }));
   all("[data-close]").forEach((button) => button.addEventListener("click", () => button.closest("dialog")?.close()));
   all("dialog").forEach((dialog) => dialog.addEventListener("close", () => setLocalMessage(dialog)));
+  bindMoneyDialog();
 
   byId("add-passkey").addEventListener("click", () => openDialog("passkey-dialog"));
   byId("set-password").addEventListener("click", () => openDialog("password-dialog"));

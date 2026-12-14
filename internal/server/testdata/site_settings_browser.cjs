@@ -58,6 +58,7 @@ const site = {revision: 1, updated_at: "2026-11-03T08:00:00Z", images: {}, setti
   recharge_enabled: false, recharge_contact: "", recharge_note: "",
 }};
 const imageBytes = new Map(), writes = [];
+let failNextSave = false;
 const labels = {recharge_wechat: "微信支付", recharge_alipay: "支付宝"};
 
 function communityView() {
@@ -97,7 +98,11 @@ async function routes(page) {
     if (url.pathname === "/admin/site-settings" && request.method() === "PUT") {
       const {revision, ...settings} = request.postDataJSON();
       writes.push({path: url.pathname, body: {revision, ...settings}});
-      assert.equal(revision, site.revision);
+      if (failNextSave) {
+        failNextSave = false;
+        return send({error: {code: "internal_error", message: "设置保存失败"}}, 500);
+      }
+      if (revision !== site.revision) return send({error: {code: "site_settings_conflict", message: "站点设置已在其他页面修改"}}, 409);
       Object.assign(site, {revision: site.revision + 1, settings});
       return send(site);
     }
@@ -153,6 +158,13 @@ async function snapshot(page, name, fullPage = true) {
     await form.getByText("已保存，各页面立即显示新内容。").waitFor();
     assert.equal(writes[0].body.revision, 1);
     assert.equal(writes[0].body.community_qq_group, "123456789");
+    const note = form.locator('[name="community_note"]');
+    const save = form.getByRole("button", {name: "保存文字设置"});
+    const review = ownerPage.locator("#site-settings-review");
+    const keep = review.getByRole("button", {name: "保留我的改动"});
+    const draft = "群内公告待发布";
+    await note.fill(draft);
+    await form.getByText(/文字改动尚未保存/).waitFor();
     for (const [slot, seed] of [["community_qr", 7], ["recharge_wechat", 11], ["recharge_alipay", 23]]) {
       const host = ownerPage.locator(`[data-site-image-slot="${slot}"]`);
       await host.locator("[data-site-image-file]").setInputFiles({name: `${slot}.png`, mimeType: "image/png", buffer: syntheticCode(seed)});
@@ -162,6 +174,48 @@ async function snapshot(page, name, fullPage = true) {
     }
     assert.equal(writes.filter((write) => write.bytes).length, 3);
     await ownerPage.waitForFunction(() => !siteSettingsOperation && siteSettingsRevision === siteSettingsResult.revision);
+    assert.equal(await note.inputValue(), draft);
+    assert.equal(await ownerPage.evaluate(() => hasUnsavedSiteSettings()), true);
+    await ownerPage.locator("#site-settings-refresh").click();
+    await review.waitFor({state: "visible"});
+    assert.equal(await save.isVisible(), false);
+    assert.equal(await note.inputValue(), draft);
+    await keep.click();
+    failNextSave = true;
+    await save.click();
+    await form.getByText(/设置保存失败.*草稿已保留/).waitFor();
+    assert.equal(await note.inputValue(), draft);
+    site.revision++;
+    site.settings.community_note = "另一位管理员修改的公告";
+    site.settings.recharge_note = "工作日内到账，请保留付款凭证。";
+    await save.click();
+    await review.waitFor({state: "visible"});
+    assert.match(await review.innerText(), /另一位管理员修改的公告/);
+    assert.match(await review.innerText(), /双方已修改/);
+    assert.equal(await ownerPage.evaluate(() => document.activeElement.id), "site-settings-review");
+    await snapshot(ownerPage, "site-settings-conflict-desktop");
+    await ownerPage.setViewportSize({width: 390, height: 844});
+    await snapshot(ownerPage, "site-settings-conflict-mobile");
+    const before = writes.length;
+    await keep.focus();
+    await ownerPage.keyboard.press("Enter");
+    await review.waitFor({state: "hidden"});
+    assert.equal(writes.length, before);
+    assert.equal(await note.inputValue(), draft);
+    assert.equal(await form.locator('[name="recharge_note"]').inputValue(), site.settings.recharge_note);
+    const revision = site.revision;
+    await save.click();
+    await form.getByText("已保存，各页面立即显示新内容。").waitFor();
+    assert.equal(writes.at(-1).body.revision, revision);
+    assert.equal(site.settings.community_note, draft);
+    assert.equal(await ownerPage.evaluate(() => hasUnsavedSiteSettings()), false);
+    await note.fill("本地草稿待放弃");
+    await ownerPage.locator("#site-settings-refresh").click();
+    await review.getByRole("button", {name: /放弃草稿/}).click();
+    assert.equal(await note.inputValue(), draft);
+    assert.equal(await ownerPage.evaluate(() => hasUnsavedSiteSettings()), false);
+    assert.deepEqual(await ownerPage.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
+    await ownerPage.setViewportSize({width: 1440, height: 1000});
     await snapshot(ownerPage, "site-settings-desktop");
     await ownerPage.setViewportSize({width: 390, height: 844});
     await snapshot(ownerPage, "site-settings-mobile");

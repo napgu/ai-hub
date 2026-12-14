@@ -261,7 +261,8 @@ test("the usage page opens on 24-hour per-model charges and keeps the request li
   ui.context.respond = async (url) => url.startsWith("/admin/usage/models") ? usageModels() : {summary: {requests: 1}, requests: []};
   await ui.run(`loadUsageModels()`);
   assert.deepEqual(ui.calls.map(({url}) => url), ["/admin/usage/models"]);
-  assert.equal(ui.node("usage-models-charged").textContent, "US$3.750000000001");
+  assert.equal(ui.node("usage-models-charged").textContent, "≈US$3.75");
+  assert.match(ui.node("usage-models-charged").querySelector("button").attributes.title, /US\$3\.750000000001/);
   assert.equal(ui.node("usage-models-requests").textContent, "9");
   assert.equal(ui.node("usage-models-count").textContent, "3 个模型");
   assert.match(ui.node("usage-models-time").textContent, /^数据时间：\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}$/);
@@ -403,6 +404,15 @@ test("model usage follows the drilled-down user and reports failures beside the 
   await ui.run(`loadUsageModels()`);
   assert.equal(ui.node("usage-model-rows").textContent, "最近 24 小时没有请求记录。");
   assert.equal(ui.node("usage-models-share").querySelector(".share-bar-detail").textContent, "最近 24 小时没有请求。");
+});
+
+test("model usage only reconstructs a missing total when the supplied rows are complete", () => {
+  const ui = dashboard();
+  ui.context.summary = usageModels({total: {}});
+  ui.run("renderUsageModels(summary)");
+  assert.equal(ui.node("usage-models-charged").textContent, "≈US$3.75");
+  ui.run("renderUsageModels({...summary, truncated: true})");
+  assert.equal(ui.node("usage-models-charged").textContent, "—");
 });
 
 const breakdown = (extra = {}) => ({
