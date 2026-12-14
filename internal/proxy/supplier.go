@@ -17,6 +17,9 @@ import (
 )
 
 func ForwardSupplier(ctx context.Context, w http.ResponseWriter, outgoing *http.Request, client *http.Client, provider, path, model, account, conversation string) (Result, *Failure) {
+	if path == AlphaSearchPath {
+		return Result{}, unsupportedAdapterRoute()
+	}
 	parser := &Client{}
 	var tools map[string]struct{}
 	if provider == "antigravity" {

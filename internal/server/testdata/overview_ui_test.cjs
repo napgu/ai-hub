@@ -238,7 +238,7 @@ test("counts, failed calls, catalog requests and calls with other keys do not co
   const show = (rows) => ui.run(`renderOverviewUsage({summary:{requests:500},requests:${JSON.stringify(rows)}})`);
   const success = {APIKeyID: "key", State: "completed", HTTPStatus: 200, Endpoint: "responses"};
   for (const overrides of [{State: "cancelled"}, {State: "in_progress"}, {APIKeyID: "other"}, {UserID: "other"},
-    {Endpoint: "models"}, {Endpoint: "messages.count_tokens"}, {HTTPStatus: 429}, {ErrorCode: "stream_error"}]) {
+    {Endpoint: "models"}, {Endpoint: "messages.count_tokens"}, {Endpoint: "alpha.search"}, {HTTPStatus: 429}, {ErrorCode: "stream_error"}]) {
     show([{...success, ...overrides}]);
     assert.equal(ui.node("onboarding-progress").textContent, "2 / 3");
   }

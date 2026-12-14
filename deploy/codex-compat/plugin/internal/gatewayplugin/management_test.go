@@ -38,12 +38,12 @@ func TestManagementRoutesAreExactAndAuthenticatedOnly(t *testing.T) {
 		t.Fatalf("a menu or resource route would be served without the management key: %s", raw)
 	}
 	routes := f.plugin.managementRoutes().Routes
-	// Eight per account namespace, the Codex quota query, two model
+	// Eight per account namespace, the Codex quota query, two search and two model
 	// identification routes, and eight credential page routes per provider
 	// (ownership protocol, quota, login start/callback/status, import,
 	// refresh, delete).
-	if len(routes) != 51 {
-		t.Fatalf("%d routes declared, want 51", len(routes))
+	if len(routes) != 53 {
+		t.Fatalf("%d routes declared, want 53", len(routes))
 	}
 	seen := map[string]bool{}
 	for _, route := range routes {

@@ -21,6 +21,7 @@ async function main() {
     const context = await browser.newContext({viewport: {width: 1440, height: 1080}, deviceScaleFactor: 1, locale: "zh-CN"});
     const page = await context.newPage();
     const errors = [], writes = [], events = [];
+    const searchPrice = {revision: 1, usd_per_request: "0"};
     let failSave = false, holdSave = null, holdRead = null, failRead = false, conflictSave = false;
     page.on("pageerror", (error) => errors.push(error.message));
     await page.route("**/*", async (route) => {
@@ -35,6 +36,17 @@ async function main() {
       if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
       if (url.pathname === "/admin/billing/me") return send({user: initialState.user, cash_balance_usd: "0", subscriptions: {}});
       if (url.pathname === "/admin/usage") return send({summary: {requests: 0, tokens: 0, error_rate: 0}, requests: []});
+      if (url.pathname === "/admin/billing/alpha-search-price") {
+        if (request.method() === "PUT") {
+          const body = request.postDataJSON();
+          assert.equal(body.revision, searchPrice.revision);
+          assert.match(body.operation_id, /^[0-9a-f-]{36}$/);
+          assert.ok(body.reason);
+          searchPrice.usd_per_request = body.usd_per_request;
+          searchPrice.revision++;
+        }
+        return send(searchPrice);
+      }
       if (url.pathname === "/admin/billing/model-prices") {
         const result = {models: clone(models)};
         if (holdRead) { const callback = holdRead; holdRead = null; callback(() => send(result)); return; }
@@ -71,6 +83,15 @@ async function main() {
     const settled = () => page.waitForFunction(() => !modelPriceLoading && !modelPriceOperation);
     const save = () => card().locator('button[type="submit"]').click();
     await settled();
+    const searchForm = page.locator("#alpha-search-price-form");
+    await page.waitForFunction(() => !alphaSearchPriceBusy && alphaSearchPrice);
+    assert.equal(await searchForm.locator('[name="usd_per_request"]').inputValue(), "0");
+    await searchForm.locator('[name="usd_per_request"]').fill("0.01");
+    await searchForm.locator('[name="reason"]').fill("设置联网搜索单价");
+    await searchForm.locator('button[type="submit"]').click();
+    await page.waitForFunction(() => !alphaSearchPriceBusy && alphaSearchPrice.revision === 2);
+    assert.equal(searchPrice.usd_per_request, "0.01");
+    assert.equal(await page.locator("#alpha-search-price-status").textContent(), "US$0.01 / 次");
     assert.equal(await card("codex-auto-review").locator("input, button").count(), 0);
     assert.equal(await card().locator("tbody tr").count(), 6);
     assert.equal(await card().locator("input").count(), 25);
@@ -150,6 +171,13 @@ async function main() {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, "maximum model and multiplier must wrap");
     await page.evaluate((original) => { modelPriceDrafts.delete(modelPriceModels[0].model); modelPriceModels[0] = original; renderModelPrices(); }, originalRow);
     await page.screenshot({path: path.join(screenshots, "model-pricing-mobile.png"), fullPage: true});
+
+    await searchForm.locator('[name="usd_per_request"]').fill("0");
+    await searchForm.locator('[name="reason"]').fill("恢复免费搜索");
+    await searchForm.locator('button[type="submit"]').click();
+    await page.waitForFunction(() => !alphaSearchPriceBusy && alphaSearchPrice.revision === 3);
+    assert.equal(searchPrice.usd_per_request, "0");
+    assert.equal(await page.locator("#alpha-search-price-status").textContent(), "免费");
 
     await page.evaluate(() => { renderState({...state, user: {...state.user, role: "member"}}); });
     assert.equal(await page.locator('nav [data-view="model-pricing"]').isVisible(), false);

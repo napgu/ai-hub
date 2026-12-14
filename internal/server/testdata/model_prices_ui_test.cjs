@@ -56,8 +56,14 @@ const inputName = "standard.short.input_usd_per_million";
 
 function dashboard() {
   const ids = ["model-price-list", "model-prices-refresh", "model-prices-message", "model-prices-loading", "model-prices-search",
+    "alpha-search-price-save", "alpha-search-price-reload", "alpha-search-price-status",
     "billing-ledger-rows", "billing-ledger-page", "billing-ledger-prev", "billing-ledger-next"];
   const nodes = new Map(ids.map((id) => [id, new Element()]));
+  const search = new Element("form");
+  search.elements = {usd_per_request: new Element("input"), reason: new Element("input")};
+  const message = new Element("p"); message.className = "form-message hidden";
+  search.append(...Object.values(search.elements), message);
+  nodes.set("alpha-search-price-form", search);
   let operationSequence = 0;
   const context = vm.createContext({
     document: {getElementById: (id) => nodes.get(id), createElement: (tag) => new Element(tag),
@@ -86,10 +92,95 @@ function dashboard() {
   const edit = (name, value, model = "gpt-example") => { const node = input(name, model); node.value = value; node.dispatch("input"); };
   const submit = (model = "gpt-example") => form(model).dispatch("submit");
   const action = (name, model = "gpt-example") => form(model).querySelectorAll("button").find((node) => node.dataset.action === name).dispatch("click");
-  return {nodes, rows, calls, context, run, card, form, input, edit, submit, action};
+  return {nodes, rows, calls, context, run, card, form, input, edit, submit, action, search};
 }
 
 const deferred = () => { let resolve; const promise = new Promise((done) => { resolve = done; }); return {promise, resolve}; };
+
+test("Alpha Search reads exact USD prices, accepts zero, and validates amounts and reasons", async () => {
+  const ui = dashboard(), writes = [];
+  const {usd_per_request: price, reason} = ui.search.elements;
+  let setting = {revision: 1, usd_per_request: "0.000000000000"};
+  ui.context.api = async (path, options) => {
+    assert.equal(path, "/admin/billing/alpha-search-price");
+    if (options) {
+      assert.equal(options.method, "PUT");
+      const body = JSON.parse(options.body);
+      writes.push(body);
+      setting = {revision: setting.revision + 1, usd_per_request: body.usd_per_request};
+    }
+    return clone(setting);
+  };
+  const save = () => ui.run('updateAlphaSearchPrice("save")');
+  await ui.run("updateAlphaSearchPrice()");
+  assert.equal(price.value, "0");
+  assert.equal(ui.nodes.get("alpha-search-price-status").textContent, "免费");
+  await save();
+  assert.match(ui.search.textContent, /必须填写操作原因/);
+  reason.value = "  new price  ";
+  for (const invalid of ["", "-2", "0.1 ", "+1", "1e5", "01", "1000000000000000000", "0.1234567890123"]) {
+    price.value = invalid; await save();
+    assert.match(ui.search.textContent, /搜索单价必须大于或等于 0/);
+  }
+  assert.equal(writes.length, 0);
+  price.value = "0.000000000001"; await save();
+  assert.deepEqual(writes[0], {usd_per_request: "0.000000000001", revision: 1, reason: "new price",
+    operation_id: "00000000-0000-4000-8000-000000000001"});
+  assert.equal(reason.value, "");
+  assert.equal(ui.nodes.get("alpha-search-price-status").textContent, "US$0.000000000001 / 次");
+  price.value = "0"; reason.value = "free"; await save();
+  assert.equal(writes[1].revision, 2); assert.equal(writes[1].usd_per_request, "0");
+  assert.match(ui.search.textContent, /搜索单价已保存/);
+});
+
+test("Alpha Search preserves drafts and retry IDs, handles conflicts, and clears private data on logout", async () => {
+  const ui = dashboard(), writes = [];
+  let setting = {revision: 2, usd_per_request: "0.01"}, status = 503;
+  const {usd_per_request: price, reason} = ui.search.elements;
+  ui.context.api = async (_, options) => {
+    if (!options) return clone(setting);
+    writes.push(JSON.parse(options.body));
+    throw Object.assign(new Error("simulated error"), {status});
+  };
+  const save = () => ui.run('updateAlphaSearchPrice("save")');
+  await ui.run("updateAlphaSearchPrice()");
+  price.value = "0.25"; reason.value = "update";
+  const first = save(); assert.equal(price.disabled, true);
+  await Promise.all([first, save()]);
+  assert.equal(writes.length, 1);
+  await save(); assert.deepEqual(writes[0], writes[1]);
+  status = 409; price.value = "0.26"; await save();
+  assert.notEqual(writes[1].operation_id, writes[2].operation_id);
+  assert.equal(ui.nodes.get("alpha-search-price-save").disabled, true);
+  assert.match(ui.search.textContent, /其他页面修改/);
+  setting = {revision: 3, usd_per_request: "0.05"};
+  await ui.run('updateAlphaSearchPrice()'); await save();
+  assert.equal(price.value, "0.26"); assert.equal(writes.length, 3);
+  await ui.run('updateAlphaSearchPrice("reload")');
+  assert.equal(price.value, "0.05"); assert.equal(reason.value, "");
+  assert.equal(ui.nodes.get("alpha-search-price-save").disabled, false);
+  const pending = deferred(); ui.context.api = () => pending.promise;
+  const request = ui.run("updateAlphaSearchPrice()");
+  ui.run('identityGeneration++; state = null; resetModelPrices();');
+  pending.resolve(setting); await request;
+  assert.equal(price.value, ""); assert.equal(price.disabled, true);
+  ui.context.api = async () => { throw new Error("member read"); };
+  await ui.run('state = {user: {id: "member", role: "member"}}; updateAlphaSearchPrice()');
+  assert.equal(ui.search.textContent, "");
+});
+
+test("Alpha Search ledger shows fixed USD rates and settings with no token pricing details", () => {
+  const ui = dashboard();
+  ui.run(`renderBillingLedger({ledger_entries: [
+    {entry_type:"alpha_search_price", transaction_snapshot:{revision:2, usd_per_request:"0.01"}},
+    {entry_type:"usage_charge", request_id:"abc", input_tokens:0, transaction_snapshot:{alpha_search_usd_per_request:"0.01"}}
+  ]})`);
+  const text = ui.nodes.get("billing-ledger-rows").textContent;
+  assert.match(text, /联网搜索单价调整/);
+  assert.match(text, /搜索单价 US\$0.01 \/ 次 · 版本 2/);
+  assert.match(text, /Alpha Search · US\$0.01 \/ 次/);
+  assert.doesNotMatch(text, /模型倍率|输入 0/);
+});
 
 test("all service/context/cache prices, structure, configured references and multiplier render", async () => {
   const ui = dashboard(); await ui.run("loadModelPrices()");

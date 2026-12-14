@@ -115,6 +115,7 @@ sidecar，不进入数据库或备份。
 - `GET /v1/responses`（仅协商；认证后固定返回 `426`）
 - `POST /v1/responses`
 - `POST /v1/responses/compact`
+- `POST /v1/alpha/search`（Codex 独立联网搜索，非流式 JSON）
 - `GET /v1/models`
 - `POST /v1beta/models/{model}:generateContent`
 - `POST /v1beta/models/{model}:streamGenerateContent?alt=sse`
@@ -146,7 +147,7 @@ API Key 模型限制、价格、计费方式、扣费来源和上游账号池都
 使用记录同时保留客户端请求的模型和实际模型，控制台显示为“请求模型 → 实际模型”。
 响应不改写，客户端看到的是目标模型。路由只跳转一次，目标不能再是另一条规则的原模型。
 `/v1/messages` 只能路由到 Claude 模型（CPA 对原生 Messages 固定使用 Claude
-执行器），`/v1/responses/compact` 只能路由到 Codex 模型；经 `/v1/responses` 路由到 Claude
+执行器）。`/v1/responses/compact` 和 `/v1/alpha/search` 只能路由到 Codex 模型。经 `/v1/responses` 路由到 Claude
 模型还需要 Owner 开启模型协议转换。不兼容时在转发和扣费前返回
 `400 model_route_incompatible`；Gemini 原生接口的模型在 URL 路径中，不参与路由；
 `/v1/models` 不列出路由别名。路由查询失败时返回 `503 model_route_unavailable`，
@@ -209,6 +210,15 @@ CSV 使用最近一次成功查询的条件，在下载时重新读取，期间�
 ### 额度与订阅计费
 
 一般 Responses、compact 和 Gemini 原生生成请求都需要可用的 USD 额度；`GET /v1/models` 不计费。
+
+**Codex 联网搜索按成功的 HTTP 请求计价，默认 0 USD/次。** Owner 可在“模型定价 → Alpha Search 联网搜索”
+填写单价和操作原因。单价允许为 0，最多 12 位小数，保存后只对新请求生效。一次请求含多个搜索操作
+也只计一次，失败和取消不收取搜索费。搜索不按 Token 计价，不乘模型倍率。付费时沿用目标模型的
+资金来源、账号池、自用规则和订阅渠道倍率。免费时无需正余额，仍校验设备 Key、模型和账号权限，
+并计入 RPM、每日请求数和并发。使用明细单独标记为 `alpha.search`。
+升级时需同时重建 `codex-compat` 与 `gateway`，见[调用示例](docs/client-config.md#codex-独立联网搜索)
+和[升级与验证说明](docs/alpha-search-validation.md)。
+
 `codex-auto-review` 是显式的内部零价治理流量，可以在没有资金来源时创建零价
 reservation，照常记录 Token 和零金额 ledger；它不扣群组、个人日、周、月或现金额度，但
 仍计入普通请求和 Token 配额。每人可持有任意数量独立订阅，包括多个同周期或同套餐
@@ -432,7 +442,7 @@ Owner 在“站点设置”页编辑两张卡片，均默认关闭。交流群�
 立即生效，多实例部署时其他实例最多 30 秒后同步。验证记录见
 [站点设置验证](docs/site-settings-validation.md)。
 
-Owner 的全员统计展示“API Token 等价成本”，按对应供应商 API 价格计算。USD 金额汇总长期保留且
+Owner 的全员统计展示“API Token 等价成本”，其中生成请求按对应供应商 API 价格计算，独立搜索按次计算。USD 金额汇总长期保留且
 不可变的 `usage_charge` ledger，不再用当前价格目录重算历史；Token 数量仍
 来自 usage 明细或日/月聚合。接口保留 `estimated_usd` 作为兼容别名，并同时返回
 `actual_cost_usd`、`charged_usd` 和 `uncovered_usd`；用量流水另提供
@@ -442,7 +452,7 @@ Owner 的全员统计展示“API Token 等价成本”，按对应供应商 API
 带日期的固定汇率换算不可变 USD 成本。
 
 这些数值不代表供应商实际账单：上游使用 ChatGPT Plus/Pro OAuth 或 Antigravity
-订阅，内部零价和保守兜底属于本地策略；报表不包含订阅费、工具、区域、Batch、
+订阅，内部零价、独立搜索单价和保守兜底属于本地策略。报表不包含订阅费、其他工具、区域、Batch、
 Ultrafast、税费或基础设施成本。Gemini 使用对应 API 家族的 Standard 等价价格，
 账单模式为 `gemini_api_token_equivalent`。修改价格目录不会改变历史 ledger 金额。
 
@@ -737,7 +747,7 @@ Key 的近 7 天记录。进入新页面时从顶部开始，浏览器后退或�
 
 接入完成要求有未过期、已启用且绑定活跃设备的 Key，并能在该 Key 的请求明细或
 日汇总中查到成功调用。仅计入无错误的 HTTP 2xx 已完成请求（含降级成功），
-列出模型和统计令牌不计入。停用设备、Key 过期或清除全部相关记录后，可能再次
+列出模型、统计令牌和独立搜索不计入。停用设备、Key 过期或清除全部相关记录后，可能再次
 显示接入引导。
 
 “设备与 API Keys”直接展示 Key 的状态和到期时间，展开详情可查看设备、默认项目、

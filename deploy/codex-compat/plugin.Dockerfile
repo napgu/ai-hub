@@ -123,6 +123,7 @@ RUN CPA_E2E_BINARY=/out/cli-proxy-api CPA_E2E_PLUGIN_DIR=/out/plugins \
     && ! grep -q -- '--- SKIP' /tmp/e2e.log \
     && for test_name in \
         TestAllocation \
+        TestAlphaSearch \
         TestServerErrorMovesToNextAuthorizedAccount \
         TestRequestErrorIsNotReplayed \
         TestUsageLimitLocksAccountDurably \

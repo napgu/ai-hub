@@ -50,6 +50,7 @@ async function main() {
       return send({summary: {requests: 503, tokens: 50000, charged_usd: "0.010001"}, requests: [
         row, {...row, Model: "example-model", ErrorCode: "cgk_v1_secret", RequestID: "private-secret", HTTPStatus: 502},
         {...row, State: "degraded", HTTPStatus: 200, ErrorCode: null, RequestedModel: "gpt-original"},
+        {...row, State: "completed", HTTPStatus: 200, ErrorCode: null, Endpoint: "alpha.search"},
       ]});
     });
     await page.goto("http://127.0.0.1:8765/#usage");
@@ -74,6 +75,7 @@ async function main() {
     assert.equal(await href(), "/admin/usage.csv" + original);
     assert.match(await filter.innerText(), /最多导出最近 500 条/);
     assert.doesNotMatch(await rows.textContent(), /cgk_v1|private|secret/);
+    assert.match(await rows.textContent(), /Alpha Search 联网搜索/);
     assert.equal(await rows.locator(".usage-help").count(), 2);
     const first = rows.locator("tr").first();
     await first.locator(".usage-help summary").press("Enter");

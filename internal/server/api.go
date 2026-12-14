@@ -44,6 +44,10 @@ func (s *Server) proxyCompact(w http.ResponseWriter, r *http.Request) {
 	s.proxyCodex(w, r, "/v1/responses/compact", "responses.compact", "")
 }
 
+func (s *Server) proxyAlphaSearch(w http.ResponseWriter, r *http.Request) {
+	s.proxyCodex(w, r, gatewayproxy.AlphaSearchPath, "alpha.search", "")
+}
+
 func (s *Server) proxyMessages(w http.ResponseWriter, r *http.Request) {
 	s.proxyCodex(w, r, "/v1/messages", "messages", "")
 }
@@ -57,7 +61,7 @@ func (s *Server) proxyMessagesCountTokens(w http.ResponseWriter, r *http.Request
 // Router underneath the adapter preserves exact model dispatch, compact
 // endpoint rejection, bridge outage behavior, and catalog merge semantics.
 // Protocol-specific Gemini and Anthropic paths continue to use their existing
-// adapters below; this registry owns only the root Responses/model routes.
+// adapters below; this registry owns the Responses, search and model routes.
 func providerAdapterRegistry(router *gatewayproxy.Router) *gatewayproxy.AdapterRegistry {
 	return gatewayproxy.NewAdapterRegistry(gatewayproxy.NewRouterAdapter(router, gatewayproxy.ProviderCapabilities{
 		Provider: "gateway",
@@ -92,12 +96,22 @@ func (s *Server) proxyCodex(w http.ResponseWriter, r *http.Request, upstreamPath
 		return
 	}
 	if r.Method == http.MethodPost {
-		routing, parsedBody, err := s.prepareModelBody(w, r, s.config.BodyLimit)
+		limit := s.config.BodyLimit
+		if upstreamPath == gatewayproxy.AlphaSearchPath {
+			// CPA reads at most 16 MiB on this path. Reject oversized requests
+			// here so that it never routes a silently truncated search.
+			limit = min(limit, 16<<20)
+		}
+		routing, parsedBody, err := s.prepareModelBody(w, r, limit)
 		if err != nil {
 			var maxBytes *http.MaxBytesError
 			switch {
 			case errors.As(err, &maxBytes):
-				httpx.WriteError(w, r, http.StatusRequestEntityTooLarge, "invalid_request_error", "request_too_large", "请求体超过 64 MiB 限制")
+				if upstreamPath == gatewayproxy.AlphaSearchPath {
+					badJSON(w, r, err)
+				} else {
+					httpx.WriteError(w, r, http.StatusRequestEntityTooLarge, "invalid_request_error", "request_too_large", "请求体超过 64 MiB 限制")
+				}
 			case errors.Is(err, errRequestBodySpoolBusy):
 				w.Header().Set("Retry-After", "1")
 				httpx.WriteError(w, r, http.StatusServiceUnavailable, "server_error", "request_spool_busy", "网关正在处理过多请求，请稍后重试")
@@ -113,6 +127,10 @@ func (s *Server) proxyCodex(w http.ResponseWriter, r *http.Request, upstreamPath
 			return
 		}
 		prepared.model, prepared.serviceTier, prepared.body = routing.Model, routing.ServiceTier, parsedBody
+		if upstreamPath == gatewayproxy.AlphaSearchPath && !validateAlphaSearch(w, r, prepared, limit) {
+			_ = parsedBody.Close()
+			return
+		}
 		prepared.claude = strings.HasPrefix(routing.Model, "claude-")
 		if prepared.claude && (prepared.serviceTier == "auto" || prepared.serviceTier == "standard_only") {
 			prepared.serviceTier = "standard"
@@ -174,14 +192,6 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 	var pricingSnapshot []byte
 	var cacheWriteMode, billingMode string
 	pricingRuleVersion := s.config.UsagePricing.SchemaVersion
-	if r.Method == http.MethodGet {
-		var err error
-		allowedModels, err = s.allowedModelsForAPIKey(r.Context(), key)
-		if err != nil {
-			internalError(s, w, r, "resolve effective model catalog", err)
-			return
-		}
-	}
 	if r.Method == http.MethodPost {
 		if strings.HasPrefix(model, "gemini-") && !s.configuredGeminiModel(model) {
 			httpx.WriteError(w, r, http.StatusNotFound, "invalid_request_error", "model_not_found", "未配置此 Gemini 模型")
@@ -191,6 +201,32 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 			writeModelNotAllowed(w, r)
 			return
 		}
+	}
+	switch {
+	case r.Method == http.MethodGet:
+		var err error
+		allowedModels, err = s.allowedModelsForAPIKey(r.Context(), key)
+		if err != nil {
+			internalError(s, w, r, "resolve effective model catalog", err)
+			return
+		}
+	case upstreamPath == gatewayproxy.AlphaSearchPath:
+		// Search has a fixed price snapshotted by AdmitRequest. Its model
+		// controls permissions and account selection but never token pricing.
+		if !s.config.UsagePricing.IsManageableModel(model) {
+			writeModelPricingNotFound(w, r)
+			return
+		}
+		if requestedServiceTier != "" {
+			writeServiceTierNotSupported(w, r)
+			return
+		}
+		if pricingRuleVersion != config.PricingSchemaV2 {
+			httpx.WriteError(w, r, http.StatusServiceUnavailable, "server_error", "alpha_search_pricing_unavailable", "暂时无法确定搜索单价")
+			return
+		}
+		billingMode = store.BillingModeAlphaSearch
+	case r.Method == http.MethodPost:
 		priceSnapshot, price, ok, err := s.config.UsagePricing.ModelSnapshot(model)
 		if err != nil {
 			internalError(s, w, r, "snapshot model pricing", err)
