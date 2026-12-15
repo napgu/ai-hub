@@ -452,7 +452,8 @@ Owner 的全员统计展示“API Token 等价成本”，其中生成请求按�
 `actual_cost_usd`、`charged_usd` 和 `uncovered_usd`；用量流水另提供
 `group_charged_usd` 和 `personal_charged_usd`，实际费用等于群组支付、个人支付及
 未覆盖费用之和，`charged_usd` 保持总已覆盖金额。管理台还按最终计价服务层、
-短/长上下文、cache-write Token 和保守兜底原因单独统计。CNY 仅按当前配置中
+短/长上下文、cache-write Token 和保守兜底原因单独统计。按次结算的 Alpha Search 计入全员与个人的
+请求次数和费用，服务层与上下文档位仅统计具有相应字段的流水。CNY 仅按当前配置中
 带日期的固定汇率换算不可变 USD 成本。
 
 这些数值不代表供应商实际账单：上游使用 ChatGPT Plus/Pro OAuth 或 Antigravity

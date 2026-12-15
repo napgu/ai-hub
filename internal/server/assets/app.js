@@ -1672,14 +1672,12 @@ function handleUnauthorized() {
   for (const id of [
     "metric-requests", "metric-tokens", "metric-errors", "metric-active-keys",
     "metric-global-tokens", "metric-global-cost", "usage-requests", "metric-cache",
-    "metric-ttft", "metric-duration", "global-usd", "global-cny",
-    "global-total-tokens", "global-request-users", "billing-cash-balance",
+    "metric-ttft", "metric-duration", "billing-cash-balance",
   ]) byId(id).textContent = "—";
   byId("resource-summary").replaceChildren();
   byId("onboarding").replaceChildren();
   byId("alert-summary").replaceChildren();
   byId("global-overview").replaceChildren();
-  byId("pricing-note").replaceChildren();
   byId("billing-subscriptions").replaceChildren(element("div", {className: "empty", text: "登录后加载。"}));
   byId("billing-ledger-rows").replaceChildren(tableMessage(5, "登录后加载账务流水。"));
   byId("billing-current-rate").textContent = "—";
@@ -9962,6 +9960,7 @@ function resetUsageIdentity() {
   usageModelsSequence++;
   resetUsageModels("进入使用统计后加载模型用量。");
   setQuotaFreshness("usage-models-time", null);
+  clearGlobalUsageSummary();
   byId("global-rows").replaceChildren(tableMessage(6, "登录后加载全员汇总。"));
 }
 
@@ -10087,6 +10086,13 @@ async function drillDownUser(user) {
   byId("content").focus({preventScroll: true});
 }
 
+function clearGlobalUsageSummary() {
+  for (const id of ["global-usd", "global-charge-detail", "global-cny", "global-total-tokens",
+    "global-coverage", "global-request-users", "global-period"]) byId(id).textContent = "—";
+  byId("pricing-note").replaceChildren();
+  byId("pricing-breakdown").replaceChildren();
+}
+
 function renderGlobalUsage(result) {
   renderCleanedHistory(result.cleaned_before);
   const summary = result.summary || {};
@@ -10178,22 +10184,28 @@ function globalQueryFromForm() {
   return query;
 }
 
-async function loadGlobalUsage(query, updateOverview = false) {
+async function loadGlobalUsage(query) {
   if (loggingOut || state?.user?.role !== "owner") return;
   const sequence = ++globalRequestSequence;
+  setLocalMessage(byId("global-filter"));
   globalUserSearch.unavailable("正在加载用户…");
   show("global-loading");
   setTableBusy(byId("global-rows"), 6, "正在聚合全员用量…");
+  let received = false;
   try {
     const result = await api(`/admin/usage/global${querySuffix(query)}`);
     if (sequence !== globalRequestSequence) return;
+    received = true;
     renderGlobalUsage(result);
+    return true;
   } catch (error) {
     if (sequence !== globalRequestSequence) return;
-    globalUserSearch.unavailable("用户列表加载失败，请重新应用筛选重试");
+    const message = received ? "全员汇总显示失败，请刷新页面重试。" : `全员汇总加载失败。${friendlyError(error)}`;
+    clearGlobalUsageSummary();
+    globalUserSearch.unavailable(message);
     byId("global-rows").closest("table")?.setAttribute("aria-busy", "false");
-    byId("global-rows").replaceChildren(tableMessage(6, friendlyError(error)));
-    throw error;
+    byId("global-rows").replaceChildren(tableMessage(6, message));
+    throw received ? new Error(message, {cause: error}) : error;
   } finally {
     if (sequence === globalRequestSequence) hide("global-loading");
   }
@@ -17785,8 +17797,7 @@ function bindUI() {
     if (await loadPersonalUsage(queryFromForm(event.currentTarget))) announce("个人使用统计已更新。");
   }, "应用中…");
   bindAsync("global-filter", "submit", async () => {
-    await loadGlobalUsage(globalQueryFromForm(), false);
-    announce("全员使用统计已更新。");
+    if (await loadGlobalUsage(globalQueryFromForm())) announce("全员使用统计已更新。");
   }, "聚合中…");
   bindAsync("upstream-account-filter", "submit", async () => {
     await loadUpstreamAccounts(upstreamAccountQueryFromForm());

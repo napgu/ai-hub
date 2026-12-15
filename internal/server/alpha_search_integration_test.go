@@ -3,6 +3,7 @@
 package server
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -126,6 +127,18 @@ func TestAlphaSearchPostgresIntegration(t *testing.T) {
 	f.checkSearchAccounting(t, account)
 	if calls.Load() != 3 || releases.Load() != 3 {
 		t.Fatalf("CPA calls=%d releases=%d", calls.Load(), releases.Load())
+	}
+	// Per-request billing has no token pricing dimensions. The Owner's
+	// summary and user search must still show the settled search traffic.
+	w := f.send(t, "GET", "/admin/usage/global?all=true&model="+searchTestModel, nil, f.cookie, 200)
+	var report globalUsageResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Summary.Usage.Requests != 3 || report.Summary.Usage.ActualCostUSD != "0.012300" ||
+		len(report.Users) != 1 || report.Users[0].ID != f.owner.ID || report.Users[0].Usage != report.Summary.Usage ||
+		len(report.Breakdown.ServiceTiers) != 0 || len(report.Breakdown.ContextClasses) != 0 {
+		t.Fatalf("unexpected Alpha Search summary: %+v", report)
 	}
 }
 
