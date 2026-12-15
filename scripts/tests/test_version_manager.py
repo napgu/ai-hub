@@ -29,6 +29,7 @@ class VersionManagerTests(unittest.TestCase):
     def test_request_allowlist(self):
         for data in [
             dict(action="fetch"), dict(action="backup"), dict(action="drill", backup=BACKUP),
+            dict(action="delete_backup", backup=BACKUP),
             dict(action="restart", service="gateway"), dict(action="upgrade", revision=SHA),
             dict(action="upgrade", revision=SHA, service="codex-compat"),
             dict(action="pull", revision=SHA), dict(action="select", revision=SHA),
@@ -45,6 +46,8 @@ class VersionManagerTests(unittest.TestCase):
             dict(action="upgrade", revision=SHA, service="--help"), dict(action="upgrade"),
             dict(action="rollback", service="gateway", revision=SHA),
             dict(action="drill", backup="../" + BACKUP), dict(action="drill", backup=BACKUP + ".sha256"),
+            dict(action="delete_backup"), dict(action="delete_backup", backup="../" + BACKUP),
+            dict(action="delete_backup", backup=BACKUP + ".sha256"),
         ]:
             with self.subTest(data=data):
                 self.assertFalse(manager.valid_request(dict(data, actor=ACTOR)))
@@ -92,7 +95,7 @@ class VersionSocketTests(unittest.TestCase):
         for mock in (uid, snapshot, execute):
             self.addCleanup(mock.stop)
         uid.start()
-        snapshot.start()
+        self.snapshot = snapshot.start()
         self.execute = execute.start()
         thread = threading.Thread(target=self.server.serve_forever, args=(0.01,))
         thread.start()
@@ -128,6 +131,15 @@ class VersionSocketTests(unittest.TestCase):
             time.sleep(0.01)
         self.fail("worker did not finish")
 
+    def test_backup_paging_only_accepts_single_page_offsets(self):
+        self.assertEqual(self.request(path="/state?backup_offset=30")[0], 200)
+        self.snapshot.assert_called_once_with(30)
+        for query in ("backup_offset=-1", "backup_offset=1", "backup_offset=30&backup_offset=0",
+                      "backup_offset=0&extra=1", "backup_offset=3000000000"):
+            with self.subTest(query=query):
+                self.assertIn(self.request(path="/state?" + query)[0], (400, 404))
+        self.snapshot.assert_called_once()
+
     def test_job_survives_client_disconnect_and_excludes_second_job(self):
         started, resume = threading.Event(), threading.Event()
 
@@ -143,6 +155,7 @@ class VersionSocketTests(unittest.TestCase):
             self.assertEqual(accepted["status"], "running")
             self.assertTrue(started.wait(2))
             self.assertEqual(self.request(dict(action="backup"))[0], 409)
+            self.assertEqual(self.request(dict(action="delete_backup", backup=BACKUP))[0], 409)
             code, state = self.request()
             self.assertEqual(code, 200)
             self.assertEqual(state["commits"], [])

@@ -1,65 +1,131 @@
 """PostgreSQL preflight and encrypted backups for the host version manager."""
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
+import fcntl
 import hashlib
+from itertools import islice
 import json
+import os
 from pathlib import Path
 import re
 import stat
 
 from common import ROOT, BACKUP_RE, Failure, run
 
+BACKUP_PAGE_SIZE = 30
 
-def _artifact(name, verify=False):
+
+@contextmanager
+def _backup_directory():
+    # Pin the same directory for validation, locking and deletion.
+    try:
+        directory = os.open(ROOT / "backups", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        raise Failure("无法打开备份目录") from None
+    try:
+        yield directory
+    finally:
+        os.close(directory)
+
+
+def _open_file(directory, name):
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    return os.fdopen(fd, "rb")
+
+
+def _artifact(directory, name, verify=False):
     if not isinstance(name, str) or not BACKUP_RE.fullmatch(name):
         raise Failure("备份文件名无效")
-    directory = ROOT / "backups"
-    path = directory / name
-    checksum = directory / (name + ".sha256")
+    checksum = name + ".sha256"
     try:
         stamp = datetime.strptime(name, "gateway-%Y%m%dT%H%M%SZ.dump.age")
-        if not stat.S_ISDIR(directory.lstat().st_mode):
-            raise Failure("备份目录无效")
-        info, manifest = path.lstat(), checksum.lstat()
+        info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+        manifest = os.stat(checksum, dir_fd=directory, follow_symlinks=False)
         if not stat.S_ISREG(info.st_mode) or not stat.S_ISREG(manifest.st_mode) or not info.st_size:
             raise Failure("备份或校验文件无效")
         # The drill script runs sha256sum -c. Only allow this exact file as its input.
-        with checksum.open("rb") as stream:
+        with _open_file(directory, checksum) as stream:
             line = stream.read(256)
         digest = line[:64]
         if not re.fullmatch(b"[0-9a-f]{64}", digest) or line[64:] != b"  " + name.encode() + b"\n":
             raise Failure("备份校验文件格式无效")
         if verify:
             actual = hashlib.sha256()
-            with path.open("rb") as stream:
+            with _open_file(directory, name) as stream:
                 for block in iter(lambda: stream.read(1024 * 1024), b""):
                     actual.update(block)
             if actual.hexdigest().encode() != digest:
                 raise Failure("备份 SHA-256 校验失败")
+            # Hashing can take a while. Refuse to rely on files that have
+            # disappeared, been replaced or changed outside the backup lock.
+            for filename, before in ((name, info), (checksum, manifest)):
+                after = os.stat(filename, dir_fd=directory, follow_symlinks=False)
+                if not os.path.samestat(before, after) or before.st_ctime_ns != after.st_ctime_ns:
+                    raise Failure("校验期间备份发生变化，请重试")
     except (OSError, ValueError):
         raise Failure("无法读取备份或校验文件") from None
     return {"name": name, "size": info.st_size, "created_at": stamp.replace(tzinfo=timezone.utc).isoformat()}
 
 
-def backups():
-    directory = ROOT / "backups"
+def _artifacts(directory):
     try:
-        if not stat.S_ISDIR(directory.lstat().st_mode):
-            return []
-        names = sorted((p.name for p in directory.iterdir() if BACKUP_RE.fullmatch(p.name)), reverse=True)
-    except FileNotFoundError:
-        return []
+        names = sorted((name for name in os.listdir(directory) if BACKUP_RE.fullmatch(name)), reverse=True)
     except OSError:
         raise Failure("无法列出备份目录") from None
-    result = []
     for name in names:
         try:
-            result.append(_artifact(name))
+            yield _artifact(directory, name)
         except Failure:
             continue  # Incomplete pairs, invalid files or concurrent pruning.
-        if len(result) == 30:
-            break
-    return result
+
+
+def backups(offset=0, limit=BACKUP_PAGE_SIZE):
+    try:
+        with _backup_directory() as directory:
+            return list(islice(_artifacts(directory), offset, offset + limit))
+    except Failure:
+        return []  # No backup directory yet, or inaccessible.
+
+
+@contextmanager
+def _backup_lock(directory):
+    # Share scripts/backup-postgres.sh's lock, including for scheduled backups.
+    try:
+        fd = os.open(".backup.lock", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
+                     0o600, dir_fd=directory)
+    except OSError:
+        raise Failure("无法打开备份锁") from None
+    with os.fdopen(fd, "w") as lock:
+        if not stat.S_ISREG(os.fstat(lock.fileno()).st_mode):
+            raise Failure("备份锁无效")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise Failure("无法获取备份锁，请在其他备份任务结束后重试") from None
+        yield
+
+
+def delete_backup(name, log):
+    with _backup_directory() as directory, _backup_lock(directory):
+        # Re-evaluate the newest complete pair at execution time. The dashboard
+        # may be stale, and a newer file alone is no guarantee of a usable copy.
+        _artifact(directory, name)
+        latest = next(_artifacts(directory), None)
+        if not latest or name >= latest["name"]:
+            raise Failure("必须保留最近一次完整备份，无法删除")
+        log(f"正在校验将保留的最新备份 {latest['name']}")
+        _artifact(directory, latest["name"], verify=True)
+        _artifact(directory, name)
+        try:
+            os.unlink(name, dir_fd=directory)
+        except OSError:
+            raise Failure("删除旧备份失败") from None
+        try:
+            os.unlink(name + ".sha256", dir_fd=directory)
+        except OSError:
+            raise Failure("旧备份已删除，校验文件清理失败，请在宿主机检查") from None
+        log(f"已删除旧备份 {name} 及其校验文件")
 
 
 def backup(log):
@@ -70,14 +136,16 @@ def backup(log):
     if len(names) != 1:
         raise Failure("无法确认新备份文件")
     name = names[0]
-    _artifact(name, verify=True)
+    with _backup_directory() as directory:
+        _artifact(directory, name, verify=True)
     log(f"备份已通过 SHA-256 校验，文件为 {name}")
     return name
 
 
 def drill(name, log):
     # The script rechecks the digest before decrypting into a disposable volume.
-    _artifact(name)
+    with _backup_directory() as directory:
+        _artifact(directory, name)
     log(f"正在隔离环境中演练恢复 {name}")
     run(str(ROOT / "scripts/restore-drill.sh"), str(ROOT / "backups" / name),
         timeout=7200, error="数据库恢复演练失败，请检查备份、密钥及临时卷清理状态")

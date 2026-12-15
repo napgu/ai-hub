@@ -50,7 +50,10 @@ func TestVersionRoutesAuthorization(t *testing.T) {
 	} {
 		s, _ := newBillingSourceTestServer(t, tc.role, tc.verified)
 		s.versionClient = newVersionClient(filepath.Join(t.TempDir(), "missing.sock"))
-		for body, want := range map[string]int{"": tc.get, `{"action":"fetch"}`: tc.post} {
+		for body, want := range map[string]int{
+			"": tc.get, `{"action":"fetch"}`: tc.post,
+			`{"action":"delete_backup","backup":"gateway-20261212T110000Z.dump.age"}`: tc.post,
+		} {
 			w := versionTestRequest(t, s, body, tc.anonymous, tc.origin)
 			if w.Code != want || (want == 503 && !strings.Contains(w.Body.String(), "version_service_unavailable")) {
 				t.Errorf("role %s request %s: got %d want %d body=%s", tc.role, body, w.Code, want, w.Body.String())
@@ -70,6 +73,9 @@ func TestVersionJobStrictInput(t *testing.T) {
 		`{"action":"restart"}`, `{"action":"restart","service":"--all"}`,
 		`{"action":"drill","backup":"../gateway-20261212T110000Z.dump.age"}`,
 		`{"action":"drill","backup":"gateway-20261212T110000Z.dump.age.sha256"}`,
+		`{"action":"delete_backup"}`, `{"action":"delete_backup","backup":"../gateway-20261212T110000Z.dump.age"}`,
+		`{"action":"delete_backup","backup":"gateway-20261212T110000Z.dump.age.sha256"}`,
+		`{"action":"delete_backup","backup":"gateway-20261212T110000Z.dump.age","service":"gateway"}`,
 		`{"action":"select","revision":"main"}`, `{"action":"upgrade","revision":"HEAD"}`,
 		`{"action":"rollback"}`, `{"action":"pull","revision":"ffffffffffffffffffffffffffffffffffffffff","service":"gateway"}`,
 	} {
@@ -114,6 +120,7 @@ func TestVersionManagerSocketProtocol(t *testing.T) {
 	rev := strings.Repeat("a", 40)
 	for _, command := range []map[string]string{
 		{"action": "fetch"}, {"action": "backup"}, {"action": "drill", "backup": "gateway-20261212T110000Z.dump.age"},
+		{"action": "delete_backup", "backup": "gateway-20261212T110000Z.dump.age"},
 		{"action": "select", "revision": rev}, {"action": "pull", "revision": rev},
 		{"action": "upgrade", "revision": rev}, {"action": "upgrade", "revision": rev, "service": "gateway"},
 		{"action": "rollback", "revision": rev}, {"action": "restart", "service": "codex-compat"},
@@ -137,6 +144,56 @@ func TestVersionManagerSocketProtocol(t *testing.T) {
 		w := versionTestRequest(t, s, string(raw), false, origin)
 		if w.Code != 202 || strings.Contains(w.Body.String(), "secret") || !strings.Contains(w.Body.String(), `"id":"job"`) {
 			t.Errorf("job %v: %d %s", command, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestVersionBackupPagination(t *testing.T) {
+	now := time.Now()
+	s, _ := newBillingSourceTestServer(t, store.UserRoleOwner, &now)
+	request := func(query string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "/admin/versions?"+query, nil)
+		addBillingSourceTestSession(t, r)
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		return w
+	}
+	for _, query := range []string{"debug=1", "backup_offset=", "backup_offset=-30", "backup_offset=1",
+		"backup_offset=030", "backup_offset=3000000000", "backup_offset=0&backup_offset=30", "backup_offset=0&extra=1"} {
+		if w := request(query); w.Code != http.StatusBadRequest {
+			t.Errorf("accepted invalid offset %q: %d %s", query, w.Code, w.Body.String())
+		}
+	}
+	for _, legacy := range []bool{false, true} {
+		s.versionClient = versionTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.RequestURI {
+			case "/state":
+				if legacy {
+					_, _ = io.WriteString(w, `{"commits":[],"services":[],"jobs":[],"backups":[{"name":"latest"}]}`)
+					return
+				}
+				_, _ = io.WriteString(w, `{"commits":[],"services":[],"jobs":[],"backups":[{"name":"latest","is_latest":true}],"can_delete_backup":true,"has_more_backups":true}`)
+			case "/state?backup_offset=30":
+				if legacy {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				_, _ = io.WriteString(w, `{"commits":[],"services":[],"jobs":[],"backups":[{"name":"older","is_latest":false}],"can_delete_backup":true,"has_more_backups":false}`)
+			default:
+				t.Errorf("unexpected host URL: %s", r.RequestURI)
+				w.WriteHeader(http.StatusBadRequest)
+			}
+		})
+		for _, query := range []string{"backup_offset=0", "backup_offset=30"} {
+			w := request(query)
+			first := legacy || query == "backup_offset=0"
+			var state versionState
+			if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &state) != nil ||
+				state.CanDeleteBackup != !legacy || state.HasMoreBackups != (first && !legacy) ||
+				len(state.Backups) != 1 || state.Backups[0].IsLatest != first ||
+				!strings.Contains(w.Body.String(), `"is_latest":`) {
+				t.Errorf("legacy=%t query=%q: %d %s", legacy, query, w.Code, w.Body.String())
+			}
 		}
 	}
 }

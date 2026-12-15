@@ -611,6 +611,7 @@ connector token 以精确 `0640` 保存为
 无法验证时自动完整重建并检查。服务器按 `main` 的部署清单和 digest 拉取。
 已有单机部署可安装[网页版本管理服务](docs/version-management.md)，由 Owner 在控制台选择提交，
 拉取镜像、加密备份、演练恢复并升级应用。网关会在备份、演练和切换期间停服。
+版本管理支持逐组删除历史备份，始终保留最新一组完整备份。已有部署需同步更新宿主机版本管理服务。
 
 基础镜像由 [deploy/images.lock.env](deploy/images.lock.env) 中的 manifest digest
 锁定；CLIProxyAPI 的版本、commit、残余补丁和模型目录的 SHA-256 记录在

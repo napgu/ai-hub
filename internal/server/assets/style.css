@@ -5358,6 +5358,9 @@ button.share-bar-key:hover, .share-bar-key[aria-pressed="true"] { background: va
 .versions-row code { display: block; font: .8rem/1.6 var(--mono); color: var(--muted); }
 .versions-row button { min-height: 2.2rem; padding: .45rem .75rem; font-size: .86rem; }
 #versions-jobs, #versions-backups { max-height: 23rem; overflow-y: auto; padding-inline: .3rem; }
+#versions-backups .badge { margin-left: .5rem; }
+#versions-backups code { overflow-wrap: anywhere; }
+#versions-backup-pagination { align-items: center; flex-wrap: wrap; }
 #versions-jobs > details { padding: .3rem 0; font-size: .9rem; }
 #versions-jobs pre {
   max-height: 13rem; overflow: auto; margin: .6rem 0; padding: .7rem .9rem; border-radius: var(--radius-sm);
@@ -5369,6 +5372,7 @@ button.share-bar-key:hover, .share-bar-key[aria-pressed="true"] { background: va
   .versions-picker > button, .versions-actions .button-group, .versions-row .button-group { width: 100%; }
   .versions-actions button, .versions-row .button-group button { flex: 1 1 auto; }
   .versions-row > div:first-child { flex-basis: 100%; }
+  #versions-backups button { min-height: 44px; }
 }
 
 /* Shared disclosure: a chevron summary for lists that start collapsed. */

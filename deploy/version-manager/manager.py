@@ -15,6 +15,7 @@ import threading
 import uuid
 
 from common import BACKUP_RE, Failure, SERVICES, SHA_RE, STATE, atomic
+from database import BACKUP_PAGE_SIZE
 import operations
 
 
@@ -32,7 +33,7 @@ def valid_request(data):
     fields = data.keys() - {"actor", "action"}
     if action in ("fetch", "backup"):
         return not fields
-    if action == "drill":
+    if action in ("drill", "delete_backup"):
         return fields == {"backup"} and bool(BACKUP_RE.fullmatch(data["backup"]))
     if action == "restart":
         return fields == {"service"} and data["service"] in SERVICES
@@ -137,12 +138,16 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if self.path != "/state":
+        match = re.fullmatch(r"/state(?:\?backup_offset=(0|[1-9][0-9]{0,8}))?", self.path)
+        if not match:
             return self.reply(404)
+        offset = int(match[1] or "0")
+        if offset % BACKUP_PAGE_SIZE:
+            return self.reply(400)
         try:
             # Poll once more if a job completes while collecting container state.
             jobs = self.server.jobs.snapshot()
-            state = operations.snapshot()
+            state = operations.snapshot(offset)
             state["jobs"] = jobs
         except Exception:
             return self.reply(503)

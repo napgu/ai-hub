@@ -1714,10 +1714,16 @@ cli_auth_credentials_store = "file"</code></pre>
               </article>
               <article class="panel">
                 <div class="panel-heading">
-                  <div><h3>数据库备份</h3><p>备份使用加密存储。恢复演练在隔离环境中执行，不会覆盖生产库。</p></div>
+                  <div><h3>数据库备份</h3><p>最新一份加密备份必须保留。恢复演练在隔离环境中执行，不会覆盖生产库。</p></div>
                   <button type="button" class="secondary" data-version-action="backup">立即备份</button>
                 </div>
+                <p id="versions-backup-legacy" class="callout hidden">请先更新并重启宿主机版本管理服务，再删除历史备份。</p>
                 <div id="versions-backups"></div>
+                <div id="versions-backup-pagination" class="billing-pagination hidden">
+                  <span id="versions-backup-page" class="muted" role="status"></span>
+                  <button id="versions-backup-prev" type="button" class="secondary" aria-controls="versions-backups" disabled>上一页</button>
+                  <button id="versions-backup-next" type="button" class="secondary" aria-controls="versions-backups" disabled>下一页</button>
+                </div>
               </article>
             </div>
           </section>

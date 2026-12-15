@@ -46,9 +46,18 @@ sudo systemctl status codex-gateway-versions.socket
 ```
 
 Owner 刷新面板，核对当前版本和容器，再依次测试拉取提交、拉取镜像、立即备份和恢复演练。
-服务由首次访问自动启动。更新已安装的宿主机程序时，在无任务运行的维护窗口重新安装审核后的文件，
-然后执行 `sudo systemctl daemon-reload` 和 `sudo systemctl restart codex-gateway-versions.service`。
-网页升级不会自行替换该服务。
+服务由首次访问自动启动。**网页升级不会更新宿主机的版本管理服务。** 已接入的服务器要启用旧备份删除和分页，
+请在没有运维任务运行的维护窗口，从已审核的新版本项目根目录执行以下命令。
+
+```sh
+sudo install -m 0644 deploy/version-manager/*.py /usr/local/libexec/codex-gateway-versions/
+sudo systemctl daemon-reload
+sudo systemctl restart codex-gateway-versions.service
+sudo systemctl status codex-gateway-versions.service
+```
+
+更新 Gateway 和宿主机服务后刷新页面，确认最近一次完整备份已受保护。仅更新 Gateway 时，
+旧宿主机服务仍支持查看任务、备份和恢复演练，列表最多显示最近 30 组，无法从网页删除备份。
 
 ## 操作范围
 
@@ -60,7 +69,8 @@ Owner 刷新面板，核对当前版本和容器，再依次测试拉取提交�
 | 一键升级 | 自动拉取和检出、验证发布与迁移、保留原镜像、切换部署目录至目标提交的 detached HEAD、原子更新三个版本字段，检查 Compose、密钥和价格配置。排空网关后加密备份并做恢复演练。依次启动账号出口、CPA、Gateway，检查容器健康、实际镜像 ID 与数据库迁移记录。 |
 | 单独升级 | 仅当另外两个应用的镜像 ID 和运行配置均与目标一致时可用。仍需停网关、备份、演练和重新启动网关。其他情况下使用整组升级。 |
 | 重启 | 仅允许重启 gateway、codex-compat 或 account-egress，等待健康检查，可能中断请求。 |
-| 立即备份、恢复演练 | 使用现有脚本，列出默认 backups 目录最近 30 组完整加密备份。演练在断网临时 PostgreSQL 容器和临时卷内完成。 |
+| 立即备份、恢复演练 | 列出默认 `backups` 目录的完整加密备份，每页 30 组。演练在断网临时 PostgreSQL 容器和临时卷内完成。 |
+| 删除旧备份 | Owner 确认文件名后，永久删除所选的 `.dump.age` 文件和对应的 `.sha256` 文件。始终保留最新一组完整备份。 |
 | 回退到上一版 | 用之前成功部署时保留的 Git 提交、本地镜像 ID 和版本配置执行同样的升级检查。无需重新下载清单。数据库不兼容时禁止回退。 |
 
 发布来源仅接受指定仓库的 main 分支 `ci.yml` 运行，必须来自 push 或手动运行。
@@ -71,6 +81,10 @@ Owner 刷新面板，核对当前版本和容器，再依次测试拉取提交�
 
 ## 安全与故障恢复
 
+- 备份按文件名中的 UTC 时间从新到旧排列。目录中的加密文件和校验文件必须成对且格式有效。
+  每次删除时，宿主机与备份脚本共用 `backups/.backup.lock`，重新查找最新完整备份并计算其 SHA-256。
+  若最新备份校验失败，删除任务将停止，请先检查备份或重新备份。删除期间不要手动移动、修改文件或运行其他清理脚本。
+  删除只影响本机备份目录，不修改运行中的数据库或异地副本。删除后请核对任务记录。
 - 控制台仅 Owner 可读写，提交任务需同源请求。建议 Owner 开启[敏感操作二次验证](profile.md#敏感操作二次验证)，
   开启后，提交任务要求当前会话在五分钟内验证过身份。网关仅挂载专用套接字目录，
   宿主机按 UID 10001 限制访问。不要把该 UID 分给不可信本机用户。运维服务可以调用 Docker，

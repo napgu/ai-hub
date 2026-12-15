@@ -12,7 +12,7 @@ from common import ROOT, STATE, SERVICES, SHA_RE, Failure, atomic, run
 PENDING = STATE / "pending.json"
 
 
-def snapshot():
+def snapshot(backup_offset=0):
     # History should remain readable while Git is switching worktrees or a
     # container is being replaced, even if a dependency is unavailable.
     result = dict(current="", selected="", previous="", commits=repo.commits(), services=[], backups=[])
@@ -30,10 +30,11 @@ def snapshot():
         result["previous"] = repo.previous().get("revision", "")
     except (Failure, OSError, ValueError):
         pass
-    try:
-        result["backups"] = database.backups()
-    except Failure:
-        pass
+    size = database.BACKUP_PAGE_SIZE
+    page = database.backups(backup_offset, size + 1)
+    result["can_delete_backup"] = True
+    result["has_more_backups"] = len(page) > size
+    result["backups"] = [dict(item, is_latest=(i == 0)) for i, item in enumerate(page[:size], backup_offset)]
     return result
 
 
@@ -145,6 +146,8 @@ def execute(request, log):
         return database.backup(log)
     if action == "drill":
         return database.drill(request["backup"], log)
+    if action == "delete_backup":
+        return database.delete_backup(request["backup"], log)
     if action == "restart":
         with deployment_lock():
             return containers.restart(request["service"], log)

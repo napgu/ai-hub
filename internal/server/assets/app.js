@@ -15931,8 +15931,9 @@ function bindModelIdentification() {
 
 // Version jobs belong to the host and can outlive both this tab and Gateway.
 // Only status reads are retried. A lost POST response may mean the job started.
-const versionActions = {fetch: "拉取 Git 提交", select: "切换提交", pull: "拉取镜像", upgrade: "升级", rollback: "回退", backup: "加密备份", drill: "恢复演练", restart: "重启"};
+const versionActions = {fetch: "拉取 Git 提交", select: "切换提交", pull: "拉取镜像", upgrade: "升级", rollback: "回退", backup: "加密备份", drill: "恢复演练", delete_backup: "删除备份", restart: "重启"};
 const versionServices = new Set(["gateway", "codex-compat", "account-egress"]);
+const versionBackupPageSize = 30;
 let versionSnapshot = null;
 let versionTimer = 0;
 let versionRead = 0;
@@ -15951,7 +15952,7 @@ function resetVersions() {
   versionReady = false;
   hide("versions-content");
   hide("versions-message");
-  for (const key of ["message", "current", "latest", "previous", "revision", "target", "selected", "progress", "jobs", "service-target", "services", "backups"]) {
+  for (const key of ["message", "current", "latest", "previous", "revision", "target", "selected", "progress", "jobs", "service-target", "services", "backups", "backup-page"]) {
     const node = byId(`versions-${key}`);
     node?.replaceChildren();
     node?.removeAttribute?.("title");
@@ -15983,6 +15984,8 @@ function syncVersionControls() {
   const commit = versionSnapshot?.commits.find(item => item.revision === target.value);
   target.disabled = busy || !commit;
   byId("versions-refresh").disabled = Boolean(versionPending);
+  byId("versions-backup-prev").disabled = busy || !versionSnapshot?.backupOffset;
+  byId("versions-backup-next").disabled = busy || !versionSnapshot?.has_more_backups;
   byId("versions-target").textContent = commit ? `${formatDateTime(commit.date, "—")} · ${commit.revision}` : "请先拉取 Git 提交。";
   byId("versions-service-target").textContent = commit ? `单独升级至 ${versionHash(commit.revision)} 时，其余应用的镜像和配置须与目标一致。` : "";
   for (const button of all("[data-version-action]")) {
@@ -15993,7 +15996,7 @@ function syncVersionControls() {
 }
 
 function versionButton(action, field, value, label) {
-  return element("button", {type: "button", className: "secondary", text: label,
+  return element("button", {type: "button", className: action === "delete_backup" ? "danger" : "secondary", text: label,
     dataset: {versionAction: action, [field]: value}, attributes: {"aria-label": `${label} ${value}`}});
 }
 
@@ -16010,11 +16013,21 @@ function renderVersionService(service) {
       versionButton("restart", "service", name, "重启"), versionButton("upgrade", "service", name, "单独升级")));
 }
 
-function renderVersionBackup(backup) {
+function canDeleteVersionBackup(snapshot, backup) {
+  return snapshot.can_delete_backup === true && backup?.is_latest === false &&
+    (snapshot.backupOffset > 0 || backup !== snapshot.backups[0]);
+}
+
+function renderVersionBackup(snapshot, backup) {
   const size = backup.size < 1048576 ? `${(backup.size / 1024).toFixed(1)} KiB` : `${(backup.size / 1048576).toFixed(1)} MiB`;
+  const latest = backup.is_latest || (!snapshot.backupOffset && backup === snapshot.backups[0]);
   return element("div", {className: "versions-row"},
-    element("div", {}, element("strong", {text: formatDataTime(backup.created_at)}), element("code", {text: backup.name})),
-    element("span", {text: size}), versionButton("drill", "backup", backup.name, "恢复演练"));
+    element("div", {}, element("strong", {text: formatDataTime(backup.created_at)}),
+      latest && element("span", {className: "badge", text: "最新备份 · 已保护"}), element("code", {text: backup.name})),
+    element("span", {text: size}),
+    element("div", {className: "button-group"},
+      versionButton("drill", "backup", backup.name, "恢复演练"),
+      canDeleteVersionBackup(snapshot, backup) && versionButton("delete_backup", "backup", backup.name, "删除")));
 }
 
 function renderVersionJobs(jobs) {
@@ -16073,22 +16086,34 @@ function renderVersions(result) {
   }
   byId("versions-selected").textContent = result.selected ? `已在独立目录检出 ${versionHash(result.selected)}` : "可直接升级或提前准备";
   byId("versions-services").replaceChildren(...(result.services.length ? result.services.map(renderVersionService) : [element("p", {text: "未获取到容器状态。"})]));
-  byId("versions-backups").replaceChildren(...(result.backups.length ? result.backups.map(renderVersionBackup) : [element("p", {text: "暂无可演练的加密备份。"})]));
+  const backups = byId("versions-backups");
+  backups.replaceChildren(...(result.backups.length ? result.backups.map(backup => renderVersionBackup(result, backup)) : [element("p", {text: "暂无可演练的加密备份。"})]));
+  if (result.backupOffset !== versionSnapshot?.backupOffset) backups.scrollTop = 0;
+  byId("versions-backup-legacy").classList.toggle("hidden", result.can_delete_backup === true);
+  byId("versions-backup-pagination").classList.toggle("hidden", !result.backupOffset && !result.has_more_backups);
+  byId("versions-backup-page").textContent = `第 ${result.backupOffset / versionBackupPageSize + 1} 页`;
   show("versions-content");
   renderVersionJobs(result.jobs);
 }
 
-async function loadVersions() {
+async function loadVersions(offset = versionSnapshot?.backupOffset || 0) {
   if (!ownerSectionVisible("versions") || versionPending) return;
   stopVersionPolling();
   const sequence = versionRead, generation = identityGeneration;
   const current = () => sequence === versionRead && generation === identityGeneration && ownerSectionVisible("versions");
   if (!versionSnapshot) versionMessage("正在连接宿主机运维服务…", "ok");
+  if (versionSnapshot && offset !== versionSnapshot.backupOffset) {
+    versionReady = false;
+    syncVersionControls();
+  }
   byId("versions-refresh").disabled = true;
   try {
-    const result = await api("/admin/versions", {}, current);
+    const result = await api(offset ? `/admin/versions?backup_offset=${offset}` : "/admin/versions", {}, current);
     if (!current()) return;
     if (![result?.commits, result?.services, result?.backups, result?.jobs].every(Array.isArray)) throw new Error("版本信息格式异常。");
+    // Old managers always return the first page. A deletion can empty the last page.
+    result.backupOffset = result.can_delete_backup ? offset : 0;
+    if (result.backupOffset && !result.backups.length) return loadVersions(offset - versionBackupPageSize);
     renderVersions(result);
     versionSnapshot = result;
     versionReady = true;
@@ -16119,6 +16144,11 @@ async function submitVersionJob({versionAction: action, service, backup}) {
   if (["select", "pull", "upgrade"].includes(action)) payload.revision = byId("versions-revision").value;
   if (service) payload.service = service;
   if (backup) payload.backup = backup;
+  if (action === "delete_backup") {
+    const entry = versionSnapshot.backups.find(item => item.name === backup);
+    if (!canDeleteVersionBackup(versionSnapshot, entry)) return;
+    if (!window.confirm(`确定永久删除以下数据库备份？\n${backup}\n\n加密备份和校验文件将一并删除。此操作不可撤销。`)) return;
+  }
   if (action === "restart" && !window.confirm(`确定重启 ${service}？正在处理的请求可能中断。`)) return;
   if (action === "upgrade" || action === "rollback") {
     const scope = service ? ` ${service} ` : "全部应用服务";
@@ -16148,13 +16178,15 @@ async function submitVersionJob({versionAction: action, service, backup}) {
     if (versionPending === payload) {
       versionPending = null;
       syncVersionControls();
-      if (!versionReady) await loadVersions();
+      if (!versionReady) await loadVersions(action === "backup" ? 0 : versionSnapshot.backupOffset);
     }
   }
 }
 
 function bindVersions() {
   byId("versions-refresh").addEventListener("click", () => loadVersions());
+  byId("versions-backup-prev").addEventListener("click", () => loadVersions(versionSnapshot.backupOffset - versionBackupPageSize));
+  byId("versions-backup-next").addEventListener("click", () => loadVersions(versionSnapshot.backupOffset + versionBackupPageSize));
   byId("versions-revision").addEventListener("change", syncVersionControls);
   byId("versions-content").addEventListener("click", event => {
     const button = event.target.closest("button[data-version-action]");

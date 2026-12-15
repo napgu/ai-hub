@@ -1013,8 +1013,10 @@ ORDER BY last_occurred_at DESC LIMIT 50;
 生产恢复和计划迁机还必须通过单独受保护的 secret 交接恢复完全相同的加密密钥。
 使用另一把格式正确的 32 字节密钥可能通过启动配置检查，但查看 Key 时会完整性校验失败。
 
-生产要求每日 03:00 UTC 备份，并且**只有新备份成功后**才删除旧文件，最终
-保留按 UTC 文件名排序的最近 14 组完整 `.dump.age`/`.sha256` 对。为 cron 和
+生产要求每日 03:00 UTC 备份，并且**只有新备份成功后**才自动清理旧文件，
+自动清理保留按 UTC 文件名排序的最近 14 组完整 `.dump.age`/`.sha256` 对。
+Owner 在[版本管理](version-management.md)中手动删除旧备份可使保留数量低于 14 组，最新一组始终受保护。
+已安装定时任务的主机应同步更新下方清理阶段的加锁步骤，避免与网页删除并发。为 cron 和
 systemd 共用同一安全行为，可将以下 Bash wrapper 安装为
 `/usr/local/sbin/codex-gateway-backup`。这是管理员手工安装的主机配置，不是
 仓库中的新脚本；把两个绝对路径改成实际部署位置，并将文件设为
@@ -1042,6 +1044,12 @@ test -d "$backup_dir" && test ! -L "$backup_dir" ||
     fail "BACKUP_DIR is not a real directory: $backup_dir"
 
 BACKUP_DIR="$backup_dir" "$repo/scripts/backup-postgres.sh"
+
+# The backup script releases its lock on exit. Hold it again while pruning.
+lock_file="$backup_dir/.backup.lock"
+test -f "$lock_file" && test ! -L "$lock_file" || fail 'invalid backup lock'
+exec 9<>"$lock_file"
+flock -n 9 || fail 'another backup or deletion is running, skipping cleanup'
 
 shopt -s nullglob
 backup_files=("$backup_dir"/gateway-*.dump.age)

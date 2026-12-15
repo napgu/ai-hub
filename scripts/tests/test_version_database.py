@@ -1,3 +1,4 @@
+import fcntl
 import hashlib
 import json
 from pathlib import Path
@@ -10,11 +11,13 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "deploy/version-manager"))
 try:
     import database
+    import operations
 finally:
     sys.path.pop(0)
 
 
 NAME = "gateway-20261201T235959Z.dump.age"
+OLDER = "gateway-20261001T120000Z.dump.age"
 
 
 class VersionDatabaseTests(unittest.TestCase):
@@ -73,6 +76,91 @@ class VersionDatabaseTests(unittest.TestCase):
         (self.directory / NAME).touch()
         self.write_backup("gateway-20261301T235959Z.dump.age")
         self.assertEqual([item["name"] for item in database.backups()], names[:0:-1])
+        with patch.multiple(operations.repo, commits=Mock(return_value=[]), selected=Mock(return_value=""),
+                            previous=Mock(return_value={})), \
+                patch.object(operations.containers, "inventory", return_value={}):
+            first = operations.snapshot()
+            second = operations.snapshot(30)
+        self.assertTrue(first["can_delete_backup"])
+        self.assertTrue(first["has_more_backups"])
+        self.assertEqual([item["is_latest"] for item in first["backups"]], [True] + [False] * 29)
+        self.assertFalse(second["has_more_backups"])
+        self.assertEqual([item["name"] for item in second["backups"]], names[:1])
+        self.assertFalse(second["backups"][0]["is_latest"])
+        operations.execute(dict(action="delete_backup", backup=names[0]), self.logs.append)
+        self.assertEqual(database.backups(30), [])
+        self.assertEqual(len(database.backups()), 30)
+
+    def test_delete_only_older_complete_pair(self):
+        with self.assertRaises(database.Failure):
+            database.delete_backup(OLDER, self.logs.append)
+        old = self.write_backup(OLDER)
+        (self.directory / NAME).touch()  # An incomplete newer backup affords no protection.
+        with self.assertRaisesRegex(database.Failure, "必须保留"):
+            database.delete_backup(OLDER, self.logs.append)
+        latest = self.write_backup()
+        with self.assertRaisesRegex(database.Failure, "必须保留"):
+            database.delete_backup(NAME, self.logs.append)
+        self.assertTrue(all(p.exists() for p in old + latest))
+        database.delete_backup(OLDER, self.logs.append)
+        self.assertFalse(any(p.exists() for p in old))
+        self.assertTrue(all(p.exists() for p in latest))
+        self.assertIn(OLDER, self.logs[-1])
+        with self.assertRaises(database.Failure):
+            database.delete_backup(OLDER, self.logs.append)
+        self.run.assert_not_called()
+
+    def test_delete_rechecks_newest_pair_and_excludes_concurrent_backup(self):
+        old = self.write_backup(OLDER)
+        current, manifest = self.write_backup()
+        with (self.directory / ".backup.lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with self.assertRaisesRegex(database.Failure, "备份锁"):
+                database.delete_backup(OLDER, self.logs.append)
+        current.write_bytes(b"corrupted")
+        with self.assertRaisesRegex(database.Failure, "SHA-256"):
+            database.delete_backup(OLDER, self.logs.append)
+        self.assertTrue(current.exists())
+        manifest.unlink()
+        with self.assertRaisesRegex(database.Failure, "必须保留"):
+            database.delete_backup(OLDER, self.logs.append)
+        self.assertTrue(all(p.exists() for p in old))
+
+    def test_delete_stops_when_retained_pair_changes_during_verification(self):
+        old = self.write_backup(OLDER)
+        _, manifest = self.write_backup()
+        digest = hashlib.sha256()
+
+        def start_hashing():
+            manifest.unlink()
+            return digest
+
+        with patch.object(database.hashlib, "sha256", side_effect=start_hashing), \
+                self.assertRaises(database.Failure):
+            database.delete_backup(OLDER, self.logs.append)
+        self.assertTrue(all(p.exists() for p in old))
+
+    def test_delete_rejects_unsafe_paths_and_incomplete_targets(self):
+        path, checksum = self.write_backup(OLDER)
+        latest = self.write_backup()
+        for name in ("../" + OLDER, str(path), OLDER + ".sha256", OLDER + "\n", None):
+            with self.subTest(name=name), self.assertRaises(database.Failure):
+                database.delete_backup(name, self.logs.append)
+        lock = self.directory / ".backup.lock"
+        lock.touch()
+        for entry in (path, checksum, *latest, lock, self.directory):
+            with self.subTest(entry=entry):
+                original = entry.rename(self.root / "original")
+                entry.symlink_to(original)
+                with self.assertRaises(database.Failure):
+                    database.delete_backup(OLDER, self.logs.append)
+                entry.unlink()
+                original.rename(entry)
+        checksum.unlink()
+        with self.assertRaises(database.Failure):
+            database.delete_backup(OLDER, self.logs.append)
+        self.assertTrue(path.exists())
+        self.assertTrue(all(p.exists() for p in latest))
 
     def test_drill_rejects_untrusted_paths_and_checksum_references(self):
         path, checksum = self.write_backup()
