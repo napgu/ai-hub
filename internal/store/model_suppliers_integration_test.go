@@ -5,28 +5,18 @@ package store
 import (
 	"bytes"
 	"errors"
-	"os"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/wsw/codex-gateway/internal/feature"
 )
 
 func TestModelSupplierPostgresLifecycle(t *testing.T) {
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL is not set")
-	}
 	ctx := t.Context()
-	repo, err := Open(ctx, Config{DSN: dsn})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer repo.Close()
-	if err := repo.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
+	// The corrupt-rule check must not interfere with unrelated readers.
+	repo := informationIntegrationStore(t, ctx)
 	user := usageSummaryUser(t, ctx, repo, "supplier-"+uuid.NewString()[:12])
 	actor := EgressActor{UserID: user.ID}
 	node, err := repo.SaveEgressServer(ctx, EgressServer{ID: uuid.NewString(), Name: "Supplier test", Server: "egress.example.com", Port: 8388, Cipher: "aes-256-gcm", PasswordCiphertext: bytes.Repeat([]byte{1}, 40)}, true, actor)
@@ -62,6 +52,20 @@ func TestModelSupplierPostgresLifecycle(t *testing.T) {
 	if err != nil || len(eligible) != 1 || eligible[0].ID != value.ID {
 		t.Fatalf("supplier eligibility=%+v %v", eligible, err)
 	}
+	rule := feature.Rule{Only: []string{"messages"}, Exclude: []string{"thinking"}, Policy: "fallback"}
+	if err := pool.ReplaceModelSupplierRule(ctx, value.ID, 1, feature.Rule{Only: []string{"alpha_search"}}, actor); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("cross-protocol rule: %v", err)
+	}
+	if err := pool.ReplaceModelSupplierRule(ctx, value.ID, 1, rule, actor); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.ReplaceModelSupplierRule(ctx, value.ID, 1, feature.Rule{}, actor); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale rule update: %v", err)
+	}
+	if err := pool.ReplaceModelSupplierModels(ctx, persisted); !errors.Is(err, ErrConflict) {
+		t.Fatalf("refresh based on obsolete rule revision: %v", err)
+	}
+	persisted.Revision++
 	persisted.Ciphertext = []byte("replacement-encrypted-value")
 	if err := pool.ReplaceModelSupplierKey(ctx, persisted); err != nil {
 		t.Fatal(err)
@@ -83,14 +87,31 @@ func TestModelSupplierPostgresLifecycle(t *testing.T) {
 		t.Fatalf("empty catalog refresh=%v", err)
 	}
 	values, err = pool.ModelSuppliers(ctx)
-	if err != nil || len(values) != 1 || values[0].Revision != 3 || !slices.Equal(values[0].Models, []string{"claude-new-model"}) {
+	if err != nil || len(values) != 1 || values[0].Revision != 4 || !slices.Equal(values[0].Models, []string{"claude-new-model"}) {
 		t.Fatalf("failed refresh changed saved supplier: %+v %v", values, err)
+	}
+	if !slices.Equal(values[0].Rule.Only, rule.Only) || !slices.Equal(values[0].Rule.Exclude, rule.Exclude) || values[0].Rule.Policy != rule.Policy {
+		t.Fatalf("key or model refresh discarded the feature rule: %+v", values[0].Rule)
+	}
+	// Force a bad actor FK so the audit write fails after updating the row.
+	if err := pool.ReplaceModelSupplierRule(ctx, value.ID, 4, feature.Rule{}, EgressActor{UserID: uuid.NewString()}); err == nil {
+		t.Fatal("rule updated without recording an audit")
 	}
 	if err := pool.DeleteModelSupplier(ctx, value.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("enabled credential deletion=%v", err)
 	}
 	if err := pool.SetModelSupplierEnabled(ctx, value.ID, false); err != nil {
 		t.Fatal(err)
+	}
+	live, err := pool.RoutableModelSuppliers(ctx, nil)
+	if err != nil || len(live) != 1 || live[0].Enabled || live[0].Revision != 4 || live[0].Rule.Policy != rule.Policy {
+		t.Fatalf("disabled account lost its routing policy: %+v %v", live, err)
+	}
+	if _, err := repo.db.ExecContext(ctx, `UPDATE model_suppliers SET feature_rule='{"only":["unknown_feature"]}' WHERE account_id=$1`, value.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.RoutableModelSuppliers(ctx, nil); err == nil {
+		t.Fatal("invalid saved rule treated as unrestricted")
 	}
 	if err := pool.DeleteModelSupplier(ctx, value.ID); err != nil {
 		t.Fatal(err)

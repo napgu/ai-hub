@@ -159,6 +159,7 @@ func TestGroupPriorityMigrationPreservesLegacyPostgresIntegration(t *testing.T) 
 	if _, err := s.db.ExecContext(ctx, `UPDATE billing_ledger_entries SET reason='change' WHERE request_id=$1`, historicalID); err == nil {
 		t.Fatal("upgrade left ledger mutable")
 	}
+	billingIntegrationHelperMigration(t, ctx, s, "0072_usage_feature_routing.sql")
 	billingIntegrationComplete(t, ctx, s, u, d, k, inflightID, now, 20000000, "billing-priced-model")
 	settled, err := s.SettleBilling(ctx, inflightID, now.Add(time.Second))
 	if err != nil || settled.FundingRuleVersion != 1 {
@@ -188,7 +189,7 @@ func TestGroupPriorityMigrationPreservesLegacyPostgresIntegration(t *testing.T) 
 			}
 		}
 	}
-	billingIntegrationFundingLayerSchema(t, ctx, s)
+	billingIntegrationHelperMigration(t, ctx, s, "0043_billing_reservation_layers.sql")
 	billingIntegrationTenantOwnershipSchema(t, ctx, s)
 	billingIntegrationFundingAccount(t, ctx, s)
 	newID := "priority-upgrade-new-" + id

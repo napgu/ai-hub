@@ -2177,10 +2177,70 @@ cli_auth_credentials_store = "file"</code></pre>
       <div class="dialog-heading"><h2 id="provider-supplier-title">添加 API Key 供应商</h2><p id="provider-supplier-intro">填写兼容所选协议的 HTTPS Base URL 与 API Key。Key 加密保存，不会回显。</p></div>
       <label id="provider-supplier-url">Base URL<input name="url" type="url" required maxlength="2048" spellcheck="false" placeholder="https://api.example.com/v1"></label>
       <label>API Key<input name="api_key" type="password" required maxlength="4096" autocomplete="new-password"></label>
+      <div class="supplier-draft" id="provider-supplier-draft">
+        <button type="button" class="secondary" id="provider-supplier-rule" aria-haspopup="dialog">功能路由</button>
+        <small class="muted" id="provider-supplier-rule-summary">不限制</small>
+      </div>
       <fieldset id="provider-supplier-models" class="hidden"><legend>供应商未提供模型列表，请选择它支持的模型</legend><div class="user-check-list" id="provider-supplier-model-list"></div></fieldset>
       <p class="form-message hidden" role="alert"></p>
       <div class="actions"><button type="submit">验证并保存</button><button type="button" class="secondary" data-close>取消</button></div>
     </form>
+  </dialog>
+
+  <dialog id="supplier-rule-dialog" aria-labelledby="supplier-rule-title" aria-describedby="supplier-rule-account">
+    <header class="supplier-rule-header">
+      <div class="dialog-heading"><h2 id="supplier-rule-title">供应商功能路由</h2><p id="supplier-rule-account"></p></div>
+      <button type="button" class="secondary" id="supplier-rule-preview">路由模拟器</button>
+    </header>
+    <fieldset id="supplier-rule-fields" class="hidden" aria-label="功能选择">
+      <div id="supplier-rule-editor">
+        <p>勾选「仅接受」后，请求须命中其中至少一项。命中任一「排除」项时，跳过此供应商。全部留空则不限制。</p>
+        <div class="supplier-rule-options">
+          <label>工具匹配方式<select id="supplier-rule-match"><option value="declared">含工具声明</option><option value="used">忽略仅声明的工具</option></select></label>
+          <label>命中「仅接受」时<select id="supplier-rule-policy"><option value="mixed">与其他账号共同调度</option><option value="strict">严格分流</option><option value="fallback">允许官方账号兜底</option></select></label>
+        </div>
+        <p id="supplier-rule-policy-note" class="muted"></p>
+        <details id="supplier-rule-copy">
+          <summary>复制同协议供应商的规则</summary>
+          <div class="supplier-rule-inline">
+            <select id="supplier-rule-source" aria-label="复制来源"></select>
+            <button type="button" class="secondary" id="supplier-rule-clone">复制</button>
+            <button type="button" class="secondary" id="supplier-rule-invert">反向复制</button>
+          </div>
+          <small class="muted">复制会替换当前草稿。反向复制会交换「仅接受」与「排除」，调度策略恢复为共同调度。</small>
+        </details>
+      </div>
+      <div id="supplier-rule-simulator" class="hidden">
+        <p>用当前草稿和其他供应商已保存的规则模拟筛选，不调用上游，不产生费用。每次可选一个接口，留空时自动推断。新供应商按支持所选模型预估。</p>
+        <label>目标模型<select id="supplier-rule-model"></select></label>
+        <div id="supplier-rule-results" aria-live="polite"></div>
+      </div>
+      <div class="supplier-rule-search">
+        <input id="supplier-rule-query" type="search" aria-label="筛选功能" placeholder="搜索功能名称或标识" autocomplete="off">
+        <label class="check-label"><input type="checkbox" id="supplier-rule-selected">只看已选</label>
+      </div>
+      <div id="supplier-rule-catalog"></div>
+      <p id="supplier-rule-empty" class="muted hidden">没有匹配的功能。</p>
+      <details id="supplier-rule-custom">
+        <summary>自定义功能</summary>
+        <div class="supplier-rule-inline">
+          <select id="supplier-rule-kind" aria-label="自定义功能类别"></select>
+          <input id="supplier-rule-name" aria-label="自定义标识" placeholder="填写精确标识" spellcheck="false" maxlength="128" autocomplete="off">
+          <button type="button" class="secondary" id="supplier-rule-add">加入列表</button>
+        </div>
+        <small class="muted">例如函数名 web.run。加入列表后再勾选规则，支持字母、数字、点、下划线和短横线。</small>
+      </details>
+      <p class="muted">供应商的实际能力未知。模型列表仅供参考，请根据供应商支持的功能设置规则。</p>
+    </fieldset>
+    <footer class="supplier-rule-footer">
+      <p class="form-message hidden" role="alert"></p>
+      <div class="supplier-rule-buttons">
+        <strong id="supplier-rule-summary" role="status"></strong>
+        <button type="button" class="text-button" id="supplier-rule-reset">恢复默认</button>
+        <button type="button" class="secondary" id="supplier-rule-cancel" data-close>取消</button>
+        <button type="button" id="supplier-rule-apply">保存规则</button>
+      </div>
+    </footer>
   </dialog>
 
   <dialog id="owner-transfer-dialog" aria-labelledby="owner-transfer-title">

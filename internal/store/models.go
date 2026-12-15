@@ -235,6 +235,8 @@ type UsageRequest struct {
 	PricingServiceTier      *string
 	ContextClass            *string
 	PricingFallbackReason   *string
+	RouteFeatures           []string
+	RouteReason             string
 }
 
 // TotalTokens follows the gateway accounting rule: cached input is already a

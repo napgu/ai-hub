@@ -16,9 +16,13 @@ Base URL 可包含供应商的路径前缀，例如 `https://api.example.com/com
 
 Gateway 核验并转发供应商请求，不向 CPA 传送供应商 URL 或凭据。官方账号仍使用原有 CPA 路径。混合池使用 CPA 现有账号列表和权限接口，官方账号的实时模型可用性仍由 CPA 在每次派发时确认；CPA 管理接口不可用时不会阻断已配置的供应商。已开始输出的请求不会切换账号。一次请求最多向上游发出 4 次尝试；CPA 因并发已满当场拒绝的官方账号，以及没有抢到名额的供应商，不计入次数，请求会继续选择其余候选，因此已满的官方账号不会挡住仍有空位的供应商。
 
+## 按功能分流
+
+在「上游账号」或「我的供应商」打开 API Key 供应商的「功能路由」，可设置「仅接受」和「排除」规则，预览哪些账号会接收请求。详见[音视频和独立搜索分流示例](supplier-feature-routing.md)。
+
 ## Codex 联网搜索
 
-开启供应商功能后，支持目标模型的 Codex API Key 供应商自动参与搜索调度，无需新建 Key。
+开启供应商功能后，支持目标模型的 Codex API Key 供应商默认参与搜索调度，无需新建 Key。对不支持该接口的供应商，可排除 `alpha_search`。
 例如，Base URL 为 `https://api.example.com/compatible/v1` 时，网关将搜索转发到
 `POST https://api.example.com/compatible/v1/alpha/search`。请向供应商确认该接口可用，
 模型列表无法证明供应商支持联网搜索。

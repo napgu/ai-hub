@@ -625,6 +625,7 @@ func TestModelMultiplierMigrationPostgresIntegration(t *testing.T) {
 	}
 	user, device, key := legacyBillingPrincipal(t, ctx, s, "multiplier-legacy")
 	now := time.Now().UTC().Truncate(time.Microsecond)
+	billingIntegrationHelperMigration(t, ctx, s, "0072_usage_feature_routing.sql")
 	requestID := "multiplier-legacy-settled-request"
 	billingIntegrationComplete(t, ctx, s, user, device, key, requestID, now, 1_000_000, "billing-priced-model")
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO billing_reservations

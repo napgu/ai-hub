@@ -16,6 +16,7 @@ import (
 
 	"github.com/wsw/codex-gateway/internal/config"
 	"github.com/wsw/codex-gateway/internal/egress"
+	"github.com/wsw/codex-gateway/internal/feature"
 	"github.com/wsw/codex-gateway/internal/httpx"
 	"github.com/wsw/codex-gateway/internal/security"
 	"github.com/wsw/codex-gateway/internal/store"
@@ -24,10 +25,11 @@ import (
 const supplierResponseHeaderTimeout = 90 * time.Second
 
 type supplierInput struct {
-	URL          string   `json:"url"`
-	APIKey       string   `json:"api_key"`
-	Models       []string `json:"models"`
-	EgressNodeID *string  `json:"egress_server_id"`
+	Rule         feature.Rule `json:"rule"`
+	URL          string       `json:"url"`
+	APIKey       string       `json:"api_key"`
+	Models       []string     `json:"models"`
+	EgressNodeID *string      `json:"egress_server_id"`
 }
 
 func supplierVersion(provider string) string {
@@ -187,7 +189,15 @@ func (s *Server) saveModelSupplier(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input supplierInput
-	if !cpaJSON(w, r, &input, 24<<10, "url", "api_key", "models", "egress_server_id") {
+	fields := []string{"url", "api_key", "models", "egress_server_id"}
+	if id == "" {
+		fields = append(fields, "rule")
+	}
+	if !cpaJSON(w, r, &input, 64<<10, fields...) {
+		return
+	}
+	if input.Rule.Validate(provider) != nil {
+		invalidSupplierRule(w, r)
 		return
 	}
 	if len(input.APIKey) == 0 || len(input.APIKey) > 4096 || strings.IndexFunc(input.APIKey, func(value rune) bool { return value <= ' ' || value > '~' }) >= 0 {
@@ -197,7 +207,7 @@ func (s *Server) saveModelSupplier(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 22*time.Second)
 	defer cancel()
 	repo := s.store.WithUpstreamProvider(provider).WithUpstreamOwner(requestTenant(r))
-	value := store.ModelSupplier{Provider: provider}
+	value := store.ModelSupplier{Provider: provider, Rule: input.Rule}
 	var err error
 	if id == "" {
 		if !s.tenantAccountSlotAvailable(w, r) {

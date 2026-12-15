@@ -47,6 +47,7 @@ Owner 在“模型定价 → Alpha Search 联网搜索”设置全站单价并�
 用户路由命中后只替换顶层模型，按目标 Codex 模型验证权限。OAuth 账号经 CPA 的独立搜索接口执行。
 启用 `SUPPLIERS_ENABLED=true` 后，网关也会按资金来源、账号授权、模型范围、权重和并发上限
 选择 [Codex API Key 供应商](model-suppliers.md#codex-联网搜索)，通过该账号配置的出口转发。
+可用[功能路由](supplier-feature-routing.md)单独选择 `alpha_search` 或具体搜索命令。Responses 中的 `web_search` 工具使用独立的规则。
 两条路径均验证完整的 JSON 响应，按成功请求计费。供应商路径不依赖 CPA 的搜索插件能力。
 
 CPA 的独立搜索路径没有常规生成请求的完整调度元数据和完成回调。插件依据网关认证后的

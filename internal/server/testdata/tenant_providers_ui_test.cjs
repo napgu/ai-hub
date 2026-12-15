@@ -345,3 +345,108 @@ test("the Owner replaces a supplier's key without resending its address or egres
   assert.deepEqual(ui.calls.at(-1), {path: "/admin/cpa/api/codex/suppliers", method: "POST",
     body: {api_key: "sk-add", url: "https://api.example.test/v1", egress_server_id: "node-1"}});
 });
+
+const featureCatalog = [
+  {id: "alpha_search", label: "独立联网搜索", group: "接口"},
+  {id: "video_read", label: "视频读取", group: "工具", declared: true},
+  {id: "input_audio", label: "音频输入", group: "输入"},
+];
+
+function supplierRulesUI(role) {
+  const ui = dashboard(role);
+  const dialog = ui.node("supplier-rule-dialog");
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = () => { dialog.open = false; };
+  ui.run('upstreamAccountProvider = "codex"; loadUpstreamAccounts = async () => {}; upstreamAccountQueryFromForm = () => ({}); loadMyProviders = async () => {}; bindSupplierRules();');
+  const button = (name) => ui.node("supplier-rule-" + name).listeners.click();
+  return {...ui, button, dialog};
+}
+
+for (const role of ["member", "owner"]) test(role + " edits isolated rule drafts with revision, copy, inverse and preview", async () => {
+  const ui = supplierRulesUI(role);
+  const first = {id: "a000000000000001", revision: 2, rule: {exclude: ["alpha_search", "video_read"], match: "used"}};
+  const second = {id: "b000000000000002", revision: 4, rule: {}, models: ["gpt-test"]};
+  const prefix = (role === "member" ? "/admin/me/providers" : "/admin/cpa/api") + "/codex/suppliers";
+  ui.responses.push({catalog: featureCatalog, suppliers: [first, second]});
+  await ui.run(`openSupplierRules("${role}", "codex", "${second.id}")`);
+  assert.equal(ui.calls.at(-1).path, prefix + "/rules");
+  ui.node("supplier-rule-source").value = first.id;
+  ui.button("clone");
+  assert.equal(ui.node("supplier-rule-summary").textContent, "排除 2 项");
+  ui.button("invert");
+  assert.equal(ui.node("supplier-rule-summary").textContent, "仅接受 2 项");
+  const policy = ui.node("supplier-rule-policy");
+  assert.equal(policy.disabled, false);
+  policy.listeners.change({target: {value: "strict"}});
+  assert.match(ui.node("supplier-rule-summary").textContent, /严格分流/);
+  ui.button("preview");
+  ui.node("supplier-rule-model").value = "gpt-test";
+  ui.run('setSupplierRuleFeature(supplierRuleView, "declared", "video_read", true)');
+  ui.responses.push({results: [{id: second.id, reason: "命中规则", eligible: true}]});
+  await ui.button("apply");
+  const rule = {match: "used", policy: "strict", only: ["alpha_search", "video_read"], exclude: []};
+  assert.deepEqual(ui.calls.at(-1), {path: prefix + "/simulate", method: "POST",
+    body: {id: second.id, model: "gpt-test", rule, declared: ["video_read"], features: []}});
+  assert.match(ui.node("supplier-rule-results").textContent, /命中规则/);
+  ui.button("preview");
+  ui.responses.push({status: "ok", account_id: second.id, revision: 5, rule});
+  await ui.button("apply");
+  assert.deepEqual(ui.calls.at(-1), {path: prefix + "/" + second.id + "/rule", method: "PUT", body: {revision: 4, rule}});
+  assert.equal(ui.dialog.open, false);
+  assert.deepEqual(first.rule, {exclude: ["alpha_search", "video_read"], match: "used"});
+  assert.deepEqual(second.rule, {});
+});
+
+test("the new supplier carries its feature rule on creation, never on key replacement", async () => {
+  const ui = supplierRulesUI("member");
+  ui.form("provider-add-form", {provider: "codex", egress_server_id: ""});
+  const form = ui.form("provider-supplier-form", {url: "https://api.example.com/v1", api_key: "fake"});
+  ui.context.event = {currentTarget: form};
+  const addDialog = ui.node("provider-supplier-dialog");
+  addDialog.showModal = () => { addDialog.open = true; };
+  addDialog.close = () => { addDialog.open = false; };
+  ui.run('openProviderSupplier("member")');
+  ui.responses.push({catalog: featureCatalog, suppliers: [{id: "a000000000000001", rule: {}, models: ["gpt-test"]}]});
+  await ui.run('openSupplierRules("member", "codex")');
+  ui.run('setSupplierRuleFeature(supplierRuleView, "only", "input_audio", true); setSupplierRuleFeature(supplierRuleView, "exclude", "input_audio", true)');
+  ui.button("preview");
+  ui.node("supplier-rule-model").value = "gpt-test";
+  ui.run('setSupplierRuleFeature(supplierRuleView, "features", "responses", true); setSupplierRuleFeature(supplierRuleView, "features", "alpha_search", true)');
+  ui.responses.push({results: [{id: "", reason: "符合规则，可参与常规调度", eligible: true}]});
+  await ui.button("apply");
+  assert.deepEqual(ui.calls.at(-1).body.features, ["alpha_search"]);
+  assert.equal(ui.calls.at(-1).body.id, "");
+  assert.match(ui.node("supplier-rule-results").textContent, /新供应商（模拟）/);
+  ui.button("preview");
+  await ui.button("apply");
+  assert.equal(ui.node("provider-supplier-rule-summary").textContent, "排除 1 项");
+  ui.responses.push({status: "ok"});
+  await ui.run("submitProviderSupplier(event)");
+  assert.deepEqual(ui.calls.at(-1).body.rule, {match: "declared", policy: "mixed", only: [], exclude: ["input_audio"]});
+  ui.run('openProviderSupplier("member", {id: "a000000000000001", provider: "codex"})');
+  ui.responses.push({status: "ok"});
+  await ui.run("submitProviderSupplier(event)");
+  assert.deepEqual(ui.calls.at(-1).body, {api_key: "fake"});
+});
+
+test("a late feature catalog cannot restore a previous identity's supplier data", async () => {
+  const ui = supplierRulesUI("owner");
+  ui.responses.push(() => {
+    ui.run("identityGeneration++");
+    return {catalog: featureCatalog, suppliers: [{id: "a000000000000001", rule: {only: ["function:secret"]}}]};
+  });
+  await ui.run('openSupplierRules("owner", "codex", "a000000000000001")');
+  assert.equal(ui.node("supplier-rule-catalog").textContent, "");
+  assert.equal(ui.node("supplier-rule-apply").classList.contains("hidden"), true);
+});
+
+test("usage details show recorded feature identifiers and explain strict routing misses", () => {
+  const ui = dashboard();
+  assert.equal(ui.run("usageRouteDetails({})"), null);
+  const details = ui.run('usageRouteDetails({route_features: ["input_audio"], route_reason: "strict"})');
+  assert.match(details.textContent, /严格分流/);
+  assert.match(details.textContent, /input_audio/);
+  assert.match(ui.run('usageFailureAdvice("upstream_feature_unavailable", 503, "failed")[1]'), /功能路由/);
+  assert.match(ui.run('usageFailureAdvice("upstream_resource_conflict", 409, "failed")[0]'), /无法复用/);
+  assert.match(ui.run('usageFailureAdvice("invalid_feature_request", 400, "failed")[0]'), /功能参数无效/);
+});

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"math/big"
 	"strings"
@@ -412,7 +411,7 @@ func (s *Store) RoutableModelSuppliers(ctx context.Context, memberIDs []string) 
 		member = "a.id IN (" + strings.Join(placeholders, ",") + ")"
 	}
 	// #nosec G202 -- the placeholder list is generated; every value is a bound parameter.
-	rows, err := s.db.QueryContext(ctx, `SELECT a.id, a.provider, COALESCE(m.base_url,''), m.key_ciphertext, m.models, a.status='available', COALESCE(m.revision,0), a.credential_kind='plan_quota'
+	rows, err := s.db.QueryContext(ctx, `SELECT a.id, a.provider, COALESCE(m.base_url,''), m.key_ciphertext, m.models, a.status='available', COALESCE(m.revision,0), a.credential_kind='plan_quota', m.feature_rule
 		FROM upstream_accounts a LEFT JOIN model_suppliers m ON a.id=m.account_id
 		WHERE a.provider=$1 AND a.credential_removed_at IS NULL AND (m.account_id IS NOT NULL OR a.credential_kind='plan_quota')
 		  AND (a.owner_user_id IS NULL OR (`+member+`))
@@ -424,12 +423,12 @@ func (s *Store) RoutableModelSuppliers(ctx context.Context, memberIDs []string) 
 	var values []ModelSupplier
 	for rows.Next() {
 		var value ModelSupplier
-		var models []byte
-		if err := rows.Scan(&value.ID, &value.Provider, &value.BaseURL, &value.Ciphertext, &models, &value.Enabled, &value.Revision, &value.OwnQuota); err != nil {
+		var models, rule []byte
+		if err := rows.Scan(&value.ID, &value.Provider, &value.BaseURL, &value.Ciphertext, &models, &value.Enabled, &value.Revision, &value.OwnQuota, &rule); err != nil {
 			return nil, mapDBError("read routable model supplier", err)
 		}
-		if !value.OwnQuota && json.Unmarshal(models, &value.Models) != nil {
-			return nil, fmt.Errorf("invalid stored supplier catalog")
+		if err := value.decodeConfig(models, rule); err != nil {
+			return nil, err
 		}
 		values = append(values, value)
 	}

@@ -47,6 +47,8 @@ type usageRequestDTO struct {
 	PricingServiceTier      *string
 	ContextClass            *string
 	PricingFallbackReason   *string
+	RouteFeatures           []string `json:"route_features"`
+	RouteReason             string   `json:"route_reason"`
 }
 
 // ownerUsageRequestDTO names the serving account for the Owner only. The alias
@@ -102,6 +104,8 @@ func personalUsageDTO(row store.UsageRequest) usageRequestDTO {
 		PricingServiceTier:    row.PricingServiceTier,
 		ContextClass:          row.ContextClass,
 		PricingFallbackReason: row.PricingFallbackReason,
+		RouteFeatures:         row.RouteFeatures,
+		RouteReason:           row.RouteReason,
 	}
 }
 

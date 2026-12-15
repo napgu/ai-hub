@@ -206,6 +206,7 @@ func TestMultiSubscriptionMigrationPreservesV2FundingPostgresIntegration(t *test
 		}
 	}
 	requestID := "v2-inflight-before-multi-subscription"
+	billingIntegrationHelperMigration(t, ctx, s, "0072_usage_feature_routing.sql")
 	if _, err := s.BeginUsageRequest(ctx, BeginUsageRequestParams{RequestID: requestID, UserID: user.ID, DeviceID: device.ID, APIKeyID: key.ID, Model: "billing-priced-model", Endpoint: "responses", RequestedAt: now}); err != nil {
 		t.Fatal(err)
 	}
