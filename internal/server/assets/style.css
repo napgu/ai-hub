@@ -108,6 +108,7 @@
 }
 
 html {
+  --gateway-banner-height: 2.5rem;
   min-height: 100%;
   background: var(--bg);
 }
@@ -307,6 +308,29 @@ p {
   white-space: nowrap !important;
   border: 0 !important;
 }
+
+#gateway-maintenance {
+  position: sticky;
+  top: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  height: var(--gateway-banner-height);
+  background: #a42a24;
+  color: white;
+  font-size: .95rem;
+  font-weight: 700;
+}
+
+/* Keep sticky controls and the mobile drawer clear of the maintenance banner. */
+#gateway-maintenance:not(.hidden) ~ main .workspace-header,
+#gateway-maintenance:not(.hidden) ~ main #sidebar { top: var(--gateway-banner-height); }
+#gateway-maintenance:not(.hidden) ~ main #sidebar { height: calc(100dvh - var(--gateway-banner-height)); }
+#gateway-maintenance:not(.hidden) ~ .notice,
+#gateway-maintenance:not(.hidden) ~ .skip-link:focus { top: calc(1rem + var(--gateway-banner-height)); }
+html:has(#gateway-maintenance:not(.hidden)) { scroll-padding-top: calc(5.5rem + var(--gateway-banner-height)); }
 
 .skip-link {
   position: fixed;
@@ -898,10 +922,12 @@ nav a.active {
   gap: .5rem;
 }
 
+.gateway-settings,
 .protocol-conversion {
   margin-bottom: 1rem;
 }
 
+.gateway-settings-head,
 .protocol-conversion-head {
   display: flex;
   flex-wrap: wrap;
@@ -910,11 +936,13 @@ nav a.active {
   gap: .75rem 1rem;
 }
 
+.gateway-settings-head > div,
 .protocol-conversion-head > div {
   flex: 1 1 24rem;
   min-width: 0;
 }
 
+.gateway-settings-head h3,
 .protocol-conversion-head h3 {
   display: flex;
   flex-wrap: wrap;
@@ -923,6 +951,8 @@ nav a.active {
   margin: 0 0 .35rem;
 }
 
+.gateway-settings-head p,
+.gateway-settings-meta,
 .protocol-conversion-head p:not(.eyebrow),
 .protocol-conversion-meta {
   margin: 0;
@@ -931,6 +961,7 @@ nav a.active {
   line-height: 1.6;
 }
 
+.gateway-settings-meta,
 .protocol-conversion-meta {
   margin-top: .6rem;
 }

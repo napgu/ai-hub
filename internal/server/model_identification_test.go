@@ -173,9 +173,11 @@ func TestModelIdentificationWorkerPinsAccountAndPreservesOldResultOnFailure(t *t
 		{"upstream limited", "limited", "model_identification_rate_limited", 1},
 		{"protocol mismatch", "protocol", "model_identification_protocol_unsupported", 0},
 		{"probe timeout", "timeout", "model_identification_timeout", 1},
+		{"maintenance between probes", "maintenance", "gateway_maintenance", 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			probes := 0
+			gateway := &fakeGatewaySettings{enabled: true}
 			var s *Server
 			transport := identificationRoundTripper(func(request *http.Request) (*http.Response, error) {
 				// Plugin routes carry the management key; the probe is an
@@ -234,6 +236,8 @@ func TestModelIdentificationWorkerPinsAccountAndPreservesOldResultOnFailure(t *t
 					probes++
 					report := gatewayproxy.AllocationReport{Token: request.Header.Get("X-Codex-Gateway-Request"), UserID: identity, AccountID: identificationTestAccount}
 					switch test.failure {
+					case "maintenance":
+						gateway.enabled = false
 					case "timeout":
 						return nil, context.DeadlineExceeded
 					case "invalid":
@@ -269,6 +273,7 @@ func TestModelIdentificationWorkerPinsAccountAndPreservesOldResultOnFailure(t *t
 				repository.item.RequestedModel = "native-unpriced"
 			}
 			s = &Server{upstream: withManagement(gatewayproxy.NewWithHTTPClient(base, "secret", &http.Client{Transport: transport})), modelIdentificationRepo: repository, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+			s.gatewaySettingsRepo = gateway
 			useLedger(s, s.upstream)
 			if test.failure != "protocol" {
 				options, err := s.resolveModelIdentificationOptions(context.Background(), identificationTestAccount)
@@ -316,6 +321,7 @@ func TestModelIdentificationGracefulStopMarksInterrupted(t *testing.T) {
 	parent, cancel := context.WithCancel(context.Background())
 	repository := &fakeIdentificationRepo{item: identificationTestRun()}
 	s := &Server{upstream: withManagement(gatewayproxy.NewWithHTTPClient(base, "secret", &http.Client{Transport: transport})), modelIdentificationRepo: repository, identificationContext: parent, identificationCancel: cancel, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	s.gatewaySettingsRepo = &fakeGatewaySettings{enabled: true}
 	useLedger(s, s.upstream)
 	s.identificationWG.Add(1)
 	go func() { defer s.identificationWG.Done(); s.runModelIdentification(repository.item) }()
@@ -403,6 +409,7 @@ func TestCreateModelIdentificationReturnsReservedRunWithoutPricingOrStatusGate(t
 			r := httptest.NewRequest(http.MethodPost, "/admin/model-identifications/runs", strings.NewReader(`{"account_id":"`+identificationTestAccount+`","model":"native/name"}`))
 			r = r.WithContext(context.WithValue(r.Context(), userContextKey, store.User{ID: identificationTestUser, Role: store.UserRoleOwner}))
 			w := httptest.NewRecorder()
+			s.gatewaySettingsRepo = &fakeGatewaySettings{enabled: true}
 			s.createModelIdentificationRun(w, r)
 			s.identificationWG.Wait()
 			if w.Code != test.status {

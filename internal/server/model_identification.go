@@ -186,6 +186,9 @@ type modelIdentificationRunInput struct {
 }
 
 func (s *Server) createModelIdentificationRun(w http.ResponseWriter, r *http.Request) {
+	if !s.requireGatewayEnabled(w, r) {
+		return
+	}
 	var input modelIdentificationRunInput
 	if err := decodeJSON(w, r, &input, 4096); err != nil {
 		badJSON(w, r, err)
@@ -364,6 +367,16 @@ func (s *Server) runModelIdentification(run store.ModelIdentification) {
 	}
 	replies := make([]string, 0, len(challenges))
 	for index, challenge := range challenges {
+		// Each challenge is a separate generation, even within an existing run.
+		settings, err := s.gatewaySettingsRepo.GatewaySettings(ctx)
+		if err != nil {
+			code = "model_identification_unavailable"
+			return
+		}
+		if !settings.Enabled {
+			code = "gateway_maintenance"
+			return
+		}
 		if !update("probing", index+1, index) {
 			return
 		}

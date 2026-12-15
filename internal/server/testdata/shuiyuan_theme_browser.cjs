@@ -57,6 +57,7 @@ async function fixture(browser, options = {}) {
     if (url.pathname === "/auth/oidc/complete") return send({status: "registration_required", flow_id: "fixture-flow",
       masked_email: "li***@example.test", expires_at: "2026-12-13T10:30:00+08:00"});
     if (url.pathname === "/site/community") return send({community: null});
+    if (url.pathname === "/public/gateway-status") return send({enabled: true});
     if (url.pathname === "/admin/site") return send({community: null, recharge: null});
     if (url.pathname === "/admin/model-catalog") return send({models: [{id: "gpt-example"}]});
     if (url.pathname === "/admin/model-routes") return send({routes: [], max_routes: 32});

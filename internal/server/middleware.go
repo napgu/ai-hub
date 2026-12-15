@@ -164,6 +164,9 @@ func apiKeyFrom(ctx context.Context) store.APIKey {
 
 func (s *Server) requireAPIKey(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.requireGatewayEnabled(w, r) {
+			return
+		}
 		var key store.APIKey
 		if hop, ok := r.Context().Value(sellerQuotaHopKey{}).(sellerQuotaHop); ok {
 			var err error

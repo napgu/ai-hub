@@ -14658,6 +14658,104 @@ function siteSettingsIdentityCurrent() {
   return () => generation === identityGeneration && !loggingOut && state?.user?.role === "owner";
 }
 
+let gatewaySettings = null;
+let gatewaySaving = false;
+let gatewaySettingsSequence = 0;
+let gatewayStatusSequence = 0;
+let gatewayStatusTimer = 0;
+
+function renderGatewayStatus(enabled) {
+  byId("gateway-maintenance").classList.toggle("hidden", enabled);
+}
+
+// Poll without a session so the login page works too and idle sessions stay idle.
+// A failed check leaves the last confirmed maintenance notice in place.
+async function pollGatewayStatus() {
+  window.clearTimeout(gatewayStatusTimer);
+  const sequence = ++gatewayStatusSequence;
+  if (document.visibilityState === "hidden") return;
+  gatewayStatusTimer = window.setTimeout(pollGatewayStatus, 10000);
+  if (gatewaySaving) return;
+  try {
+    const response = await fetch("/public/gateway-status", {
+      credentials: "omit", cache: "no-store", redirect: "error", signal: window.AbortSignal?.timeout?.(8000),
+    });
+    if (!response.ok) return;
+    const result = await response.json();
+    if (sequence !== gatewayStatusSequence || typeof result?.enabled !== "boolean") return;
+    renderGatewayStatus(result.enabled);
+    if (gatewaySettings && gatewaySettings.enabled !== result.enabled && ownerSectionVisible("site-settings")) {
+      await loadGatewaySettings();
+    }
+  } catch (_) { /* Retry at the next visible poll. */ }
+}
+
+function renderGatewaySettings(message = "") {
+  const badge = byId("gateway-settings-status"), toggle = byId("gateway-settings-toggle");
+  const enabled = gatewaySettings?.enabled;
+  badge.dataset.status = gatewaySettings ? (enabled ? "active" : "disabled") : "unknown";
+  badge.textContent = gatewaySettings ? (enabled ? "已开启" : "已关闭") : (message ? "未知" : "加载中");
+  toggle.disabled = gatewaySaving || !gatewaySettings;
+  toggle.classList.toggle("danger", enabled === true);
+  toggle.textContent = gatewaySaving ? "保存中…" : !gatewaySettings ? "不可用" : enabled ? "关闭网关服务" : "恢复网关服务";
+  byId("gateway-settings-meta").textContent = gatewaySettings
+    ? `上次更新于 ${formatDateTime(gatewaySettings.updated_at, "—")}` : "";
+  setLocalMessage(byId("gateway-settings"), message);
+}
+
+function applyGatewaySettings(result) {
+  if (typeof result?.enabled !== "boolean" || !Number.isSafeInteger(result.revision) || result.revision < 1) {
+    throw new Error("网关设置响应格式异常。");
+  }
+  gatewaySettings = result;
+  gatewayStatusSequence++;
+  renderGatewayStatus(result.enabled);
+}
+
+async function loadGatewaySettings(message = "") {
+  const identity = siteSettingsIdentityCurrent();
+  if (!identity() || gatewaySaving) return;
+  const sequence = ++gatewaySettingsSequence;
+  const current = () => identity() && sequence === gatewaySettingsSequence;
+  gatewaySettings = null;
+  renderGatewaySettings();
+  try {
+    const result = await api("/admin/gateway-settings", {}, current);
+    if (!current()) return;
+    applyGatewaySettings(result);
+    renderGatewaySettings(message);
+  } catch (error) {
+    if (current()) renderGatewaySettings(`网关状态加载失败，点击“刷新设置”重试。${friendlyError(error)}`);
+  }
+}
+
+async function toggleGatewaySettings() {
+  const identity = siteSettingsIdentityCurrent();
+  if (!identity() || !gatewaySettings || gatewaySaving) return;
+  const enabled = !gatewaySettings.enabled;
+  if (!enabled && !window.confirm("确定关闭网关服务？包括你在内的所有用户都将无法发起新的 API 请求。已开始的请求会正常结束，控制台仍可用。")) return;
+  const body = JSON.stringify({enabled, revision: gatewaySettings.revision});
+  const sequence = ++gatewaySettingsSequence;
+  const current = () => identity() && sequence === gatewaySettingsSequence;
+  gatewayStatusSequence++;
+  gatewaySaving = true;
+  renderGatewaySettings();
+  try {
+    const result = await sensitiveAction(() => api("/admin/gateway-settings", {method: "PUT", body}, current), current);
+    if (!current()) return;
+    applyGatewaySettings(result);
+    gatewaySaving = false;
+    renderGatewaySettings();
+    notice(enabled ? "网关服务已恢复。" : "网关已停止接收新的 API 请求。", "ok");
+  } catch (error) {
+    if (!current()) return;
+    gatewaySaving = false;
+    // A lost response may still mean the change committed. Never retry a write here.
+    await loadGatewaySettings(error.code === "gateway_settings_conflict"
+      ? "其他页面已修改网关设置，已加载最新状态，请核对。" : friendlyError(error));
+  }
+}
+
 function siteSettingsStatus(message) {
   const host = byId("site-settings-status");
   if (host) host.textContent = message;
@@ -14741,6 +14839,10 @@ function resolveSiteReview(keepEdits) {
 }
 
 function resetSiteSettings() {
+  gatewaySettingsSequence++;
+  gatewaySettings = null;
+  gatewaySaving = false;
+  renderGatewaySettings();
   siteSettingsSequence++;
   siteSettingsResult = null;
   siteSettingsBase = null;
@@ -14911,7 +15013,8 @@ async function runSiteImageAction(button, action, busyLabel) {
 }
 
 function bindSiteSettings() {
-  bindAsync("site-settings-refresh", "click", () => loadSiteSettings(), "刷新中…", siteSettingsIdentityCurrent);
+  byId("gateway-settings-toggle").addEventListener("click", toggleGatewaySettings);
+  bindAsync("site-settings-refresh", "click", () => Promise.all([loadGatewaySettings(), loadSiteSettings()]), "刷新中…", siteSettingsIdentityCurrent);
   bindAsync("site-settings-form", "submit", saveSiteSettings, "保存中…", siteSettingsIdentityCurrent);
   byId("site-settings-form").addEventListener("input", (event) => {
     setLocalMessage(event.currentTarget);
@@ -15713,6 +15816,7 @@ const modelIdentificationFailureLabels = {
   model_identification_invalid_answer: "本题回答未通过输入校验",
   model_identification_timeout: "探针或整项运行超时",
   model_identification_interrupted: "运行已中断",
+  gateway_maintenance: "网关维护中，停止服务",
   interrupted: "进程中断，运行未完成",
   model_identification_probe_failed: "探针执行失败，请根据运行 ID 查询诊断日志",
   model_identification_storage_failed: "保存运行结果失败",
@@ -16614,7 +16718,10 @@ function routeFromHash(focusContent = true) {
   }
   if (section === "model-multipliers") loadModelMultipliers();
   if (section === "billing-channels") loadBillingChannels();
-  if (section === "site-settings" && !siteSettingsLoaded) loadSiteSettings().catch(() => {});
+  if (section === "site-settings") {
+    loadGatewaySettings();
+    if (!siteSettingsLoaded) loadSiteSettings().catch(() => {});
+  }
   if (section === "model-pricing") refreshModelPricing();
   if (section === "user-upstream-access" && !userUpstreamReady) loadUserUpstreamAccess();
   if (section === "invitations") {
@@ -17987,6 +18094,8 @@ async function start() {
   const autoOIDCLogin = takeOIDCRequest("login");
   oidcLinkRequested = takeOIDCRequest("link");
   const oidcVerified = takeOIDCRequest("verified");
+  document.addEventListener("visibilitychange", pollGatewayStatus);
+  pollGatewayStatus();
   loadPublicCommunity();
   byId("oidc-link-guidance")?.classList.toggle("hidden", !oidcLinkRequested);
   const oidcConfig = loadOIDCConfig();

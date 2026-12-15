@@ -53,6 +53,7 @@ function syntheticCode(seed, cell = 8) {
 const owner = {id: "synthetic-owner", username: "miao", display_name: "水源喵", role: "owner", status: "active"};
 const member = {id: "synthetic-member", username: "lin", display_name: "林同学", role: "member", status: "active"};
 const session = (user) => ({user, recently_verified: true, login_methods: {password: true}, devices: [], projects: [], api_keys: [], passkeys: []});
+const gateway = {enabled: true, revision: 1, updated_at: "2026-11-03T08:00:00Z"};
 const site = {revision: 1, updated_at: "2026-11-03T08:00:00Z", images: {}, settings: {
   community_enabled: false, community_title: "", community_qq_group: "", community_join_url: "", community_note: "",
   recharge_enabled: false, recharge_contact: "", recharge_note: "",
@@ -93,6 +94,15 @@ async function routes(page) {
       return imageBytes.has(image[1]) ? send(imageBytes.get(image[1]), 200, "image/png") : send({error: {code: "site_image_not_found"}}, 404);
     }
     if (url.pathname === "/site/community") return send({community: communityView()});
+    if (url.pathname === "/public/gateway-status") return send({enabled: gateway.enabled});
+    if (url.pathname === "/admin/gateway-settings" && request.method() === "GET") return send(gateway);
+    if (url.pathname === "/admin/gateway-settings" && request.method() === "PUT") {
+      const {enabled, revision} = request.postDataJSON();
+      assert.equal(revision, gateway.revision);
+      assert.equal(enabled, !gateway.enabled);
+      Object.assign(gateway, {enabled, revision: revision + 1});
+      return send(gateway);
+    }
     if (url.pathname === "/admin/site") return send({community: communityView(), recharge: rechargeView()});
     if (url.pathname === "/admin/site-settings" && request.method() === "GET") return send(site);
     if (url.pathname === "/admin/site-settings" && request.method() === "PUT") {
@@ -256,7 +266,31 @@ async function snapshot(page, name, fullPage = true) {
     await snapshot(memberPage, "site-recharge-billing-mobile");
     assert.equal(await memberPage.locator("#plans-recharge-hint").evaluate((node) => node.classList.contains("hidden")), false);
     assert.deepEqual(memberErrors, []);
-    console.log("Site settings browser: owner edit/upload, login, overview and billing cards, desktop/mobile passed");
+
+    // Simulate the next visible poll on the other pages, without waiting for timers.
+    ownerPage.once("dialog", (dialog) => dialog.accept());
+    await ownerPage.getByRole("button", {name: "关闭网关服务"}).click();
+    await ownerPage.locator("#gateway-maintenance").waitFor();
+    for (const page of [ownerPage, loginPage, memberPage]) {
+      if (page !== ownerPage) await page.evaluate(() => pollGatewayStatus());
+      const banner = page.locator("#gateway-maintenance");
+      assert.equal((await banner.innerText()).trim(), "网关维护中，停止服务");
+      await page.evaluate(() => scrollTo(0, 400));
+      assert.equal((await banner.boundingBox()).y, 0);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      if (page !== loginPage) {
+        const header = await page.locator(".workspace-header").boundingBox();
+        assert.ok(header.y >= (await banner.boundingBox()).height);
+      }
+    }
+    await ownerPage.getByRole("button", {name: "恢复网关服务"}).click();
+    await ownerPage.locator("#gateway-maintenance").waitFor({state: "hidden"});
+    for (const page of [loginPage, memberPage]) {
+      await page.evaluate(() => pollGatewayStatus());
+      assert.equal(await page.locator("#gateway-maintenance").isVisible(), false);
+    }
+    assert.deepEqual([...ownerErrors, ...memberErrors, ...loginErrors], []);
+    console.log("Site settings browser: owner edit/upload, login, overview and billing cards, maintenance, desktop/mobile passed");
   } finally {
     await browser.close();
   }

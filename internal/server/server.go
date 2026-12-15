@@ -64,6 +64,7 @@ type Server struct {
 	modelAccessRepo         modelAccessRepository
 	modelRouteRepo          modelRouteRepository
 	protocolConversionRepo  protocolConversionRepository
+	gatewaySettingsRepo     gatewaySettingsRepository
 	marketplaceRepo         marketplaceRepository
 	modelMultiplierRepo     modelMultiplierRepository
 	modelPriceRepo          modelPriceRepository
@@ -124,6 +125,7 @@ func New(cfg config.Config, repository *store.Store, logger *slog.Logger) (*Serv
 		upstream:         gatewayproxy.New(cfg.SidecarURL, cfg.SidecarToken),
 		logger:           logger, mux: http.NewServeMux(), attempts: newAttemptLimiter(), quotas: newUpstreamQuotaLimiter(),
 		monitoringRepo:          repository,
+		gatewaySettingsRepo:     repository,
 		quotaGuardRepo:          repository,
 		modelAccessRepo:         repository,
 		modelIdentificationRepo: repository,
@@ -185,6 +187,9 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) routes() {
 	s.egressRoutes()
 	s.siteRoutes()
+	s.mux.HandleFunc("GET /public/gateway-status", s.publicGatewayStatus)
+	s.mux.Handle("GET /admin/gateway-settings", s.requireSession(s.ownerOnly(http.HandlerFunc(s.gatewaySettings))))
+	s.mux.Handle("PUT /admin/gateway-settings", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.setGatewaySettings)))))
 	s.oidcRoutes()
 	s.mux.HandleFunc("GET /healthz", s.health)
 	s.mux.HandleFunc("GET /readyz", s.ready)

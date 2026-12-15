@@ -183,6 +183,9 @@ func discoverSupplierModels(ctx context.Context, client *http.Client, base *url.
 }
 
 func (s *Server) saveModelSupplier(w http.ResponseWriter, r *http.Request) {
+	if !s.requireGatewayEnabled(w, r) {
+		return
+	}
 	provider, id := r.PathValue("provider"), r.PathValue("id")
 	if !s.config.SuppliersEnabled || s.store == nil || !cpaProvider(provider) || id != "" && !validUpstreamAccountID(id) {
 		http.NotFound(w, r)
@@ -312,6 +315,9 @@ func (s *Server) saveModelSupplier(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) refreshModelSupplierModels(w http.ResponseWriter, r *http.Request) {
+	if !s.requireGatewayEnabled(w, r) {
+		return
+	}
 	provider, id := r.PathValue("provider"), r.PathValue("id")
 	if !s.config.SuppliersEnabled || s.store == nil || !cpaProvider(provider) || !validUpstreamAccountID(id) {
 		http.NotFound(w, r)

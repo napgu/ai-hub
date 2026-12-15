@@ -312,3 +312,114 @@ test("failed saves, an image revision, and edits typed while saving preserve liv
   assert.equal(page.run("siteSettingsBase.community_title"), "提交内容");
   assert.equal(page.run("hasUnsavedSiteSettings()"), true);
 });
+
+function gatewayPage(options) {
+  const page = dashboard(options);
+  const banner = page.node("gateway-maintenance");
+  banner.className = "hidden";
+  const message = new Element("p");
+  message.className = "form-message";
+  page.node("gateway-settings").append(message);
+  page.context.window.setTimeout = (callback) => { page.nextPoll = callback; return 1; };
+  page.context.window.clearTimeout = () => { page.nextPoll = null; };
+  return Object.assign(page, {banner, message, toggle: page.node("gateway-settings-toggle", "button")});
+}
+
+test("maintenance polling is anonymous, pauses when hidden and preserves the last confirmed state on errors", async () => {
+  const page = gatewayPage();
+  page.run("state = null");
+  let request;
+  page.context.fetch = async (url, options) => {
+    request = {url, options};
+    return {ok: true, json: () => ({enabled: false})};
+  };
+  await page.run("pollGatewayStatus()");
+  assert.equal(request.url, "/public/gateway-status");
+  assert.equal(request.options.credentials, "omit");
+  assert.equal(request.options.cache, "no-store");
+  assert.equal(page.banner.classList.contains("hidden"), false);
+  page.context.fetch = async () => { throw new Error("offline"); };
+  await page.nextPoll();
+  assert.equal(page.banner.classList.contains("hidden"), false);
+  page.context.document.visibilityState = "hidden";
+  await page.nextPoll();
+  assert.equal(page.nextPoll, null);
+  page.context.document.visibilityState = "visible";
+  page.context.fetch = async () => ({ok: true, json: () => ({enabled: true})});
+  await page.run("pollGatewayStatus()");
+  assert.equal(page.banner.classList.contains("hidden"), true);
+  assert.equal(page.calls.length, 0);
+});
+
+test("only the Owner can switch service, with confirmation, verification, revision checks and immediate banner updates", async () => {
+  const member = gatewayPage();
+  await member.run("loadGatewaySettings()");
+  await member.run("toggleGatewaySettings()");
+  assert.equal(member.calls.length, 0);
+  let revision = 1, confirmations = 0, verify = 0, finish;
+  const page = gatewayPage({role: "owner", handler: (_, options) => options.method
+    ? {enabled: JSON.parse(options.body).enabled, revision: ++revision} : {enabled: true, revision}});
+  page.context.window.confirm = () => ++confirmations > 1;
+  page.context.fetch = () => new Promise((resolve) => { finish = resolve; });
+  page.context.verify = () => { verify++; };
+  await page.run("loadGatewaySettings()");
+  assert.equal(page.toggle.textContent, "关闭网关服务");
+  await page.run("toggleGatewaySettings()");
+  assert.equal(page.calls.length, 1, "cancelled shutdown");
+  page.run("state.recently_verified = false; reauthenticate = verify;");
+  const stale = page.run("pollGatewayStatus()");
+  const saving = page.run("toggleGatewaySettings()");
+  assert.equal(page.toggle.disabled, true);
+  await page.run("toggleGatewaySettings()");
+  await saving;
+  assert.equal(verify, 1);
+  assert.equal(page.calls[1].url, "/admin/gateway-settings");
+  assert.equal(page.calls[1].options.method, "PUT");
+  assert.deepEqual(JSON.parse(page.calls[1].options.body), {enabled: false, revision: 1});
+  finish({ok: true, json: () => ({enabled: true})});
+  await stale;
+  assert.equal(page.banner.classList.contains("hidden"), false);
+  assert.equal(page.toggle.textContent, "恢复网关服务");
+  await page.run("toggleGatewaySettings()");
+  assert.deepEqual(JSON.parse(page.calls[2].options.body), {enabled: true, revision: 2});
+  assert.equal(page.banner.classList.contains("hidden"), true);
+  assert.equal(confirmations, 2);
+});
+
+test("a conflicting switch reloads without retrying the write or replacing site drafts, and other tabs stay in sync", async () => {
+  let server = {enabled: true, revision: 1};
+  const page = gatewayPage({role: "owner", handler: (_, options) => {
+    if (!options.method) return server;
+    server = {enabled: false, revision: 2};
+    throw Object.assign(new Error("conflict"), {code: "gateway_settings_conflict", status: 409});
+  }});
+  page.context.window.confirm = () => true;
+  page.form.elements.community_title.value = "本地草稿";
+  await page.run("loadGatewaySettings()");
+  await page.run("toggleGatewaySettings()");
+  assert.deepEqual(page.calls.map(({options}) => options.method || "GET"), ["GET", "PUT", "GET"]);
+  assert.match(page.message.textContent, /其他页面/);
+  assert.equal(page.banner.classList.contains("hidden"), false);
+  server = {enabled: true, revision: 3};
+  page.context.fetch = async () => ({ok: true, json: () => ({enabled: true})});
+  await page.run("pollGatewayStatus()");
+  assert.equal(page.run("gatewaySettings.revision"), 3);
+  assert.equal(page.banner.classList.contains("hidden"), true);
+  assert.equal(page.form.elements.community_title.value, "本地草稿");
+});
+
+test("an invalid or late Owner response cannot enable a switch after logout", async () => {
+  let finish;
+  const page = gatewayPage({role: "owner", handler: () => new Promise((resolve) => { finish = resolve; })});
+  const invalid = page.run("loadGatewaySettings()");
+  finish({enabled: "false", revision: 1});
+  await invalid;
+  assert.equal(page.toggle.disabled, true);
+  assert.match(page.message.textContent, /格式异常/);
+  const late = page.run("loadGatewaySettings()");
+  page.run("identityGeneration++; state = null; resetSiteSettings();");
+  finish({enabled: false, revision: 2});
+  await late;
+  assert.equal(page.toggle.disabled, true);
+  assert.equal(page.run("gatewaySettings"), null);
+});
