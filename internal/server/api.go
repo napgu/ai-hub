@@ -16,6 +16,7 @@ import (
 
 	"github.com/wsw/codex-gateway/internal/config"
 	"github.com/wsw/codex-gateway/internal/cpaprotocol"
+	"github.com/wsw/codex-gateway/internal/feature"
 	"github.com/wsw/codex-gateway/internal/httpx"
 	gatewayproxy "github.com/wsw/codex-gateway/internal/proxy"
 	"github.com/wsw/codex-gateway/internal/store"
@@ -76,6 +77,8 @@ type preparedAPIRequest struct {
 	model        string
 	serviceTier  string
 	searchID     string
+	features     feature.Facts
+	routeReason  string
 	body         *countingBody
 	gemini       bool
 	// anthropic marks the native Messages routes; claude marks every claude-*
@@ -461,7 +464,7 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 		}
 		return s.upstream.ForwardWithOptions(request.Context(), w, request, upstreamPath, options)
 	}
-	result, failure, mixed := s.forwardMixed(w, r, prepared, provider, options, official)
+	result, failure, mixed := s.forwardMixed(w, r, &prepared, provider, options, official)
 	if !mixed && prepared.claude {
 		if err := s.syncAnthropicAccounts(r.Context()); err != nil {
 			failure = &gatewayproxy.Failure{Status: http.StatusServiceUnavailable, Type: "api_error", Code: "upstream_unavailable", Message: "Claude 账号暂不可用"}
@@ -609,6 +612,7 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 		OutputTokens:            result.Usage.OutputTokens, ReasoningTokens: result.Usage.ReasoningTokens,
 		RequestBytes: actualRequestBytes, ResponseBytes: result.BytesOut, UpstreamRequestID: result.UpstreamRequestID,
 		UpstreamAccountID: result.UpstreamAccountID,
+		RouteFeatures:     prepared.features.SafeIDs(), RouteReason: prepared.routeReason,
 		ActualModel:       recordedUpstreamModel(result.Model),
 		ActualServiceTier: recordedUpstreamServiceTier(result.ServiceTier),
 	}

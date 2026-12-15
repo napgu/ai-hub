@@ -199,7 +199,7 @@ func TestStreamJSONUsesNestedCompactResponseModel(t *testing.T) {
 	var forwarded strings.Builder
 	model, tier, usage, err := streamJSON(&forwarded, strings.NewReader(
 		`{"type":"response.compaction","response":{"id":"r-compact","model":"gpt-actual-compact","service_tier":"default","usage":{"input_tokens":21,"input_tokens_details":{"cached_tokens":8,"cache_write_tokens":3},"output_tokens":5,"output_tokens_details":{"reasoning_tokens":4}}}}`,
-	))
+	), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +249,7 @@ func TestResponseParsingDistinguishesMissingAndZeroCacheWrites(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var forwarded strings.Builder
-			model, tier, usage, err := streamJSON(&forwarded, strings.NewReader(test.payload))
+			model, tier, usage, err := streamJSON(&forwarded, strings.NewReader(test.payload), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -270,7 +270,7 @@ func TestResponseParsingDistinguishesMissingAndZeroCacheWrites(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			payload := `{"type":"response.completed","response":{"model":"gpt-test","service_tier":"flex","usage":{"input_tokens":3,"input_tokens_details":{` + test.details + `},"output_tokens":2}}}`
-			model, tier, usage, _, ok := parseSSEData([]byte(payload))
+			model, tier, usage, _, ok := parseSSEData([]byte(payload), nil)
 			if !ok || model != "gpt-test" || tier != "flex" || usage.CacheWriteTokens != 0 ||
 				usage.CacheWriteTokensPresent != test.present {
 				t.Fatalf("metadata: ok=%t model=%q tier=%q usage=%+v", ok, model, tier, usage)

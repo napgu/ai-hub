@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/wsw/codex-gateway/internal/httpx"
@@ -93,6 +94,7 @@ func writeUsageCSV(w http.ResponseWriter, requests []store.UsageRequest, owner b
 		"input_tokens", "cached_input_tokens", "cache_write_tokens", "cache_write_tokens_present", "cache_write_5m_tokens", "cache_write_1h_tokens", "cache_write_ttl_present",
 		"output_tokens", "reasoning_tokens",
 		"request_bytes", "response_bytes", "upstream_request_id",
+		"route_features", "route_reason",
 	}
 	if owner {
 		header = append(header, "upstream_account_id", "upstream_masked_email")
@@ -113,6 +115,7 @@ func writeUsageCSV(w http.ResponseWriter, requests []store.UsageRequest, owner b
 			strconv.FormatInt(request.OutputTokens, 10), strconv.FormatInt(request.ReasoningTokens, 10),
 			strconv.FormatInt(request.RequestBytes, 10), strconv.FormatInt(request.ResponseBytes, 10),
 			stringPointer(request.UpstreamRequestID),
+			strings.Join(request.RouteFeatures, ","), request.RouteReason,
 		}
 		if owner {
 			id := stringPointer(request.UpstreamAccountID)

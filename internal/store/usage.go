@@ -5,8 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/wsw/codex-gateway/internal/feature"
 )
 
 const usageRequestColumns = `id, request_id, conversation_hash, user_id, device_id, api_key_id, key_prefix,
@@ -17,11 +20,12 @@ const usageRequestColumns = `id, request_id, conversation_hash, user_id, device_
 	cache_write_5m_tokens, cache_write_1h_tokens, cache_write_ttl_present,
 	output_tokens, reasoning_tokens, request_bytes, response_bytes,
 	upstream_request_id, upstream_account_id, pricing_rule_version, pricing_service_tier,
-	context_class, pricing_fallback_reason`
+	context_class, pricing_fallback_reason, to_json(route_features)::text, route_reason`
 
 func scanUsageRequest(row rowScanner) (UsageRequest, error) {
 	var request UsageRequest
 	var conversationHash sql.NullString
+	var features []byte
 	err := row.Scan(
 		&request.ID, &request.RequestID, &conversationHash, &request.UserID, &request.DeviceID,
 		&request.APIKeyID, &request.KeyPrefix, &request.ProjectID, &request.Model,
@@ -35,7 +39,11 @@ func scanUsageRequest(row rowScanner) (UsageRequest, error) {
 		&request.UpstreamAccountID,
 		&request.PricingRuleVersion, &request.PricingServiceTier,
 		&request.ContextClass, &request.PricingFallbackReason,
+		&features, &request.RouteReason,
 	)
+	if err == nil {
+		err = unmarshalStringArray(features, &request.RouteFeatures)
+	}
 	if err == nil && conversationHash.Valid {
 		value := conversationHash.String
 		request.ConversationHash = &value
@@ -150,6 +158,26 @@ type CompleteUsageRequestParams struct {
 	UpstreamAccountID       string
 	ActualModel             string
 	ActualServiceTier       string
+	RouteFeatures           []string
+	RouteReason             string
+}
+
+// Only catalogue IDs and fixed decision codes may reach personal usage records.
+// Dropping unrecognized diagnostics must never block completion or settlement.
+func usageRoute(features []string, reason string) ([]string, string) {
+	switch reason {
+	case "supplier", "matched", "strict", "preferred", "official", "fallback", "unavailable", "state_conflict":
+	default:
+		reason = ""
+	}
+	ids := make([]string, 0, len(features))
+	for _, id := range features {
+		if feature.IsFixed(id) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids), reason
 }
 
 func (s *Store) CompleteUsageRequest(ctx context.Context, params CompleteUsageRequestParams) (UsageRequest, error) {
@@ -201,6 +229,7 @@ func (s *Store) CompleteUsageRequest(ctx context.Context, params CompleteUsageRe
 			}
 		}
 	}
+	routeFeatures, routeReason := usageRoute(params.RouteFeatures, params.RouteReason)
 	args := []any{
 		params.RequestID, params.State, params.HTTPStatus, valueOrNil(params.ErrorCode),
 		timeOrNil(params.FirstTokenAt), params.CompletedAt, params.InputTokens,
@@ -210,6 +239,7 @@ func (s *Store) CompleteUsageRequest(ctx context.Context, params CompleteUsageRe
 		valueOrNil(params.ActualServiceTier), valueOrNil(params.UpstreamAccountID),
 		valueOrNil(params.ConversationHash),
 		params.CacheWrite5mTokens, params.CacheWrite1hTokens, params.CacheWriteTTLPresent,
+		routeFeatures, routeReason,
 	}
 	request, err := scanUsageRequest(s.db.QueryRowContext(ctx, `
 		UPDATE usage_requests
@@ -227,7 +257,7 @@ func (s *Store) CompleteUsageRequest(ctx context.Context, params CompleteUsageRe
 			upstream_request_id = $15, model = COALESCE(NULLIF($16, ''), model),
 			actual_service_tier = $17,
 			upstream_account_id = (SELECT id FROM upstream_accounts WHERE id = $18),
-			conversation_hash = $19
+			conversation_hash = $19, route_features = $23::text[], route_reason = $24
 		WHERE request_id = $1 AND state = 'in_progress'
 		  AND $6 >= requested_at
 		  AND ($5::timestamptz IS NULL OR ($5 >= requested_at AND $5 <= $6))
@@ -260,6 +290,7 @@ func (s *Store) CompleteUsageRequest(ctx context.Context, params CompleteUsageRe
 		  AND ($16::text = '' OR model = $16)
 		  AND actual_service_tier IS NOT DISTINCT FROM $17::text
 		  AND conversation_hash IS NOT DISTINCT FROM $19::text
+		  AND route_features = $23::text[] AND route_reason = $24
 		  AND upstream_account_id IS NOT DISTINCT FROM
 		      (SELECT id FROM upstream_accounts WHERE id = $18::text)`, args...,
 	))

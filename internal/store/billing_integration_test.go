@@ -2027,20 +2027,26 @@ func billingIntegrationFundingAccount(t *testing.T, ctx context.Context, reposit
 	}
 }
 
-// billingIntegrationFundingLayerSchema installs the rule 4 funding-layer
-// schema that current admission needs when a test replays an older prefix.
+// Historical migration tests seed requests using current admission and usage
+// helpers, which need these independent schemas even on an older prefix.
 func billingIntegrationFundingLayerSchema(t *testing.T, ctx context.Context, repository *Store) {
+	t.Helper()
+	billingIntegrationHelperMigration(t, ctx, repository, "0043_billing_reservation_layers.sql")
+	billingIntegrationHelperMigration(t, ctx, repository, "0072_usage_feature_routing.sql")
+}
+
+func billingIntegrationHelperMigration(t *testing.T, ctx context.Context, repository *Store, name string) {
 	t.Helper()
 	migrations, err := EmbeddedMigrations()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, migration := range migrations {
-		if migration.Name != "0043_billing_reservation_layers.sql" {
+		if migration.Name != name {
 			continue
 		}
 		if _, err := repository.db.ExecContext(ctx, migration.SQL); err != nil {
-			t.Fatalf("apply funding-layer helper schema: %v", err)
+			t.Fatalf("apply helper migration %s: %v", name, err)
 		}
 		// Record it only where the replay keeps a migration ledger.
 		var ledger bool
@@ -2054,7 +2060,7 @@ func billingIntegrationFundingLayerSchema(t *testing.T, ctx context.Context, rep
 		}
 		return
 	}
-	t.Fatal("funding-layer migration missing")
+	t.Fatalf("helper migration %s missing", name)
 }
 
 // billingIntegrationTenantOwnershipSchema adds the 0051–0053 ownership and plan scope columns

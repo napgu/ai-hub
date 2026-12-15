@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/wsw/codex-gateway/internal/egress"
+	"github.com/wsw/codex-gateway/internal/feature"
 	"github.com/wsw/codex-gateway/internal/httpx"
 	gatewayproxy "github.com/wsw/codex-gateway/internal/proxy"
 	"github.com/wsw/codex-gateway/internal/security"
@@ -47,10 +48,11 @@ type mixedBinding struct {
 }
 
 type supplierRuntime struct {
-	mu       sync.Mutex
-	slots    map[string]map[string]supplierSlot
-	bindings map[string]mixedBinding
-	cooldown map[string]time.Time
+	mu        sync.Mutex
+	slots     map[string]map[string]supplierSlot
+	bindings  map[string]mixedBinding
+	cooldown  map[string]time.Time
+	resources resourceBindings
 }
 
 func (runtime *supplierRuntime) clearCooldown(id string) {
@@ -132,7 +134,7 @@ func (runtime *supplierRuntime) bind(key, id string, now time.Time) {
 }
 
 func (p preparedAPIRequest) acceptsSupplier(value store.ModelSupplier) bool {
-	if !value.Enabled {
+	if !value.Enabled || !value.Rule.Allows(p.features) {
 		return false
 	}
 	// Seller-quota loopbacks have no API key and are excluded from
@@ -143,7 +145,7 @@ func (p preparedAPIRequest) acceptsSupplier(value store.ModelSupplier) bool {
 	return value.OwnQuota || slices.Contains(value.Models, p.model)
 }
 
-func (s *Server) acquireSupplier(ctx context.Context, provider, id string, prepared preparedAPIRequest, root string, limit int) (store.ModelSupplier, bool, error) {
+func (s *Server) acquireSupplier(ctx context.Context, provider, id string, prepared preparedAPIRequest, root string, limit int, revision int64) (store.ModelSupplier, bool, error) {
 	runtime := &s.supplierRuntime
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
@@ -154,7 +156,7 @@ func (s *Server) acquireSupplier(ctx context.Context, provider, id string, prepa
 	// The caller has just checked the supplier's eligibility in a layer of
 	// this request, which is what lets a member's supplier be found here.
 	value, err := s.findRoutableModelSupplier(ctx, provider, id)
-	if errors.Is(err, store.ErrNotFound) || err == nil && !prepared.acceptsSupplier(value) {
+	if errors.Is(err, store.ErrNotFound) || err == nil && (!prepared.acceptsSupplier(value) || value.Revision != revision) {
 		return store.ModelSupplier{}, false, nil
 	}
 	if err != nil {
@@ -348,7 +350,7 @@ func (s *Server) responseSupplierCatalog(ctx context.Context, user string, allow
 	byID := make(map[string][]string)
 	usable := make(map[string]bool)
 	for _, value := range values {
-		if !value.Enabled {
+		if !value.Enabled || !offersResponses(value.Rule) {
 			continue
 		}
 		if value.OwnQuota {
@@ -410,8 +412,8 @@ func (s *Server) supportsMixedRequest(prepared preparedAPIRequest, provider stri
 	return prepared.anthropic || prepared.gemini || provider == store.UpstreamProviderCodex && prepared.upstreamPath == "/v1/responses"
 }
 
-func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared preparedAPIRequest, provider string, options gatewayproxy.ForwardOptions, official func(http.ResponseWriter, *http.Request, gatewayproxy.ForwardOptions) (gatewayproxy.Result, *gatewayproxy.Failure)) (gatewayproxy.Result, *gatewayproxy.Failure, bool) {
-	if r.Method != http.MethodPost || !s.supportsMixedRequest(prepared, provider) {
+func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared *preparedAPIRequest, provider string, options gatewayproxy.ForwardOptions, official func(http.ResponseWriter, *http.Request, gatewayproxy.ForwardOptions) (gatewayproxy.Result, *gatewayproxy.Failure)) (gatewayproxy.Result, *gatewayproxy.Failure, bool) {
+	if r.Method != http.MethodPost || !s.supportsMixedRequest(*prepared, provider) {
 		return gatewayproxy.Result{}, nil, false
 	}
 	ctx := r.Context()
@@ -426,19 +428,29 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared p
 	if err != nil {
 		return gatewayproxy.Result{}, mixedUnavailable(), true
 	}
-	suppliers := make(map[string]bool)
-	ownQuota := make(map[string]bool)
+	suppliers := make(map[string]store.ModelSupplier)
 	var candidates []string
 	for _, value := range values {
-		if prepared.acceptsSupplier(value) {
-			if value.OwnQuota {
-				ownQuota[value.ID] = true
+		// Authorization must precede policy evaluation. A disabled supplier
+		// can still reserve a feature, but can never acquire a slot.
+		if value.OwnQuota {
+			if prepared.upstreamPath == gatewayproxy.AlphaSearchPath {
+				continue
 			}
-			suppliers[value.ID] = true
-			candidates = append(candidates, value.ID)
+		} else if !slices.Contains(value.Models, prepared.model) ||
+			(!value.Enabled && value.Rule.Policy != "strict" && value.Rule.Policy != "fallback") {
+			continue
+		}
+		suppliers[value.ID] = value
+		candidates = append(candidates, value.ID)
+	}
+	if s.supplierRuntime.resources.active(provider, options.AffinityScope, time.Now()) {
+		if failure := prepared.readFeatures(); failure != nil {
+			return gatewayproxy.Result{}, failure, true
 		}
 	}
-	if len(candidates) == 0 {
+	if len(candidates) == 0 && !prepared.features.Stateful {
+		prepared.features = feature.Facts{}
 		return gatewayproxy.Result{}, nil, false
 	}
 	// From here on this routing serves the request and no other path reads
@@ -452,10 +464,10 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared p
 		}
 	}
 	chain := supplierChain(ctx)
-	candidates = slices.DeleteFunc(candidates, func(id string) bool { return slices.Contains(chain, id) })
+
 	ordinary := 0
 	for _, id := range candidates {
-		if !ownQuota[id] {
+		if !suppliers[id].OwnQuota {
 			ordinary++
 		}
 	}
@@ -472,7 +484,7 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared p
 	for _, group := range groups {
 		var ids []string
 		for _, candidate := range candidates {
-			if group.AllAccounts && !ownQuota[candidate] || slices.Contains(group.AccountIDs, candidate) {
+			if group.AllAccounts && !suppliers[candidate].OwnQuota || slices.Contains(group.AccountIDs, candidate) {
 				ids = append(ids, candidate)
 			}
 		}
@@ -482,15 +494,12 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared p
 	if err != nil {
 		return gatewayproxy.Result{}, mixedUnavailable(), true
 	}
-	limits := make(map[string]int)
-	inLayer := make([]map[string]bool, len(eligible))
-	for i, layer := range eligible {
-		inLayer[i] = make(map[string]bool, len(layer.Accounts))
-		for _, item := range layer.Accounts {
-			inLayer[i][item.ID] = true
-			limits[item.ID] = item.ConcurrentLimit
-		}
+	options.Groups = groups
+	selection, rejected := prepared.mixedSelection(eligible, suppliers, chain)
+	if rejected != nil {
+		return gatewayproxy.Result{}, rejected, true
 	}
+	limits := selection.limits
 	var conversation string
 	if search {
 		conversation = alphaSearchConversation(r.Header, prepared.searchID, options.AffinityScope)
@@ -503,9 +512,16 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared p
 		root = httpx.RequestID(ctx)
 	} else {
 		bindKey = provider + ":" + prepared.model + ":" + root
+		if search && prepared.features.Present != nil {
+			bindKey = "search:" + bindKey
+		}
 	}
 	now := time.Now()
 	bound := s.supplierRuntime.binding(bindKey, now)
+	if !s.supplierRuntime.pinResources(prepared.features, provider, options.AffinityScope, limits, now) {
+		prepared.routeReason = "state_conflict"
+		return gatewayproxy.Result{}, resourceConflict(), true
+	}
 	var result gatewayproxy.Result
 	failure := mixedUnavailable()
 	// Selection prefers the accounts with the least recent spend, which are
@@ -515,10 +531,9 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared p
 	// with free slots. Every iteration removes its account from limits, so the
 	// loop still ends once each candidate has been offered.
 	for dispatched := 0; dispatched < mixedDispatchAttempts && len(limits) > 0 && ctx.Err() == nil; {
-		var id string
 		s.supplierRuntime.mu.Lock()
 		for candidate, limit := range limits {
-			if suppliers[candidate] && !s.supplierRuntime.slotAvailableLocked(candidate, root, limit, time.Now()) {
+			if _, isSupplier := suppliers[candidate]; isSupplier && !s.supplierRuntime.slotAvailableLocked(candidate, root, limit, time.Now()) {
 				delete(limits, candidate)
 				if failure.Code == "upstream_allocation_unavailable" {
 					failure = &gatewayproxy.Failure{Status: 429, Code: "upstream_concurrency_exceeded", Type: "rate_limit_error", Message: "暂无可用的上游账号，请稍后重试", RetryAfter: 5}
@@ -526,49 +541,11 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared p
 			}
 		}
 		s.supplierRuntime.mu.Unlock()
-		layerOf := -1
-		// A bound fallback must yield to a recovered primary on the next request.
-		if limits[bound] > 0 && !ownQuota[bound] {
-			id = bound
-			for i := range inLayer {
-				if inLayer[i][bound] {
-					layerOf = i
-					break
-				}
-			}
-		} else {
-			for i, group := range groups {
-				var layer []string
-				var fallback string
-				for _, candidate := range candidates {
-					if limits[candidate] > 0 && inLayer[i][candidate] {
-						if ownQuota[candidate] {
-							fallback = candidate
-						} else {
-							layer = append(layer, candidate)
-						}
-					}
-				}
-				if len(layer) == 0 {
-					if fallback != "" {
-						id, layerOf = fallback, i
-						break
-					}
-					continue
-				}
-				id, err = repo.SelectLayerUpstreamAccount(ctx, options.UserID, store.UpstreamAllocationGroup{GroupID: group.GroupID, AccountIDs: layer}, time.Now())
-				if err != nil && !errors.Is(err, store.ErrNoUpstreamAccount) {
-					return result, mixedUnavailable(), true
-				}
-				if id == "" {
-					id = fallback
-				}
-				if id != "" {
-					layerOf = i
-					break
-				}
-			}
+		choice, err := selection.choose(ctx, repo, options, bound, suppliers)
+		if err != nil {
+			return result, mixedUnavailable(), true
 		}
+		id, layerOf := choice.id, choice.layer
 		limit, offered := limits[id]
 		if id == "" || !offered {
 			// Removing the chosen account is what bounds this loop.
@@ -579,8 +556,9 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared p
 		incoming.ContentLength = prepared.body.replayBytes
 		body, writer := replay.reader(), replay.writer(w)
 		incoming.Body = body
-		if suppliers[id] {
-			value, acquired, err := s.acquireSupplier(ctx, provider, id, prepared, root, limit)
+		snapshot, isSupplier := suppliers[id]
+		if isSupplier {
+			value, acquired, err := s.acquireSupplier(ctx, provider, id, *prepared, root, limit, snapshot.Revision)
 			if err != nil {
 				_ = body.Close()
 				return result, mixedUnavailable(), true
@@ -599,19 +577,26 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared p
 					}
 					s.supplierRuntime.release(id, root, policy, failure)
 				}()
-				return s.dispatchSupplier(writer, incoming, prepared, value, conversation, groups[layerOf].GroupID)
+				return s.dispatchSupplier(writer, incoming, *prepared, value, conversation, groups[layerOf].GroupID)
 			}()
 		} else {
 			pinned := options
 			pinned.Groups = mixedOfficialScope(groups, layerOf, id)
 			result, failure = official(writer, incoming, pinned)
 		}
+		if prepared.features.Present != nil {
+			prepared.routeReason = choice.reason
+		}
 		// The attempt has returned. Whatever its transport may still do with
 		// this reader in the background, no later attempt shares it.
 		_ = body.Close()
 		if failure == nil {
 			if !prepared.countTokens {
-				s.supplierRuntime.bind(bindKey, id, time.Now())
+				now := time.Now()
+				s.supplierRuntime.bind(bindKey, id, now)
+				if prepared.features.Present != nil {
+					s.supplierRuntime.rememberResources(prepared.features, provider, options.AffinityScope, id, result.ResponseID, now)
+				}
 			}
 			return result, nil, true
 		}
@@ -620,22 +605,25 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared p
 		if writer.responseStarted() || !result.FirstByteAt.IsZero() || result.BytesOut != 0 || result.AbortStream || !mixedRetryable(prepared.upstreamPath, result, failure) {
 			return result, failure, true
 		}
-		if search && !suppliers[id] && result.StatusCode == 0 &&
+		if search && !isSupplier && result.StatusCode == 0 &&
 			(failure.Code == "upstream_search_protocol_unavailable" || failure.Code == "upstream_access_protocol_unavailable") {
 			// Every official account uses the same CPA host. A failed capability
 			// check must not consume the attempt budget on identical probes.
 			for candidate := range limits {
-				if !suppliers[candidate] {
+				if _, supplier := suppliers[candidate]; !supplier {
 					delete(limits, candidate)
 				}
 			}
 			continue
 		}
-		if !suppliers[id] && failure.Code == "upstream_concurrency_exceeded" && (!search || result.UpstreamAccountID == "") {
+		if !isSupplier && failure.Code == "upstream_concurrency_exceeded" && (!search || result.UpstreamAccountID == "") {
 			// CPA refused the pinned account before contacting the upstream.
 			continue
 		}
 		dispatched++
+	}
+	if prepared.routeReason == "unavailable" && failure.Code == "upstream_allocation_unavailable" {
+		failure = featureUnavailable()
 	}
 	return result, failure, true
 }

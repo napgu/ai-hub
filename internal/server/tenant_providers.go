@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/wsw/codex-gateway/internal/feature"
 	"github.com/wsw/codex-gateway/internal/httpx"
 	gatewayproxy "github.com/wsw/codex-gateway/internal/proxy"
 	"github.com/wsw/codex-gateway/internal/store"
@@ -160,12 +161,18 @@ func (s *Server) tenantProviderRoutes() {
 	s.mux.Handle("GET /admin/me/providers/oauth/{id}/status", read(http.HandlerFunc(s.cpaOAuthStatus)))
 	s.mux.Handle("POST /admin/me/providers/oauth/{id}/callback", write(http.HandlerFunc(s.cpaOAuthCallback)))
 	s.mux.Handle("POST /admin/me/providers/{provider}/credentials", write(s.limitTenant("import", 10, time.Minute, provider(s.cpaImport))))
-	suppliers := func(h http.HandlerFunc) http.Handler {
-		return s.tenantProvider(s.requireMemberSuppliers(s.limitTenant("suppliers", 10, time.Minute, h)))
+	supplierAction := func(name string, limit int, h http.HandlerFunc) http.Handler {
+		return s.tenantProvider(s.requireMemberSuppliers(s.limitTenant(name, limit, time.Minute, h)))
 	}
-	s.mux.Handle("POST /admin/me/providers/{provider}/suppliers", write(suppliers(s.saveModelSupplier)))
-	s.mux.Handle("PUT /admin/me/providers/{provider}/suppliers/{id}", write(suppliers(s.saveModelSupplier)))
-	s.mux.Handle("POST /admin/me/providers/{provider}/suppliers/{id}/models/refresh", write(suppliers(s.refreshModelSupplierModels)))
+	suppliers := func(h http.HandlerFunc) http.Handler {
+		return write(supplierAction("suppliers", 10, h))
+	}
+	s.mux.Handle("POST /admin/me/providers/{provider}/suppliers", suppliers(s.saveModelSupplier))
+	s.mux.Handle("GET /admin/me/providers/{provider}/suppliers/rules", read(supplierAction("supplier-rules", 30, s.listSupplierRules)))
+	s.mux.Handle("PUT /admin/me/providers/{provider}/suppliers/{id}/rule", suppliers(s.saveSupplierRule))
+	s.mux.Handle("POST /admin/me/providers/{provider}/suppliers/simulate", s.browserOrigin(read(supplierAction("supplier-simulate", 60, s.simulateSupplierRules))))
+	s.mux.Handle("PUT /admin/me/providers/{provider}/suppliers/{id}", suppliers(s.saveModelSupplier))
+	s.mux.Handle("POST /admin/me/providers/{provider}/suppliers/{id}/models/refresh", suppliers(s.refreshModelSupplierModels))
 	s.mux.Handle("PUT /admin/me/providers/{provider}/accounts/{id}/status", manage(provider(s.setUpstreamAccountStatus)))
 	s.mux.Handle("PUT /admin/me/providers/{provider}/accounts/{id}/alias", manage(provider(s.setUpstreamAccountAlias)))
 	s.mux.Handle("PUT /admin/me/providers/{provider}/accounts/{id}/concurrent-limit", manage(provider(s.setUpstreamAccountConcurrentLimit)))
@@ -282,6 +289,7 @@ type tenantAccountDTO struct {
 	EgressServerID      string                 `json:"egress_server_id"`
 	EgressServerName    string                 `json:"egress_server_name"`
 	SupplierModels      []string               `json:"supplier_models,omitempty"`
+	SupplierRule        *feature.Rule          `json:"supplier_rule,omitempty"`
 	QuotaGuard          *upstreamQuotaGuardDTO `json:"quota_guard"`
 	LastSyncedAt        *time.Time             `json:"last_synced_at"`
 	upstreamAccountUsageDTO
@@ -404,6 +412,7 @@ func (s *Server) myProviders(w http.ResponseWriter, r *http.Request) {
 			dto.EgressServerName = nodeNames[dto.EgressServerID]
 			if supplier, ok := suppliers[dto.ID]; ok && row.CredentialKind == "supplier" {
 				dto.SupplierModels, dto.CanManage, dto.Status = supplier.Models, true, row.Status
+				dto.SupplierRule = &supplier.Rule
 				dto.GatewayManualStatus, dto.CliproxyStatus, dto.GatewayQuotaStatus = supplierManualStatus(supplier.Enabled), "disabled", "available"
 				if supplier.Enabled {
 					dto.CliproxyStatus = "active"

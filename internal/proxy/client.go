@@ -113,6 +113,9 @@ type Usage struct {
 func (u Usage) Total() int64 { return u.InputTokens + u.OutputTokens }
 
 type Result struct {
+	// ResponseID is transient. It can bind a subsequent previous_response_id
+	// to this credential, and never belongs in logs or usage records.
+	ResponseID        string `json:"-"`
 	StatusCode        int
 	ContentType       string
 	Model             string
@@ -655,9 +658,9 @@ func (c *Client) ForwardWithOptions(ctx context.Context, w http.ResponseWriter, 
 	timed := &timedWriter{writer: w}
 
 	if mediaType == "text/event-stream" {
-		result.Model, result.ServiceTier, result.Usage, result.FirstTokenAt, err = streamSSE(timed, response.Body)
+		result.Model, result.ServiceTier, result.Usage, result.FirstTokenAt, err = streamSSE(timed, response.Body, &result.ResponseID)
 	} else {
-		result.Model, result.ServiceTier, result.Usage, err = streamJSON(timed, response.Body)
+		result.Model, result.ServiceTier, result.Usage, err = streamJSON(timed, response.Body, &result.ResponseID)
 	}
 	result.BytesOut = timed.bytes.Load()
 	result.FirstByteAt = timed.firstByte
@@ -784,12 +787,23 @@ type responseEnvelope struct {
 	} `json:"response"`
 }
 
-func streamJSON(dst io.Writer, src io.Reader) (string, string, Usage, error) {
+func (e responseEnvelope) captureID(target *string) {
+	id := e.ID
+	if e.Response != nil {
+		id = e.Response.ID
+	}
+	if target != nil && len(id) > 0 && len(id) <= 512 {
+		*target = id
+	}
+}
+
+func streamJSON(dst io.Writer, src io.Reader, responseID *string) (string, string, Usage, error) {
 	envelope := responseEnvelope{}
 	decoder := json.NewDecoder(io.TeeReader(src, dst))
 	if err := decoder.Decode(&envelope); err != nil {
 		return "", "", Usage{}, err
 	}
+	envelope.captureID(responseID)
 	// Decode may stop immediately after the JSON value. Forward any bytes the
 	// decoder has not read yet (typically trailing whitespace) without ever
 	// buffering the response body.
@@ -810,7 +824,7 @@ func streamJSON(dst io.Writer, src io.Reader) (string, string, Usage, error) {
 	return envelope.Model, envelope.ServiceTier, convertUsage(envelope.Usage), nil
 }
 
-func streamSSE(dst io.Writer, src io.Reader) (string, string, Usage, time.Time, error) {
+func streamSSE(dst io.Writer, src io.Reader, responseID *string) (string, string, Usage, time.Time, error) {
 	reader := bufio.NewReaderSize(src, 64<<10)
 	var event bytes.Buffer
 	var model string
@@ -827,7 +841,7 @@ func streamSSE(dst io.Writer, src io.Reader) (string, string, Usage, time.Time, 
 			trimmed := bytes.TrimRight(line, "\r\n")
 			if len(trimmed) == 0 {
 				if !discardEvent {
-					if parsedModel, parsedTier, parsedUsage, tokenDelta, ok := parseSSEData(event.Bytes()); ok {
+					if parsedModel, parsedTier, parsedUsage, tokenDelta, ok := parseSSEData(event.Bytes(), responseID); ok {
 						if parsedModel != "" {
 							model = parsedModel
 						}
@@ -860,7 +874,7 @@ func streamSSE(dst io.Writer, src io.Reader) (string, string, Usage, time.Time, 
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				if event.Len() > 0 && !discardEvent {
-					if parsedModel, parsedTier, parsedUsage, tokenDelta, ok := parseSSEData(event.Bytes()); ok {
+					if parsedModel, parsedTier, parsedUsage, tokenDelta, ok := parseSSEData(event.Bytes(), responseID); ok {
 						if parsedModel != "" {
 							model = parsedModel
 						}
@@ -882,13 +896,17 @@ func streamSSE(dst io.Writer, src io.Reader) (string, string, Usage, time.Time, 
 	}
 }
 
-func parseSSEData(data []byte) (string, string, Usage, bool, bool) {
+func parseSSEData(data []byte, responseID *string) (string, string, Usage, bool, bool) {
 	if len(data) == 0 || bytes.Equal(data, []byte("[DONE]")) {
 		return "", "", Usage{}, false, false
 	}
 	var envelope responseEnvelope
 	if err := json.Unmarshal(data, &envelope); err != nil {
 		return "", "", Usage{}, false, false
+	}
+	// Top-level SSE ids identify events, not response resources.
+	if envelope.Response != nil {
+		envelope.captureID(responseID)
 	}
 	tokenDelta := strings.HasSuffix(envelope.Type, ".delta") &&
 		(strings.HasPrefix(envelope.Type, "response.output_") || strings.HasPrefix(envelope.Type, "response.reasoning_"))

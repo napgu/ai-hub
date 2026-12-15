@@ -1,0 +1,256 @@
+package feature
+
+import (
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+
+	"github.com/wsw/codex-gateway/internal/cpaprotocol"
+)
+
+const MaxRuleIDs = 128
+
+// Rule's zero value preserves the supplier's existing eligibility. Policy
+// affects selection between eligible accounts and is applied by the scheduler.
+type Rule struct {
+	Only    []string `json:"only,omitempty"`
+	Exclude []string `json:"exclude,omitempty"`
+	Match   string   `json:"match,omitempty"`
+	Policy  string   `json:"policy,omitempty"`
+}
+
+// A misspelled or null field must not silently remove a routing restriction.
+// The provider-specific validation step is shared by writes and dispatch.
+func (r *Rule) UnmarshalJSON(data []byte) error {
+	// The database default is by far the most common rule on existing
+	// installations. Avoid allocating a decoder per unrestricted candidate.
+	if string(data) == "{}" {
+		*r = Rule{}
+		return nil
+	}
+	fields, err := cpaprotocol.Object(data)
+	if err != nil {
+		return err
+	}
+	for name, raw := range fields {
+		switch name {
+		case "only", "exclude", "match", "policy":
+			if string(raw) == "null" {
+				return errors.New("null supplier routing field")
+			}
+		default:
+			return errors.New("unknown supplier routing field")
+		}
+	}
+	type wire Rule
+	var next wire
+	if err := json.Unmarshal(data, &next); err != nil {
+		return err
+	}
+	if slices.Contains(next.Only, "") || slices.Contains(next.Exclude, "") {
+		return errors.New("empty supplier feature ID")
+	}
+	*r = Rule(next)
+	return nil
+}
+
+func (r Rule) Validate(provider string) error {
+	if definitions[provider] == nil {
+		return errors.New("不支持该供应商协议")
+	}
+	switch r.Match {
+	case "", "declared", "used":
+	default:
+		return errors.New("请选择有效的功能匹配方式")
+	}
+	switch r.Policy {
+	case "", "mixed":
+	case "strict", "fallback":
+		if len(r.Only) == 0 {
+			return errors.New("请先选择至少一项只接受的功能")
+		}
+	default:
+		return errors.New("请选择有效的功能分流策略")
+	}
+	if len(r.Only)+len(r.Exclude) > MaxRuleIDs {
+		return errors.New("功能规则合计不能超过 128 项")
+	}
+	seen := make(map[string]bool, len(r.Only)+len(r.Exclude))
+	for _, ids := range [][]string{r.Only, r.Exclude} {
+		for _, id := range ids {
+			if !ValidID(provider, id) {
+				return errors.New("功能标识无效或不适用于当前协议")
+			}
+			if seen[id] {
+				return errors.New("功能不能重复选择或同时列入只接受和排除")
+			}
+			seen[id] = true
+		}
+	}
+	return nil
+}
+
+// Expand fills in the broader categories implied by individual simulator
+// choices. Keep declarations separate from uses, just as Extract does. Do
+// not infer a built-in tool from an arbitrary function name.
+func (f *Facts) Expand(provider string) {
+	for i, ids := range []map[string]bool{f.Present, f.Declared} {
+		// Resolve exact types first so parent classification is independent
+		// of map iteration order. The type alone is a partial wire value.
+		f.expandTypes(provider, ids, i == 1)
+		for id, enabled := range ids {
+			if !enabled {
+				continue
+			}
+			switch id {
+			case "video_read_client", "video_read_server", "input_video":
+				ids["video_read"] = true
+			case "web_search_preview":
+				ids["web_search"] = true
+			case "computer_use_preview":
+				ids["computer"] = true
+			case "tool_search_output":
+				ids["tool_search"] = true
+			case "grammar":
+				ids["custom"] = true
+			case "prompt_cache_key", "prompt_cache_retention":
+				ids["prompt_cache"] = true
+			case "service_tier_priority", "service_tier_flex":
+				ids["service_tier"] = true
+			case "reasoning_summary", "reasoning_effort":
+				ids["reasoning"] = true
+			case "json_schema", "json_object":
+				ids["structured_output"] = true
+			case "stream_generate_content":
+				ids["stream"] = true
+			default:
+				switch {
+				case strings.HasPrefix(id, "reasoning_effort_"):
+					ids["reasoning_effort"], ids["reasoning"] = true, true
+				case strings.HasPrefix(id, "alpha_"):
+					ids["alpha_search"] = true
+				case strings.HasPrefix(id, "mcp:"):
+					ids["mcp"] = true
+				case strings.HasPrefix(id, "function:") && !ids["custom"] && !ids["grammar"]:
+					// A named custom tool and a named function share the
+					// function: selector. If both are needed, specify both.
+					ids["function"] = true
+				}
+			}
+		}
+	}
+}
+
+// Apply the same protocol-specific discriminators as Extract. Unknown types
+// remain exact selectors. A simulator cannot infer an execution mode, a name
+// or the presence of a file from these discriminators alone.
+func (f Facts) expandTypes(provider string, ids map[string]bool, declared bool) {
+	x := extractor{Facts: f}
+	for id, enabled := range ids {
+		prefix, typ, ok := strings.Cut(id, ":")
+		if !ok || !enabled || !validSuffix(typ) {
+			continue
+		}
+		v := value{fields: map[string]value{"type": {kind: '"', word: typ}}}
+		switch prefix {
+		case "tool":
+			switch provider {
+			case "codex":
+				x.tool(v, ids, "")
+			case "anthropic":
+				x.claudeTool(v, ids)
+			}
+		case "content":
+			if declared {
+				continue
+			}
+			switch provider {
+			case "codex":
+				x.part(v)
+			case "anthropic":
+				x.claudePart(v)
+			}
+		case "item":
+			if !declared && provider == "codex" {
+				x.item(v)
+			}
+		}
+	}
+}
+
+// Validate checks manually supplied facts for the route simulator. A missing
+// endpoint is allowed so the caller can infer the protocol's default.
+func (f Facts) Validate(provider string) error {
+	if definitions[provider] == nil {
+		return errors.New("不支持该供应商协议")
+	}
+	var endpoint string
+	var searchCommand bool
+	for id, present := range f.Present {
+		if !ValidID(provider, id) {
+			return errors.New("功能标识无效或不适用于当前协议")
+		}
+		if !present {
+			continue
+		}
+		switch id {
+		case "responses", "alpha_search", "messages", "count_tokens", "generate_content", "stream_generate_content":
+			if endpoint != "" {
+				return errors.New("每次模拟只能使用一个接口")
+			}
+			endpoint = id
+		default:
+			searchCommand = searchCommand || strings.HasPrefix(id, "alpha_")
+		}
+	}
+	if searchCommand && endpoint != "" && endpoint != "alpha_search" {
+		return errors.New("独立搜索命令只能用于 Alpha Search 接口")
+	}
+	for id := range f.Declared {
+		if declarable, ok := lookup(provider, id); !ok || !declarable {
+			return errors.New("工具声明包含无效的功能标识")
+		}
+	}
+	return nil
+}
+
+func (r Rule) matches(f Facts, id string) bool {
+	return f.Present[id] || (r.Match != "used" && f.Declared[id])
+}
+
+// Excludes gives the simulator the same rejection reason as live dispatch.
+func (r Rule) Excludes(f Facts) bool {
+	for _, id := range r.Exclude {
+		if r.matches(f, id) {
+			return true
+		}
+	}
+	return false
+}
+
+// Allows is the eligibility gate. Any exclusion wins, otherwise an empty
+// only-list accepts all requests and a non-empty one requires at least one hit.
+func (r Rule) Allows(f Facts) bool {
+	if r.Excludes(f) {
+		return false
+	}
+	for _, id := range r.Only {
+		if r.matches(f, id) {
+			return true
+		}
+	}
+	return len(r.Only) == 0
+}
+
+// Hits reports the features covered by a supplier's only-list, in rule order.
+// A strict policy may still cover a request that this supplier must exclude.
+func (r Rule) Hits(f Facts) []string {
+	var result []string
+	for _, id := range r.Only {
+		if r.matches(f, id) {
+			result = append(result, id)
+		}
+	}
+	return result
+}

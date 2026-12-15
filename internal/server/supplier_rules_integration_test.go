@@ -1,0 +1,148 @@
+//go:build integration
+
+package server
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/wsw/codex-gateway/internal/feature"
+	"github.com/wsw/codex-gateway/internal/store"
+)
+
+func TestSupplierRulesHTTPPostgresIntegration(t *testing.T) {
+	f := newInvitationHTTPFixture(t)
+	s, ctx := f.s, t.Context()
+	alice, _, aliceCookie := profileHTTPMember(t, f, "rules-alice")
+	_, _, bobCookie := profileHTTPMember(t, f, "rules-bob")
+	const ownerPath = "/admin/cpa/api/codex/suppliers"
+	const memberPath = "/admin/me/providers/codex/suppliers"
+	const platformID, aliceID = "a000000000000001", "b000000000000002"
+	const secret = "ciphertext-not-for-the-dashboard"
+	s.config.EgressControlKey = strings.Repeat("k", 32)
+	f.send(t, "GET", ownerPath+"/rules", nil, f.cookie, 404)
+	s.config.SuppliersEnabled = true
+	if _, err := s.store.DB().ExecContext(ctx, "UPDATE marketplace_settings SET enabled=true, allow_member_suppliers=true"); err != nil {
+		t.Fatal(err)
+	}
+	create := func(owner, id string, rule feature.Rule) {
+		t.Helper()
+		actor := owner
+		if actor == "" {
+			actor = f.owner.ID
+		}
+		err := s.store.WithUpstreamOwner(owner).CreateModelSupplier(ctx, store.ModelSupplier{
+			ID: id, BaseURL: "https://supplier.example.com/v1", Ciphertext: []byte(secret),
+			Models: []string{"gpt-test"}, Rule: rule,
+		}, "", store.EgressActor{UserID: actor})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	create("", platformID, feature.Rule{})
+	create(alice.ID, aliceID, feature.Rule{Exclude: []string{"input_audio"}})
+
+	list := func(path, cookie string) []supplierRuleDTO {
+		t.Helper()
+		resp := f.send(t, "GET", path+"/rules", nil, cookie, 200)
+		for _, sensitive := range []string{secret, base64.StdEncoding.EncodeToString([]byte(secret)), "supplier.example.com"} {
+			if strings.Contains(resp.Body.String(), sensitive) {
+				t.Fatal("supplier credentials or origin exposed in routing editor")
+			}
+		}
+		var data struct {
+			Catalog   []feature.Definition `json:"catalog"`
+			Suppliers []supplierRuleDTO    `json:"suppliers"`
+		}
+		if err := json.Unmarshal(resp.Body.Bytes(), &data); err != nil || len(data.Catalog) == 0 || data.Suppliers == nil {
+			t.Fatalf("invalid rule editor response: %v", err)
+		}
+		return data.Suppliers
+	}
+	if got := list(ownerPath, f.cookie); len(got) != 1 || got[0].ID != platformID || got[0].Revision != 1 || !got[0].Enabled || len(got[0].Rule.Only)+len(got[0].Rule.Exclude) != 0 {
+		t.Fatalf("unexpected platform scope: %+v", got)
+	}
+	if got := list(memberPath, aliceCookie); len(got) != 1 || got[0].ID != aliceID || !slices.Equal(got[0].Rule.Exclude, []string{"input_audio"}) {
+		t.Fatalf("unexpected member scope: %+v", got)
+	}
+	if got := list(memberPath, bobCookie); len(got) != 0 {
+		t.Fatalf("other member saw suppliers: %+v", got)
+	}
+	f.send(t, "GET", ownerPath+"/rules", nil, aliceCookie, 403)
+	f.send(t, "GET", memberPath+"/rules", nil, f.cookie, 403)
+
+	save := map[string]any{"revision": 1, "rule": feature.Rule{
+		Only: []string{"video_read", "function:private_tool"}, Exclude: []string{"alpha_search"}, Match: "used", Policy: "strict",
+	}}
+	memberRule := memberPath + "/" + aliceID + "/rule"
+	ownerRule := ownerPath + "/" + platformID + "/rule"
+	f.send(t, "PUT", memberRule, save, bobCookie, 404)
+	f.send(t, "PUT", ownerPath+"/"+aliceID+"/rule", save, f.cookie, 404)
+	f.send(t, "PUT", memberPath+"/"+platformID+"/rule", save, aliceCookie, 404)
+	f.send(t, "PUT", ownerRule, save, aliceCookie, 403)
+	f.send(t, "PUT", strings.Replace(ownerRule, "codex", "anthropic", 1), map[string]any{"revision": 1, "rule": feature.Rule{}}, f.cookie, 404)
+	for _, payload := range []string{
+		`{"revision":1}`, `{"revision":1,"rule":null}`, `{"rule":{}}`,
+		`{"revision":1,"rule":{"only":["not_supported"]}}`,
+		`{"revision":1,"rule":{"only":["input_audio"],"exclude":["input_audio"]}}`,
+		`{"revision":1,"rule":{"exclude":[],"exclude":["input_audio"]}}`,
+		`{"revision":1,"rule":{"onyl":["input_audio"]}}`,
+		`{"revision":1,"rule":{"only":null}}`,
+	} {
+		f.send(t, "PUT", ownerRule, json.RawMessage(payload), f.cookie, 400)
+	}
+	// Creating a supplier must validate its rule before probing the URL.
+	f.send(t, "POST", ownerPath, map[string]any{"api_key": "synthetic", "url": "https://supplier.example.com/v1",
+		"rule": feature.Rule{Only: []string{"messages"}}}, f.cookie, 400)
+	f.send(t, "PUT", ownerPath+"/"+platformID, map[string]any{"api_key": "synthetic", "rule": feature.Rule{}}, f.cookie, 400)
+
+	// A member may preview a draft only with their own suppliers. Merely
+	// previewing a rule cannot consume a revision or generate an audit.
+	preview := map[string]any{"id": aliceID, "model": "gpt-test", "features": []string{"input_audio"}, "rule": feature.Rule{}}
+	f.send(t, "POST", memberPath+"/simulate", preview, bobCookie, 404)
+	f.send(t, "POST", ownerPath+"/simulate", preview, f.cookie, 404)
+	w := f.send(t, "POST", memberPath+"/simulate", preview, aliceCookie, 200)
+	var simulated struct {
+		Results []supplierPreview `json:"results"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &simulated); err != nil || len(simulated.Results) != 1 || simulated.Results[0].ID != aliceID || !simulated.Results[0].Eligible {
+		t.Fatalf("unexpected scoped simulation: %s %v", w.Body, err)
+	}
+
+	result := invitationResponse(t, f.send(t, "PUT", memberRule, save, aliceCookie, 200))
+	if result["revision"] != float64(2) || result["account_id"] != aliceID {
+		t.Fatalf("save response: %v", result)
+	}
+	f.send(t, "PUT", memberRule, save, aliceCookie, 409)
+	got := list(memberPath, aliceCookie)
+	if len(got) != 1 || got[0].Rule.Policy != "strict" || got[0].Rule.Match != "used" || got[0].Revision != 2 {
+		t.Fatalf("persisted rule: %+v", got)
+	}
+	events, err := s.store.ListAuditEvents(ctx, store.AuditFilter{ActorUserID: alice.ID, EventType: "upstream_account.supplier_rule_updated"})
+	if err != nil || len(events) != 2 || events[0].SubjectID != aliceID {
+		t.Fatalf("rule create and update audit: %v %v", events, err)
+	}
+	audit, err := json.Marshal(events)
+	if err != nil || strings.Contains(string(audit), "private_tool") || strings.Contains(string(audit), secret) {
+		t.Fatalf("unsafe audit: %v", err)
+	}
+	f.send(t, "PUT", memberRule, map[string]any{"revision": 2, "rule": feature.Rule{}}, aliceCookie, 200)
+	if got := list(memberPath, aliceCookie); len(got) != 1 || got[0].Revision != 3 || len(got[0].Rule.Only)+len(got[0].Rule.Exclude) != 0 {
+		t.Fatalf("explicit reset failed: %+v", got)
+	}
+
+	f.send(t, "PUT", ownerRule, save, f.cookie, 200)
+	f.enableRecentVerification(t, f.cookie)
+	if _, err := s.store.DB().ExecContext(ctx, "UPDATE sessions SET recently_verified_at=NULL WHERE user_id=$1", f.owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.send(t, "PUT", ownerRule, save, f.cookie, 403)
+	if _, err := s.store.DB().ExecContext(ctx, "UPDATE marketplace_settings SET allow_member_suppliers=false"); err != nil {
+		t.Fatal(err)
+	}
+	f.send(t, "GET", memberPath+"/rules", nil, aliceCookie, 403)
+	f.send(t, "PUT", memberRule, save, aliceCookie, 403)
+}

@@ -102,7 +102,7 @@ func TestGeminiSSEFragmentationPreservesReasoningSubset(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var forwarded strings.Builder
-			model, _, usage, firstToken, err := streamSSE(&forwarded, test.src)
+			model, _, usage, firstToken, err := streamSSE(&forwarded, test.src, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

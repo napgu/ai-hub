@@ -186,6 +186,8 @@ Current migrations:
 - `internal/store/migrations/0067_marketplace_seller_trust.sql` adds the Owner-controlled `users.marketplace_trusted` flag. Trusted members' new plan submissions and substantive plan updates bypass manual review. Existing pending plans remain pending.
 - `internal/store/migrations/0068_upstream_concurrency_defaults.sql` changes the default concurrent limit for new upstream account rows to 3. Existing account limits are unchanged; API key supplier creation writes its own default of 10000.
 - `internal/store/migrations/0070_alpha_search.sql` registers `alpha.search` for usage detail and rollups. It seeds the per-request price at zero, adds the audited Owner setting and allows fixed-price reservations and ledger snapshots.
+- `internal/store/migrations/0071_supplier_feature_rules.sql` stores feature routing rules per API key supplier. Existing suppliers start unrestricted.
+- `internal/store/migrations/0072_usage_feature_routing.sql` adds feature identifiers and a routing reason to usage records. Both are empty for historical requests.
 
 Run migrations through `store.Migrate`; do not execute copied, out-of-band SQL.
 The runner verifies the SHA-256 checksum of every migration that has already

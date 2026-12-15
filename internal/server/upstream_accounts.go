@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wsw/codex-gateway/internal/feature"
 	"github.com/wsw/codex-gateway/internal/httpx"
 	gatewayproxy "github.com/wsw/codex-gateway/internal/proxy"
 	"github.com/wsw/codex-gateway/internal/store"
@@ -132,6 +133,8 @@ type upstreamAccountDTO struct {
 	EgressServerID      string     `json:"egress_server_id"`
 	EgressServerName    string     `json:"egress_server_name"`
 	EgressRevision      int64      `json:"egress_revision"`
+	// SupplierRule is visible only for a live supplier in this owner's scope.
+	SupplierRule *feature.Rule `json:"supplier_rule,omitempty"`
 	// QuotaGuard is the Gateway-owned 5h/weekly safety state; nil for
 	// providers without those windows.
 	QuotaGuard *upstreamQuotaGuardDTO `json:"quota_guard"`
@@ -302,9 +305,11 @@ func (s *Server) upstreamAccountsJSON(w http.ResponseWriter, r *http.Request) {
 		}
 		var quotaGuard *upstreamQuotaGuardDTO
 		supplier, liveSupplier := suppliers[*row.AccountID]
+		var supplierRule *feature.Rule
 		if row.CredentialKind == "supplier" {
 			manageable[*row.AccountID] = liveSupplier
 			if liveSupplier {
+				supplierRule = &supplier.Rule
 				finalStatus = row.Status
 				gatewayManualStatus = supplierManualStatus(supplier.Enabled)
 				cliproxyStatus, gatewayQuotaStatus = "disabled", "available"
@@ -317,7 +322,7 @@ func (s *Server) upstreamAccountsJSON(w http.ResponseWriter, r *http.Request) {
 			quotaGuard = upstreamQuotaGuardView(state, present)
 		}
 		response.Accounts = append(response.Accounts, upstreamAccountDTO{
-			CredentialKind: row.CredentialKind, SupplierModels: supplier.Models,
+			CredentialKind: row.CredentialKind, SupplierModels: supplier.Models, SupplierRule: supplierRule,
 			QuotaGuard:       quotaGuard,
 			EgressServerID:   egressBindings[*row.AccountID].NodeID,
 			EgressServerName: egressNames[egressBindings[*row.AccountID].NodeID],

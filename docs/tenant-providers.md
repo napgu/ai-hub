@@ -29,6 +29,7 @@
   - **导入凭据**：粘贴 JSON 凭据。只提交其中的令牌：Codex 需要 `refresh_token`（也接受 Codex CLI 的 `auth.json`），Claude 接受 `claudeAiOauth` 格式或 `refresh_token`/`access_token`。Antigravity 只能授权登录。
   - **添加 API Key 供应商**：填写兼容所选协议的 HTTPS Base URL 和 API Key。供应商没有模型列表时，要勾选它支持的模型。
 - **账号卡片**：启用/停用、刷新凭据、查看额度、删除，以及在“账号设置”中修改别名、并发上限和出口。新 OAuth 登录账号默认并发上限为 3，API Key 供应商默认 10000，重新授权不会覆盖已设置的上限。API Key 供应商可点击“获取可用模型”通过已保存的 Key 和供应商出口重新发现模型；只有发现非空可用列表时才会整体替换，失败时旧范围保留。成员接口为 `POST /admin/me/providers/{provider}/suppliers/{id}/models/refresh`。
+- 可在 API Key 供应商的[功能路由](supplier-feature-routing.md)中设置「仅接受」或「排除」，按接口、输入和工具分流。在模拟器中预览不会调用上游或产生费用。
 - 界面截图：[成员供应商与模型刷新](screenshots/tenant-providers-member-desktop.png)、[Owner 供应商模型刷新](screenshots/upstream-supplier-refresh-desktop.png)。
 - **被拒绝的情况**：
   - 该上游账号已归平台或其他成员所有：拒绝，提示“已归平台或其他用户所有”。这次登录新保存的凭据会被删除；原主人的账号不受影响，也不会被停用。

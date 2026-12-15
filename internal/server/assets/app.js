@@ -9672,6 +9672,12 @@ function usageFailureAdvice(code, status, requestState) {
     case "upstream_protocol_error":
     case "upstream_invalid_model_catalog":
       return ["上游返回的内容异常", "请稍后重试，若仍失败，请联系管理员核对接口配置。"];
+    case "upstream_feature_unavailable":
+      return ["没有可用的兼容账号", "请核对请求中使用的功能和工具声明，或联系管理员检查供应商功能路由。"];
+    case "invalid_feature_request":
+      return ["请求的功能参数无效", "请检查输入内容、工具声明及接口参数的格式。", "guide"];
+    case "upstream_resource_conflict":
+      return ["无法复用上游资源", "请在原供应商继续会话，或重新上传文件并开始新会话。"];
     case "upstream_allocation_unavailable":
     case "upstream_account_unavailable":
     case "upstream_unavailable":
@@ -9725,6 +9731,18 @@ function usageFailureHelp(request, otherUser = false) {
     details.append(element("div", {className: "usage-request-id"}, copy, element("code", {text: id}), feedback));
   }
   return element("div", {className: "usage-failure"}, element("span", {text: reason}), details);
+}
+
+function usageRouteDetails(request) {
+  const reason = field(request, "route_reason", "RouteReason");
+  const features = field(request, "route_features", "RouteFeatures");
+  if (!reason && !features?.length) return null;
+  const reasons = {supplier: "常规供应商", matched: "命中仅接受规则", strict: "严格分流", preferred: "优先供应商",
+    official: "官方账号", fallback: "官方账号兜底", unavailable: "无可用的兼容账号", state_conflict: "无法复用上游资源"};
+  return element("details", {className: "usage-route-details"},
+    element("summary", {text: "功能路由"}),
+    element("small", {text: Object.hasOwn(reasons, reason) ? reasons[reason] : "未记录原因"}),
+    Array.isArray(features) && features.length ? element("code", {text: features.join(" · ")}) : null);
 }
 
 function responsiveRecordRow(row, primaryIndexes, labels, detailContent = {}) {
@@ -9789,6 +9807,7 @@ function renderPersonalUsage(result, otherUser = false) {
           field(request, "context_class", "ContextClass"),
           field(request, "pricing_fallback_reason", "PricingFallbackReason"),
         ].filter(Boolean).join(" · ")}),
+        usageRouteDetails(request),
       ),
       element("td", {className: "usage-outcome"}, statusBadge(requestState),
         failure && httpStatus ? element("span", {className: "usage-mobile-http", text: `HTTP ${httpStatus}`}) : null,
@@ -11743,6 +11762,8 @@ function syncUpstreamAccountControls() {
       deleteCredential.textContent = credentialPending === "delete" ? "删除中…" : deleteCredential.dataset.confirm === "true" ? "确认删除" : "删除凭据";
       deleteCredential.setAttribute("aria-busy", String(credentialPending === "delete"));
     }
+    const routeButton = card.querySelector(".supplier-rule-open");
+    if (routeButton) routeButton.disabled = credentialBlocked || account.can_manage !== true;
     const rotateKey = card.querySelector(".upstream-supplier-rotate");
     if (rotateKey) rotateKey.disabled = credentialBlocked || account.can_manage !== true;
     const refreshModels = card.querySelector(".upstream-supplier-models-refresh");
@@ -13326,6 +13347,11 @@ async function loadCPAErrors(view, download = false) {
 }
 
 function resetMyProviders() {
+  if (supplierRuleView?.scope.name === "member") ruleNode("dialog").close();
+  if (byId("provider-supplier-dialog")?.open && byId("provider-supplier-form")?.dataset.scope === "member") {
+    byId("provider-supplier-dialog").close();
+    newSupplierRule = null;
+  }
   myProvidersSequence++;
   stopProviderOAuth();
   myProviders = null;
@@ -13415,7 +13441,9 @@ function providerAccountCard(account) {
       notice("可用模型已更新。", "ok");
     }, "获取中…"));
     actions.append(refreshModels);
+    if (account.supplier_rule) card.append(supplierRuleCaption(account));
     if (myProviders?.member_suppliers) {
+      actions.append(supplierRuleButton("member", account));
       const rotate = element("button", {type: "button", className: "secondary", text: "更换 API Key"});
       rotate.disabled = !account.can_manage;
       rotate.addEventListener("click", () => {
@@ -13745,6 +13773,375 @@ async function submitProviderImport(event) {
   await scope.reload();
 }
 
+// One dialog edits a single supplier's draft or simulates a request against
+// that draft and the scope's other saved rules. Credentials never enter it.
+let supplierRuleView = null;
+let newSupplierRule = null;
+
+function supplierRuleDraft(rule = {}, invert = false) {
+  return {
+    only: [...(invert ? rule.exclude || [] : rule.only || [])],
+    exclude: [...(invert ? rule.only || [] : rule.exclude || [])],
+    match: rule.match || "declared",
+    policy: invert ? "mixed" : rule.policy || "mixed",
+  };
+}
+
+function supplierRuleSummary(rule) {
+  if (!rule?.only?.length && !rule?.exclude?.length) return "不限制";
+  return [rule.only?.length ? `仅接受 ${rule.only.length} 项` : "", rule.exclude?.length ? `排除 ${rule.exclude.length} 项` : "",
+    rule.policy === "strict" ? "严格分流" : rule.policy === "fallback" ? "官方兜底" : ""].filter(Boolean).join(" · ");
+}
+
+function supplierRuleCaption(account) {
+  return element("small", {className: "supplier-rule-caption", text: `功能路由 · ${supplierRuleSummary(account.supplier_rule)}`});
+}
+
+function supplierRuleButton(scope, account) {
+  const button = element("button", {type: "button", className: "secondary supplier-rule-open", text: "功能路由",
+    attributes: {"aria-haspopup": "dialog"}});
+  button.disabled = !account.can_manage;
+  button.addEventListener("click", () => {
+    if (button.disabled || loggingOut) return;
+    openSupplierRules(scope, scope === "owner" ? upstreamAccountProvider : account.provider, account.id);
+  });
+  return button;
+}
+
+const ruleNode = (name) => byId(`supplier-rule-${name}`);
+
+function supplierRuleCurrent(view) {
+  return view && view === supplierRuleView && ruleNode("dialog").open && view.current() &&
+    (Boolean(view.id) || byId("provider-supplier-dialog").open);
+}
+
+function clearSupplierRules() {
+  supplierRuleView?.controller.abort();
+  supplierRuleView = null;
+  for (const name of ["catalog", "source", "model", "account", "results", "summary"]) ruleNode(name).replaceChildren();
+  ruleNode("name").value = ruleNode("query").value = "";
+  hide(ruleNode("fields"));
+}
+
+function supplierRuleLabel(view, id) {
+  if (!id) return "新供应商（模拟）";
+  const account = view.accounts.find((item) => item.id === id);
+  const alias = account && upstreamAccountLabel(account);
+  return alias && !alias.includes(id) ? `${alias} · ${id}` : alias || id;
+}
+
+async function openSupplierRules(scopeName, provider, id = "") {
+  const scope = credentialScope(scopeName);
+  const current = scope.identity();
+  if (!current() || !scope.holds({provider}) || ruleNode("dialog").open) return;
+  clearSupplierRules();
+  const view = {
+    current, scope, id, provider, path: `${scope.base}/${encodeURIComponent(provider)}/suppliers`,
+    accounts: scopeName === "owner" ? upstreamAccounts : myProviders?.accounts || [],
+    controller: new AbortController(), simulating: false, request: {features: [], declared: []},
+  };
+  supplierRuleView = view;
+  ruleNode("account").textContent = `${providerNames[provider]} · ${id ? supplierRuleLabel(view, id) : "新供应商"}`;
+  ruleNode("summary").textContent = "正在加载规则…";
+  ruleNode("cancel").disabled = false;
+  setBusy(ruleNode("apply"), false);
+  ruleNode("title").textContent = "供应商功能路由";
+  for (const name of ["preview", "reset", "apply"]) hide(ruleNode(name));
+  openDialog("supplier-rule-dialog");
+  try {
+    const data = await api(view.path + "/rules", {signal: view.controller.signal}, () => supplierRuleCurrent(view));
+    if (!supplierRuleCurrent(view)) return;
+    if (!Array.isArray(data?.catalog) || !data.catalog.length || !Array.isArray(data.suppliers)) throw new Error("功能目录加载失败。");
+    const selected = data.suppliers.find((supplier) => supplier.id === id);
+    if (id && !selected) throw new Error("找不到该供应商，请刷新列表。");
+    if (id && (!Number.isSafeInteger(selected.revision) || selected.revision < 1 || !selected.rule)) {
+      throw new Error("供应商规则加载不完整，请刷新后重试。");
+    }
+    view.revision = selected?.revision;
+    view.rule = supplierRuleDraft(id ? selected.rule : newSupplierRule || {});
+    view.catalog = data.catalog;
+    view.sources = data.suppliers.filter((item) => item.id !== id);
+    ruleNode("copy").classList.toggle("hidden", !view.sources.length);
+    ruleNode("copy").open = ruleNode("custom").open = false;
+    ruleNode("source").replaceChildren(...view.sources.map((item) =>
+      element("option", {text: supplierRuleLabel(view, item.id), attributes: {value: item.id}})));
+    const models = new Set([...(selected?.models || (!id && providerSupplierModels) || []), ...view.sources.flatMap((item) => item.models || [])]);
+    ruleNode("model").replaceChildren(...Array.from(models, (model) => element("option", {text: model})));
+    const kinds = {function: "函数名"};
+    if (provider !== "antigravity") Object.assign(kinds, {tool: "工具类型", content: "内容类型", mcp: "MCP 服务名"});
+    if (provider === "codex") kinds.item = "输入项类型";
+    ruleNode("kind").replaceChildren(...Object.entries(kinds).map(([key, text]) => element("option", {text, attributes: {value: key}})));
+    view.kinds = kinds;
+    ruleNode("fields").disabled = ruleNode("preview").disabled = ruleNode("reset").disabled = ruleNode("apply").disabled = false;
+    show(ruleNode("fields"));
+    show(ruleNode("reset"));
+    show(ruleNode("apply"));
+    if (models.size) show(ruleNode("preview"));
+    renderSupplierRuleMode(view);
+  } catch (error) {
+    if (!supplierRuleCurrent(view)) return;
+    ruleNode("summary").textContent = "";
+    setLocalMessage(ruleNode("dialog"), friendlyError(error));
+  }
+}
+
+function renderSupplierRuleMode(view) {
+  const preview = view.simulating;
+  ruleNode("title").textContent = preview ? "路由模拟器" : "供应商功能路由";
+  ruleNode("preview").textContent = preview ? "返回规则" : "路由模拟器";
+  ruleNode("editor").classList.toggle("hidden", preview);
+  ruleNode("simulator").classList.toggle("hidden", !preview);
+  ruleNode("reset").textContent = preview ? "清空选择" : "恢复默认";
+  ruleNode("apply").textContent = preview ? "模拟请求" : view.id ? "保存规则" : "使用此规则";
+  ruleNode("match").value = view.rule.match;
+  ruleNode("query").value = "";
+  ruleNode("selected").checked = false;
+  ruleNode("name").value = "";
+  setLocalMessage(ruleNode("dialog"));
+  renderSupplierRuleCatalog(view);
+  ruleNode("fields").scrollTop = 0;
+}
+
+function supplierRuleColumns(view) {
+  return view.simulating ? {features: "实际使用", declared: "仅声明"} : {only: "仅接受", exclude: "排除"};
+}
+
+function setSupplierRuleFeature(view, key, id, checked) {
+  const draft = view.simulating ? view.request : view.rule;
+  for (const field of Object.keys(supplierRuleColumns(view))) {
+    draft[field] = draft[field].filter((item) => item !== id);
+  }
+  if (!checked) return;
+  if (view.simulating && key === "features") {
+    // A request uses a single native endpoint. Search commands and
+    // Antigravity streaming implicitly select their own endpoint.
+    const endpoints = ["responses", "alpha_search", "messages", "count_tokens", "generate_content", "stream_generate_content"];
+    if (endpoints.includes(id)) draft.features = draft.features.filter((item) => !endpoints.includes(item));
+    if (id.startsWith("alpha_")) draft.features = draft.features.filter((item) => item !== "responses");
+    if (id === "responses") draft.features = draft.features.filter((item) => !item.startsWith("alpha_"));
+    if (id === "stream") draft.features = draft.features.filter((item) => item !== "generate_content");
+    if (id === "generate_content") draft.features = draft.features.filter((item) => item !== "stream");
+  }
+  draft[key].push(id);
+}
+
+function renderSupplierRuleCatalog(view) {
+  const groups = new Map();
+  const columns = Object.entries(supplierRuleColumns(view));
+  const known = new Set(view.catalog.map((item) => item.id));
+  const custom = new Set([...view.rule.only, ...view.rule.exclude, ...view.request.features, ...view.request.declared, ...(view.added || [])]);
+  const entries = [...view.catalog];
+  for (const id of custom) {
+    if (known.has(id)) continue;
+    const kind = id.split(":")[0];
+    entries.push({id, group: "自定义", label: view.kinds[kind] || "自定义", declared: ["function", "tool", "mcp"].includes(kind)});
+  }
+  for (const entry of entries) {
+    if (!groups.has(entry.group)) groups.set(entry.group, []);
+    groups.get(entry.group).push(entry);
+  }
+  const draft = view.simulating ? view.request : view.rule;
+  view.groups = Array.from(groups, ([name, items], index) => {
+    const badge = element("small");
+    const section = element("details", {className: "supplier-rule-group"},
+      element("summary", {text: name}, badge));
+    const rows = items.map(({id, label, declared}) => {
+      const row = element("div", {className: "supplier-rule-item"},
+        element("div", {}, element("span", {text: label}), element("code", {text: id})));
+      const inputs = {};
+      for (const [key, title] of columns) {
+        if (key === "declared" && !declared) continue;
+        const input = element("input", {type: "checkbox", attributes: {"aria-label": `${title} ${label} ${id}`}});
+        input.addEventListener("change", () => {
+          setSupplierRuleFeature(view, key, id, input.checked);
+          syncSupplierRuleChoices(view);
+        });
+        inputs[key] = input;
+        row.append(element("label", {dataset: {action: key}}, input, title));
+      }
+      return {id, row, inputs, search: [name, label, id].join(" ").toLowerCase()};
+    });
+    // Batch actions apply to the whole group. Hide them when filtering.
+    let actions;
+    if (!view.simulating && items.length > 1) {
+      actions = element("div", {className: "supplier-rule-batch"});
+      for (const [key, label] of [["only", "全选仅接受"], ["exclude", "全选排除"], ["", "清空本组"]]) {
+        const button = element("button", {type: "button", className: "text-button", text: label});
+        button.addEventListener("click", () => {
+          for (const {id} of rows) setSupplierRuleFeature(view, key, id, Boolean(key));
+          syncSupplierRuleChoices(view);
+        });
+        actions.append(button);
+      }
+      section.append(actions);
+    }
+    if (name === "推理" && view.provider === "codex") section.append(element("p", {className: "muted",
+      text: "按实际请求参数匹配。Codex 的 Persistent 可能发送 disabled，Ultra 可能发送 max 等强度，无法单凭强度区分 Ultra。"}));
+    section.open = index < 2 || items.some(({id}) => columns.some(([key]) => draft[key].includes(id)));
+    section.append(...rows.map(({row}) => row));
+    return {section, badge, rows, actions};
+  });
+  ruleNode("catalog").replaceChildren(...view.groups.map(({section}) => section));
+  syncSupplierRuleChoices(view);
+}
+
+function filterSupplierRules(view) {
+  const query = ruleNode("query").value.trim().toLowerCase();
+  const selected = ruleNode("selected").checked;
+  let found = 0;
+  for (const group of view.groups) {
+    let count = 0;
+    for (const {row, search} of group.rows) {
+      const match = (!selected || row.dataset.selected === "true") && search.includes(query);
+      row.classList.toggle("hidden", !match);
+      if (match) count++;
+    }
+    group.section.classList.toggle("hidden", count === 0);
+    group.actions?.classList.toggle("hidden", count !== group.rows.length);
+    if (query || selected) group.section.open = count > 0;
+    found += count;
+  }
+  ruleNode("empty").classList.toggle("hidden", found > 0);
+}
+
+function syncSupplierRuleChoices(view) {
+  setLocalMessage(ruleNode("dialog"));
+  ruleNode("results").replaceChildren();
+  const {rule, request} = view;
+  const draft = view.simulating ? request : rule;
+  if (!rule.only.length) rule.policy = "mixed";
+  ruleNode("policy").disabled = !rule.only.length;
+  ruleNode("policy").value = rule.policy;
+  ruleNode("policy-note").textContent = {
+    mixed: "同一账号池中，其他合格供应商和官方账号仍可接收请求。",
+    strict: "同一账号池中，供应商须在「仅接受」中列出请求命中的全部指定功能。停用后仍限制分流，官方账号不参与。",
+    fallback: "同一账号池中，优先选择明确接受全部指定功能的供应商，无法匹配时再尝试获授权的官方账号。停用后仍限制分流。",
+  }[rule.policy];
+  ruleNode("summary").textContent = view.simulating ? `已选 ${request.features.length + request.declared.length} 项` : supplierRuleSummary(rule);
+  for (const {rows, badge} of view.groups) {
+    let count = 0;
+    for (const {id, row, inputs} of rows) {
+      let selected = false;
+      for (const [key, input] of Object.entries(inputs)) {
+        input.checked = draft[key].includes(id);
+        if (input.checked) selected = true;
+      }
+      row.dataset.selected = String(selected);
+      if (selected) count++;
+    }
+    badge.textContent = count ? `已选 ${count} / ${rows.length}` : `${rows.length} 项`;
+  }
+  filterSupplierRules(view);
+}
+
+function addSupplierRuleFeature(view) {
+  const kind = ruleNode("kind").value;
+  let name = ruleNode("name").value.trim();
+  if (!/^[a-zA-Z0-9._-]{1,128}$/.test(name) || !/[a-zA-Z0-9]/.test(name)) {
+    setLocalMessage(ruleNode("dialog"), "标识限 1 到 128 个字符，须含字母或数字，可含点、下划线和短横线。");
+    return;
+  }
+  if (!["function", "mcp"].includes(kind)) name = name.toLowerCase();
+  const id = `${kind}:${name}`;
+  view.added ||= new Set();
+  view.added.add(id);
+  ruleNode("name").value = "";
+  ruleNode("selected").checked = false;
+  ruleNode("query").value = id;
+  renderSupplierRuleCatalog(view);
+  ruleNode("catalog").scrollIntoView({block: "nearest"});
+}
+
+async function applySupplierRules(view) {
+  if (!supplierRuleCurrent(view) || !view.rule || view.pending) return;
+  if (view.rule.only.length + view.rule.exclude.length > 128) {
+    setLocalMessage(ruleNode("dialog"), "功能规则合计不能超过 128 项。");
+    return;
+  }
+  if (!view.id && !view.simulating) {
+    newSupplierRule = view.rule;
+    byId("provider-supplier-rule-summary").textContent = supplierRuleSummary(view.rule);
+    ruleNode("dialog").close();
+    return;
+  }
+  const {simulating, scope, id, revision, rule} = view;
+  const current = () => supplierRuleCurrent(view);
+  view.pending = true;
+  setLocalMessage(ruleNode("dialog"));
+  ruleNode("fields").disabled = ruleNode("preview").disabled = ruleNode("reset").disabled = true;
+  ruleNode("cancel").disabled = !simulating;
+  setBusy(ruleNode("apply"), true, simulating ? "模拟中…" : "保存中…");
+  try {
+    if (simulating) {
+      const body = JSON.stringify({id, rule, model: ruleNode("model").value, ...view.request});
+      const result = await api(view.path + "/simulate", {method: "POST", body, signal: view.controller.signal}, current);
+      if (!current()) return;
+      ruleNode("results").replaceChildren(...result.results.map(({id: target, eligible, reason}) =>
+        element("div", {className: "supplier-rule-result"},
+          element("strong", {text: supplierRuleLabel(view, target)}),
+          element("span", {className: "status-badge", dataset: {status: eligible ? "available" : "degraded"}, text: eligible ? "可选" : "跳过"}),
+          element("small", {text: reason}))));
+      ruleNode("fields").scrollTop = 0;
+      return;
+    }
+    const body = JSON.stringify({revision, rule});
+    const saved = await sensitiveAction(() => api(`${view.path}/${encodeURIComponent(id)}/rule`, {method: "PUT", body}, current), current);
+    if (!current()) return;
+    if (saved?.status !== "ok" || saved.account_id !== id || saved.revision !== revision + 1) {
+      throw new Error("无法确认保存结果，请重新打开并核对规则。");
+    }
+    ruleNode("dialog").close();
+    notice("功能路由已保存。", "ok");
+    try { await scope.reload(); }
+    catch (error) { if (view.current()) notice(`规则已保存，刷新列表失败。${friendlyError(error)}`, "error"); }
+  } catch (error) {
+    if (current()) setLocalMessage(ruleNode("dialog"), error.status === 409 ? "供应商信息已变更。请关闭后重新打开，核对最新规则。" : friendlyError(error));
+  } finally {
+    view.pending = false;
+    if (current()) {
+      ruleNode("fields").disabled = ruleNode("preview").disabled = ruleNode("reset").disabled = ruleNode("cancel").disabled = false;
+      setBusy(ruleNode("apply"), false);
+    }
+  }
+}
+
+function bindSupplierRules() {
+  byId("provider-supplier-rule").addEventListener("click", () => {
+    const form = byId("provider-supplier-form");
+    if (!form.dataset.accountId && form.dataset.busy !== "true") openSupplierRules(form.dataset.scope, form.dataset.provider);
+  });
+  ruleNode("dialog").addEventListener("close", () => { if (!ruleNode("dialog").open) clearSupplierRules(); });
+  ruleNode("dialog").addEventListener("cancel", (event) => {
+    if (supplierRuleView?.pending && !supplierRuleView.simulating) event.preventDefault();
+  });
+  ruleNode("query").addEventListener("input", () => filterSupplierRules(supplierRuleView));
+  ruleNode("selected").addEventListener("change", () => filterSupplierRules(supplierRuleView));
+  ruleNode("model").addEventListener("change", () => ruleNode("results").replaceChildren());
+  for (const key of ["match", "policy"]) ruleNode(key).addEventListener("change", (event) => {
+    supplierRuleView.rule[key] = event.target.value;
+    syncSupplierRuleChoices(supplierRuleView);
+  });
+  for (const key of ["clone", "invert"]) ruleNode(key).addEventListener("click", () => {
+    const view = supplierRuleView;
+    const source = view.sources.find((item) => item.id === ruleNode("source").value);
+    if (!source) return;
+    view.rule = supplierRuleDraft(source.rule, key === "invert");
+    renderSupplierRuleMode(view);
+  });
+  ruleNode("add").addEventListener("click", () => addSupplierRuleFeature(supplierRuleView));
+  ruleNode("preview").addEventListener("click", () => {
+    supplierRuleView.simulating = !supplierRuleView.simulating;
+    renderSupplierRuleMode(supplierRuleView);
+  });
+  ruleNode("reset").addEventListener("click", () => {
+    const view = supplierRuleView;
+    if (view.simulating) view.request = {features: [], declared: []};
+    else view.rule = supplierRuleDraft();
+    renderSupplierRuleMode(view);
+  });
+  ruleNode("apply").addEventListener("click", () => applySupplierRules(supplierRuleView));
+}
+
 // Without target the dialog adds a supplier; with one it replaces that
 // supplier's key and keeps its address and egress.
 function openProviderSupplier(scopeName = "member", target = null) {
@@ -13755,6 +14152,9 @@ function openProviderSupplier(scopeName = "member", target = null) {
   form.dataset.provider = provider;
   form.dataset.scope = scope.name;
   form.dataset.accountId = target?.id || "";
+  newSupplierRule = null;
+  byId("provider-supplier-draft").classList.toggle("hidden", Boolean(target));
+  byId("provider-supplier-rule-summary").textContent = supplierRuleSummary(null);
   providerSupplierModels = null;
   hide("provider-supplier-models");
   byId("provider-supplier-model-list").replaceChildren();
@@ -13777,7 +14177,10 @@ async function submitProviderSupplier(event) {
   const scope = credentialScope(form.dataset.scope);
   const accountID = form.dataset.accountId || "";
   const payload = {api_key: form.elements.api_key.value};
-  if (!accountID) Object.assign(payload, {url: form.elements.url.value.trim()}, credentialEgressBody(scope.choice().egress));
+  if (!accountID) {
+    Object.assign(payload, {url: form.elements.url.value.trim()}, credentialEgressBody(scope.choice().egress));
+    if (newSupplierRule) payload.rule = newSupplierRule;
+  }
   if (providerSupplierModels) {
     payload.models = all("input:checked", byId("provider-supplier-model-list")).map((input) => input.value);
     if (!payload.models.length) throw new Error("请至少选择一个模型。");
@@ -13851,6 +14254,7 @@ function syncUpstreamCredentialForm(result = null) {
 // Ends the Owner's login and closes the credential dialogs opened for the
 // previous provider or identity.
 function resetUpstreamCredentials() {
+  if (supplierRuleView?.scope.name === "owner") ruleNode("dialog").close();
   if (providerOAuth?.scope === "owner") stopProviderOAuth();
   for (const name of ["provider-import", "provider-supplier"]) {
     const dialog = byId(`${name}-dialog`);
@@ -13878,7 +14282,7 @@ function upstreamCredentialBlock(account) {
     });
     const refreshModels = element("button", {type: "button", className: "secondary upstream-supplier-models-refresh", text: "获取可用模型"});
     refreshModels.addEventListener("click", () => refreshUpstreamSupplierModels(account));
-    actions.append(rotate, refreshModels);
+    actions.append(supplierRuleButton("owner", account), rotate, refreshModels);
   } else {
     const refresh = element("button", {type: "button", className: "secondary upstream-credential-refresh", text: "刷新凭据"});
     refresh.addEventListener("click", () => refreshUpstreamCredential(account));
@@ -13908,7 +14312,9 @@ function upstreamCredentialBlock(account) {
   });
   cancel.addEventListener("click", resetConfirm);
   actions.append(remove, cancel);
-  return element("div", {className: "upstream-credentials-row"}, actions, confirm);
+  return element("div", {className: "upstream-credentials-row"},
+    supplier && account.supplier_rule ? supplierRuleCaption(account) : null,
+    actions, confirm);
 }
 
 // Credential writes hold the card's operation lock: they need a recent
@@ -17202,7 +17608,12 @@ function bindUI() {
     form.elements.credentials.value = "";
     if (form.elements.file) form.elements.file.value = "";
   });
-  byId("provider-supplier-dialog").addEventListener("close", () => { byId("provider-supplier-form").elements.api_key.value = ""; });
+  bindSupplierRules();
+  byId("provider-supplier-dialog").addEventListener("close", () => {
+    byId("provider-supplier-form").elements.api_key.value = "";
+    newSupplierRule = null;
+    if (supplierRuleView && !supplierRuleView.id) ruleNode("dialog").close();
+  });
   byId("cpa-errors-dialog").addEventListener("close", () => {
     if (!byId("cpa-errors-dialog").open) resetCPAErrors();
   });

@@ -4,14 +4,15 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
-	gatewayproxy "github.com/wsw/codex-gateway/internal/proxy"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	gatewayproxy "github.com/wsw/codex-gateway/internal/proxy"
 	"github.com/wsw/codex-gateway/internal/store"
 )
 
@@ -64,28 +65,63 @@ func TestUsageDTOUnknownMetadataPreservesOnlyStableID(t *testing.T) {
 	}
 }
 
+func TestUsageDTOIncludesRoutingForBothRoles(t *testing.T) {
+	rows := []store.UsageRequest{
+		{RouteFeatures: []string{"input_audio", "video_read"}, RouteReason: "strict"},
+		{RouteFeatures: []string{}},
+	}
+	for _, owner := range []bool{false, true} {
+		data, err := json.Marshal(usageResponseDTO(rows, owner, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded []struct {
+			Features []string `json:"route_features"`
+			Reason   string   `json:"route_reason"`
+		}
+		if err := json.Unmarshal(data, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		if len(decoded) != 2 || !slices.Equal(decoded[0].Features, rows[0].RouteFeatures) ||
+			decoded[0].Reason != rows[0].RouteReason || decoded[1].Features == nil ||
+			len(decoded[1].Features) != 0 || decoded[1].Reason != "" {
+			t.Fatalf("owner=%v: routing metadata = %s", owner, data)
+		}
+	}
+}
+
 func TestUsageCSVIncludesAttributionOnlyForOwner(t *testing.T) {
 	id := "0123456789abcdef"
-	rows := []store.UsageRequest{{RequestID: "failure", State: "failed", UpstreamAccountID: &id}, {RequestID: "historic"}}
+	rows := []store.UsageRequest{
+		{RequestID: "failure", State: "failed", UpstreamAccountID: &id, RouteFeatures: []string{"input_audio", "video_read"}, RouteReason: "unavailable"},
+		{RequestID: "historic"},
+	}
 	emails := map[string]string{id: "a***@example.com"}
 	accounts := map[string]usageAccountIdentity{id: {Alias: "主力 Plus", DisplayName: "Team", MaskedEmail: emails[id]}}
 	for _, owner := range []bool{false, true} {
 		response := httptest.NewRecorder()
 		writeUsageCSV(response, rows, owner, accounts)
-		records, err := csv.NewReader(response.Body).ReadAll()
+		data := response.Body.String()
+		records, err := csv.NewReader(strings.NewReader(data)).ReadAll()
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(records) != 3 {
 			t.Fatalf("rows=%d", len(records))
 		}
+		for column, want := range map[string]string{"route_features": "input_audio,video_read", "route_reason": "unavailable"} {
+			index := slices.Index(records[0], column)
+			if index < 0 || records[1][index] != want || records[2][index] != "" {
+				t.Fatalf("owner=%v: %s in CSV: %v", owner, column, records)
+			}
+		}
 		if owner {
 			index := len(records[0]) - 2
 			if records[0][index] != "upstream_account_id" || records[0][index+1] != "upstream_masked_email" || records[1][index] != id || records[1][index+1] != emails[id] || records[2][index] != "" || records[2][index+1] != "" {
 				t.Fatalf("owner CSV: %v", records)
 			}
-		} else if strings.Contains(response.Body.String(), "upstream_account_id") || strings.Contains(response.Body.String(), "upstream_masked_email") || strings.Contains(response.Body.String(), id) || strings.Contains(response.Body.String(), emails[id]) {
-			t.Fatalf("personal CSV leaked attribution: %s", response.Body.String())
+		} else if strings.Contains(data, "upstream_account_id") || strings.Contains(data, "upstream_masked_email") || strings.Contains(data, id) || strings.Contains(data, emails[id]) {
+			t.Fatalf("personal CSV leaked attribution: %s", data)
 		}
 	}
 }

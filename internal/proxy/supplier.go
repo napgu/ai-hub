@@ -136,7 +136,7 @@ func sanitizeSupplierFailure(response *http.Response) *Failure {
 	return &Failure{Status: 502, Code: code, Type: "upstream_error", Message: "供应商请求未成功"}
 }
 
-func supplierResponsesUsage(data []byte) (string, string, Usage, error) {
+func supplierResponsesUsage(data []byte, responseID *string) (string, string, Usage, error) {
 	fields, err := cpaprotocol.Object(data)
 	if err != nil || fields["error"] != nil && !bytes.Equal(fields["error"], []byte("null")) {
 		return "", "", Usage{}, errors.New("invalid supplier Responses object")
@@ -154,6 +154,7 @@ func supplierResponsesUsage(data []byte) (string, string, Usage, error) {
 	if usage.CachedTokens < 0 || usage.CachedTokens > usage.InputTokens || usage.CacheWriteTokens < 0 || usage.ReasoningTokens < 0 || usage.ReasoningTokens > usage.OutputTokens {
 		return "", "", Usage{}, errors.New("inconsistent supplier Responses usage")
 	}
+	envelope.captureID(responseID)
 	return envelope.Model, envelope.ServiceTier, usage, nil
 }
 
@@ -167,7 +168,7 @@ func forwardSupplierResponses(ctx context.Context, w http.ResponseWriter, respon
 		if err != nil || len(data) > limit {
 			return result, protocolFailure(errors.New("invalid supplier Responses JSON"))
 		}
-		result.Model, result.ServiceTier, result.Usage, err = supplierResponsesUsage(data)
+		result.Model, result.ServiceTier, result.Usage, err = supplierResponsesUsage(data, &result.ResponseID)
 		if err != nil {
 			return result, protocolFailure(errors.New("invalid supplier Responses usage"))
 		}
@@ -188,7 +189,7 @@ func forwardSupplierResponses(ctx context.Context, w http.ResponseWriter, respon
 					return errors.New("invalid supplier Responses event")
 				}
 				if kind == "response.completed" || kind == "response.incomplete" {
-					result.Model, result.ServiceTier, result.Usage, err = supplierResponsesUsage(fields["response"])
+					result.Model, result.ServiceTier, result.Usage, err = supplierResponsesUsage(fields["response"], &result.ResponseID)
 					if err != nil {
 						return err
 					}
