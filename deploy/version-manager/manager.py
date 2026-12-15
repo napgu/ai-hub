@@ -39,7 +39,7 @@ def valid_request(data):
         return fields == {"service"} and data["service"] in SERVICES
     if action == "upgrade" and data.get("service") in SERVICES:
         fields.remove("service")
-    return (action in ("select", "pull", "upgrade", "rollback") and fields == {"revision"}
+    return (action in ("select", "pull", "upgrade", "online_upgrade", "rollback") and fields == {"revision"}
             and bool(SHA_RE.fullmatch(data["revision"])))
 
 

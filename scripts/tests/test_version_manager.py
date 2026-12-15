@@ -31,6 +31,7 @@ class VersionManagerTests(unittest.TestCase):
             dict(action="fetch"), dict(action="backup"), dict(action="drill", backup=BACKUP),
             dict(action="delete_backup", backup=BACKUP),
             dict(action="restart", service="gateway"), dict(action="upgrade", revision=SHA),
+            dict(action="online_upgrade", revision=SHA),
             dict(action="upgrade", revision=SHA, service="codex-compat"),
             dict(action="pull", revision=SHA), dict(action="select", revision=SHA),
             dict(action="rollback", revision=SHA),
@@ -44,6 +45,7 @@ class VersionManagerTests(unittest.TestCase):
             dict(action="select", revision="main"), dict(action="rollback", revision=42),
             dict(action="shell"), dict(action="restart", service="postgres"),
             dict(action="upgrade", revision=SHA, service="--help"), dict(action="upgrade"),
+            dict(action="online_upgrade", revision=SHA, service="gateway"),
             dict(action="rollback", service="gateway", revision=SHA),
             dict(action="drill", backup="../" + BACKUP), dict(action="drill", backup=BACKUP + ".sha256"),
             dict(action="delete_backup"), dict(action="delete_backup", backup="../" + BACKUP),
@@ -90,7 +92,9 @@ class VersionSocketTests(unittest.TestCase):
         self.server = manager.Server(listener, self.jobs)
         self.addCleanup(self.server.server_close)
         uid = patch.object(manager, "GATEWAY_UID", os.getuid())
-        snapshot = patch.object(manager.operations, "snapshot", return_value={"commits": []})
+        snapshot = patch.object(manager.operations, "snapshot", return_value={
+            "commits": [], "supports_online_upgrade": True,
+        })
         execute = patch.object(manager.operations, "execute", return_value=None)
         for mock in (uid, snapshot, execute):
             self.addCleanup(mock.stop)
@@ -159,6 +163,7 @@ class VersionSocketTests(unittest.TestCase):
             code, state = self.request()
             self.assertEqual(code, 200)
             self.assertEqual(state["commits"], [])
+            self.assertTrue(state["supports_online_upgrade"])
             self.assertEqual(state["jobs"][0]["logs"], ["正在拉取"])
         finally:
             resume.set()

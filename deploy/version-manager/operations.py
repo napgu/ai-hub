@@ -15,7 +15,8 @@ PENDING = STATE / "pending.json"
 def snapshot(backup_offset=0):
     # History should remain readable while Git is switching worktrees or a
     # container is being replaced, even if a dependency is unavailable.
-    result = dict(current="", selected="", previous="", commits=repo.commits(), services=[], backups=[])
+    result = dict(current="", selected="", previous="", commits=repo.commits(), services=[], backups=[],
+                  supports_online_upgrade=True)
     try:
         services = containers.inventory()
         for item in services.values():
@@ -52,7 +53,7 @@ def deployment_lock():
         yield
 
 
-def deploy(revision, ids, service, rollback, log):
+def deploy(revision, ids, service, rollback, log, online_upgrade=False):
     repo.clean(ROOT)
     old = repo.git("rev-parse", "HEAD")
     if not (repo.STAGE / "deploy/version-manager/manager.py").is_file():
@@ -96,10 +97,17 @@ def deploy(revision, ids, service, rollback, log):
         refs = containers.aliases(model)
         containers.tag(ids, refs)
         run("./scripts/pricing.sh", "check", timeout=180, error="目标镜像的价格配置验证失败")
-        log("正在排空 Gateway 请求，面板将暂时断开")
-        stopped = True
-        containers.drain()
-        database.drill(database.backup(log), log)
+        if online_upgrade:
+            log("旧版本继续提供服务，正在在线加密备份 PostgreSQL")
+            database.backup(log)
+            log("备份已校验，正在排空 Gateway 请求，面板将暂时断开")
+            stopped = True
+            containers.drain()
+        else:
+            log("正在排空 Gateway 请求，面板将暂时断开")
+            stopped = True
+            containers.drain()
+            database.drill(database.backup(log), log)
         if database.check(ROOT, allow_pending=bool(pending)) != pending:
             raise Failure("维护期间数据库迁移记录发生变化")
         repo.clean(ROOT)
@@ -172,4 +180,5 @@ def execute(request, log):
         if action == "pull":
             return
     with deployment_lock():
-        deploy(revision, ids, request.get("service", ""), rollback, log)
+        deploy(revision, ids, request.get("service", ""), rollback, log,
+               online_upgrade=action == "online_upgrade")

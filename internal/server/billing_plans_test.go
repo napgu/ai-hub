@@ -27,6 +27,7 @@ type billingPlanTestRepository struct {
 	creates         []store.CreateBillingPlanParams
 	updates         []store.UpdateBillingPlanParams
 	deletes         []store.DeleteBillingPlanParams
+	moves           []store.MoveBillingPlanParams
 	purchases       []store.PurchaseBillingPlanParams
 	renewals        []store.RenewBillingSubscriptionParams
 	transaction     store.BillingPlanTransaction
@@ -51,6 +52,11 @@ func (r *billingPlanTestRepository) UpdateBillingPlan(_ context.Context, p store
 func (r *billingPlanTestRepository) DeleteBillingPlan(_ context.Context, p store.DeleteBillingPlanParams) (store.BillingPlan, error) {
 	r.deletes = append(r.deletes, p)
 	return store.BillingPlan{ID: p.PlanID, Version: p.Version + 1}, r.err
+}
+
+func (r *billingPlanTestRepository) MoveBillingPlan(_ context.Context, p store.MoveBillingPlanParams) error {
+	r.moves = append(r.moves, p)
+	return r.err
 }
 
 func (r *billingPlanTestRepository) PurchaseBillingPlan(_ context.Context, p store.PurchaseBillingPlanParams) (store.BillingPlanTransaction, error) {
@@ -78,6 +84,7 @@ func TestBillingPlanWriteRoutesEnforceBrowserSessionRecentVerificationAndOwner(t
 		{http.MethodPost, "/admin/billing/plans", true},
 		{http.MethodPut, "/admin/billing/plans/plan-1", true},
 		{http.MethodDelete, "/admin/billing/plans/plan-1", true},
+		{http.MethodPut, "/admin/billing/plans/550e8400-e29b-41d4-a716-446655440001/order", true},
 		{http.MethodPost, "/admin/billing/plans/plan-1/purchases/reset", true},
 		{http.MethodPost, "/admin/billing/channels", true},
 		{http.MethodPut, "/admin/billing/channels/" + planTestChannelID, true},
@@ -177,6 +184,46 @@ func TestBillingPlansCatalogLimitsInactivePlansToOwner(t *testing.T) {
 				t.Fatal("invalid request reached catalog storage")
 			}
 		})
+	}
+}
+
+func TestMoveBillingPlanUsesVerifiedOwnerAndNeighborPayload(t *testing.T) {
+	verified := time.Now().UTC()
+	s, _ := newBillingSourceTestServer(t, store.UserRoleOwner, &verified)
+	repo := &billingPlanTestRepository{}
+	s.billingPlanRepo = repo
+	r := billingPlanTestRequest(http.MethodPut, "/admin/billing/plans/550e8400-e29b-41d4-a716-446655440001/order",
+		`{"direction":"up","neighbor_plan_id":"550e8400-e29b-41d4-a716-446655440002"}`)
+	addBillingSourceTestSession(t, r)
+	w := httptest.NewRecorder()
+	s.mux.ServeHTTP(w, r)
+	if w.Code != http.StatusNoContent || len(repo.moves) != 1 {
+		t.Fatalf("move: %d %s captured=%+v", w.Code, w.Body, repo.moves)
+	}
+	move := repo.moves[0]
+	if move.PlanID != "550e8400-e29b-41d4-a716-446655440001" || move.NeighborPlanID != "550e8400-e29b-41d4-a716-446655440002" ||
+		move.Direction != "up" || move.ActorUserID != "self-1" || move.ActorSessionID != "session-1" {
+		t.Fatalf("move params=%+v", move)
+	}
+}
+
+func TestMoveBillingPlanRejectsInvalidOrderInput(t *testing.T) {
+	verified := time.Now().UTC()
+	for _, body := range []string{
+		`{}`, `null`, `[]`, `{"direction":"left","neighbor_plan_id":"550e8400-e29b-41d4-a716-446655440002"}`,
+		`{"direction":"up","neighbor_plan_id":"invalid"}`,
+		`{"direction":"up","neighbor_plan_id":"550e8400-e29b-41d4-a716-446655440002","other":true}`,
+	} {
+		s, _ := newBillingSourceTestServer(t, store.UserRoleOwner, &verified)
+		repo := &billingPlanTestRepository{}
+		s.billingPlanRepo = repo
+		r := billingPlanTestRequest(http.MethodPut, "/admin/billing/plans/550e8400-e29b-41d4-a716-446655440001/order", body)
+		addBillingSourceTestSession(t, r)
+		w := httptest.NewRecorder()
+		s.mux.ServeHTTP(w, r)
+		if w.Code != http.StatusBadRequest || len(repo.moves) != 0 {
+			t.Fatalf("accepted %s: %d %s", body, w.Code, w.Body)
+		}
 	}
 }
 

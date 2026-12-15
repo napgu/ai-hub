@@ -133,6 +133,24 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(self.pull.call_count, 1)
         self.assertEqual(self.fetch.call_count, 1)
 
+    def test_online_upgrade_backs_up_before_drain_and_skips_restore_drill(self):
+        self.execute("online_upgrade")
+        self.assertEqual(self.events, ["pricing", "backup", "drain",
+                                      "account-egress", "codex-compat", "gateway", "verify"])
+        self.drill.assert_not_called()
+        self.assertEqual(repo.git("rev-parse", "HEAD"), self.new)
+        self.assertEqual(self.env.read_bytes(), self.original.replace(self.old.encode(), self.new.encode()))
+        self.assertEqual(repo.previous()["images"], self.current)
+
+    def test_online_upgrade_backup_failure_keeps_old_services_running(self):
+        self.backup.side_effect = Failure("backup failed")
+        with self.assertRaisesRegex(Failure, "已恢复原版本及配置"):
+            self.execute("online_upgrade")
+        self.assert_original()
+        self.drain.assert_not_called()
+        self.start.assert_not_called()
+        self.drill.assert_not_called()
+
     def test_partial_service_requires_matching_peers(self):
         with self.assertRaisesRegex(Failure, "整组"):
             self.execute(service="codex-compat")

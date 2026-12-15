@@ -2260,6 +2260,36 @@ code {
 .billing-plans-panel > .panel-heading > div:first-child { flex: 1 1 20rem; }
 .billing-plans-panel > .panel-heading > .actions { flex: 0 0 auto; }
 
+.billing-plan-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: .65rem;
+  margin: .2rem 0 1rem;
+  padding: .8rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-soft);
+}
+.billing-plan-filters fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: .45rem .6rem .6rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+.billing-plan-filters legend { padding: 0 .25rem; color: var(--muted); font-size: .82rem; }
+.billing-plan-filter-options { display: flex; flex-wrap: wrap; gap: .45rem .8rem; }
+.billing-plan-filter-options label { display: inline-flex; align-items: center; gap: .35rem; }
+.billing-plan-filter-options input { width: 1rem; min-height: 1rem; margin: 0; }
+.billing-plan-filter-range { display: flex; flex-wrap: wrap; gap: .45rem .65rem; }
+.billing-plan-filter-range label { display: grid; grid-template-columns: auto minmax(4rem, 1fr); align-items: center; gap: .35rem; color: var(--muted); font-size: .8rem; }
+.billing-plan-filter-range input { width: 100%; min-width: 4rem; min-height: 2rem; padding: .25rem .4rem; }
+.billing-plan-filter-footer { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
+.billing-plan-filter-footer small { color: var(--muted); }
+.billing-plan-filters > .form-message { grid-column: 1 / -1; margin: 0; }
+.billing-plan-order-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.billing-plan-order-actions button { min-height: 2.2rem; padding: .4rem .65rem; font-size: .84rem; }
+
 .billing-plan-list {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));

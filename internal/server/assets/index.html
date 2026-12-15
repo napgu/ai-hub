@@ -887,6 +887,48 @@ cli_auth_credentials_store = "file"</code></pre>
               <p id="billing-plan-pending" class="billing-plan-pending hidden" role="status">有一笔操作结果待确认。请保留本页，仅重试原操作。<button id="billing-plan-resume" type="button" class="secondary">查看原操作</button></p>
               <p id="billing-plan-readonly" class="muted hidden">正在查看其他用户，购买和续费仅供本人操作。</p>
               <p id="plans-recharge-hint" class="muted hidden">现金余额不足？<a href="#billing">前往额度与订阅页查看充值方式</a></p>
+              <form id="billing-plan-filters" class="billing-plan-filters" aria-label="筛选套餐">
+                <fieldset>
+                  <legend>周期</legend>
+                  <div class="billing-plan-filter-options">
+                    <label><input id="plan-filter-period-day" type="checkbox"> 日</label>
+                    <label><input id="plan-filter-period-week" type="checkbox"> 周</label>
+                    <label><input id="plan-filter-period-month" type="checkbox"> 月</label>
+                    <label><input id="plan-filter-period-custom" type="checkbox"> 自定义</label>
+                  </div>
+                  <div class="billing-plan-filter-range">
+                    <label>周期天数从<input id="plan-filter-days-min" type="text" inputmode="numeric" maxlength="4" placeholder="不限"></label>
+                    <label>到<input id="plan-filter-days-max" type="text" inputmode="numeric" maxlength="4" placeholder="不限"></label>
+                  </div>
+                </fieldset>
+                <fieldset>
+                  <legend>每期价格（US$）</legend>
+                  <div class="billing-plan-filter-range">
+                    <label>最低<input id="plan-filter-price-min" type="text" inputmode="decimal" maxlength="31" placeholder="不限"></label>
+                    <label>最高<input id="plan-filter-price-max" type="text" inputmode="decimal" maxlength="31" placeholder="不限"></label>
+                  </div>
+                </fieldset>
+                <fieldset>
+                  <legend>每期额度（US$）</legend>
+                  <div class="billing-plan-filter-range">
+                    <label>最低<input id="plan-filter-allowance-min" type="text" inputmode="decimal" maxlength="31" placeholder="不限"></label>
+                    <label>最高<input id="plan-filter-allowance-max" type="text" inputmode="decimal" maxlength="31" placeholder="不限"></label>
+                  </div>
+                </fieldset>
+                <fieldset>
+                  <legend>模型厂商</legend>
+                  <div class="billing-plan-filter-options">
+                    <label><input id="plan-filter-family-gpt" type="checkbox"> GPT</label>
+                    <label><input id="plan-filter-family-gemini" type="checkbox"> Gemini</label>
+                    <label><input id="plan-filter-family-claude" type="checkbox"> Claude</label>
+                  </div>
+                </fieldset>
+                <div class="billing-plan-filter-footer">
+                  <small>自选金额套餐会保留在价格和额度区间筛选结果中。</small>
+                  <button id="billing-plan-filter-clear" type="button" class="secondary">清除筛选</button>
+                </div>
+                <p id="billing-plan-filter-message" class="form-message hidden" role="status" aria-live="polite"></p>
+              </form>
               <div id="billing-plans" class="billing-plan-list" aria-live="polite">正在加载套餐…</div>
             </article>
 
@@ -1706,13 +1748,15 @@ cli_auth_credentials_store = "file"</code></pre>
                 </div>
                 <p id="versions-target" class="muted"></p>
                 <div class="versions-actions">
-                  <div><strong id="versions-selected"></strong><p>切换提交和拉取镜像不影响线上服务。一键升级会自动完成这两步，再暂停网关、备份数据库并演练恢复。</p></div>
+                  <div><strong id="versions-selected"></strong><p>切换提交和拉取镜像不影响线上服务。一键升级会自动完成这两步，再暂停网关、备份数据库并演练恢复。不停机升级会在旧服务运行时备份，校验后切换完整版本，切换容器时请求可能短暂中断。</p></div>
                   <div class="button-group">
                     <button type="button" class="secondary" data-version-action="select">切换提交</button>
                     <button type="button" class="secondary" data-version-action="pull">拉取镜像</button>
                     <button type="button" data-version-action="upgrade">一键升级</button>
+                    <button id="versions-online-upgrade" type="button" class="secondary" data-version-action="online_upgrade" hidden>不停机升级</button>
                   </div>
                 </div>
+                <p id="versions-online-upgrade-legacy" class="callout hidden">请先更新并重启宿主机版本管理服务，再使用不停机备份升级。</p>
               </article>
               <article class="panel">
                 <div class="panel-heading"><h3>任务进度与记录</h3><span id="versions-progress" role="status"></span></div>

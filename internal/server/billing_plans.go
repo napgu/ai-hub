@@ -16,6 +16,7 @@ import (
 
 type billingPlanRepository interface {
 	ListBillingPlans(context.Context, bool) ([]store.BillingPlan, error)
+	MoveBillingPlan(context.Context, store.MoveBillingPlanParams) error
 	CreateBillingPlan(context.Context, store.CreateBillingPlanParams) (store.BillingPlan, error)
 	UpdateBillingPlan(context.Context, store.UpdateBillingPlanParams) (store.BillingPlan, error)
 	DeleteBillingPlan(context.Context, store.DeleteBillingPlanParams) (store.BillingPlan, error)
@@ -88,6 +89,47 @@ func parseBillingPlanQuery(r *http.Request) (bool, error) {
 	default:
 		return false, errInvalidBillingOperation
 	}
+}
+
+func (s *Server) moveBillingPlan(w http.ResponseWriter, r *http.Request) {
+	if !strictJSONRequest(r) || !validBillingResourceID(r.PathValue("plan_id")) {
+		s.billingInputError(w, r)
+		return
+	}
+	var input struct {
+		Direction      string
+		NeighborPlanID string
+	}
+	if !decodeAllowedJSONFields(w, r, 1<<10, map[string]any{
+		"direction": &input.Direction, "neighbor_plan_id": &input.NeighborPlanID,
+	}) {
+		return
+	}
+	if (input.Direction != "up" && input.Direction != "down") || !validBillingResourceID(input.NeighborPlanID) {
+		s.billingInputError(w, r)
+		return
+	}
+	err := s.billingPlanStorage().MoveBillingPlan(r.Context(), store.MoveBillingPlanParams{
+		BillingWriteParams: s.billingWriteParams(r, "", ""),
+		PlanID:             r.PathValue("plan_id"), NeighborPlanID: input.NeighborPlanID, Direction: input.Direction,
+	})
+	if errors.Is(err, store.ErrConflict) {
+		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "billing_plan_order_changed", "套餐顺序已变化，请刷新套餐目录后重试")
+		return
+	}
+	if errors.Is(err, store.ErrInvalid) {
+		s.billingInputError(w, r)
+		return
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		httpx.WriteError(w, r, http.StatusNotFound, "invalid_request_error", "billing_resource_not_found", "套餐不存在或当前不可排序")
+		return
+	}
+	if err != nil {
+		s.billingStoreError(w, r, "move billing plan", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 type billingPlanInput struct {

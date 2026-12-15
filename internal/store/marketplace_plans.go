@@ -223,7 +223,7 @@ type MarketPlan struct {
 }
 
 const sellerPlanSelect = `SELECT p.id,p.name,p.price_usd::text,p.tier,p.allowance_usd::text,p.min_period_count,p.active,p.version,
-	p.created_at,p.updated_at,p.period_days,p.model_ids,p.deleted_at,
+	p.created_at,p.updated_at,p.period_days,p.model_ids,p.deleted_at,p.display_order,
 	COALESCE((to_jsonb(p)->>'use_own_quota')::boolean,false),p.seller_user_id,COALESCE(NULLIF(u.display_name,''),u.username),p.description,p.review_status,p.review_note,
 	p.submitted_at,p.reviewed_at,p.admin_suspended,u.marketplace_trusted,` + planOnSaleSQL + `,
 	(SELECT count(*) FROM billing_subscriptions s WHERE s.source_plan_id=p.id AND s.enabled
@@ -243,7 +243,7 @@ func scanSellerPlan(row rowScanner) (SellerPlan, error) {
 	plan.MemberPlan = true
 	var models []byte
 	err := row.Scan(&plan.ID, &plan.Name, &plan.PriceUSD, &plan.Tier, &plan.AllowanceUSD, &plan.MinPeriodCount, &plan.Active,
-		&plan.Version, &plan.CreatedAt, &plan.UpdatedAt, &plan.PeriodDays, &models, &plan.DeletedAt,
+		&plan.Version, &plan.CreatedAt, &plan.UpdatedAt, &plan.PeriodDays, &models, &plan.DeletedAt, &plan.DisplayOrder,
 		&plan.UseOwnQuota,
 		&plan.SellerUserID, &plan.SellerName, &plan.Description, &plan.ReviewStatus, &plan.ReviewNote,
 		&plan.SubmittedAt, &plan.ReviewedAt, &plan.AdminSuspended, &plan.SellerTrusted, &plan.OnSale, &plan.Subscribers)
@@ -296,7 +296,7 @@ func (s *Store) SellerPlans(ctx context.Context, sellerUserID string) ([]SellerP
 	if !validUUIDText(sellerUserID) {
 		return nil, fmt.Errorf("%w: invalid seller", ErrInvalid)
 	}
-	return s.querySellerPlans(ctx, `p.seller_user_id=$1 AND p.deleted_at IS NULL ORDER BY p.created_at, p.id`, sellerUserID)
+	return s.querySellerPlans(ctx, `p.seller_user_id=$1 AND p.deleted_at IS NULL ORDER BY p.display_order, p.id`, sellerUserID)
 }
 
 // SellerPlan reads one of a seller's plans; another seller's reads as not found.
@@ -321,7 +321,7 @@ func (s *Store) PendingSellerPlans(ctx context.Context) ([]SellerPlan, error) {
 
 // AllSellerPlans lists every seller plan that is not deleted, for the Owner.
 func (s *Store) AllSellerPlans(ctx context.Context) ([]SellerPlan, error) {
-	return s.querySellerPlans(ctx, `p.deleted_at IS NULL ORDER BY p.created_at, p.id`)
+	return s.querySellerPlans(ctx, `p.deleted_at IS NULL ORDER BY p.display_order, p.id`)
 }
 
 // planProviderSummaries counts, per plan and protocol, the accounts that can
@@ -365,11 +365,11 @@ func (s *Store) planProviderSummaries(ctx context.Context, planIDs []string) (ma
 func (s *Store) MarketPlans(ctx context.Context, viewerUserID string) ([]MarketPlan, error) {
 	// #nosec G202 -- planOnSaleSQL is a fixed SQL constant.
 	rows, err := s.db.QueryContext(ctx, `SELECT p.id,p.name,COALESCE(p.price_usd::text,''),p.tier,COALESCE(p.allowance_usd::text,''),p.min_period_count,p.active,
-			p.version,p.created_at,p.updated_at,p.period_days,p.model_ids,p.deleted_at,p.amount_tiers,
+			p.version,p.created_at,p.updated_at,p.period_days,p.model_ids,p.deleted_at,p.amount_tiers,p.display_order,
 			p.seller_user_id IS NULL, COALESCE(NULLIF(u.display_name,''),u.username,''), p.description,
 			p.seller_user_id IS NOT DISTINCT FROM $1::uuid`+billingPlanChannelProjection+`
 		FROM billing_plans p LEFT JOIN users u ON u.id = p.seller_user_id
-		WHERE `+planOnSaleSQL+` ORDER BY p.seller_user_id IS NOT NULL, p.created_at, p.id`, valueOrNil(viewerUserID))
+		WHERE `+planOnSaleSQL+` ORDER BY p.display_order, p.id`, valueOrNil(viewerUserID))
 	if err != nil {
 		return nil, mapDBError("list market plans", err)
 	}
@@ -380,7 +380,7 @@ func (s *Store) MarketPlans(ctx context.Context, viewerUserID string) ([]MarketP
 		var plan MarketPlan
 		var models, tiers, channel []byte
 		if err := rows.Scan(&plan.ID, &plan.Name, &plan.PriceUSD, &plan.Tier, &plan.AllowanceUSD, &plan.MinPeriodCount, &plan.Active,
-			&plan.Version, &plan.CreatedAt, &plan.UpdatedAt, &plan.PeriodDays, &models, &plan.DeletedAt, &tiers,
+			&plan.Version, &plan.CreatedAt, &plan.UpdatedAt, &plan.PeriodDays, &models, &plan.DeletedAt, &tiers, &plan.DisplayOrder,
 			&plan.Platform, &plan.SellerName, &plan.Description, &plan.Own, &channel); err != nil {
 			return nil, fmt.Errorf("scan market plan: %w", err)
 		}
