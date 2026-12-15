@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"strconv"
 	"time"
 
 	"github.com/wsw/codex-gateway/internal/httpx"
@@ -42,8 +43,9 @@ type versionCommand struct {
 }
 
 var (
-	versionRevision = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	versionBackup   = regexp.MustCompile(`^gateway-[0-9]{8}T[0-9]{6}Z\.dump\.age$`)
+	versionRevision     = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	versionBackup       = regexp.MustCompile(`^gateway-[0-9]{8}T[0-9]{6}Z\.dump\.age$`)
+	versionBackupOffset = regexp.MustCompile(`^backup_offset=(0|[1-9][0-9]{0,8})$`)
 )
 
 func (c versionCommand) valid() bool {
@@ -66,7 +68,7 @@ func (c versionCommand) valid() bool {
 		return c.Revision != nil && c.Backup == nil
 	case "restart":
 		return c.Revision == nil && c.Service != nil && c.Backup == nil
-	case "drill":
+	case "drill", "delete_backup":
 		return c.Revision == nil && c.Service == nil && c.Backup != nil && versionBackup.MatchString(*c.Backup)
 	}
 	return false
@@ -106,8 +108,11 @@ type versionState struct {
 		Name      string `json:"name"`
 		Size      int64  `json:"size"`
 		CreatedAt string `json:"created_at"`
+		IsLatest  bool   `json:"is_latest"`
 	} `json:"backups"`
-	Jobs []versionJob `json:"jobs"`
+	CanDeleteBackup bool         `json:"can_delete_backup"`
+	HasMoreBackups  bool         `json:"has_more_backups"`
+	Jobs            []versionJob `json:"jobs"`
 }
 
 func (j *versionJob) valid() bool {
@@ -122,16 +127,41 @@ func (j *versionJob) redact() {
 }
 
 func (s *Server) versionsJSON(w http.ResponseWriter, r *http.Request) {
-	if r.URL.RawQuery != "" {
-		invalidVersionRequest(w, r)
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, "http://manager/state", nil)
+	if err != nil {
+		versionUnavailable(w, r)
 		return
 	}
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, "http://manager/state", nil)
+	if r.URL.RawQuery != "" {
+		match := versionBackupOffset.FindStringSubmatch(r.URL.RawQuery)
+		if match == nil {
+			invalidVersionRequest(w, r)
+			return
+		}
+		offset, err := strconv.Atoi(match[1])
+		if err != nil || offset%30 != 0 {
+			invalidVersionRequest(w, r)
+			return
+		}
+		if offset > 0 {
+			req.URL.RawQuery = "backup_offset=" + strconv.Itoa(offset)
+		}
+	}
 	var state versionState
-	if err != nil || s.versionRequest(req, http.StatusOK, &state) != http.StatusOK ||
+	status := s.versionRequest(req, http.StatusOK, &state)
+	// A previous host manager only supports /state. Keep polling jobs even
+	// after a downgrade, with deletion and pagination disabled by default.
+	if status == http.StatusNotFound && req.URL.RawQuery != "" {
+		req.URL.RawQuery = ""
+		status = s.versionRequest(req, http.StatusOK, &state)
+	}
+	if status != http.StatusOK ||
 		state.Commits == nil || state.Services == nil || state.Backups == nil || state.Jobs == nil {
 		versionUnavailable(w, r)
 		return
+	}
+	if req.URL.RawQuery == "" && len(state.Backups) != 0 {
+		state.Backups[0].IsLatest = true
 	}
 	for i := range state.Commits {
 		state.Commits[i].Subject = security.RedactText(state.Commits[i].Subject)

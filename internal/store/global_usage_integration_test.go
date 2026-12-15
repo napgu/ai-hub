@@ -12,7 +12,91 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
+
+	"github.com/wsw/codex-gateway/internal/config"
 )
+
+func TestGlobalUsageAlphaSearchPostgresIntegration(t *testing.T) {
+	f := newBillingPlanFixture(t)
+	f.fund(t, "1")
+	if _, err := f.s.SetAlphaSearchPrice(f.ctx, AlphaSearchPriceWriteParams{
+		BillingWriteParams: billingIntegrationWrite(t, f.actor.ID, "search cost", f.now),
+		USDPerRequest:      "0.01", Revision: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	search := searchTestAdmission(f, "global-search-request")
+	model := search.Usage.Model
+	pricing := modelPriceAcceptanceCatalog(model, config.PricingSchemaV2, "1")
+	token := modelPriceAcceptanceAdmission(t, f.user, f.device, f.key, model,
+		"global-tokens-request", pricing, f.now.Add(time.Minute))
+	for _, p := range []AdmitRequestParams{search, token} {
+		if _, err := f.s.AdmitRequest(f.ctx, p); err != nil {
+			t.Fatal(err)
+		}
+		completion := CompleteUsageRequestParams{
+			RequestID: p.Usage.RequestID, State: "completed", HTTPStatus: 200,
+			CompletedAt: p.Usage.RequestedAt.Add(time.Second), UpstreamAccountID: upstreamIntegrationAccountID("global-usage"),
+		}
+		if p.Usage.Endpoint == "responses" {
+			completion.InputTokens, completion.ActualServiceTier = 1000, "standard"
+		}
+		if _, err := f.s.CompleteUsageRequest(f.ctx, completion); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.s.SettleRequest(f.ctx, completion.RequestID, completion.CompletedAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The same user and model have both per-request and token-based charges.
+	// Only the latter has a service tier and a context class.
+	for _, tc := range []struct {
+		name, model string
+		until       time.Time
+		all         bool
+		requests    int64
+		tokens      int64
+		cost        string
+	}{
+		{"search only", "", token.Usage.RequestedAt, false, 1, 0, "0.010000000000"},
+		{"mixed", "", f.now.Add(2 * time.Minute), false, 2, 1000, "0.011000000000"},
+		{"all history by model", model, f.now.Add(2 * time.Minute), true, 2, 1000, "0.011000000000"},
+		{"no matching model", "another-model", f.now.Add(2 * time.Minute), false, 0, 0, "0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows, err := f.s.GlobalUsage(f.ctx, f.now, tc.until, tc.model, tc.all, f.now.AddDate(0, -1, 0))
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertGlobalUsageIntegrationTotals(t, rows, tc.requests, tc.tokens, 0)
+			user := findGlobalUsageIntegrationRow(t, rows, f.user.ID)
+			if user.ActualCostUSD != tc.cost || user.ChargedUSD != tc.cost || user.LedgerTokens != tc.tokens {
+				t.Fatalf("unexpected user totals: %+v", user)
+			}
+			if idle := findGlobalUsageIntegrationRow(t, rows, f.actor.ID); idle.RequestCount != 0 {
+				t.Fatalf("unexpected idle user usage: %+v", idle)
+			}
+			breakdown, err := f.s.GlobalPricingBreakdown(f.ctx, f.now, tc.until, tc.model, tc.all)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]string{}
+			if tc.tokens > 0 {
+				want = map[string]string{"service_tier": "standard", "context_class": "short"}
+			}
+			for _, row := range breakdown {
+				if row.Value == "" || row.Value != want[row.Dimension] || row.RequestCount != 1 || row.ActualCostUSD != "0.001000000000" {
+					t.Fatalf("unexpected pricing dimension: %+v", row)
+				}
+				delete(want, row.Dimension)
+			}
+			if len(want) != 0 {
+				t.Fatalf("missing pricing dimensions: %v", want)
+			}
+		})
+	}
+}
 
 func TestGlobalUsagePostgresIntegration(t *testing.T) {
 	dsn := os.Getenv("TEST_DATABASE_URL")

@@ -38,6 +38,7 @@ async function main() {
       if (["/", "/join", "/recover"].includes(url.pathname)) return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
       if (url.pathname === "/auth/oidc/config") return send({enabled: false});
       if (url.pathname === "/site/community") return send({community: null});
+      if (url.pathname === "/public/gateway-status") return send({enabled: true});
       if (url.pathname === "/static/style.css") return send(fs.readFileSync(path.join(assets, "style.css"), "utf8"), 200, "text/css");
       if (url.pathname === "/static/theme.js") return send(fs.readFileSync(path.join(assets, "theme.js"), "utf8"), 200, "application/javascript");
       if (url.pathname === "/static/favicon.svg") return send(fs.readFileSync(path.join(assets, "favicon.svg"), "utf8"), 200, "image/svg+xml");

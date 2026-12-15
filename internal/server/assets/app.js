@@ -1672,14 +1672,12 @@ function handleUnauthorized() {
   for (const id of [
     "metric-requests", "metric-tokens", "metric-errors", "metric-active-keys",
     "metric-global-tokens", "metric-global-cost", "usage-requests", "metric-cache",
-    "metric-ttft", "metric-duration", "global-usd", "global-cny",
-    "global-total-tokens", "global-request-users", "billing-cash-balance",
+    "metric-ttft", "metric-duration", "billing-cash-balance",
   ]) byId(id).textContent = "—";
   byId("resource-summary").replaceChildren();
   byId("onboarding").replaceChildren();
   byId("alert-summary").replaceChildren();
   byId("global-overview").replaceChildren();
-  byId("pricing-note").replaceChildren();
   byId("billing-subscriptions").replaceChildren(element("div", {className: "empty", text: "登录后加载。"}));
   byId("billing-ledger-rows").replaceChildren(tableMessage(5, "登录后加载账务流水。"));
   byId("billing-current-rate").textContent = "—";
@@ -9962,6 +9960,7 @@ function resetUsageIdentity() {
   usageModelsSequence++;
   resetUsageModels("进入使用统计后加载模型用量。");
   setQuotaFreshness("usage-models-time", null);
+  clearGlobalUsageSummary();
   byId("global-rows").replaceChildren(tableMessage(6, "登录后加载全员汇总。"));
 }
 
@@ -10087,6 +10086,13 @@ async function drillDownUser(user) {
   byId("content").focus({preventScroll: true});
 }
 
+function clearGlobalUsageSummary() {
+  for (const id of ["global-usd", "global-charge-detail", "global-cny", "global-total-tokens",
+    "global-coverage", "global-request-users", "global-period"]) byId(id).textContent = "—";
+  byId("pricing-note").replaceChildren();
+  byId("pricing-breakdown").replaceChildren();
+}
+
 function renderGlobalUsage(result) {
   renderCleanedHistory(result.cleaned_before);
   const summary = result.summary || {};
@@ -10178,22 +10184,28 @@ function globalQueryFromForm() {
   return query;
 }
 
-async function loadGlobalUsage(query, updateOverview = false) {
+async function loadGlobalUsage(query) {
   if (loggingOut || state?.user?.role !== "owner") return;
   const sequence = ++globalRequestSequence;
+  setLocalMessage(byId("global-filter"));
   globalUserSearch.unavailable("正在加载用户…");
   show("global-loading");
   setTableBusy(byId("global-rows"), 6, "正在聚合全员用量…");
+  let received = false;
   try {
     const result = await api(`/admin/usage/global${querySuffix(query)}`);
     if (sequence !== globalRequestSequence) return;
+    received = true;
     renderGlobalUsage(result);
+    return true;
   } catch (error) {
     if (sequence !== globalRequestSequence) return;
-    globalUserSearch.unavailable("用户列表加载失败，请重新应用筛选重试");
+    const message = received ? "全员汇总显示失败，请刷新页面重试。" : `全员汇总加载失败。${friendlyError(error)}`;
+    clearGlobalUsageSummary();
+    globalUserSearch.unavailable(message);
     byId("global-rows").closest("table")?.setAttribute("aria-busy", "false");
-    byId("global-rows").replaceChildren(tableMessage(6, friendlyError(error)));
-    throw error;
+    byId("global-rows").replaceChildren(tableMessage(6, message));
+    throw received ? new Error(message, {cause: error}) : error;
   } finally {
     if (sequence === globalRequestSequence) hide("global-loading");
   }
@@ -14646,6 +14658,104 @@ function siteSettingsIdentityCurrent() {
   return () => generation === identityGeneration && !loggingOut && state?.user?.role === "owner";
 }
 
+let gatewaySettings = null;
+let gatewaySaving = false;
+let gatewaySettingsSequence = 0;
+let gatewayStatusSequence = 0;
+let gatewayStatusTimer = 0;
+
+function renderGatewayStatus(enabled) {
+  byId("gateway-maintenance").classList.toggle("hidden", enabled);
+}
+
+// Poll without a session so the login page works too and idle sessions stay idle.
+// A failed check leaves the last confirmed maintenance notice in place.
+async function pollGatewayStatus() {
+  window.clearTimeout(gatewayStatusTimer);
+  const sequence = ++gatewayStatusSequence;
+  if (document.visibilityState === "hidden") return;
+  gatewayStatusTimer = window.setTimeout(pollGatewayStatus, 10000);
+  if (gatewaySaving) return;
+  try {
+    const response = await fetch("/public/gateway-status", {
+      credentials: "omit", cache: "no-store", redirect: "error", signal: window.AbortSignal?.timeout?.(8000),
+    });
+    if (!response.ok) return;
+    const result = await response.json();
+    if (sequence !== gatewayStatusSequence || typeof result?.enabled !== "boolean") return;
+    renderGatewayStatus(result.enabled);
+    if (gatewaySettings && gatewaySettings.enabled !== result.enabled && ownerSectionVisible("site-settings")) {
+      await loadGatewaySettings();
+    }
+  } catch (_) { /* Retry at the next visible poll. */ }
+}
+
+function renderGatewaySettings(message = "") {
+  const badge = byId("gateway-settings-status"), toggle = byId("gateway-settings-toggle");
+  const enabled = gatewaySettings?.enabled;
+  badge.dataset.status = gatewaySettings ? (enabled ? "active" : "disabled") : "unknown";
+  badge.textContent = gatewaySettings ? (enabled ? "已开启" : "已关闭") : (message ? "未知" : "加载中");
+  toggle.disabled = gatewaySaving || !gatewaySettings;
+  toggle.classList.toggle("danger", enabled === true);
+  toggle.textContent = gatewaySaving ? "保存中…" : !gatewaySettings ? "不可用" : enabled ? "关闭网关服务" : "恢复网关服务";
+  byId("gateway-settings-meta").textContent = gatewaySettings
+    ? `上次更新于 ${formatDateTime(gatewaySettings.updated_at, "—")}` : "";
+  setLocalMessage(byId("gateway-settings"), message);
+}
+
+function applyGatewaySettings(result) {
+  if (typeof result?.enabled !== "boolean" || !Number.isSafeInteger(result.revision) || result.revision < 1) {
+    throw new Error("网关设置响应格式异常。");
+  }
+  gatewaySettings = result;
+  gatewayStatusSequence++;
+  renderGatewayStatus(result.enabled);
+}
+
+async function loadGatewaySettings(message = "") {
+  const identity = siteSettingsIdentityCurrent();
+  if (!identity() || gatewaySaving) return;
+  const sequence = ++gatewaySettingsSequence;
+  const current = () => identity() && sequence === gatewaySettingsSequence;
+  gatewaySettings = null;
+  renderGatewaySettings();
+  try {
+    const result = await api("/admin/gateway-settings", {}, current);
+    if (!current()) return;
+    applyGatewaySettings(result);
+    renderGatewaySettings(message);
+  } catch (error) {
+    if (current()) renderGatewaySettings(`网关状态加载失败，点击“刷新设置”重试。${friendlyError(error)}`);
+  }
+}
+
+async function toggleGatewaySettings() {
+  const identity = siteSettingsIdentityCurrent();
+  if (!identity() || !gatewaySettings || gatewaySaving) return;
+  const enabled = !gatewaySettings.enabled;
+  if (!enabled && !window.confirm("确定关闭网关服务？包括你在内的所有用户都将无法发起新的 API 请求。已开始的请求会正常结束，控制台仍可用。")) return;
+  const body = JSON.stringify({enabled, revision: gatewaySettings.revision});
+  const sequence = ++gatewaySettingsSequence;
+  const current = () => identity() && sequence === gatewaySettingsSequence;
+  gatewayStatusSequence++;
+  gatewaySaving = true;
+  renderGatewaySettings();
+  try {
+    const result = await sensitiveAction(() => api("/admin/gateway-settings", {method: "PUT", body}, current), current);
+    if (!current()) return;
+    applyGatewaySettings(result);
+    gatewaySaving = false;
+    renderGatewaySettings();
+    notice(enabled ? "网关服务已恢复。" : "网关已停止接收新的 API 请求。", "ok");
+  } catch (error) {
+    if (!current()) return;
+    gatewaySaving = false;
+    // A lost response may still mean the change committed. Never retry a write here.
+    await loadGatewaySettings(error.code === "gateway_settings_conflict"
+      ? "其他页面已修改网关设置，已加载最新状态，请核对。" : friendlyError(error));
+  }
+}
+
 function siteSettingsStatus(message) {
   const host = byId("site-settings-status");
   if (host) host.textContent = message;
@@ -14729,6 +14839,10 @@ function resolveSiteReview(keepEdits) {
 }
 
 function resetSiteSettings() {
+  gatewaySettingsSequence++;
+  gatewaySettings = null;
+  gatewaySaving = false;
+  renderGatewaySettings();
   siteSettingsSequence++;
   siteSettingsResult = null;
   siteSettingsBase = null;
@@ -14899,7 +15013,8 @@ async function runSiteImageAction(button, action, busyLabel) {
 }
 
 function bindSiteSettings() {
-  bindAsync("site-settings-refresh", "click", () => loadSiteSettings(), "刷新中…", siteSettingsIdentityCurrent);
+  byId("gateway-settings-toggle").addEventListener("click", toggleGatewaySettings);
+  bindAsync("site-settings-refresh", "click", () => Promise.all([loadGatewaySettings(), loadSiteSettings()]), "刷新中…", siteSettingsIdentityCurrent);
   bindAsync("site-settings-form", "submit", saveSiteSettings, "保存中…", siteSettingsIdentityCurrent);
   byId("site-settings-form").addEventListener("input", (event) => {
     setLocalMessage(event.currentTarget);
@@ -15701,6 +15816,7 @@ const modelIdentificationFailureLabels = {
   model_identification_invalid_answer: "本题回答未通过输入校验",
   model_identification_timeout: "探针或整项运行超时",
   model_identification_interrupted: "运行已中断",
+  gateway_maintenance: "网关维护中，停止服务",
   interrupted: "进程中断，运行未完成",
   model_identification_probe_failed: "探针执行失败，请根据运行 ID 查询诊断日志",
   model_identification_storage_failed: "保存运行结果失败",
@@ -15919,8 +16035,9 @@ function bindModelIdentification() {
 
 // Version jobs belong to the host and can outlive both this tab and Gateway.
 // Only status reads are retried. A lost POST response may mean the job started.
-const versionActions = {fetch: "拉取 Git 提交", select: "切换提交", pull: "拉取镜像", upgrade: "升级", rollback: "回退", backup: "加密备份", drill: "恢复演练", restart: "重启"};
+const versionActions = {fetch: "拉取 Git 提交", select: "切换提交", pull: "拉取镜像", upgrade: "升级", rollback: "回退", backup: "加密备份", drill: "恢复演练", delete_backup: "删除备份", restart: "重启"};
 const versionServices = new Set(["gateway", "codex-compat", "account-egress"]);
+const versionBackupPageSize = 30;
 let versionSnapshot = null;
 let versionTimer = 0;
 let versionRead = 0;
@@ -15939,7 +16056,7 @@ function resetVersions() {
   versionReady = false;
   hide("versions-content");
   hide("versions-message");
-  for (const key of ["message", "current", "latest", "previous", "revision", "target", "selected", "progress", "jobs", "service-target", "services", "backups"]) {
+  for (const key of ["message", "current", "latest", "previous", "revision", "target", "selected", "progress", "jobs", "service-target", "services", "backups", "backup-page"]) {
     const node = byId(`versions-${key}`);
     node?.replaceChildren();
     node?.removeAttribute?.("title");
@@ -15971,6 +16088,8 @@ function syncVersionControls() {
   const commit = versionSnapshot?.commits.find(item => item.revision === target.value);
   target.disabled = busy || !commit;
   byId("versions-refresh").disabled = Boolean(versionPending);
+  byId("versions-backup-prev").disabled = busy || !versionSnapshot?.backupOffset;
+  byId("versions-backup-next").disabled = busy || !versionSnapshot?.has_more_backups;
   byId("versions-target").textContent = commit ? `${formatDateTime(commit.date, "—")} · ${commit.revision}` : "请先拉取 Git 提交。";
   byId("versions-service-target").textContent = commit ? `单独升级至 ${versionHash(commit.revision)} 时，其余应用的镜像和配置须与目标一致。` : "";
   for (const button of all("[data-version-action]")) {
@@ -15981,7 +16100,7 @@ function syncVersionControls() {
 }
 
 function versionButton(action, field, value, label) {
-  return element("button", {type: "button", className: "secondary", text: label,
+  return element("button", {type: "button", className: action === "delete_backup" ? "danger" : "secondary", text: label,
     dataset: {versionAction: action, [field]: value}, attributes: {"aria-label": `${label} ${value}`}});
 }
 
@@ -15998,11 +16117,21 @@ function renderVersionService(service) {
       versionButton("restart", "service", name, "重启"), versionButton("upgrade", "service", name, "单独升级")));
 }
 
-function renderVersionBackup(backup) {
+function canDeleteVersionBackup(snapshot, backup) {
+  return snapshot.can_delete_backup === true && backup?.is_latest === false &&
+    (snapshot.backupOffset > 0 || backup !== snapshot.backups[0]);
+}
+
+function renderVersionBackup(snapshot, backup) {
   const size = backup.size < 1048576 ? `${(backup.size / 1024).toFixed(1)} KiB` : `${(backup.size / 1048576).toFixed(1)} MiB`;
+  const latest = backup.is_latest || (!snapshot.backupOffset && backup === snapshot.backups[0]);
   return element("div", {className: "versions-row"},
-    element("div", {}, element("strong", {text: formatDataTime(backup.created_at)}), element("code", {text: backup.name})),
-    element("span", {text: size}), versionButton("drill", "backup", backup.name, "恢复演练"));
+    element("div", {}, element("strong", {text: formatDataTime(backup.created_at)}),
+      latest && element("span", {className: "badge", text: "最新备份 · 已保护"}), element("code", {text: backup.name})),
+    element("span", {text: size}),
+    element("div", {className: "button-group"},
+      versionButton("drill", "backup", backup.name, "恢复演练"),
+      canDeleteVersionBackup(snapshot, backup) && versionButton("delete_backup", "backup", backup.name, "删除")));
 }
 
 function renderVersionJobs(jobs) {
@@ -16061,22 +16190,34 @@ function renderVersions(result) {
   }
   byId("versions-selected").textContent = result.selected ? `已在独立目录检出 ${versionHash(result.selected)}` : "可直接升级或提前准备";
   byId("versions-services").replaceChildren(...(result.services.length ? result.services.map(renderVersionService) : [element("p", {text: "未获取到容器状态。"})]));
-  byId("versions-backups").replaceChildren(...(result.backups.length ? result.backups.map(renderVersionBackup) : [element("p", {text: "暂无可演练的加密备份。"})]));
+  const backups = byId("versions-backups");
+  backups.replaceChildren(...(result.backups.length ? result.backups.map(backup => renderVersionBackup(result, backup)) : [element("p", {text: "暂无可演练的加密备份。"})]));
+  if (result.backupOffset !== versionSnapshot?.backupOffset) backups.scrollTop = 0;
+  byId("versions-backup-legacy").classList.toggle("hidden", result.can_delete_backup === true);
+  byId("versions-backup-pagination").classList.toggle("hidden", !result.backupOffset && !result.has_more_backups);
+  byId("versions-backup-page").textContent = `第 ${result.backupOffset / versionBackupPageSize + 1} 页`;
   show("versions-content");
   renderVersionJobs(result.jobs);
 }
 
-async function loadVersions() {
+async function loadVersions(offset = versionSnapshot?.backupOffset || 0) {
   if (!ownerSectionVisible("versions") || versionPending) return;
   stopVersionPolling();
   const sequence = versionRead, generation = identityGeneration;
   const current = () => sequence === versionRead && generation === identityGeneration && ownerSectionVisible("versions");
   if (!versionSnapshot) versionMessage("正在连接宿主机运维服务…", "ok");
+  if (versionSnapshot && offset !== versionSnapshot.backupOffset) {
+    versionReady = false;
+    syncVersionControls();
+  }
   byId("versions-refresh").disabled = true;
   try {
-    const result = await api("/admin/versions", {}, current);
+    const result = await api(offset ? `/admin/versions?backup_offset=${offset}` : "/admin/versions", {}, current);
     if (!current()) return;
     if (![result?.commits, result?.services, result?.backups, result?.jobs].every(Array.isArray)) throw new Error("版本信息格式异常。");
+    // Old managers always return the first page. A deletion can empty the last page.
+    result.backupOffset = result.can_delete_backup ? offset : 0;
+    if (result.backupOffset && !result.backups.length) return loadVersions(offset - versionBackupPageSize);
     renderVersions(result);
     versionSnapshot = result;
     versionReady = true;
@@ -16107,6 +16248,11 @@ async function submitVersionJob({versionAction: action, service, backup}) {
   if (["select", "pull", "upgrade"].includes(action)) payload.revision = byId("versions-revision").value;
   if (service) payload.service = service;
   if (backup) payload.backup = backup;
+  if (action === "delete_backup") {
+    const entry = versionSnapshot.backups.find(item => item.name === backup);
+    if (!canDeleteVersionBackup(versionSnapshot, entry)) return;
+    if (!window.confirm(`确定永久删除以下数据库备份？\n${backup}\n\n加密备份和校验文件将一并删除。此操作不可撤销。`)) return;
+  }
   if (action === "restart" && !window.confirm(`确定重启 ${service}？正在处理的请求可能中断。`)) return;
   if (action === "upgrade" || action === "rollback") {
     const scope = service ? ` ${service} ` : "全部应用服务";
@@ -16136,13 +16282,15 @@ async function submitVersionJob({versionAction: action, service, backup}) {
     if (versionPending === payload) {
       versionPending = null;
       syncVersionControls();
-      if (!versionReady) await loadVersions();
+      if (!versionReady) await loadVersions(action === "backup" ? 0 : versionSnapshot.backupOffset);
     }
   }
 }
 
 function bindVersions() {
   byId("versions-refresh").addEventListener("click", () => loadVersions());
+  byId("versions-backup-prev").addEventListener("click", () => loadVersions(versionSnapshot.backupOffset - versionBackupPageSize));
+  byId("versions-backup-next").addEventListener("click", () => loadVersions(versionSnapshot.backupOffset + versionBackupPageSize));
   byId("versions-revision").addEventListener("change", syncVersionControls);
   byId("versions-content").addEventListener("click", event => {
     const button = event.target.closest("button[data-version-action]");
@@ -16570,7 +16718,10 @@ function routeFromHash(focusContent = true) {
   }
   if (section === "model-multipliers") loadModelMultipliers();
   if (section === "billing-channels") loadBillingChannels();
-  if (section === "site-settings" && !siteSettingsLoaded) loadSiteSettings().catch(() => {});
+  if (section === "site-settings") {
+    loadGatewaySettings();
+    if (!siteSettingsLoaded) loadSiteSettings().catch(() => {});
+  }
   if (section === "model-pricing") refreshModelPricing();
   if (section === "user-upstream-access" && !userUpstreamReady) loadUserUpstreamAccess();
   if (section === "invitations") {
@@ -17785,8 +17936,7 @@ function bindUI() {
     if (await loadPersonalUsage(queryFromForm(event.currentTarget))) announce("个人使用统计已更新。");
   }, "应用中…");
   bindAsync("global-filter", "submit", async () => {
-    await loadGlobalUsage(globalQueryFromForm(), false);
-    announce("全员使用统计已更新。");
+    if (await loadGlobalUsage(globalQueryFromForm())) announce("全员使用统计已更新。");
   }, "聚合中…");
   bindAsync("upstream-account-filter", "submit", async () => {
     await loadUpstreamAccounts(upstreamAccountQueryFromForm());
@@ -17944,6 +18094,8 @@ async function start() {
   const autoOIDCLogin = takeOIDCRequest("login");
   oidcLinkRequested = takeOIDCRequest("link");
   const oidcVerified = takeOIDCRequest("verified");
+  document.addEventListener("visibilitychange", pollGatewayStatus);
+  pollGatewayStatus();
   loadPublicCommunity();
   byId("oidc-link-guidance")?.classList.toggle("hidden", !oidcLinkRequested);
   const oidcConfig = loadOIDCConfig();

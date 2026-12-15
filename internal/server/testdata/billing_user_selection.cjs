@@ -168,6 +168,47 @@ test("late billing and global lists cannot refill search after session invalidat
   }
 });
 
+test("global usage reports query and display failures and restores user search on retry", async () => {
+  const users = [
+    {id: "member", username: "user-a", display_name: "张三", pinyin_initials: "zs",
+      usage: {requests: 1, tokens: 0, actual_cost_usd: "0.010000"}},
+    {id: "idle", username: "user-b", pricing_status: "no_usage", usage: {requests: 0, tokens: 0}},
+  ];
+  let fail = true;
+  const ui = app(() => {
+    if (fail) throw new Error("全员统计区间或模型筛选无效");
+    return {users, summary: {active_users: 1, total_users: 2, usage: {requests: 1, tokens: 0}},
+      breakdown: {service_tiers: [], context_classes: [], fallbacks: []}};
+  });
+  ui.run(`document.addEventListener = () => {};
+    globalUserSearch = createUserSearch("global-user-search", drillDownUser);`);
+  const input = ui.getNode("global-user-search");
+  const status = ui.getNode("global-user-search-status");
+  const load = () => ui.run('loadGlobalUsage(new URLSearchParams({all: "true"}))');
+  ui.getNode("global-request-users").textContent = "previous report";
+  await assert.rejects(load(), /区间或模型筛选无效/);
+  assert.match(status.textContent, /全员汇总加载失败.*区间或模型筛选无效/);
+  assert.equal(ui.getNode("global-request-users").textContent, "—");
+  assert.equal(input.disabled, true);
+
+  fail = false;
+  ui.run('const originalRender = renderGlobalUsage; renderGlobalUsage = () => { throw new Error("render error"); }');
+  await assert.rejects(load(), /全员汇总显示失败/);
+  assert.match(status.textContent, /全员汇总显示失败/);
+  assert.equal(input.disabled, true);
+
+  ui.run("renderGlobalUsage = originalRender");
+  await load();
+  assert.equal(ui.requests.at(-1).pathname, "/admin/usage/global?all=true");
+  assert.equal(input.disabled, false);
+  assert.equal(status.textContent, "共 2 位用户");
+  assert.match(ui.getNode("global-request-users").textContent, /1 \/ 1 · 2/);
+  input.value = "zs";
+  ui.run("globalUserSearch.render()");
+  assert.equal(ui.run("globalUserSearch.matches[0].id"), "member");
+  assert.equal(status.textContent, "找到 1 位用户");
+});
+
 test("recharge completion during logout cannot start new reads or refill search", async () => {
   const write = deferred();
   const harness = app((pathname, options) => options.method === "POST" ? write.promise : reply(pathname, options));

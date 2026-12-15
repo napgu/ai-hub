@@ -572,7 +572,9 @@ func (s *Store) GlobalUsage(ctx context.Context, from, until time.Time, model st
 }
 
 // GlobalPricingBreakdown exposes v2 settlement dimensions directly from the
-// immutable ledger. Fallback reasons are split into individual counters even
+// immutable ledger. Per-request charges (Alpha Search) count in GlobalUsage
+// but have no token pricing tier or context class. Group only populated
+// dimensions. Fallback reasons are split into individual counters even
 // when one request needed more than one conservative rule.
 func (s *Store) GlobalPricingBreakdown(ctx context.Context, from, until time.Time, model string, all bool) ([]GlobalPricingBreakdownRow, error) {
 	model = strings.TrimSpace(model)
@@ -626,14 +628,14 @@ func globalPricingBreakdownSQL(base string) string {
 			COALESCE(sum(cache_write_tokens), 0)::bigint cache_write_tokens,
 			COALESCE(sum(cache_write_5m_tokens), 0)::bigint cache_write_5m_tokens, COALESCE(sum(cache_write_1h_tokens), 0)::bigint cache_write_1h_tokens,
 			COALESCE(sum(actual_cost_usd), 0)::text actual_cost_usd
-		FROM billing_ledger_entries WHERE ` + base + `
+		FROM billing_ledger_entries WHERE ` + base + ` AND pricing_service_tier IS NOT NULL
 		GROUP BY pricing_service_tier
 		UNION ALL
 		SELECT 'context_class'::text, context_class::text, count(*)::bigint,
 			COALESCE(sum(cache_write_tokens), 0)::bigint,
 			COALESCE(sum(cache_write_5m_tokens), 0)::bigint, COALESCE(sum(cache_write_1h_tokens), 0)::bigint,
 			COALESCE(sum(actual_cost_usd), 0)::text
-		FROM billing_ledger_entries WHERE ` + base + `
+		FROM billing_ledger_entries WHERE ` + base + ` AND context_class IS NOT NULL
 		GROUP BY context_class
 		UNION ALL
 		SELECT 'fallback'::text, fallback.value::text, count(*)::bigint,

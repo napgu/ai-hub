@@ -65,6 +65,10 @@
       </symbol>
     </defs>
   </svg>
+  <div id="gateway-maintenance" class="hidden" role="alert">
+    <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 4.2a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3zM12 9v4m0 4v.1"/></svg>
+    网关维护中，停止服务
+  </div>
   <a class="skip-link" href="#main-content">跳到主要内容</a>
   <div id="notice" class="notice hidden" role="status" aria-live="polite" aria-atomic="true"></div>
   <p id="operation-status" class="sr-only" role="status" aria-live="polite"></p>
@@ -1714,10 +1718,16 @@ cli_auth_credentials_store = "file"</code></pre>
               </article>
               <article class="panel">
                 <div class="panel-heading">
-                  <div><h3>数据库备份</h3><p>备份使用加密存储。恢复演练在隔离环境中执行，不会覆盖生产库。</p></div>
+                  <div><h3>数据库备份</h3><p>最新一份加密备份必须保留。恢复演练在隔离环境中执行，不会覆盖生产库。</p></div>
                   <button type="button" class="secondary" data-version-action="backup">立即备份</button>
                 </div>
+                <p id="versions-backup-legacy" class="callout hidden">请先更新并重启宿主机版本管理服务，再删除历史备份。</p>
                 <div id="versions-backups"></div>
+                <div id="versions-backup-pagination" class="billing-pagination hidden">
+                  <span id="versions-backup-page" class="muted" role="status"></span>
+                  <button id="versions-backup-prev" type="button" class="secondary" aria-controls="versions-backups" disabled>上一页</button>
+                  <button id="versions-backup-next" type="button" class="secondary" aria-controls="versions-backups" disabled>下一页</button>
+                </div>
               </article>
             </div>
           </section>
@@ -1947,7 +1957,18 @@ cli_auth_credentials_store = "file"</code></pre>
           </section>
 
           <section class="view owner-only hidden" data-section="site-settings" aria-labelledby="site-settings-title">
-            <div class="section-head"><div><p class="eyebrow">OWNER · SITE</p><h2 id="site-settings-title">站点设置</h2><p>编辑登录页与概览页的交流群卡片，以及额度与订阅页的充值卡片。</p></div><button id="site-settings-refresh" type="button" class="secondary">刷新设置</button></div>
+            <div class="section-head"><div><p class="eyebrow">OWNER · SITE</p><h2 id="site-settings-title">站点设置</h2><p>管理网关服务、交流群和充值信息。</p></div><button id="site-settings-refresh" type="button" class="secondary">刷新设置</button></div>
+            <article id="gateway-settings" class="panel gateway-settings" aria-labelledby="gateway-settings-title">
+              <div class="gateway-settings-head">
+                <div>
+                  <h3 id="gateway-settings-title">全局 API 请求总开关 <span id="gateway-settings-status" class="status-badge" data-status="unknown" role="status">加载中</span></h3>
+                  <p id="gateway-settings-help">关闭后，网关将拒绝所有用户的新 API 请求，已开始的请求会正常结束。你仍可登录控制台，随时恢复服务。</p>
+                </div>
+                <button id="gateway-settings-toggle" type="button" aria-describedby="gateway-settings-help" disabled>加载中…</button>
+              </div>
+              <p id="gateway-settings-meta" class="gateway-settings-meta"></p>
+              <p class="form-message hidden" role="alert"></p>
+            </article>
             <p class="callout" role="note"><strong>充值不会自动到账。</strong>用户付款后，请先核对付款备注中的用户名与金额，再到额度与订阅页为该用户充值。</p>
             <p id="site-settings-status" class="muted" aria-live="polite">打开页面后加载站点设置。</p>
             <section id="site-settings-review" class="panel site-review hidden" aria-labelledby="site-review-title" tabindex="-1">

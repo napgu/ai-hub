@@ -188,6 +188,7 @@ Current migrations:
 - `internal/store/migrations/0070_alpha_search.sql` registers `alpha.search` for usage detail and rollups. It seeds the per-request price at zero, adds the audited Owner setting and allows fixed-price reservations and ledger snapshots.
 - `internal/store/migrations/0071_supplier_feature_rules.sql` stores feature routing rules per API key supplier. Existing suppliers start unrestricted.
 - `internal/store/migrations/0072_usage_feature_routing.sql` adds feature identifiers and a routing reason to usage records. Both are empty for historical requests.
+- `internal/store/migrations/0073_gateway_settings.sql` stores the Owner's global API request switch. Requests start enabled at revision 1. Changes persist across restarts.
 
 Run migrations through `store.Migrate`; do not execute copied, out-of-band SQL.
 The runner verifies the SHA-256 checksum of every migration that has already

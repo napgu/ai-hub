@@ -140,6 +140,7 @@ async function main() {
         return send({recent_verification_required: body.enabled});
       }
       if (url.pathname === "/site/community" || url.pathname === "/admin/site") return send({community: null});
+      if (url.pathname === "/public/gateway-status") return send({enabled: true});
       if (url.pathname === "/admin/model-catalog") return send({models: []});
       if (url.pathname === "/admin/model-routes") return send({routes: []});
       if (url.pathname === "/admin/billing/me") return send({cash_balance_usd: "48.75", subscriptions: {}});

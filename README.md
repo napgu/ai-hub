@@ -426,6 +426,21 @@ API Key 供应商。打开前需要已配置账号出口和支持 `credential_ow
 成员套餐信任审核、模型全系选择器、精确金额输入和供应商模型刷新见
 [功能实现与验证](docs/member-marketplace-improvements-validation.md)。
 
+### 全局 API 请求总开关
+
+Owner 可在「管理 → 站点设置」顶部点击「关闭网关服务」，确认后立即停止接收新请求。
+开关默认为开启，迁移 `0073` 将设置保存在 PostgreSQL 中。重启和升级后会保留当前状态。
+登录页和控制台顶部会显示「网关维护中，停止服务」。操作所在页面立即更新，其他打开的页面
+在可见时每 10 秒检查一次，切回标签页时也会刷新。
+
+- 关闭期间，所有用户（包括 Owner）的模型列表、Responses、Compact、Messages、Token 计数、
+  Gemini 和 Alpha Search 请求均返回 HTTP 503，无需重试授权。网关不转发这些请求，也不占用配额或扣费。
+  依赖上游模型列表的供应商验证与刷新、模型鉴别的新探测也暂停。已经开始的请求可继续完成和结算。
+- 登录、控制台管理、健康检查和内部结算回调保持可用。在同一处点击「恢复网关服务」即可重新接收请求。
+  如已启用敏感操作二次验证，切换前需通过验证。每次切换写入 `gateway.requests_enabled_changed` 审计事件。
+- `GET /public/gateway-status` 仅返回开关状态。API 准入直接读取数据库。若无法读取开关，
+  新请求返回 HTTP 503，错误码为 `gateway_settings_unavailable`。请检查数据库连接及迁移状态。
+
 ### 交流群与充值说明
 
 Owner 在“站点设置”页编辑两张卡片，均默认关闭。交流群卡片显示在登录页和概览页，
@@ -452,7 +467,8 @@ Owner 的全员统计展示“API Token 等价成本”，其中生成请求按�
 `actual_cost_usd`、`charged_usd` 和 `uncovered_usd`；用量流水另提供
 `group_charged_usd` 和 `personal_charged_usd`，实际费用等于群组支付、个人支付及
 未覆盖费用之和，`charged_usd` 保持总已覆盖金额。管理台还按最终计价服务层、
-短/长上下文、cache-write Token 和保守兜底原因单独统计。CNY 仅按当前配置中
+短/长上下文、cache-write Token 和保守兜底原因单独统计。按次结算的 Alpha Search 计入全员与个人的
+请求次数和费用，服务层与上下文档位仅统计具有相应字段的流水。CNY 仅按当前配置中
 带日期的固定汇率换算不可变 USD 成本。
 
 这些数值不代表供应商实际账单：上游使用 ChatGPT Plus/Pro OAuth 或 Antigravity
@@ -610,6 +626,7 @@ connector token 以精确 `0640` 保存为
 无法验证时自动完整重建并检查。服务器按 `main` 的部署清单和 digest 拉取。
 已有单机部署可安装[网页版本管理服务](docs/version-management.md)，由 Owner 在控制台选择提交，
 拉取镜像、加密备份、演练恢复并升级应用。网关会在备份、演练和切换期间停服。
+版本管理支持逐组删除历史备份，始终保留最新一组完整备份。已有部署需同步更新宿主机版本管理服务。
 
 基础镜像由 [deploy/images.lock.env](deploy/images.lock.env) 中的 manifest digest
 锁定；CLIProxyAPI 的版本、commit、残余补丁和模型目录的 SHA-256 记录在
