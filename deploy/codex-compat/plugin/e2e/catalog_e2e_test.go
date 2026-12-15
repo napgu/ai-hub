@@ -114,9 +114,10 @@ func TestAntigravityModelCatalog(t *testing.T) {
 	if status != http.StatusOK || !contains(codex, model) {
 		t.Fatalf("the Codex account's models: %d %s", status, body)
 	}
-	for _, id := range reported {
-		if !contains(reviewed, id) && !contains(claude, id) && !contains(codex, id) && contains(listed, id) {
-			t.Fatalf("the excluded model %s is listed", id)
+	// CPA can synthesize family IDs that the provider never reported.
+	for _, id := range listed {
+		if !contains(reviewed, id) && !contains(claude, id) && !contains(codex, id) {
+			t.Fatalf("unexpected model %s in /v1/models", id)
 		}
 	}
 

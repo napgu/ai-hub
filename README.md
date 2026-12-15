@@ -48,7 +48,7 @@ Cloudflare Edge
       │                     身份、配额、审计和 usage 元数据
       │ 内部固定凭证
       ▼
-  CLIProxyAPI v8.1.22 + Gateway 插件
+  CLIProxyAPI v8.1.27 + Gateway 插件
       │ 每个凭证显式出口；无直接互联网路由
       ▼
   Squid 域名白名单出口
@@ -482,7 +482,7 @@ Ultrafast、税费或基础设施成本。Gemini 使用对应 API 家族的 Stan
 
 ### 已验证
 
-以下为既有部署的历史验证。CPA v8.1.22 的验证范围见 [升级验证记录](docs/cpa-v8.1.22-validation.md)。
+以下为既有部署的历史验证。CPA v8.1.27 的验证范围见 [升级验证记录](docs/cpa-v8.1.27-validation.md)。
 
 - `go test ./...`、`go test -race ./...`、`go vet ./...` 和格式检查通过。
 - PostgreSQL 17 真实集成测试已覆盖迁移、配额、usage、日/月聚合、审计和告警，
@@ -613,11 +613,11 @@ connector token 以精确 `0640` 保存为
 
 基础镜像由 [deploy/images.lock.env](deploy/images.lock.env) 中的 manifest digest
 锁定；CLIProxyAPI 的版本、commit、残余补丁和模型目录的 SHA-256 记录在
-[deploy/codex-compat/plugin.lock.json](deploy/codex-compat/plugin.lock.json)（当前为 `v8.1.22` / commit
-`f54522960e1330dbc1f7431bc9c68d0f2ad31972`）。镜像构建必须通过残余补丁的无 fuzz 应用、插件单测
+[deploy/codex-compat/plugin.lock.json](deploy/codex-compat/plugin.lock.json)（当前为 `v8.1.27` / commit
+`466d4c96b57575601b078317a09e5ee12a142f54`）。镜像构建必须通过残余补丁的无 fuzz 应用、插件单测
 与针对所产出二进制的端到端测试，部署使用 CI 产出的不可变镜像 digest。
 兼容层使用独立的 `CLIPROXY_RUNTIME_IMAGE` 锁定 Debian slim；Gateway 使用 `RUNTIME_IMAGE` 锁定 Alpine。
-此次版本升级的验证状态见 [v8.1.22 验证记录](docs/cpa-v8.1.22-validation.md)。生产切换及真实 OAuth 账号验收
+此次版本升级的验证状态见 [v8.1.27 验证记录](docs/cpa-v8.1.27-validation.md)。生产切换及真实 OAuth 账号验收
 按[运维手册](docs/operations.md#cpa-插件镜像的升级与回退)执行。
 `cpa-upgrade` workflow 每天检查上游新版本，自动改写全部版本锁定点、在提案分支上运行完整 CI 并打开 PR，
 但从不自动合并，见[每日自动提案](docs/compatibility-upgrades.md#每日自动提案)与
@@ -701,19 +701,19 @@ Gateway，状态随之更新（见[额度推送验证](docs/upstream-quota-push-
 和[验证记录](docs/upstream-credentials-validation.md)。CPA 不接受命令行登录；任何时刻都不得让
 两个 sidecar 共享同一组 refresh token。
 
-公开模型按 CPA v8.1.22 的已接入 provider 目录和账号发现结果审核，由 Gateway 定价和控制权限。
+公开模型按 CPA v8.1.27 的已接入 provider 目录和账号发现结果审核，由 Gateway 定价和控制权限。
 Antigravity 默认使用 `gemini-3.8-flash-high`。十个已审 ID 为 `gemini-3-flash`、`gemini-3.1-flash-lite`、`gemini-3.5-flash-lite`、
 `gemini-3.8-flash-high`、`gemini-4-argon-high`、`gemini-3.1-pro-low`、`gemini-3.6-flash-high`、
 `gemini-3.7-flash`、`gemini-4-argon` 和 `gemini-pro-agent`。
 后五个 ID 由 CPA 根据 Antigravity OAuth 账号的模型发现结果注册。调用前可用 `GET /v1/models` 查询
 已定价、已授权且有可用账号的模型。显式设置模型路由的部署仍以所配置的模型为限。
-Codex Team、Plus 和 Pro 目录新增 `gpt-6.3-astra`，支持 Standard 和 Fast。Free 目录保持不变。
+Codex Team、Plus 和 Pro 目录中的 `gpt-6.3-astra` 继续支持 Standard 和 Fast。本次升级不改变公开模型和价格。
 当前的模型价格、排除规则和历史目录变更见 [CPA 原生模型与价格](docs/cpa-native-models.md) 和
 [兼容层升级规程](docs/compatibility-upgrades.md#antigravity-模型限制)。
 
 升级须在维护窗口完成数据库迁移及账号验收，不能仅替换镜像标签；价格随镜像内置目录更新。已有 CPA v8 凭据继续复用。
 参见[切换与回滚](docs/cpa-v8-cutover.md)、[模型与价格](docs/cpa-native-models.md)、[上游账号凭据维护](docs/cpa-management.md)和
-[v8.1.22 验证记录](docs/cpa-v8.1.22-validation.md)（[v8.1.17](docs/cpa-v8.1.17-validation.md)、[v8.1.1](docs/cpa-v8.1.1-validation.md)、[v8.0.77](docs/cpa-v8.0.77-validation.md)、[v8.0.76](docs/cpa-v8.0.76-validation.md)、[v8.0.69](docs/cpa-v8.0.69-validation.md)、[v8.0.59](docs/cpa-v8.0.59-validation.md)、[v8.0.58](docs/cpa-v8.0.58-validation.md)、[v8.0.30](docs/cpa-v8.0.30-validation.md) 保留为历史）。首次 v8 切换的
+[v8.1.27 验证记录](docs/cpa-v8.1.27-validation.md)（[v8.1.22](docs/cpa-v8.1.22-validation.md)、[v8.1.17](docs/cpa-v8.1.17-validation.md)、[v8.1.1](docs/cpa-v8.1.1-validation.md)、[v8.0.77](docs/cpa-v8.0.77-validation.md)、[v8.0.76](docs/cpa-v8.0.76-validation.md)、[v8.0.69](docs/cpa-v8.0.69-validation.md)、[v8.0.59](docs/cpa-v8.0.59-validation.md)、[v8.0.58](docs/cpa-v8.0.58-validation.md)、[v8.0.30](docs/cpa-v8.0.30-validation.md) 保留为历史）。首次 v8 切换的
 [历史验证记录](docs/cpa-v8-validation.md)仍保留。
 
 ### 5. 初始化 Owner

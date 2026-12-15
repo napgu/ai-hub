@@ -1,10 +1,16 @@
 # CPA 原生模型与定价迁移
 
-Gateway 使用 CLIProxyAPI **v8.1.22**（commit `f54522960e1330dbc1f7431bc9c68d0f2ad31972`）
+Gateway 使用 CLIProxyAPI **v8.1.27**（commit `466d4c96b57575601b078317a09e5ee12a142f54`）
 的内置目录和账号模型发现结果。目录同步由 Gateway 启动时执行，`/v1/models` 仅返回同时满足价格、
 用户权限、API Key 白名单和上游账号能力的模型。Antigravity 默认使用 `gemini-3.8-flash-high`，
 请求使用账号实际提供的精确模型 ID。`ANTIGRAVITY_MODEL_ROUTES_JSON` 留空或为 `{}` 时启用全部已审模型，
 显式配置时仅启用列出的 ID。
+
+## v8.1.27 目录变更
+
+与 v8.1.22 相比，内置目录只更新了 Codex 部分型号的推理模式。Antigravity 账号发现会额外生成
+`gemini-3.1-pro`、`gemini-3.6-flash` 和 `gemini-3.8-flash`，部署配置按完整 ID 排除这三个未定价的名称。
+原有十个已审 ID、Gateway 的模型路由和定价不变，无需数据迁移。详见 [v8.1.27 验证记录](cpa-v8.1.27-validation.md)。
 
 ## v8.1.22 目录变更
 

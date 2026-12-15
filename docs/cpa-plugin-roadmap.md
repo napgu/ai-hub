@@ -28,15 +28,15 @@
 - 插件 `deploy/codex-compat/plugin/` 承担选号、身份隔离、会话绑定、并发名额、账号控制
   （启用/禁用、额度锁）、账号独立出口、归因上报。
 - 残余补丁 139 行，只新增 `routing.strategy: "plugin-only"`，同一份补丁可无 fuzz 应用到
-  v8.0.59、v8.0.67、v8.0.69、v8.0.76、v8.0.77、v8.1.1、v8.1.17 和当前固定的 v8.1.22。
+  v8.0.59、v8.0.67、v8.0.69、v8.0.76、v8.0.77、v8.1.1、v8.1.17、v8.1.22 和当前固定的 v8.1.27。
 - Gateway：请求账本归因、`/v0/management/gateway/*` 账号路由、出口推送。
 - 插件模式是唯一的部署形态（第 8 步）：源码补丁镜像、旧 Antigravity 桥接、v7 回退镜像、
   凭证迁移工具、命令行登录脚本以及 `CPA_INTEGRATION`/`ANTIGRAVITY_TRANSPORT` 开关已删除，
   Gateway 只走插件的管理路由并只按请求账本归因。
 - 构建（`plugin.Dockerfile`）、CI 步骤、镜像探针、部署静态校验。
-- 自动化测试：插件单测与竞态检测、16 组端到端测试、Gateway 单测、部署静态校验，均通过。
+- 自动化测试包括插件单测与竞态检测、21 组端到端测试、Gateway 单测和部署静态校验。
 - 账号出口不回退（第 7 步）：每个凭证都带显式出口，CPA 不配置任何代理，插件后台对账。
-- Antigravity 账号只注册五个已审模型（第 7 步），构建时按 CPA 二进制内置的目录核对。
+- Antigravity 账号只注册十个已审模型（第 7 步），构建时核对 CPA 内置目录和模拟账号的发现结果。
 - Provider 缓存键已逐项核对（第 7 步），结果见
   [CPA Provider 缓存键核对](cpa-provider-cache-audit.md)。
 - 额度只读取 CPA 的被动观测（第 4 步），插件不再自行发出供应商请求。
@@ -98,13 +98,13 @@ Docker 守护进程，以下几处只有 CI 能暴露问题，需重点看：
 ### 3. 维护窗口内的真实账号验收
 
 **做法。** 按[运维手册](operations.md#cpa-插件镜像的升级与回退)部署。补丁镜像已删除，
-验收期间凭证只能在“CPA 授权管理”页面维护。
+验收期间在“上游账号”页面维护凭证。
 
 **验收清单。**
 
 | 项 | 通过条件 |
 |---|---|
-| 模型列表 | Codex、Claude、Antigravity 模型与切换前的部署一致；Antigravity 只出现五个已审模型 |
+| 模型列表 | Codex、Claude、Antigravity 模型与切换前的部署一致。Antigravity 只列出[十个已审 ID](compatibility-upgrades.md#antigravity-模型限制) 中账号支持且调用方获准使用的型号 |
 | Responses 普通与 SSE、compact | 成功；请求明细中的上游账号、会话哈希、扣费层正确 |
 | `/v1/messages`、Claude 模型走 `/v1/responses` | 成功；Claude 账号归因正确 |
 | Gemini 原生 `/v1beta/models/*` | 成功；Antigravity 账号归因正确 |
@@ -116,7 +116,7 @@ Docker 守护进程，以下几处只有 CI 能暴露问题，需重点看：
 | 出口失败不回退 | 停掉绑定的节点后，该账号的请求失败，Squid 3128 上没有该账号的连接；其他账号照常 |
 | 凭证中的出口 | 每个凭证都带显式 `proxy_url`（未绑定的账号为全局出口地址） |
 | 刷新后重启 | 凭证刷新后重启 sidecar，账号仍可用 |
-| 额度 | 有请求后，Codex 与 Claude 显示最近一次观测及观测时间；“CPA 授权管理”页面三个 Provider 的额度列可用（Antigravity 显示不可用） |
+| 额度 | 有请求后，“上游账号”页面显示 Codex 与 Claude 最近一次额度观测及观测时间，Antigravity 显示不可用 |
 | 回退演练 | 回到上一个 revision 重新部署 CPA 镜像，账号状态、禁用与额度锁保持 |
 
 ### 4. 额度改为 CPA 的被动观测

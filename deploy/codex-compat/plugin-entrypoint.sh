@@ -114,13 +114,16 @@ auth-dir: "${auth_dir}"
 # Gateway authorizes and prices a reviewed set of Gemini models. CPA's
 # embedded and discovered catalogs can also name Claude, GPT and image
 # models. Excluding them prevents an Antigravity credential from becoming a
-# candidate for another provider's model. Known unreviewed Gemini models also
-# stay out. The image build tests this rule against real CPA registration.
+# candidate for another provider's model. Exclude unreviewed Gemini IDs,
+# including the family names CPA derives from account-specific variants.
 oauth-excluded-models:
   antigravity:
     - "claude-*"
     - "gpt-*"
     - "gemini-3.1-flash-image"
+    - "gemini-3.1-pro"
+    - "gemini-3.6-flash"
+    - "gemini-3.8-flash"
     - "gemini-3.8-flash-tiered"
     - "gemini-4-carbon-high"
     - "gemini-4-hydrogen-xhigh"
