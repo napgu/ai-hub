@@ -1651,7 +1651,10 @@ func billingIntegrationAccountMigration(t *testing.T, ctx context.Context, repos
 	if _, err := connection.ExecContext(ctx, byName["0033_anthropic_billing.sql"]); err != nil {
 		t.Fatalf("apply isolated Anthropic billing metadata: %v", err)
 	}
-	for _, name := range []string{"0010_billing_source_preferences.sql", "0024_subscription_plans.sql", "0034_multi_subscriptions.sql"} {
+	for _, name := range []string{
+		"0010_billing_source_preferences.sql", "0024_subscription_plans.sql",
+		"0034_multi_subscriptions.sql", "0074_original_cost.sql",
+	} {
 		if _, err := connection.ExecContext(ctx, byName[name]); err != nil {
 			t.Fatalf("apply compatibility %s: %v", name, err)
 		}
@@ -1789,12 +1792,15 @@ func billingIntegrationAccountMigration(t *testing.T, ctx context.Context, repos
 	}
 	var settledLedgerCount int
 	var settledLedgerVersion int
-	var settledLedgerApplied sql.NullString
+	var settledLedgerApplied, settledLedgerOriginal sql.NullString
 	if err := connection.QueryRowContext(ctx, `SELECT count(*),min(pricing_rule_version),
-		min(applied_input_usd_per_million)::text
+		min(applied_input_usd_per_million)::text,min(original_cost_usd)::text
 		FROM billing_ledger_entries WHERE request_id = $1`, legacyRequestID,
-	).Scan(&settledLedgerCount, &settledLedgerVersion, &settledLedgerApplied); err != nil {
+	).Scan(&settledLedgerCount, &settledLedgerVersion, &settledLedgerApplied, &settledLedgerOriginal); err != nil {
 		t.Fatalf("read migrated v1 settlement ledger: %v", err)
+	}
+	if !settledLedgerOriginal.Valid || settledLedgerOriginal.String != "2.000000000000" {
+		t.Fatalf("migrated v1 original cost = %v, want 2 USD", settledLedgerOriginal)
 	}
 	if settledLedgerCount != 1 || settledLedgerVersion != config.PricingSchemaV1 || settledLedgerApplied.Valid {
 		t.Fatalf("migrated v1 ledger = count %d version %d applied %v",
@@ -2033,6 +2039,7 @@ func billingIntegrationFundingLayerSchema(t *testing.T, ctx context.Context, rep
 	t.Helper()
 	billingIntegrationHelperMigration(t, ctx, repository, "0043_billing_reservation_layers.sql")
 	billingIntegrationHelperMigration(t, ctx, repository, "0072_usage_feature_routing.sql")
+	billingIntegrationHelperMigration(t, ctx, repository, "0074_original_cost.sql")
 }
 
 func billingIntegrationHelperMigration(t *testing.T, ctx context.Context, repository *Store, name string) {

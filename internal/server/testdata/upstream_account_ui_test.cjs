@@ -315,7 +315,13 @@ test("allocation costs and shares use their independent rolling window", () => {
   assert.match(ui.allocationState(1).textContent, /停止接收新对话.*已有有效绑定继续使用/);
   assert.match(ui.node("upstream-account-period").textContent, /全部历史/);
   assert.match(ui.node("upstream-allocation-period").textContent, /近 24 小时.*独立于历史统计筛选/);
-  assert.match(ui.node("upstream-allocation-period").textContent, /所有已归因账号费用为分母/);
+  assert.match(ui.node("upstream-allocation-period").textContent, /所有已归因账号的原价合计为分母/);
+  const allocation = ui.cards()[0].querySelector(".upstream-allocation-stats");
+  assert.deepEqual(allocation.querySelectorAll("span").map((node) => node.textContent), ["近 24 小时原价", "近 24 小时原价占比", "参考目标占比"]);
+  assert.match(allocation.querySelector("small").textContent, /不含模型和渠道倍率/);
+  const history = ui.cards()[0].querySelector(".upstream-account-stats");
+  assert.equal(history.querySelectorAll("span").at(-1).textContent, "原价");
+  assert.match(history.querySelectorAll("small").at(-1).textContent, /不含模型和渠道倍率/);
 });
 
 test("allocation inputs reject invalid integers locally without issuing requests", async () => {

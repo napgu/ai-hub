@@ -54,8 +54,8 @@ const available = {status: "available", cliproxy_status: "active", gateway_manua
 function fixture(pathname) {
   const url = new URL(pathname, "http://dashboard.test");
   if (url.pathname === "/admin/billing/me") return billing();
-  if (url.pathname === "/admin/usage") return {summary: {requests: 7, tokens: 1700, error_rate: 1 / 7}, requests: Array.from({length: 7}, (_, index) => ({Model: `model-${index}`, State: "completed", HTTPStatus: 200, RequestedAt: "2099-09-29T12:00:00Z"}))};
-  if (url.pathname === "/admin/usage/global") return {summary: {usage: {requests: 107, tokens: 17000, actual_cost_usd: "10.123456789123", unpriced_tokens: 0}, active_users: 2, total_users: 4, pricing_coverage: "1"}};
+  if (url.pathname === "/admin/usage") return {summary: {requests: 7, tokens: 1700, error_rate: 1 / 7, original_cost_usd: "4", charged_usd: "2.5"}, requests: Array.from({length: 7}, (_, index) => ({Model: `model-${index}`, State: "completed", HTTPStatus: 200, RequestedAt: "2099-09-29T12:00:00Z"}))};
+  if (url.pathname === "/admin/usage/global") return {summary: {usage: {requests: 107, tokens: 17000, actual_cost_usd: "15", original_cost_usd: "10.123456789123", charged_usd: "12.75", unpriced_tokens: 0}, active_users: 2, total_users: 4, pricing_coverage: "1"}};
   if (url.pathname === "/admin/upstream-accounts") return {accounts: [available]};
   if (url.pathname === "/admin/antigravity-accounts") return {accounts: [{...available, status: "unavailable", gateway_manual_status: "manual_disabled"}]};
   if (url.pathname === "/admin/anthropic-accounts") return {accounts: [available]};
@@ -95,8 +95,11 @@ test("overview uses independent self and monthly snapshots despite other-user fi
   assert.match(ui.node("overview-next-expiry").textContent, /2099\/10\/01/);
   assert.equal(ui.node("metric-requests").textContent, "7");
   assert.equal(ui.node("metric-global-tokens").textContent, "17,000");
-  assert.equal(ui.node("metric-global-cost").textContent, "≈US$10.12");
-  assert.match(ui.node("metric-global-cost").children[0].attributes.title, /US\$10\.123456789123/);
+  assert.equal(ui.node("metric-original").textContent, "US$4.00");
+  assert.equal(ui.node("metric-charged").textContent, "US$2.50");
+  assert.equal(ui.node("metric-global-original").textContent, "≈US$10.12");
+  assert.equal(ui.node("metric-global-charged").textContent, "US$12.75");
+  assert.match(ui.node("metric-global-original").children[0].attributes.title, /US\$10\.123456789123/);
   assert.equal(ui.node("overview-recent-requests").children.length, 5);
   assert.match(ui.node("overview-codex-accounts").textContent, /1 可用 \/ 1 个账号/);
   assert.match(ui.node("overview-antigravity-accounts").textContent, /0 可用 \/ 1 个账号 · 1 不可用/);
@@ -127,6 +130,10 @@ test("member overview requests only their billing and usage", async () => {
   assert.equal(ui.calls.length, 2);
   assert.deepEqual(ui.calls.map(({pathname}) => new URL(pathname, "http://dashboard.test").pathname).sort(), ["/admin/billing/me", "/admin/usage"]);
   assert.equal(ui.node("metric-global-tokens").textContent, "");
+  assert.equal(ui.node("metric-global-original").textContent, "");
+  assert.equal(ui.node("metric-global-charged").textContent, "");
+  assert.equal(ui.node("metric-original").textContent, "US$4.00");
+  assert.equal(ui.node("metric-charged").textContent, "US$2.50");
 });
 
 test("a failed provider and billing identity mismatch do not overwrite successful independent snapshots", async () => {
@@ -142,6 +149,20 @@ test("a failed provider and billing identity mismatch do not overwrite successfu
   assert.match(ui.node("overview-antigravity-accounts").textContent, /加载失败/);
   assert.doesNotMatch(ui.node("overview-antigravity-accounts").textContent, /0 可用/);
   assert.equal(ui.node("metric-requests").textContent, "7");
+});
+
+test("a failed usage refresh clears both original prices and charges on the overview", async () => {
+  let fail = false;
+  const ui = dashboard("owner", (pathname) => {
+    if (fail && pathname.startsWith("/admin/usage")) throw new Error("unavailable");
+    return fixture(pathname);
+  });
+  await ui.run("loadOverview()");
+  fail = true;
+  await ui.run("loadOverview()");
+  for (const id of ["metric-original", "metric-charged", "metric-global-original", "metric-global-charged"]) {
+    assert.equal(ui.node(id).textContent, "—");
+  }
 });
 
 test("sync failures expose unknown availability instead of claiming cached accounts available", async () => {
@@ -162,6 +183,9 @@ test("identity changes discard every late overview response and invalidate API g
   await loading;
   assert.equal(ui.node("overview-cash").textContent, "—");
   assert.equal(ui.node("metric-requests").textContent, "—");
+  for (const id of ["metric-original", "metric-charged", "metric-global-original", "metric-global-charged"]) {
+    assert.equal(ui.node(id).textContent, "—");
+  }
   assert.equal(ui.node("overview-recent-requests").children.length, 0);
   assert.equal(ui.run("Object.keys(overviewSnapshots).length"), 0);
 });

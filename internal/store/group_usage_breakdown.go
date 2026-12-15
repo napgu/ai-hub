@@ -26,7 +26,8 @@ type GroupUsageAccountUser struct {
 
 // GroupUsageAccount splits an account's cost in the period window between
 // the group's members (current or with group usage in the period) and
-// everyone else. Costs are settled actual_cost_usd, as on the account page.
+// everyone else. Costs use the original price before model and channel
+// multipliers. GroupChargedUSD is the actual debit to the group.
 type GroupUsageAccount struct {
 	AccountID        string                  `json:"account_id"`
 	Provider         string                  `json:"provider"`
@@ -171,14 +172,14 @@ func (s *Store) groupUsageAccounts(ctx context.Context, result *GroupUsageBreakd
 			WHERE l.group_period_id=$2 AND l.entry_type='usage_charge' AND l.upstream_account_id IS NOT NULL),
 		accounts AS (SELECT id FROM pool UNION SELECT id FROM paid),
 		costs AS (SELECT l.upstream_account_id account_id,l.user_id,
-				COALESCE(sum(l.actual_cost_usd),0) cost,
+				COALESCE(sum(billing_original_cost_usd(l)),0) cost,
 				COALESCE(sum(l.group_charged_usd) FILTER (WHERE l.group_period_id=$2),0) charged
 			FROM billing_ledger_entries l
 			WHERE l.entry_type='usage_charge' AND l.upstream_account_id IN (SELECT id FROM accounts)
 				AND COALESCE(l.usage_requested_at,l.created_at)>=$3 AND COALESCE(l.usage_requested_at,l.created_at)<$4
 			GROUP BY l.upstream_account_id,l.user_id)
 		SELECT a.id,a.provider,a.display_name,a.alias,a.masked_email,a.id IN (SELECT id FROM pool),
-			c.user_id,COALESCE(c.cost,0)::numeric(30,12)::text,COALESCE(c.charged,0)::numeric(30,12)::text
+			c.user_id,round(COALESCE(c.cost,0),12)::text,COALESCE(c.charged,0)::numeric(30,12)::text
 		FROM accounts ac JOIN upstream_accounts a ON a.id=ac.id
 		LEFT JOIN costs c ON c.account_id=a.id
 		ORDER BY a.provider,a.id,c.user_id`, result.GroupID, result.Period.ID, result.Period.StartsAt, result.Period.EndsAt)

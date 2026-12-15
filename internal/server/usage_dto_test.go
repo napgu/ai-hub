@@ -90,6 +90,36 @@ func TestUsageDTOIncludesRoutingForBothRoles(t *testing.T) {
 	}
 }
 
+func TestUsageRequestAmountsDistinguishFreeFromUnsettled(t *testing.T) {
+	price, zero := "1.123456789012", "0.000000000000"
+	rows := []store.UsageRequest{{OriginalCostUSD: &price, ChargedUSD: &zero}, {State: "in_progress"}}
+	for _, owner := range []bool{false, true} {
+		body, err := json.Marshal(usageResponseDTO(rows, owner, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded []map[string]any
+		if err := json.Unmarshal(body, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		csvResponse := httptest.NewRecorder()
+		writeUsageCSV(csvResponse, rows, owner, nil)
+		records, err := csv.NewReader(csvResponse.Body).ReadAll()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for field, value := range map[string]string{"original_cost_usd": price, "charged_usd": zero} {
+			if decoded[0][field] != value || decoded[1][field] != nil {
+				t.Fatalf("owner=%v %s in JSON: %s", owner, field, body)
+			}
+			i := slices.Index(records[0], field)
+			if i < 0 || records[1][i] != value || records[2][i] != "" {
+				t.Fatalf("owner=%v %s in CSV: %v", owner, field, records)
+			}
+		}
+	}
+}
+
 func TestUsageCSVIncludesAttributionOnlyForOwner(t *testing.T) {
 	id := "0123456789abcdef"
 	rows := []store.UsageRequest{

@@ -4,29 +4,15 @@ package store
 
 import (
 	"context"
-	"os"
 	"strconv"
 	"testing"
 	"time"
-
-	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 func TestSummarizeUsageByModelPostgresIntegration(t *testing.T) {
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL is not set")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	repository, err := Open(ctx, Config{DSN: dsn, MaxOpenConns: 4, MaxIdleConns: 2})
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	t.Cleanup(func() { _ = repository.Close() })
-	if err := repository.Migrate(ctx); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
+	repository := informationIntegrationStore(t, ctx)
 
 	suffix := strconv.FormatInt(time.Now().UnixNano(), 36)
 	now := time.Now().UTC().Truncate(time.Microsecond)
@@ -84,9 +70,9 @@ func TestSummarizeUsageByModelPostgresIntegration(t *testing.T) {
 			INSERT INTO billing_ledger_entries
 				(user_id,entry_type,amount_usd,cash_delta_usd,request_id,model,
 				 input_tokens,cached_input_tokens,output_tokens,actual_cost_usd,
-				 charged_usd,group_charged_usd,personal_charged_usd,uncovered_usd,reason,created_at)
+				 charged_usd,group_charged_usd,personal_charged_usd,uncovered_usd,reason,created_at,pricing_multiplier)
 			VALUES ($1,'usage_charge',$2::numeric,0,$3,$4,$5,$6,$7,
-				$2::numeric,$2::numeric,0,$2::numeric,0,'usage models fixture',$8)`,
+				$2::numeric,$2::numeric,0,$2::numeric,0,'usage models fixture',$8,0.5)`,
 			value.user.ID, value.charged, requestID, value.model, value.input, value.cached, value.output,
 			value.requested.Add(time.Second)); err != nil {
 			t.Fatalf("insert ledger fixture %d: %v", index, err)
@@ -100,9 +86,9 @@ func TestSummarizeUsageByModelPostgresIntegration(t *testing.T) {
 		t.Fatalf("SummarizeUsageByModel: %v", err)
 	}
 	want := []UsageModelSummary{
-		{Model: costly, RequestCount: 1, InputTokens: 200, OutputTokens: 50, ChargedUSD: "2.500000000000"},
-		{Model: cheap, RequestCount: 2, ErrorCount: 1, InputTokens: 105, CachedInputTokens: 60, OutputTokens: 10, ChargedUSD: "0.300000000001"},
-		{Model: idle, RequestCount: 1, InProgressCount: 1, InputTokens: 7, OutputTokens: 1, ChargedUSD: "0"},
+		{Model: costly, RequestCount: 1, InputTokens: 200, OutputTokens: 50, OriginalCostUSD: "5.000000000000", ChargedUSD: "2.500000000000"},
+		{Model: cheap, RequestCount: 2, ErrorCount: 1, InputTokens: 105, CachedInputTokens: 60, OutputTokens: 10, OriginalCostUSD: "0.600000000002", ChargedUSD: "0.300000000001"},
+		{Model: idle, RequestCount: 1, InProgressCount: 1, InputTokens: 7, OutputTokens: 1, OriginalCostUSD: "0", ChargedUSD: "0"},
 	}
 	if len(breakdown.Models) != len(want) || breakdown.Truncated {
 		t.Fatalf("models = %+v", breakdown)
@@ -117,6 +103,7 @@ func TestSummarizeUsageByModelPostgresIntegration(t *testing.T) {
 		t.Fatalf("SummarizeUsageRequests: %v", err)
 	}
 	if breakdown.TotalRequests != summary.RequestCount || breakdown.TotalTokens != summary.InputTokens+summary.OutputTokens ||
+		breakdown.TotalOriginalCostUSD != "5.600000000002" || summary.OriginalCostUSD != breakdown.TotalOriginalCostUSD ||
 		breakdown.TotalChargedUSD != "2.800000000001" || summary.ChargedUSD != "2.800000000001" {
 		t.Fatalf("totals do not match the summary: breakdown=%+v summary=%+v", breakdown, summary)
 	}
@@ -127,7 +114,8 @@ func TestSummarizeUsageByModelPostgresIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SummarizeUsageByModel(model): %v", err)
 	}
-	if len(single.Models) != 1 || single.Models[0] != want[1] || single.TotalChargedUSD != "0.300000000001" {
+	if len(single.Models) != 1 || single.Models[0] != want[1] || single.TotalOriginalCostUSD != "0.600000000002" ||
+		single.TotalChargedUSD != "0.300000000001" {
 		t.Fatalf("model filter = %+v", single)
 	}
 
@@ -135,7 +123,8 @@ func TestSummarizeUsageByModelPostgresIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SummarizeUsageByModel(empty): %v", err)
 	}
-	if len(empty.Models) != 0 || empty.TotalRequests != 0 || empty.TotalChargedUSD != "0.000000000000" {
+	if len(empty.Models) != 0 || empty.TotalRequests != 0 || empty.TotalOriginalCostUSD != "0.000000000000" ||
+		empty.TotalChargedUSD != "0.000000000000" {
 		t.Fatalf("empty = %+v", empty)
 	}
 }

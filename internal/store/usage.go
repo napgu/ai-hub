@@ -23,10 +23,14 @@ const usageRequestColumns = `id, request_id, conversation_hash, user_id, device_
 	context_class, pricing_fallback_reason, to_json(route_features)::text, route_reason`
 
 func scanUsageRequest(row rowScanner) (UsageRequest, error) {
+	return scanUsageRow(row, false)
+}
+
+func scanUsageRow(row rowScanner, withCosts bool) (UsageRequest, error) {
 	var request UsageRequest
 	var conversationHash sql.NullString
 	var features []byte
-	err := row.Scan(
+	fields := []any{
 		&request.ID, &request.RequestID, &conversationHash, &request.UserID, &request.DeviceID,
 		&request.APIKeyID, &request.KeyPrefix, &request.ProjectID, &request.Model,
 		&request.RequestedModel, &request.RequestedServiceTier, &request.ActualServiceTier,
@@ -40,7 +44,11 @@ func scanUsageRequest(row rowScanner) (UsageRequest, error) {
 		&request.PricingRuleVersion, &request.PricingServiceTier,
 		&request.ContextClass, &request.PricingFallbackReason,
 		&features, &request.RouteReason,
-	)
+	}
+	if withCosts {
+		fields = append(fields, &request.OriginalCostUSD, &request.ChargedUSD)
+	}
+	err := row.Scan(fields...)
 	if err == nil {
 		err = unmarshalStringArray(features, &request.RouteFeatures)
 	}
@@ -388,9 +396,12 @@ func (s *Store) ListUsageRequests(ctx context.Context, filter UsageFilter) ([]Us
 	}
 	args = append(args, filter.Limit, filter.Offset)
 	// #nosec G202 -- Column names and predicates are fixed; only placeholder numbers are formatted and all filter values are bound.
-	query := `SELECT ` + usageRequestColumns + ` FROM usage_requests u WHERE ` +
+	query := `SELECT page.*, billing_original_cost_usd(l)::text, l.charged_usd::text
+		FROM (SELECT ` + usageRequestColumns + ` FROM usage_requests u WHERE ` +
 		strings.Join(where, " AND ") + fmt.Sprintf(
-		` ORDER BY requested_at DESC, id DESC LIMIT $%d OFFSET $%d`, len(args)-1, len(args),
+		` ORDER BY requested_at DESC, id DESC LIMIT $%d OFFSET $%d) page
+		LEFT JOIN billing_ledger_entries l ON l.request_id = page.request_id AND l.entry_type = 'usage_charge'
+		ORDER BY page.requested_at DESC, page.id DESC`, len(args)-1, len(args),
 	)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -399,7 +410,7 @@ func (s *Store) ListUsageRequests(ctx context.Context, filter UsageFilter) ([]Us
 	defer rows.Close()
 	result := make([]UsageRequest, 0)
 	for rows.Next() {
-		request, err := scanUsageRequest(rows)
+		request, err := scanUsageRow(rows, true)
 		if err != nil {
 			return nil, fmt.Errorf("scan usage request: %w", err)
 		}
@@ -430,6 +441,7 @@ func (s *Store) SummarizeUsageRequests(ctx context.Context, filter UsageFilter) 
 			FILTER (WHERE u.ttft_ms IS NOT NULL)), 0)::bigint,
 		COALESCE(ROUND(percentile_cont(0.95) WITHIN GROUP (ORDER BY u.duration_ms)
 			FILTER (WHERE u.duration_ms IS NOT NULL)), 0)::bigint,
+		COALESCE(sum(billing_original_cost_usd(l)), 0::numeric)::text,
 		COALESCE(sum(l.charged_usd), 0::numeric)::text
 		FROM usage_requests u
 		LEFT JOIN billing_ledger_entries l
@@ -441,7 +453,7 @@ func (s *Store) SummarizeUsageRequests(ctx context.Context, filter UsageFilter) 
 		&summary.CachedInputTokens, &summary.CacheWriteTokens, &summary.CacheWrite5mTokens, &summary.CacheWrite1hTokens,
 		&summary.OutputTokens, &summary.ReasoningTokens,
 		&summary.RequestBytes, &summary.ResponseBytes,
-		&summary.P95TTFTMillis, &summary.P95DurationMillis, &summary.ChargedUSD,
+		&summary.P95TTFTMillis, &summary.P95DurationMillis, &summary.OriginalCostUSD, &summary.ChargedUSD,
 	)
 	return summary, mapDBError("summarize usage requests", err)
 }
@@ -504,11 +516,12 @@ func (s *Store) GlobalUsage(ctx context.Context, from, until time.Time, model st
 	), ledger_source AS (
 		SELECT user_id, COALESCE(actual_model, model, '') AS model,
 			COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0) AS ledger_tokens,
-			actual_cost_usd, charged_usd, uncovered_usd
-		FROM billing_ledger_entries
+			billing_original_cost_usd(l) AS original_cost_usd, actual_cost_usd, charged_usd, uncovered_usd
+		FROM billing_ledger_entries l
 		WHERE entry_type = 'usage_charge' AND ` + ledgerTimeClause + `
 	), ledger_totals AS (
 		SELECT user_id, model, sum(ledger_tokens)::bigint ledger_tokens,
+			COALESCE(sum(original_cost_usd), 0)::text original_cost_usd,
 			COALESCE(sum(actual_cost_usd), 0)::text actual_cost_usd,
 			COALESCE(sum(charged_usd), 0)::text charged_usd,
 			COALESCE(sum(uncovered_usd), 0)::text uncovered_usd,
@@ -528,6 +541,7 @@ func (s *Store) GlobalUsage(ctx context.Context, from, until time.Time, model st
 			COALESCE(u.output_tokens, 0)::bigint output_tokens,
 			COALESCE(u.reasoning_tokens, 0)::bigint reasoning_tokens,
 			COALESCE(l.ledger_tokens, 0)::bigint ledger_tokens,
+			COALESCE(l.original_cost_usd, '0') original_cost_usd,
 			COALESCE(l.actual_cost_usd, '0') actual_cost_usd,
 			COALESCE(l.charged_usd, '0') charged_usd,
 			COALESCE(l.uncovered_usd, '0') uncovered_usd,
@@ -541,7 +555,7 @@ func (s *Store) GlobalUsage(ctx context.Context, from, until time.Time, model st
 		COALESCE(c.cached_input_tokens, 0), COALESCE(c.cache_write_tokens, 0),
 		COALESCE(c.cache_write_5m_tokens, 0), COALESCE(c.cache_write_1h_tokens, 0),
 		COALESCE(c.output_tokens, 0), COALESCE(c.reasoning_tokens, 0),
-		COALESCE(c.actual_cost_usd, '0'), COALESCE(c.charged_usd, '0'),
+		COALESCE(c.original_cost_usd, '0'), COALESCE(c.actual_cost_usd, '0'), COALESCE(c.charged_usd, '0'),
 		COALESCE(c.uncovered_usd, '0'), COALESCE(c.ledger_tokens, 0), COALESCE(c.self_use_usd, '0')
 	FROM users u LEFT JOIN combined c ON c.user_id = u.id
 	WHERE u.status <> 'pending'
@@ -558,7 +572,7 @@ func (s *Store) GlobalUsage(ctx context.Context, from, until time.Time, model st
 			&value.UserID, &value.Username, &value.DisplayName, &value.Model,
 			&value.RequestCount, &value.InputTokens, &value.CachedInputTokens,
 			&value.CacheWriteTokens, &value.CacheWrite5mTokens, &value.CacheWrite1hTokens, &value.OutputTokens, &value.ReasoningTokens,
-			&value.ActualCostUSD, &value.ChargedUSD, &value.UncoveredUSD,
+			&value.OriginalCostUSD, &value.ActualCostUSD, &value.ChargedUSD, &value.UncoveredUSD,
 			&value.LedgerTokens, &value.SelfUseUSD,
 		); err != nil {
 			return nil, fmt.Errorf("scan global usage: %w", err)
@@ -610,7 +624,8 @@ func (s *Store) GlobalPricingBreakdown(ctx context.Context, from, until time.Tim
 	for rows.Next() {
 		var value GlobalPricingBreakdownRow
 		if err := rows.Scan(&value.Dimension, &value.Value, &value.RequestCount,
-			&value.CacheWriteTokens, &value.CacheWrite5mTokens, &value.CacheWrite1hTokens, &value.ActualCostUSD); err != nil {
+			&value.CacheWriteTokens, &value.CacheWrite5mTokens, &value.CacheWrite1hTokens,
+			&value.OriginalCostUSD, &value.ChargedUSD, &value.ActualCostUSD); err != nil {
 			return nil, fmt.Errorf("scan global pricing breakdown: %w", err)
 		}
 		result = append(result, value)
@@ -622,32 +637,37 @@ func (s *Store) GlobalPricingBreakdown(ctx context.Context, from, until time.Tim
 }
 
 func globalPricingBreakdownSQL(base string) string {
-	return `WITH dimensions AS (
-		SELECT 'service_tier'::text dimension, pricing_service_tier::text value,
-			count(*)::bigint request_count,
+	// Compute the original price once per request, even if it has several
+	// fallback reasons in addition to its service tier and context class.
+	const metrics = `count(*)::bigint request_count,
 			COALESCE(sum(cache_write_tokens), 0)::bigint cache_write_tokens,
-			COALESCE(sum(cache_write_5m_tokens), 0)::bigint cache_write_5m_tokens, COALESCE(sum(cache_write_1h_tokens), 0)::bigint cache_write_1h_tokens,
-			COALESCE(sum(actual_cost_usd), 0)::text actual_cost_usd
-		FROM billing_ledger_entries WHERE ` + base + ` AND pricing_service_tier IS NOT NULL
+			COALESCE(sum(cache_write_5m_tokens), 0)::bigint cache_write_5m_tokens,
+			COALESCE(sum(cache_write_1h_tokens), 0)::bigint cache_write_1h_tokens,
+			COALESCE(sum(original_cost_usd), 0)::text original_cost_usd,
+			COALESCE(sum(charged_usd), 0)::text charged_usd,
+			COALESCE(sum(actual_cost_usd), 0)::text actual_cost_usd`
+	return `WITH priced AS (
+		SELECT pricing_service_tier, context_class, pricing_fallback_reason,
+			cache_write_tokens, cache_write_5m_tokens, cache_write_1h_tokens,
+			billing_original_cost_usd(l) AS original_cost_usd, charged_usd, actual_cost_usd
+		FROM billing_ledger_entries l WHERE ` + base + `
+	), dimensions AS (
+		SELECT 'service_tier'::text dimension, pricing_service_tier::text value, ` + metrics + `
+		FROM priced WHERE pricing_service_tier IS NOT NULL
 		GROUP BY pricing_service_tier
 		UNION ALL
-		SELECT 'context_class'::text, context_class::text, count(*)::bigint,
-			COALESCE(sum(cache_write_tokens), 0)::bigint,
-			COALESCE(sum(cache_write_5m_tokens), 0)::bigint, COALESCE(sum(cache_write_1h_tokens), 0)::bigint,
-			COALESCE(sum(actual_cost_usd), 0)::text
-		FROM billing_ledger_entries WHERE ` + base + ` AND context_class IS NOT NULL
+		SELECT 'context_class'::text, context_class::text, ` + metrics + `
+		FROM priced WHERE context_class IS NOT NULL
 		GROUP BY context_class
 		UNION ALL
-		SELECT 'fallback'::text, fallback.value::text, count(*)::bigint,
-			COALESCE(sum(cache_write_tokens), 0)::bigint,
-			COALESCE(sum(cache_write_5m_tokens), 0)::bigint, COALESCE(sum(cache_write_1h_tokens), 0)::bigint,
-			COALESCE(sum(actual_cost_usd), 0)::text
-		FROM billing_ledger_entries
+		SELECT 'fallback'::text, fallback.value::text, ` + metrics + `
+		FROM priced
 		CROSS JOIN LATERAL regexp_split_to_table(pricing_fallback_reason, ',') AS fallback(value)
-		WHERE ` + base + ` AND pricing_fallback_reason IS NOT NULL
+		WHERE pricing_fallback_reason IS NOT NULL
 		GROUP BY fallback.value
 	)
-	SELECT dimension, value, request_count, cache_write_tokens, cache_write_5m_tokens, cache_write_1h_tokens, actual_cost_usd
+	SELECT dimension, value, request_count, cache_write_tokens, cache_write_5m_tokens, cache_write_1h_tokens,
+		original_cost_usd, charged_usd, actual_cost_usd
 	FROM dimensions ORDER BY dimension, value`
 }
 

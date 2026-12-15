@@ -61,16 +61,17 @@ const codexAccounts = [
 ];
 
 const usageModels = {from: at(-24 * hour), until: at(1000), generated_at: at(1000), truncated: false,
-  total: {requests: 57, tokens: 1873400, charged_usd: "6.418200000000"},
+  total: {requests: 57, tokens: 1873400, original_cost_usd: "4.51", charged_usd: "6.418200000000"},
   models: [
-    {model: "gpt-5.6", requests: 31, errors: 1, in_progress: 0, tokens: 1204000, charged_usd: "3.912000000000"},
-    {model: "claude-sonnet-5", requests: 12, errors: 0, in_progress: 1, tokens: 402000, charged_usd: "1.640700000000"},
-    {model: "gpt-5.6-mini", requests: 9, errors: 0, in_progress: 0, tokens: 198000, charged_usd: "0.511500000000"},
-    {model: "gemini-3-pro", requests: 4, errors: 2, in_progress: 0, tokens: 69400, charged_usd: "0.354000000000"},
-    {model: "gpt-5.6-nano", requests: 1, errors: 0, in_progress: 0, tokens: 0, charged_usd: "0"},
+    {model: "gpt-5.6", requests: 31, errors: 1, in_progress: 0, tokens: 1204000, original_cost_usd: "2.1", charged_usd: "3.912000000000"},
+    {model: "claude-sonnet-5", requests: 12, errors: 0, in_progress: 1, tokens: 402000, original_cost_usd: "1.6", charged_usd: "1.640700000000"},
+    {model: "gpt-5.6-mini", requests: 9, errors: 0, in_progress: 0, tokens: 198000, original_cost_usd: "0.4", charged_usd: "0.511500000000"},
+    {model: "gemini-3-pro", requests: 4, errors: 2, in_progress: 0, tokens: 69400, original_cost_usd: "0.35", charged_usd: "0.354000000000"},
+    {model: "gpt-5.6-nano", requests: 1, errors: 0, in_progress: 0, tokens: 0, original_cost_usd: "0.06", charged_usd: "0"},
   ]};
 const usageRequests = Array.from({length: 4}, (_, index) => ({request_id: `req-${index}`, requested_at: at(-index * 17 * 60 * 1000),
   model: ["gpt-5.6", "claude-sonnet-5", "gpt-5.6-mini", "gemini-3-pro"][index], state: "completed", http_status: 200,
+  original_cost_usd: usageModels.models[index].original_cost_usd, charged_usd: usageModels.models[index].charged_usd,
   input_tokens: 1200 * (index + 1), output_tokens: 300, device_id: "", api_key_id: "", key_prefix: "cgk_v1_demo"}));
 
 const periodRefs = [{id: "period-2", starts_at: group.period_starts_at, ends_at: group.period_ends_at},
@@ -141,9 +142,14 @@ async function main() {
       if (url.pathname === "/admin/billing/plans") return send({plans: []});
       if (url.pathname === "/admin/billing/users") return send({users: [owner, member]});
       if (url.pathname === "/admin/model-catalog") return send({models: [{id: "gpt-5.6"}, {id: "claude-sonnet-5"}]});
-      if (url.pathname === "/admin/usage") return send({summary: {requests: 12, tokens: 345678, error_rate: 0.02}, requests: usageRequests});
+      if (url.pathname === "/admin/usage") return send({summary: {requests: 12, tokens: 345678, original_cost_usd: "4.45", charged_usd: "6.4182", error_rate: 0.02}, requests: usageRequests});
       if (url.pathname === "/admin/usage/models") return send(usageModels);
-      if (url.pathname === "/admin/usage/global") return send({summary: {usage: {tokens: 1234567, actual_cost_usd: "88.12", requests: 345}, active_users: 4, total_users: 9, pricing_coverage: 1}, rows: []});
+      if (url.pathname === "/admin/usage/global") {
+        const usage = {requests: 345, tokens: 1234567, priced_tokens: 1234567, unpriced_tokens: 0, original_cost_usd: "65.01", original_cost_cny: "455.07",
+          actual_cost_usd: "88.12", charged_usd: "87.02", charged_cny: "609.14", self_use_usd: "0.1", uncovered_usd: "1"};
+        return send({summary: {usage, active_users: 1, total_users: 1, pricing_coverage: 1}, pricing: {usd_cny_rate: "7"},
+          users: [{...member, usage, share: 1, pricing_status: "complete"}], breakdown: {service_tiers: [{value: "default", ...usage}]}});
+      }
       if (["/admin/upstream-accounts", "/admin/anthropic-accounts", "/admin/antigravity-accounts"].includes(url.pathname)) {
         return send({all: true, until: at(0), allocation_from: at(-24 * hour), allocation_until: at(0), quota_guard_safety_percent: 5,
           accounts: url.pathname === "/admin/upstream-accounts" ? codexAccounts : []});
@@ -255,10 +261,10 @@ async function main() {
     await quotaBar.locator(".share-bar-segment").first().hover();
     assert.match(await quotaBar.locator(".share-bar-detail").textContent(), /^Alice：本期群组支付 US\$24\.10，占群组额度 24\.1%，占已用 \d+\.\d%$/);
     const mainAccount = page.locator('.group-usage-account[data-account-id="0123456789abcdef"]');
-    assert.match(await mainAccount.textContent(), /总成本 US\$71\.30 · 群组成员 74\.2% · 非群组用户 25\.8%/);
+    assert.match(await mainAccount.textContent(), /原价合计 US\$71\.30 · 群组成员 74\.2% · 非群组用户 25\.8%/);
     const outside = mainAccount.locator('.share-bar-segment[data-tone="outside"]');
     await outside.click();
-    assert.match(await mainAccount.locator(".share-bar-detail").textContent(), /^非群组用户：在此账号本周期成本 US\$18\.40，占 25\.8%$/);
+    assert.match(await mainAccount.locator(".share-bar-detail").textContent(), /^非群组用户：在此账号本周期原价 US\$18\.40，占 25\.8%$/);
     const tones = await page.locator("#group-usage-body .share-bar").evaluateAll((bars) => bars.map((bar) => [...bar.querySelectorAll(".share-bar-segment")].map((node) => node.dataset.tone)));
     assert.equal(tones[1][0], tones[0][0], "Alice keeps one color across bars");
     // Selected accounts: 5-hour and weekly bars with the time each was read.
@@ -286,6 +292,7 @@ async function main() {
     await page.waitForFunction(() => document.getElementById("usage-models-time").dataset.state === "ready");
     assert.equal(await page.locator("#usage-details").isVisible(), false, "request list starts collapsed");
     assert.equal(reads.slice(usageStart).includes("/admin/usage"), false, "the request list is not read until expanded");
+    assert.equal(await page.locator("#usage-models-original").textContent(), "US$4.51");
     assert.equal(await page.locator("#usage-models-charged").textContent(), "≈US$6.42");
     assert.match(await page.locator("#usage-models-charged button").getAttribute("title"), /US\$6\.4182/);
     await page.locator("#usage-models-charged button").click();
@@ -301,6 +308,8 @@ async function main() {
     await capture("#usage-models-panel", "usage-models-desktop.png");
     await page.setViewportSize({width: 390, height: 844});
     await noOverflow("usage mobile");
+    const modelCosts = page.locator("#usage-model-rows tr").first().locator(".money-cell:visible");
+    assert.deepEqual(await modelCosts.allTextContents(), ["US$2.10", "US$3.912"]);
     await capture("#usage-models-panel", "usage-models-mobile.png");
     await page.setViewportSize({width: 1440, height: 1000});
     await page.locator("#usage-details-toggle").click();
@@ -310,6 +319,17 @@ async function main() {
     await capture('[data-section="usage"]', "usage-details-expanded-desktop.png");
     await page.locator("#usage-details-toggle").click();
     assert.equal(await page.locator("#usage-details").isVisible(), false);
+
+    await open("usage", owner, "await loadGlobalUsage(globalQueryFromForm());");
+    await page.locator("#global-tab").click();
+    await page.locator("#global-rows .user-drilldown").waitFor();
+    assert.deepEqual(await page.locator("#global-rows .money-cell").allTextContents(), ["US$65.01¥455.07", "US$87.02¥609.14"]);
+    for (const width of [1440, 390, 320]) {
+      await page.setViewportSize({width, height: 1000});
+      await noOverflow("global usage at " + width);
+      await capture("#global-usage", `usage-global-${width}.png`);
+    }
+    await page.setViewportSize({width: 1440, height: 1000});
 
     // Upstream accounts: the list states when its status and costs were read.
     await open("upstream-accounts", owner, 'byId("upstream-account-filter").elements.range.value = "all"; syncUpstreamAccountRange(); await loadUpstreamAccounts(upstreamAccountQueryFromForm());');

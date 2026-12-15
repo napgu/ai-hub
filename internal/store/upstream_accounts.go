@@ -302,7 +302,8 @@ func (s *Store) AttributeUsageRequest(ctx context.Context, requestID, accountID 
 // scope, including zero-use accounts, plus (for the platform) a nil-ID row
 // when unattributed usage exists. All-history mode
 // uses monthly aggregates before LiveFrom so detail retention cannot erase
-// request and token attribution; cost always comes from the immutable ledger.
+// request and token attribution. Cost uses the ledger's original prices
+// before model and channel multipliers for both platform and tenant accounts.
 func (s *Store) SummarizeUpstreamAccounts(ctx context.Context, filter UpstreamAccountSummaryFilter) ([]UpstreamAccountSummary, error) {
 	var usageSource, ledgerTimeClause string
 	var args []any
@@ -361,8 +362,8 @@ func (s *Store) SummarizeUpstreamAccounts(ctx context.Context, filter UpstreamAc
 		FROM usage_source GROUP BY upstream_account_id
 	), ledger_totals AS (
 		SELECT upstream_account_id,
-			COALESCE(sum(actual_cost_usd), 0::numeric)::text equivalent_cost_usd
-		FROM billing_ledger_entries
+			COALESCE(sum(billing_original_cost_usd(l)), 0::numeric)::text equivalent_cost_usd
+		FROM billing_ledger_entries l
 		WHERE entry_type = 'usage_charge' AND ` + ledgerTimeClause + `
 		GROUP BY upstream_account_id
 	), dimensions AS (

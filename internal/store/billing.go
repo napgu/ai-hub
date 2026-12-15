@@ -2346,6 +2346,14 @@ func settleBillingTx(ctx context.Context, tx *sql.Tx, requestID string, at time.
 	if err != nil {
 		return BillingReservation{}, fmt.Errorf("calculate request cost: %w", err)
 	}
+	// Keep the exact pre-allocation price. costRemaining already includes
+	// the model factor but has not been rounded or touched by any channel.
+	// Dividing after settlement would lose both precision and split funding.
+	factor, err := billingRat(reservation.PricingMultiplier)
+	if err != nil || factor.Sign() <= 0 {
+		return BillingReservation{}, fmt.Errorf("invalid reserved pricing multiplier: %w", ErrInvalid)
+	}
+	originalCost := new(big.Rat).Quo(costRemaining, factor).FloatString(decimal.AmountScale)
 	if tokenPricingV2 {
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE usage_requests SET cache_write_tokens = $2,
@@ -2651,11 +2659,11 @@ func settleBillingTx(ctx context.Context, tx *sql.Tx, requestID string, at time.
 			 pricing_fallback_reason, upstream_account_id, group_id, group_period_id, pricing_multiplier,
 			 group_charged_usd, personal_charged_usd,
 			 cache_write_5m_tokens, cache_write_1h_tokens, cache_write_ttl_present,
-			 applied_cache_write_5m_usd_per_million, applied_cache_write_1h_usd_per_million, transaction_snapshot)
+			 applied_cache_write_5m_usd_per_million, applied_cache_write_1h_usd_per_million, transaction_snapshot, original_cost_usd)
 		VALUES ($1,'usage_charge',$2::numeric,-$3::numeric,$4::numeric,$5,$6,$7,$8,$9,
 			$2::numeric,$10::numeric,$11::numeric,'request usage charge',$12,
 			$13,$14,$15,$16,$17,$18,$19,$20,$21,$22::date,$23::numeric,$24::numeric,
-			$25::numeric,$26::numeric,$27,$28,$29,$30,$31::numeric,$32::numeric,$33::numeric,$34,$35,$36,$37::numeric,$38::numeric,$39::jsonb)`,
+			$25::numeric,$26::numeric,$27,$28,$29,$30,$31::numeric,$32::numeric,$33::numeric,$34,$35,$36,$37::numeric,$38::numeric,$39::jsonb,$40::numeric)`,
 		reservation.UserID, cost, cashCharged, balanceAfter, requestID, reservation.Model,
 		inputTokens, cachedTokens, outputTokens, charged, remaining, at,
 		ledgerRequestedAt, ledgerActualModel, ledgerCacheWriteTokens, ledgerCacheWriteMode,
@@ -2663,7 +2671,7 @@ func settleBillingTx(ctx context.Context, tx *sql.Tx, requestID string, at time.
 		reservation.PricingRuleVersion, ledgerCatalog, ledgerAppliedInput, ledgerAppliedCached,
 		ledgerAppliedCacheWrite, ledgerAppliedOutput, ledgerFallback,
 		valueOrNil(upstreamAccountID.String), reservation.GroupID, reservation.GroupPeriodID, reservation.PricingMultiplier,
-		groupCharged, personalCharged, observedWrite5m, observedWrite1h, observedTTL, appliedWrite5m, appliedWrite1h, ledgerSnapshot); err != nil {
+		groupCharged, personalCharged, observedWrite5m, observedWrite1h, observedTTL, appliedWrite5m, appliedWrite1h, ledgerSnapshot, originalCost); err != nil {
 		return BillingReservation{}, mapDBError("record usage billing ledger", err)
 	}
 	if reservation.FundingRuleVersion == 1 && reservation.GroupPeriodID != nil {

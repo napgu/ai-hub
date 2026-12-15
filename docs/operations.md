@@ -197,8 +197,9 @@ cost = (ordinary * input_price
 若 GPT-6 或 GPT-5.6 响应没有给出 cache-write 字段，结算会把全部非缓存输入视为
 缓存写入，
 记录 `missing_cache_write_tokens`。`reasoning_tokens` 已包含在 output 中，不能再次
-计费。以上 `cost` 是尚未舍入的基础费用，最终金额为
-`round_half_away_from_zero(cost × pricing_multiplier, 12)`。
+计费。以上 `cost` 是尚未舍入的基础费用。原价单独舍入到 12 位小数。结算将未舍入的
+`cost × pricing_multiplier` 分摊给资金来源，只有官方套餐承担的份额再乘对应渠道倍率。
+每个来源实际扣款保留 12 位小数。
 基础费用和各 Token 类别不得提前舍入；v1 三价和 v2 所有服务层、上下文及兜底价格
 遵循同一规则。倍率默认 `1`，最终金额保留 12 位小数。
 
@@ -210,7 +211,14 @@ ledger，修改当前价格 JSON 或管理页面覆盖价不会改变历史 USD�
 日/月聚合。接口中的 `estimated_usd` 是 `actual_cost_usd` 的兼容别名，另有
 `charged_usd` 和 `uncovered_usd`。CNY 只按当前配置的固定汇率换算 ledger USD。
 
-界面和接口中的金额称为“API Token 等价成本”，按对应供应商 API 价格计算。
+迁移 `0074_original_cost.sql` 为新用量流水增加 `original_cost_usd`，保留既有账本金额。
+概览和使用统计同时返回原价与实扣，全员统计另有 `original_cost_cny` 和 `charged_cny`。
+按时间核对原价可对 `usage_charge` 行汇总 `billing_original_cost_usd(l)`，其中 `l` 为
+`billing_ledger_entries` 的表别名。历史 v2 按当次用量、实际应用的单价和缓存规则还原，
+v1 读取对应结算预留。缺少预留的导入记录按渠道分摊金额和模型倍率反推，可能有舍入误差。
+历史搜索按成功时的单价计入。若渠道折扣使旧搜索实扣和成本都舍入为零，且请求明细已清理，
+无法区分失败和成功，按零计。新流水直接保存原价，不受该限制。
+群组账号池的用量构成按原价划分。群组支付占比仍为群组实付除以账号账本总成本，二者均含适用倍率。
 上游使用 ChatGPT Plus/Pro OAuth、Antigravity 或 Claude 订阅，等价成本不代表实际订阅账单；
 `codex-auto-review` 零价与保守兜底属于本地策略。订阅费、工具、区域、Batch、
 Ultrafast、税费和基础设施成本均不在范围内。Codex 价格及缓存语义见
@@ -591,7 +599,7 @@ Owner 在“群组额度”创建或编辑群组时，可设置“单个成员�
 群组 API 的 `member_limit_usd` 是可空十进制字符串；创建省略或传 `null` 表示
 不限，编辑省略保留现值、传 `null` 清除。用量流水显示 `group_charged_usd`、
 `personal_charged_usd` 及未覆盖费用，`charged_usd` 继续表示总已覆盖金额。
-核账时检查 `actual_cost_usd = group_charged_usd + personal_charged_usd + uncovered_usd`。
+非自用请求核账时检查 `actual_cost_usd = group_charged_usd + personal_charged_usd + uncovered_usd`。
 
 群组 API 的可选 `period_count` 在创建省略时取 `1`，编辑省略时保留；拒绝
 `null`、非整数及超范围值。列表、详情及个人账务 `group` 摘要返回总周期数
@@ -1587,7 +1595,7 @@ OAuth 文件，也不会反推迁移前请求；旧明细、聚合和 ledger 的
    账号”视图应只显示 `a***@example.com` 形式的邮箱，并能按按钮实时查询固定
    ChatGPT 用量地址；异常 JSON、超时、重认证和上游字段变化只能让即时额度查询
    失败，不得影响代理请求。
-6. 用两个以上账号验证新会话按近 24 小时费用和系数分配（例如 5、20 对应
+6. 用两个以上账号验证新会话按近 24 小时原价和系数分配（例如 5、20 对应
    20%、80% 参考目标）、同一会话一小时粘滞、账号不可用时重新绑定，
    以及普通和 SSE 请求都只归因到最终成功账号。未知或缺失归因头必须进入“未归因”，
    不得伪造账号关联；非 Owner 和跨站额度请求必须拒绝。
@@ -1628,7 +1636,7 @@ Responses 冒烟。公网 `/internal` 与 `/internal/*` 必须返回
 Owner 在“上游账号”页设置系数，配置与审计在同一事务保存。
 系数 5、20 表示当前候选中的目标费用占比为 20%、80%。每次新分配选择
 `目标占比 × 候选总费用 − 本账号费用` 最大的账号；并列或全无历史费用时，
-按系数随机选择。费用来自账本已结算 `actual_cost_usd`，跨用户、模型汇总；
+按系数随机选择。两条调度路径按已结算请求的原价跨用户、模型汇总，不含模型和渠道倍率。
 请求时间在 `[当前时间−24h, 当前时间)`，老记录缺少请求时间时用账本创建时间。
 不会预占费用或计入进行中请求，并发新会话短时集中属于预期行为。
 
@@ -1731,8 +1739,8 @@ reservation、ledger 的 `pricing_multiplier NUMERIC(30,12) NOT NULL DEFAULT 1`�
 4. 使用已开启二次验证的 Owner 账号，验证身份后在测试模型保存一个倍率。检查
    `billing.model_multiplier_updated` 审计记录中的模型、旧/新倍率、操作者、原因
    和 operation ID。在不同实例请求该模型，确认新 reservation 和 usage ledger
-   的倍率一致，个人扣费、群组额度、费用报表及上游账号近 24 小时分配金额包含
-   倍率。旧请求和历史报表不应被重算。
+   的倍率一致，个人扣费、群组额度及实际扣款包含适用倍率。上游账号近 24 小时分配
+   和用量报表中的原价均不含倍率。旧请求和历史报表不应被重算。
 5. 倍率恢复为 `1` 是一次新的、有原因和 operation ID 的管理操作，只影响后续
    准入请求。如需回滚程序，必须使用升级前备份和对应镜像；不能直接在已迁移数据库
    上重新运行旧程序。备份恢复会丢弃备份之后的业务数据，应按既有恢复流程处理。
@@ -1838,12 +1846,11 @@ SSO 验证窗口及同标签页再验证。可选 `OIDC_AUTHORIZATION_URL` 只�
    停用立即返回 `403 key_disabled`、重新启用恢复、永久删除后列表和新认证均不可见；
    升级环境还应确认迁移前 Key 显示为不可查看。关闭查看弹窗和退出登录后页面不得
    保留 Key 明文。
-6. 以 Owner 检查全员使用统计：目录/汇率日期正确，USD 等于不可变 ledger 合计，
-   `actual_cost_usd = charged_usd + uncovered_usd`，`estimated_usd` 与
+6. 以 Owner 检查全员使用统计，核对目录和汇率日期、原价及实际扣款两项合计。
+   `actual_cost_usd = charged_usd + uncovered_usd + self_use_usd`，`estimated_usd` 与
    `actual_cost_usd` 相同。分别核对服务层、短/长上下文、cache-write Token 和
    兜底原因；修改测试环境当前价格 JSON 后，历史 ledger USD 必须不变。未配置
-   模型必须在转发前返回 `model_pricing_not_found`。确认所有金额均标为
-   “API Token 等价成本”，没有呈现为上游实际订阅账单。
+   模型必须在转发前返回 `model_pricing_not_found`。确认原价和实际扣款均有清晰标注。
 7. 在“模型权限”中验证新用户默认值与已有用户批量操作互不追溯；禁用一个测试用户
    后，其下一次请求必须在 usage、配额、账务预留和 sidecar 调用前返回
    `model_not_allowed`。`/v1/models` 必须同时受用户权限和 Key 白名单过滤。

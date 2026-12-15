@@ -29,8 +29,9 @@ type SetUpstreamAccountAllocationWeightParams struct {
 }
 
 // UpstreamAccountAllocation contains rolling usage independently of the
-// historical dashboard interval. Shares are decimal fractions, not percents.
-// CostShare includes spending on unavailable and zero-weight accounts;
+// historical dashboard interval. CostUSD and CostShare use the original
+// price before model and channel multipliers. Shares are decimal fractions.
+// CostShare includes usage on unavailable and zero-weight accounts;
 // TargetShare is a reference over currently available positive-weight accounts.
 type UpstreamAccountAllocation struct {
 	AccountID        string
@@ -93,8 +94,18 @@ func (s *Store) SetUpstreamAccountAllocationWeight(ctx context.Context, params S
 	return result, nil
 }
 
+// Both platform and pre-authorized layer selection compare original prices
+// over the same [at-24h, at) window, independent of how requests were funded.
+const upstreamCandidateCostJoin = `LEFT JOIN LATERAL (
+			SELECT COALESCE(sum(billing_original_cost_usd(e)), 0::numeric)::text cost
+			FROM billing_ledger_entries e
+			WHERE e.entry_type = 'usage_charge' AND e.upstream_account_id = a.id
+			  AND COALESCE(e.usage_requested_at, e.created_at) >= $1
+			  AND COALESCE(e.usage_requested_at, e.created_at) < $2
+		) l ON true`
+
 // SelectUpstreamAccount uses one PostgreSQL statement/snapshot for preferences
-// and settled costs. The sidecar owns model support and live availability; a
+// and original costs. The sidecar owns model support and live availability; a
 // never-synchronized candidate therefore has weight one and no historical cost,
 // but is denied for users restricted to selected accounts.
 // Selection does not create placeholders, attribution, or reservations.
@@ -133,13 +144,7 @@ func (s *Store) SelectUpstreamAccount(ctx context.Context, userID string, candid
 		SELECT c.id, COALESCE(a.allocation_weight, 1), COALESCE(l.cost, '0')
 		FROM candidates c
 		LEFT JOIN upstream_accounts a ON a.id = c.id
-		LEFT JOIN LATERAL (
-			SELECT COALESCE(sum(actual_cost_usd), 0::numeric)::text cost
-			FROM billing_ledger_entries
-			WHERE entry_type = 'usage_charge' AND upstream_account_id = a.id
-			  AND COALESCE(usage_requested_at, created_at) >= $1
-			  AND COALESCE(usage_requested_at, created_at) < $2
-		) l ON true
+		`+upstreamCandidateCostJoin+`
 		WHERE EXISTS(SELECT 1 FROM users WHERE id=$3::uuid AND status='active')
 		  AND (a.id IS NULL OR a.provider=`+providerArg+`)
 		  AND (a.id IS NULL OR a.access_mode='shared' OR EXISTS(SELECT 1 FROM upstream_account_users u WHERE u.upstream_account_id=a.id AND u.user_id=$3::uuid))
@@ -260,7 +265,7 @@ func (s *Store) ListUpstreamAccountAllocations(ctx context.Context, at time.Time
 		SELECT a.id, a.allocation_weight,
 			CASE WHEN a.status = 'available' AND NOT `+upstreamQuotaGuardHeld("a.id", "$2")+`
 				THEN 'available' ELSE 'unavailable' END status,
-			COALESCE(sum(l.actual_cost_usd), 0::numeric) cost
+			COALESCE(sum(billing_original_cost_usd(l)), 0::numeric) cost
 		FROM upstream_accounts a
 		LEFT JOIN billing_ledger_entries l ON l.upstream_account_id = a.id
 			AND l.entry_type = 'usage_charge'

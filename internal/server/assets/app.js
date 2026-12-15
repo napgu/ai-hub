@@ -1396,13 +1396,13 @@ function selectUpstreamAccountProvider(section) {
   for (const [id, nodes] of upstreamAccountHelp) byId(id).replaceChildren(...nodes.map((node) => node.cloneNode(true)));
   if (provider === "antigravity") {
     byId("upstream-account-control-help").textContent = "账号状态：手动禁用后停止接收新请求，直到 Owner 重新启用；已开始的请求继续执行。上游返回 429 时账号进入约 60 秒的限流冷却，随后自动重试。重新启用只恢复手动开关，不会跳过冷却或修复失效的登录凭据。";
-    byId("upstream-allocation-help").textContent = "请求轮换：按近 24 小时已结算费用逐步接近系数比例，默认系数为 1。设为 0 后停止接收新请求，已开始的请求继续执行。参考目标按当前启用账号计算；实际分配会根据当前模型、使用权限和实时可用账号重算。费用包含请求模型倍率，跨用户、跨模型汇总，不计进行中请求。";
+    byId("upstream-allocation-help").textContent = "请求轮换：按近 24 小时已结算请求的原价分配，使各账号的原价占比逐步接近系数比例，默认系数为 1。设为 0 后停止接收新请求，已开始的请求继续执行。参考目标按当前启用账号计算；实际分配会根据当前模型、使用权限和实时可用账号重算。原价跨用户、跨模型汇总，不含模型和渠道倍率。";
     byId("upstream-concurrency-limit-help").textContent = "并发对话数量：新 OAuth 登录账号默认上限为 3，API Key 供应商默认上限为 10000。同一 API Key、同一对话的重叠请求在同一账号共享一个名额，最后一个请求结束后立即释放。根据 AGY Gemini 请求中的对话标记识别；标题等无法识别对话的请求各占一个名额。不同 API Key 分别计数。所有可用账号都无法接收新对话时返回 429。降低上限不会中断已开始的请求，活跃对话仍可追加请求；停用账号或将系数设为 0 后停止接收后续请求。Gateway 自身的请求级并发仍按每个请求计数。";
-    byId("upstream-quota-warning").textContent = "额度说明：Antigravity 暂不提供精确的剩余额度百分比或额度重置时间，当前不支持即时额度查询。本地请求、Token、费用统计及限流冷却状态仍可查看；限流冷却结束后自动重试，若上游仍限流则再次冷却。";
+    byId("upstream-quota-warning").textContent = "额度说明：Antigravity 暂不提供精确的剩余额度百分比或额度重置时间，当前不支持即时额度查询。本地请求、Token、原价统计及限流冷却状态仍可查看；限流冷却结束后自动重试，若上游仍限流则再次冷却。";
   }
   if (provider === "anthropic") {
     byId("upstream-account-control-help").textContent = "手动禁用后停止接收新请求，已开始的请求继续执行。Claude 限流后按上游窗口进入冷却并自动恢复；重新启用不会跳过冷却或修复凭据。";
-    byId("upstream-allocation-help").textContent = "按近 24 小时已结算费用逐步接近权重比例。设为 0 后停止接收新请求，已开始的请求继续执行。实际分配同时检查模型、用户授权和账号可用状态。";
+    byId("upstream-allocation-help").textContent = "按近 24 小时已结算请求的原价分配，使各账号的原价占比逐步接近权重比例。原价不含模型和渠道倍率。设为 0 后停止接收新请求，已开始的请求继续执行。实际分配同时检查模型、用户授权和账号可用状态。";
     byId("upstream-concurrency-limit-help").textContent = "同一 API Key 的同一会话及其子代理按会话亲和调度。同会话重叠请求共享账号名额；无法识别会话的请求独占名额。降低上限不会中断已开始的请求。";
     byId("upstream-quota-warning").textContent = "显示 CPA 从 Claude 响应观测到的五小时、七天额度窗口和冷却状态，并标明观测时间。刷新状态只读取最新快照；未观测到的额度、重置时间和套餐显示未知。冷却后按上游逻辑自动恢复。";
   }
@@ -1416,7 +1416,7 @@ function selectUpstreamAccountProvider(section) {
   }
   byId("upstream-account-period").textContent = "—";
   setQuotaFreshness("upstream-account-list-time", null);
-  byId("upstream-allocation-period").textContent = "近 24 小时费用独立于历史统计筛选；费用占比以所有已归因账号费用为分母。";
+  byId("upstream-allocation-period").textContent = "近 24 小时原价独立于历史统计筛选。原价占比以所有已归因账号的原价合计为分母。";
   byId("upstream-account-list").replaceChildren(emptyState("正在加载账号和本地统计…"));
   byId("upstream-account-unattributed")?.replaceChildren();
   const matchCount = byId("upstream-account-match-count");
@@ -1671,7 +1671,7 @@ function handleUnauthorized() {
   byId("role").textContent = "—";
   for (const id of [
     "metric-requests", "metric-tokens", "metric-errors", "metric-active-keys",
-    "metric-global-tokens", "metric-global-cost", "usage-requests", "metric-cache",
+    "usage-requests", "metric-cache",
     "metric-ttft", "metric-duration", "billing-cash-balance",
   ]) byId(id).textContent = "—";
   byId("resource-summary").replaceChildren();
@@ -1704,7 +1704,7 @@ function handleUnauthorized() {
   resetUsageIdentity();
   hide("upstream-account-loading");
   byId("upstream-account-period").textContent = "—";
-  byId("upstream-allocation-period").textContent = "近 24 小时费用独立于历史统计筛选；费用占比以所有已归因账号费用为分母。";
+  byId("upstream-allocation-period").textContent = "近 24 小时原价独立于历史统计筛选。原价占比以所有已归因账号的原价合计为分母。";
   byId("upstream-account-list").setAttribute("aria-busy", "false");
   byId("upstream-account-list").replaceChildren(emptyState("登录后加载上游账号。"));
   for (const id of ["devices", "projects", "keys", "passkeys"]) {
@@ -2369,7 +2369,8 @@ function resetOverview() {
   dashboardEntry = 0;
   dashboardScroll.clear();
   overviewSnapshots = {};
-  for (const id of ["overview-cash", "metric-requests", "metric-tokens", "metric-errors", "metric-global-tokens", "metric-global-cost"]) {
+  for (const id of ["overview-cash", "metric-requests", "metric-tokens", "metric-errors", "metric-original", "metric-charged",
+    "metric-global-tokens", "metric-global-original", "metric-global-charged"]) {
     byId(id).textContent = "—";
   }
   for (const id of ["overview-subscriptions", "overview-recent-requests", "overview-codex-accounts", "overview-antigravity-accounts", "overview-anthropic-accounts", "global-overview", "alert-summary"]) {
@@ -2377,7 +2378,7 @@ function resetOverview() {
     byId(id).setAttribute("aria-busy", "false");
   }
   overviewBillingSequence++;
-  for (const id of ["overview-billing-updated", "overview-subscriptions-updated", "overview-usage-updated", "overview-global-updated", "overview-alerts-updated", "overview-next-expiry", "metric-global-coverage"]) {
+  for (const id of ["overview-billing-updated", "overview-subscriptions-updated", "overview-usage-updated", "overview-global-updated", "overview-alerts-updated", "overview-next-expiry"]) {
     byId(id).textContent = "—";
   }
 }
@@ -2427,6 +2428,8 @@ async function loadOverviewBilling() {
 
 function renderOverviewUsage(result) {
   const summary = result.summary || {};
+  byId("metric-original").replaceChildren(moneySummary(summary.original_cost_usd));
+  byId("metric-charged").replaceChildren(moneySummary(summary.charged_usd));
   byId("metric-requests").textContent = summary.requests == null ? "数据不可用" : formatInteger(summary.requests);
   byId("metric-tokens").textContent = summary.tokens == null ? "—" : formatInteger(summary.tokens);
   byId("metric-errors").textContent = summary.error_rate == null ? "数据不可用" : formatPercent(summary.error_rate);
@@ -2501,6 +2504,8 @@ async function loadOverview() {
     loadOverviewBilling(),
     snapshot("usage", `/admin/usage?${overviewPeriodQuery()}`, "overview-recent-requests", renderOverviewUsage, (error) => {
       renderOnboarding();
+      byId("metric-original").textContent = "—";
+      byId("metric-charged").textContent = "—";
       byId("metric-requests").textContent = "加载失败";
       byId("metric-tokens").textContent = "—";
       byId("metric-errors").textContent = "—";
@@ -2515,8 +2520,8 @@ async function loadOverview() {
       byId("overview-global-updated").textContent = `全员本月 · ${overviewUpdated()}`;
     }, (error) => {
       byId("metric-global-tokens").textContent = "加载失败";
-      byId("metric-global-cost").textContent = "—";
-      byId("metric-global-coverage").textContent = "计价覆盖：数据不可用";
+      byId("metric-global-original").textContent = "—";
+      byId("metric-global-charged").textContent = "—";
       byId("overview-global-updated").textContent = "全员本月数据不可用";
       byId("global-overview").replaceChildren(emptyState(friendlyError(error)));
     }));
@@ -9612,7 +9617,7 @@ function renderCleanedHistory(cutoff) {
 
 function resetPersonalUsageSummary(value = "—", busy = false) {
   for (const id of [
-    "usage-requests", "usage-tokens", "usage-charged-usd", "metric-cache",
+    "usage-requests", "usage-tokens", "usage-original-usd", "usage-charged-usd", "metric-cache",
     "metric-cache-write", "metric-ttft", "metric-duration",
   ]) byId(id).textContent = value;
   byId("metric-cache-write-detail").textContent = "已观测缓存写入 TTL 分项";
@@ -9763,6 +9768,7 @@ function renderPersonalUsage(result, otherUser = false) {
   const summary = result.summary || {};
   byId("usage-requests").textContent = formatInteger(summary.requests);
   byId("usage-tokens").textContent = formatInteger(summary.tokens);
+  byId("usage-original-usd").replaceChildren(moneySummary(summary.original_cost_usd, "USD"));
   byId("usage-charged-usd").replaceChildren(moneySummary(summary.charged_usd, "USD"));
   byId("metric-cache").textContent = formatPercent(summary.cache_rate);
   byId("metric-cache-write").textContent = formatInteger(summary.cache_write_tokens);
@@ -9814,7 +9820,10 @@ function renderPersonalUsage(result, otherUser = false) {
       element("td", {}, element("span", {text: formatInteger(inputTokens + outputTokens)}),
         ...(String(field(request, "model", "Model") || "").startsWith("claude-") ? [element("small", {text: field(request, "cache_write_ttl_present", "CacheWriteTTLPresent") === true
           ? `缓存写入：5 分钟 ${formatInteger(field(request, "cache_write_5m_tokens", "CacheWrite5mTokens"))} · 1 小时 ${formatInteger(field(request, "cache_write_1h_tokens", "CacheWrite1hTokens"))}`
-          : "缓存写入 TTL 分项：未知"})] : [])),
+          : "缓存写入 TTL 分项：未知"})] : []),
+        element("details", {className: "usage-cost-details"}, element("summary", {text: "费用明细"}),
+          element("small", {text: `原价 ${formatUSD(request.original_cost_usd)}`}),
+          element("small", {text: `实际扣款 ${formatUSD(request.charged_usd)}`}))),
     );
     if (state?.user?.role === "owner") tr.append(requestUpstreamCell(request));
     return responsiveRecordRow(tr, [0, 4, 5], ["时间", "设备", "Key", "项目", "模型", "状态", "HTTP", "Token", "上游账号"]);
@@ -9830,10 +9839,10 @@ function usageModelsQuery() {
 }
 
 function resetUsageModels(message = "正在加载…") {
-  for (const id of ["usage-models-charged", "usage-models-requests", "usage-models-tokens", "usage-models-count"]) byId(id).textContent = "—";
+  for (const id of ["usage-models-original", "usage-models-charged", "usage-models-requests", "usage-models-tokens", "usage-models-count"]) byId(id).textContent = "—";
   byId("usage-models-period").textContent = "统计区间：—";
   byId("usage-models-share").replaceChildren();
-  byId("usage-model-rows").replaceChildren(tableMessage(5, message));
+  byId("usage-model-rows").replaceChildren(tableMessage(6, message));
 }
 
 function usageModelCharge(model) {
@@ -9846,11 +9855,16 @@ let usageModelsExpanded = false;
 function renderUsageModels(result, receivedAt = new Date()) {
   const models = (Array.isArray(result?.models) ? result.models : []).filter((model) => model && typeof model === "object");
   const total = result?.total || {};
-  const totalCharge = total.charged_usd != null && decimalUnits(total.charged_usd) != null
-    ? String(total.charged_usd) : result?.truncated ? null : sumDecimals(models.map(usageModelCharge));
+  const totalAmount = (key) => {
+    if (total[key] != null && decimalUnits(total[key]) != null) return String(total[key]);
+    if (result?.truncated || models.some((model) => model[key] == null)) return null;
+    return sumDecimals(models.map((model) => model[key]));
+  };
+  const totalCharge = totalAmount("charged_usd");
   const scale = Number(totalCharge) || 0;
   setQuotaFreshness("usage-models-time", receivedAt);
   byId("usage-models-period").textContent = `统计区间：${formatDataTime(result?.from, "—")} — ${formatDataTime(result?.until, "—")}`;
+  byId("usage-models-original").replaceChildren(moneySummary(totalAmount("original_cost_usd")));
   byId("usage-models-charged").replaceChildren(moneySummary(totalCharge));
   byId("usage-models-requests").textContent = formatInteger(total.requests ?? models.reduce((sum, model) => sum + Number(model.requests || 0), 0));
   byId("usage-models-count").textContent = `${formatInteger(models.length)} 个模型${result?.truncated ? "（仅列出前 200 个）" : ""}`;
@@ -9859,10 +9873,10 @@ function renderUsageModels(result, receivedAt = new Date()) {
     .map((model) => ({key: model.model, label: model.model || "未知模型", value: Number(usageModelCharge(model)), exact: usageModelCharge(model), amount: formatUSD(usageModelCharge(model))}));
   const shown = foldShareItems(charged, {otherLabel: "其他模型"});
   const slots = shareSlots(shown.filter((item) => item.key !== "__other__").map((item) => item.key));
-  byId("usage-models-share").replaceChildren(shareBar({label: "各模型实际扣款占比", items: shown, slots, emptyText: models.length ? "最近 24 小时的请求尚无已结算扣款。" : "最近 24 小时没有请求。"}));
+  byId("usage-models-share").replaceChildren(shareBar({label: "各模型实际扣款占比", hint: "悬停或点击色块查看各模型的实际扣款和占比", items: shown, slots, emptyText: models.length ? "最近 24 小时的请求尚无已结算扣款。" : "最近 24 小时没有请求。"}));
   const tbody = byId("usage-model-rows");
   if (!models.length) {
-    tbody.replaceChildren(tableMessage(5, "最近 24 小时没有请求记录。"));
+    tbody.replaceChildren(tableMessage(6, "最近 24 小时没有请求记录。"));
     return;
   }
   const rows = models.map((model) => {
@@ -9871,6 +9885,7 @@ function renderUsageModels(result, receivedAt = new Date()) {
     const notes = [model.errors ? `${formatInteger(model.errors)} 个失败` : "", model.in_progress ? `${formatInteger(model.in_progress)} 个进行中` : ""].filter(Boolean).join(" · ");
     return element("tr", {},
       element("td", {}, element("span", {className: "usage-model-name"}, element("span", {className: "usage-model-swatch", dataset: {tone: slots.get(model.model) || "other"}, attributes: {"aria-hidden": "true"}}), element("code", {text: model.model || "未知模型"}))),
+      element("td", {className: "money-cell", text: formatUSD(model.original_cost_usd)}),
       element("td", {className: "money-cell", text: formatUSD(charge)}),
       element("td", {className: "usage-model-share"}, element("span", {text: formatSharePercent(Number(charge), scale)}),
         element("progress", {className: "subscription-progress", attributes: {value: share.toFixed(2), max: 100, "aria-label": `${model.model || "未知模型"}扣款占比`}})),
@@ -9892,7 +9907,7 @@ function renderUsageModels(result, receivedAt = new Date()) {
   };
   toggle.addEventListener("click", () => { usageModelsExpanded = !usageModelsExpanded; sync(); });
   sync();
-  tbody.replaceChildren(...rows, element("tr", {className: "usage-models-more"}, element("td", {attributes: {colspan: "5"}}, toggle)));
+  tbody.replaceChildren(...rows, element("tr", {className: "usage-models-more"}, element("td", {attributes: {colspan: "6"}}, toggle)));
 }
 
 async function loadUsageModels() {
@@ -9961,7 +9976,7 @@ function resetUsageIdentity() {
   resetUsageModels("进入使用统计后加载模型用量。");
   setQuotaFreshness("usage-models-time", null);
   clearGlobalUsageSummary();
-  byId("global-rows").replaceChildren(tableMessage(6, "登录后加载全员汇总。"));
+  byId("global-rows").replaceChildren(tableMessage(7, "登录后加载全员汇总。"));
 }
 
 async function loadPersonalUsage(query) {
@@ -10030,8 +10045,8 @@ function renderGlobalOverview(result) {
   const usage = summary.usage || {};
   const coverage = summary.pricing_coverage;
   byId("metric-global-tokens").textContent = usage.tokens == null ? "数据不可用" : formatInteger(usage.tokens);
-  byId("metric-global-cost").replaceChildren(moneySummary(usage.actual_cost_usd ?? usage.estimated_usd));
-  byId("metric-global-coverage").textContent = `计价覆盖：${coverage == null ? "数据不可用" : formatPercent(coverage)}`;
+  byId("metric-global-original").replaceChildren(moneySummary(usage.original_cost_usd));
+  byId("metric-global-charged").replaceChildren(moneySummary(usage.charged_usd));
   const container = byId("global-overview");
   container.classList.remove("loading");
   container.setAttribute("aria-busy", "false");
@@ -10087,7 +10102,7 @@ async function drillDownUser(user) {
 }
 
 function clearGlobalUsageSummary() {
-  for (const id of ["global-usd", "global-charge-detail", "global-cny", "global-total-tokens",
+  for (const id of ["global-original-usd", "global-original-cny", "global-charged-usd", "global-charged-cny", "global-charge-detail", "global-total-tokens",
     "global-coverage", "global-request-users", "global-period"]) byId(id).textContent = "—";
   byId("pricing-note").replaceChildren();
   byId("pricing-breakdown").replaceChildren();
@@ -10097,9 +10112,11 @@ function renderGlobalUsage(result) {
   renderCleanedHistory(result.cleaned_before);
   const summary = result.summary || {};
   const usage = summary.usage || {};
-  byId("global-usd").replaceChildren(moneySummary(usage.actual_cost_usd ?? usage.estimated_usd));
-  byId("global-charge-detail").replaceChildren("已扣 ", moneySummary(usage.charged_usd), " · 未覆盖 ", moneySummary(usage.uncovered_usd));
-  byId("global-cny").replaceChildren(moneySummary(usage.estimated_cny, "CNY"));
+  byId("global-original-usd").replaceChildren(moneySummary(usage.original_cost_usd));
+  byId("global-original-cny").replaceChildren(moneySummary(usage.original_cost_cny, "CNY"));
+  byId("global-charged-usd").replaceChildren(moneySummary(usage.charged_usd));
+  byId("global-charged-cny").replaceChildren(moneySummary(usage.charged_cny, "CNY"));
+  byId("global-charge-detail").replaceChildren("未覆盖 ", moneySummary(usage.uncovered_usd), " · 自用 ", moneySummary(usage.self_use_usd));
   byId("global-total-tokens").textContent = formatInteger(usage.tokens);
   byId("global-coverage").textContent = `${formatPercent(summary.pricing_coverage)} 已定价 · ${formatInteger(usage.unpriced_tokens)} 未定价 Token`;
   byId("global-request-users").textContent = `${formatInteger(usage.requests)} / ${formatInteger(summary.active_users)} · ${formatInteger(summary.total_users)}`;
@@ -10111,7 +10128,7 @@ function renderGlobalUsage(result) {
   const models = Array.isArray(pricing.unpriced_models) ? pricing.unpriced_models : [];
   note.replaceChildren(
     element("p", {text: pricing.disclaimer || "API Token 等价成本，按相应供应商 API 价格计算，不代表上游订阅的实际账单。"}),
-    element("p", {text: "费用包含请求准入时保存的模型倍率；历史费用不会随当前倍率调整。"}),
+    element("p", {text: "原价不含模型和渠道倍率。实际扣款按请求受理时适用的模型和渠道倍率结算，含群组支付，不含自用和未覆盖金额。"}),
     element("p", {text: rateLine}),
     element("p", {text: models.length ? `缺少 ledger 覆盖的模型：${models.join(", ")}` : "当前区间内所有 Token 均可与不可变 ledger 对账。"}),
   );
@@ -10120,7 +10137,7 @@ function renderGlobalUsage(result) {
   const breakdownNode = byId("pricing-breakdown");
   const formatDimension = (title, values) => {
     const rows = Array.isArray(values) ? values : [];
-    return element("p", {text: `${title}：${rows.length ? rows.map((item) => `${item.value} ${formatInteger(item.requests)} 次 / 写入 ${formatInteger(item.cache_write_tokens)} Token（已观测 5 分钟 ${formatInteger(item.cache_write_5m_tokens)} / 1 小时 ${formatInteger(item.cache_write_1h_tokens)}） / ${formatMoney(item.actual_cost_usd, "USD")}`).join("；") : "无"}`});
+    return element("p", {text: `${title}：${rows.length ? rows.map((item) => `${item.value} ${formatInteger(item.requests)} 次 / 写入 ${formatInteger(item.cache_write_tokens)} Token（已观测 5 分钟 ${formatInteger(item.cache_write_5m_tokens)} / 1 小时 ${formatInteger(item.cache_write_1h_tokens)}） / 原价 ${formatUSD(item.original_cost_usd)} / 实际扣款 ${formatUSD(item.charged_usd)}`).join("；") : "无"}`});
   };
   breakdownNode.replaceChildren(
     formatDimension("服务层", breakdown.service_tiers),
@@ -10133,9 +10150,11 @@ function renderGlobalUsage(result) {
   const tbody = byId("global-rows");
   tbody.closest("table")?.setAttribute("aria-busy", "false");
   if (!users.length) {
-    tbody.replaceChildren(tableMessage(6, "没有可显示的用户。"));
+    tbody.replaceChildren(tableMessage(7, "没有可显示的用户。"));
     return;
   }
+  const moneyCell = (usd, cny) => element("td", {className: "money-cell"},
+    element("span", {text: formatUSD(usd)}), element("small", {text: cny == null ? "—" : formatMoney(cny, "CNY")}));
   tbody.replaceChildren(...users.map((user) => {
     const userUsage = user.usage || {};
     const tokens = Number(userUsage.tokens || 0);
@@ -10151,10 +10170,6 @@ function renderGlobalUsage(result) {
       element("small", {text: user.username}),
     );
     drill.addEventListener("click", () => runButton(drill, () => drillDownUser(user), "加载中…"));
-    const money = element("td", {className: "money-cell"},
-      element("span", {text: formatMoney(userUsage.actual_cost_usd ?? userUsage.estimated_usd, "USD")}),
-      element("small", {text: formatMoney(userUsage.estimated_cny, "CNY")}),
-    );
     const coverageCell = element("td", {className: "coverage-cell"},
       element("span", {text: coverage == null ? coverageLabel : `${formatPercent(coverage)} · ${coverageLabel}`}),
       element("small", {text: `${formatInteger(userUsage.unpriced_tokens)} 未定价 Token`}),
@@ -10163,7 +10178,8 @@ function renderGlobalUsage(result) {
       element("td", {}, drill),
       element("td", {text: formatInteger(userUsage.requests)}),
       element("td", {text: formatInteger(userUsage.tokens)}),
-      money,
+      moneyCell(userUsage.original_cost_usd, userUsage.original_cost_cny),
+      moneyCell(userUsage.charged_usd, userUsage.charged_cny),
       element("td", {text: formatPercent(user.share)}),
       coverageCell,
     );
@@ -10190,7 +10206,7 @@ async function loadGlobalUsage(query) {
   setLocalMessage(byId("global-filter"));
   globalUserSearch.unavailable("正在加载用户…");
   show("global-loading");
-  setTableBusy(byId("global-rows"), 6, "正在聚合全员用量…");
+  setTableBusy(byId("global-rows"), 7, "正在聚合全员用量…");
   let received = false;
   try {
     const result = await api(`/admin/usage/global${querySuffix(query)}`);
@@ -10204,7 +10220,7 @@ async function loadGlobalUsage(query) {
     clearGlobalUsageSummary();
     globalUserSearch.unavailable(message);
     byId("global-rows").closest("table")?.setAttribute("aria-busy", "false");
-    byId("global-rows").replaceChildren(tableMessage(6, message));
+    byId("global-rows").replaceChildren(tableMessage(7, message));
     throw received ? new Error(message, {cause: error}) : error;
   } finally {
     if (sequence === globalRequestSequence) hide("global-loading");
@@ -10976,7 +10992,7 @@ function groupUsageAccountsBlock(result, slots, names) {
   const accounts = result.accounts;
   const cards = accounts.map((account) => {
     const total = Number(account.total_cost_usd) || 0;
-    const describe = (label, amount) => `${label}：在此账号本周期成本 ${formatUSD(amount)}，占 ${formatSharePercent(Number(amount), total)}`;
+    const describe = (label, amount) => `${label}：在此账号本周期原价 ${formatUSD(amount)}，占 ${formatSharePercent(Number(amount), total)}`;
     const items = groupUsageItems((account.members || []).map((user) => ({user_id: user.user_id, amount: user.cost_usd})), slots, names, describe);
     if (Number(account.non_member_cost_usd) > 0) {
       items.push({key: "__outside__", label: "非群组用户", value: Number(account.non_member_cost_usd), exact: account.non_member_cost_usd,
@@ -10989,13 +11005,13 @@ function groupUsageAccountsBlock(result, slots, names) {
         element("span", {className: "badge", text: provider}),
         element("small", {text: account.in_pool ? "账号池" : "不在账号池 · 本周期群组曾支付"})),
       element("small", {className: "group-usage-account-summary", text: total > 0
-        ? `总成本 ${formatUSD(account.total_cost_usd)} · 群组成员 ${formatSharePercent(Number(account.member_cost_usd), total)} · 非群组用户 ${formatSharePercent(Number(account.non_member_cost_usd), total)} · 群组支付 ${formatUSD(account.group_charged_usd)}`
+        ? `原价合计 ${formatUSD(account.total_cost_usd)} · 群组成员 ${formatSharePercent(Number(account.member_cost_usd), total)} · 非群组用户 ${formatSharePercent(Number(account.non_member_cost_usd), total)} · 群组支付 ${formatUSD(account.group_charged_usd)}`
         : "本周期暂无用量"}),
       shareBar({label: `${groupUsageAccountName(account)}的成员与非群组用户用量占比`, items, slots, emptyText: "本周期暂无用量。"}));
   });
   return element("div", {className: "group-usage-block"},
     element("div", {className: "group-usage-block-head"}, element("h5", {text: "账号池用量构成"}),
-      element("small", {text: "按本周期起止时间统计各账号的已结算成本（含模型倍率），区分群组成员与非群组用户。"})),
+      element("small", {text: "按本周期已结算请求的原价统计成员和非成员占比，不含模型和渠道倍率。群组支付列出实际扣减的群组额度。"})),
     result.data_complete === false ? element("p", {className: "form-message", text: "部分账务历史已清理，账号统计可能不完整。", dataset: {kind: "error"}}) : null,
     cards.length ? element("div", {className: "group-usage-accounts"}, ...cards)
       : element("p", {className: "muted", text: "群组未指定账号池，且本周期没有由群组额度支付的账号请求。"}));
@@ -11145,7 +11161,7 @@ async function loadGroupAccountStats(group) {
     [...groupAccountSelectedPeriods].forEach((id) => query.append("period_id", id));
     const result = await api(`/admin/groups/${encodeURIComponent(group.id)}/account-stats?${query}`);
     const rows = Array.isArray(result?.accounts) ? result.accounts : Array.isArray(result?.stats) ? result.stats : [];
-    const rendered = rows.length ? rows.map((item) => element("div", {className: "group-account-stat-row"}, element("strong", {text: upstreamAccountLabel(item, item.display_name || item.email_masked || item.upstream_account_id || item.account_id)}), element("span", {text: `群组支付 ${formatUSD(item.group_charged_usd)} / 总成本 ${formatUSD(item.actual_cost_usd)} · 占比 ${item.share == null ? "—" : formatPercent(item.share)}`}))) : [element("p", {className: "muted", text: "所选周期暂无账号统计。"})];
+    const rendered = rows.length ? rows.map((item) => element("div", {className: "group-account-stat-row"}, element("strong", {text: upstreamAccountLabel(item, item.display_name || item.email_masked || item.upstream_account_id || item.account_id)}), element("span", {text: `群组支付 ${formatUSD(item.group_charged_usd)} / 账本总成本（含适用倍率）${formatUSD(item.actual_cost_usd)} · 占比 ${item.share == null ? "—" : formatPercent(item.share)}`}))) : [element("p", {className: "muted", text: "所选周期暂无账号统计。"})];
     if (result?.data_complete === false) rendered.unshift(element("p", {className: "form-message", text: "部分账单历史已清理，统计数据不完整。"}));
     host.replaceChildren(...rendered);
   } catch (error) { host.replaceChildren(element("p", {className: "muted", text: `统计加载失败：${friendlyError(error)}`})); }
@@ -11557,7 +11573,7 @@ function upstreamAccountStats(account) {
     ...(upstreamAccountProvider === "anthropic" ? [upstreamAccountStat("缓存写入 · 5 分钟", account?.cache_write_5m_tokens == null ? "未知" : formatInteger(account.cache_write_5m_tokens)), upstreamAccountStat("缓存写入 · 1 小时", account?.cache_write_1h_tokens == null ? "未知" : formatInteger(account.cache_write_1h_tokens))] : []),
     upstreamAccountStat("输出 Token", formatInteger(account?.output_tokens)),
     upstreamAccountStat("推理 Token", formatInteger(account?.reasoning_tokens), "输出 Token 的子集"),
-    upstreamAccountStat("计费成本", formatMoney(account?.equivalent_cost_usd, "USD"), "已结算 · 包含模型倍率"),
+    upstreamAccountStat("原价", formatUSD(account?.equivalent_cost_usd), "已结算 · 不含模型和渠道倍率"),
   );
 }
 
@@ -12178,7 +12194,7 @@ async function saveUpstreamAllocationWeight(account, form) {
     input.dataset.savedValue = input.value;
     delete upstreamAccountRowState(account.id).drafts.weight;
     syncUpstreamAccountControls();
-    const message = `${upstreamAccountLabel(account, account.display_name || account.email_masked || "该上游账号")} 分配系数已保存为 ${operation.weight}。${operation.weight === 0 ? upstreamAccountLanguage("停止接收新对话，已有有效绑定继续使用。", "停止接收新请求，已开始的请求继续执行。") : "后续新分配将按近 24 小时费用逐步调整占比。"}`;
+    const message = `${upstreamAccountLabel(account, account.display_name || account.email_masked || "该上游账号")} 分配系数已保存为 ${operation.weight}。${operation.weight === 0 ? upstreamAccountLanguage("停止接收新对话，已有有效绑定继续使用。", "停止接收新请求，已开始的请求继续执行。") : "后续新分配将按近 24 小时原价逐步调整占比。"}`;
     setUpstreamAccountMessage("upstream-account-action-message", message, "ok");
     announce(message);
     await loadUpstreamAccounts(upstreamAccountQueryFromForm(), {afterOperation: true});
@@ -12232,8 +12248,8 @@ function upstreamAllocationBlock(account) {
     limitForm,
     element("p", {className: "upstream-allocation-state", attributes: {"aria-live": "polite"}}),
     element("div", {className: "upstream-allocation-stats"},
-      upstreamAccountStat("近 24 小时费用", formatUSD(account.rolling_cost_usd), "已结算 · 包含模型倍率"),
-      upstreamAccountStat("近 24 小时费用占比", account.rolling_cost_share == null ? "—" : formatPercent(account.rolling_cost_share), "所有已归因账号"),
+      upstreamAccountStat("近 24 小时原价", formatUSD(account.rolling_cost_usd), "已结算 · 不含模型和渠道倍率"),
+      upstreamAccountStat("近 24 小时原价占比", account.rolling_cost_share == null ? "—" : formatPercent(account.rolling_cost_share), "所有已归因账号"),
       upstreamAccountStat("参考目标占比", account.target_share == null ? "—" : formatPercent(account.target_share), "按当前启用账号系数"),
     ),
   );
@@ -13434,7 +13450,7 @@ function providerAccountCard(account) {
       element("span", {className: "status-badge", dataset: {status: status.status}, text: status.text})),
     element("p", {className: "muted", text: [providerNames[account.provider] || account.provider, supplier ? "API Key 供应商" : "OAuth 账号",
       account.email_masked, supplier ? (account.supplier_models || []).join("、") : account.plan !== "unknown" && account.plan].filter(Boolean).join(" · ")}),
-    element("p", {className: "muted", text: `本月请求 ${formatInteger(account.request_count)} 次 · 折合费用 ${formatUSD(account.equivalent_cost_usd, "US$0.00")} · 出口：${account.egress_server_name || (account.egress_server_id ? "已绑定节点" : "全局出口")}`}));
+    element("p", {className: "muted", text: `本月请求 ${formatInteger(account.request_count)} 次 · 原价 ${formatUSD(account.equivalent_cost_usd)} · 出口：${account.egress_server_name || (account.egress_server_id ? "已绑定节点" : "全局出口")}`}));
   if (account.admin_suspended) card.append(element("p", {className: "callout", text: "管理员已停用这个账号，你不能自行启用。"}));
 
   const toggle = element("button", {type: "button", className: "secondary", text: enabled ? "停用" : "启用"});
@@ -15165,7 +15181,7 @@ function upstreamAccountCard(account) {
         element("div", {}, element("span", {text: "并发 / 上限"}), element("strong", {},
           element("span", {className: "upstream-concurrency-count", text: "暂不可用"}),
           element("span", {className: "upstream-summary-concurrent-limit", text: ` / ${formatInteger(account.concurrent_limit ?? defaultUpstreamConcurrentLimit(account))}`}))),
-        element("div", {}, element("span", {text: "近 24 小时费用"}), element("strong", {text: formatUSD(account.rolling_cost_usd)})),
+        element("div", {}, element("span", {text: "近 24 小时原价"}), element("strong", {text: formatUSD(account.rolling_cost_usd)})),
       ),
       statusButton,
     ),
@@ -15229,8 +15245,8 @@ function renderUpstreamAccounts(result, query) {
   const warning = result?.sync_warning ? " · 上游状态同步失败，当前展示最后已知的本地记录" : "";
   byId("upstream-account-period").textContent = `${formatInteger(accounts.length)} 个${upstreamAccountLanguage("上游", "Antigravity", "Claude")}账号 · 本地统计区间：${upstreamAccountPeriod(result, query)}${warning}`;
   const allocationWindow = result?.allocation_from && result?.allocation_until ?
-    `近 24 小时：${formatDateTime(result.allocation_from)} 至 ${formatDateTime(result.allocation_until)} · ` : "";
-  byId("upstream-allocation-period").textContent = `${allocationWindow}独立于历史统计筛选；费用占比以所有已归因账号费用为分母。`;
+    `近 24 小时原价（${formatDateTime(result.allocation_from)} 至 ${formatDateTime(result.allocation_until)}）` : "近 24 小时原价";
+  byId("upstream-allocation-period").textContent = `${allocationWindow}独立于历史统计筛选。原价占比以所有已归因账号的原价合计为分母。`;
   renderUpstreamQuotaGuardSettings(result?.quota_guard_safety_percent);
   syncUpstreamCredentialForm(result);
   syncUpstreamAccountControls();
