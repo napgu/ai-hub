@@ -16,6 +16,7 @@ import (
 type usageSummary struct {
 	Requests           int64   `json:"requests"`
 	Tokens             int64   `json:"tokens"`
+	OriginalCostUSD    string  `json:"original_cost_usd"`
 	ChargedUSD         string  `json:"charged_usd"`
 	InputTokens        int64   `json:"input_tokens"`
 	CachedInputTokens  int64   `json:"cached_input_tokens"`
@@ -94,7 +95,7 @@ func writeUsageCSV(w http.ResponseWriter, requests []store.UsageRequest, owner b
 		"input_tokens", "cached_input_tokens", "cache_write_tokens", "cache_write_tokens_present", "cache_write_5m_tokens", "cache_write_1h_tokens", "cache_write_ttl_present",
 		"output_tokens", "reasoning_tokens",
 		"request_bytes", "response_bytes", "upstream_request_id",
-		"route_features", "route_reason",
+		"route_features", "route_reason", "original_cost_usd", "charged_usd",
 	}
 	if owner {
 		header = append(header, "upstream_account_id", "upstream_masked_email")
@@ -116,6 +117,7 @@ func writeUsageCSV(w http.ResponseWriter, requests []store.UsageRequest, owner b
 			strconv.FormatInt(request.RequestBytes, 10), strconv.FormatInt(request.ResponseBytes, 10),
 			stringPointer(request.UpstreamRequestID),
 			strings.Join(request.RouteFeatures, ","), request.RouteReason,
+			stringPointer(request.OriginalCostUSD), stringPointer(request.ChargedUSD),
 		}
 		if owner {
 			id := stringPointer(request.UpstreamAccountID)
@@ -189,7 +191,7 @@ func parseDashboardTime(value string, endOfDay bool) (time.Time, error) {
 }
 
 func summarizeUsage(requests []store.UsageRequest) usageSummary {
-	summary := usageSummary{ChargedUSD: "0"}
+	summary := usageSummary{OriginalCostUSD: "0", ChargedUSD: "0"}
 	var errorsCount int64
 	var ttft, duration []int64
 	for _, request := range requests {
@@ -225,7 +227,7 @@ func summarizeUsage(requests []store.UsageRequest) usageSummary {
 
 func summaryFromStore(value store.UsageSummary) usageSummary {
 	summary := usageSummary{
-		Requests: value.RequestCount, ChargedUSD: value.ChargedUSD,
+		Requests: value.RequestCount, OriginalCostUSD: value.OriginalCostUSD, ChargedUSD: value.ChargedUSD,
 		InputTokens:       value.InputTokens,
 		CachedInputTokens: value.CachedInputTokens, OutputTokens: value.OutputTokens,
 		CacheWriteTokens: value.CacheWriteTokens, CacheWrite5mTokens: value.CacheWrite5mTokens, CacheWrite1hTokens: value.CacheWrite1hTokens,

@@ -26,13 +26,15 @@ type usageModelRow struct {
 	CachedInputTokens int64  `json:"cached_input_tokens"`
 	OutputTokens      int64  `json:"output_tokens"`
 	Tokens            int64  `json:"tokens"`
+	OriginalCostUSD   string `json:"original_cost_usd"`
 	ChargedUSD        string `json:"charged_usd"`
 }
 
 type usageModelTotal struct {
-	Requests   int64  `json:"requests"`
-	Tokens     int64  `json:"tokens"`
-	ChargedUSD string `json:"charged_usd"`
+	Requests        int64  `json:"requests"`
+	Tokens          int64  `json:"tokens"`
+	OriginalCostUSD string `json:"original_cost_usd"`
+	ChargedUSD      string `json:"charged_usd"`
 }
 
 type usageModelsResponse struct {
@@ -54,8 +56,8 @@ func (s *Server) usageModelStorage() usageModelRepository {
 	return nil
 }
 
-// usageModelsJSON returns per-model request counts, tokens and settled
-// charges for the signed-in user (an Owner may pass user_id). It accepts the
+// usageModelsJSON returns per-model request counts, tokens, original prices
+// and settled charges for the signed-in user (an Owner may pass user_id). It accepts the
 // same filters as /admin/usage but defaults to the last 24 hours, so the
 // usage page can open on the quota each model consumed without listing every
 // request.
@@ -81,15 +83,18 @@ func (s *Server) usageModelsJSON(w http.ResponseWriter, r *http.Request) {
 	}
 	response := usageModelsResponse{
 		From: filter.From.UTC(), Until: filter.Until.UTC(), GeneratedAt: time.Now().UTC(),
-		Models:    make([]usageModelRow, 0, len(breakdown.Models)),
-		Total:     usageModelTotal{Requests: breakdown.TotalRequests, Tokens: breakdown.TotalTokens, ChargedUSD: breakdown.TotalChargedUSD},
+		Models: make([]usageModelRow, 0, len(breakdown.Models)),
+		Total: usageModelTotal{
+			Requests: breakdown.TotalRequests, Tokens: breakdown.TotalTokens,
+			OriginalCostUSD: breakdown.TotalOriginalCostUSD, ChargedUSD: breakdown.TotalChargedUSD,
+		},
 		Truncated: breakdown.Truncated,
 	}
 	for _, model := range breakdown.Models {
 		response.Models = append(response.Models, usageModelRow{
 			Model: model.Model, Requests: model.RequestCount, Errors: model.ErrorCount, InProgress: model.InProgressCount,
 			InputTokens: model.InputTokens, CachedInputTokens: model.CachedInputTokens, OutputTokens: model.OutputTokens,
-			Tokens: model.InputTokens + model.OutputTokens, ChargedUSD: model.ChargedUSD,
+			Tokens: model.InputTokens + model.OutputTokens, OriginalCostUSD: model.OriginalCostUSD, ChargedUSD: model.ChargedUSD,
 		})
 	}
 	writeJSON(w, http.StatusOK, response)

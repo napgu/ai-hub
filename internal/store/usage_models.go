@@ -10,8 +10,8 @@ import (
 // maxUsageModelSummaries bounds one breakdown; totals still cover every model.
 const maxUsageModelSummaries = 200
 
-// UsageModelSummary is one model's part of a usage window. ChargedUSD is the
-// settled usage_charge amount, which already includes model multipliers.
+// UsageModelSummary distinguishes the price before multipliers from the
+// settled charge, including any model and subscription channel multipliers.
 type UsageModelSummary struct {
 	Model             string
 	RequestCount      int64
@@ -20,17 +20,19 @@ type UsageModelSummary struct {
 	InputTokens       int64
 	CachedInputTokens int64
 	OutputTokens      int64
+	OriginalCostUSD   string
 	ChargedUSD        string
 }
 
 // UsageModelBreakdown groups the requests of one usage filter by model. The
 // totals are exact sums over all models, including any beyond the row limit.
 type UsageModelBreakdown struct {
-	Models          []UsageModelSummary
-	TotalRequests   int64
-	TotalTokens     int64
-	TotalChargedUSD string
-	Truncated       bool
+	Models               []UsageModelSummary
+	TotalRequests        int64
+	TotalTokens          int64
+	TotalOriginalCostUSD string
+	TotalChargedUSD      string
+	Truncated            bool
 }
 
 // SummarizeUsageByModel applies the same filter and ledger join as
@@ -46,6 +48,7 @@ func (s *Store) SummarizeUsageByModel(ctx context.Context, filter UsageFilter) (
 		COALESCE(sum(u.input_tokens), 0)::bigint,
 		COALESCE(sum(u.cached_input_tokens), 0)::bigint,
 		COALESCE(sum(u.output_tokens), 0)::bigint,
+		COALESCE(sum(billing_original_cost_usd(l)), 0::numeric)::text,
 		COALESCE(sum(l.charged_usd), 0::numeric)::text
 		FROM usage_requests u
 		LEFT JOIN billing_ledger_entries l
@@ -59,18 +62,23 @@ func (s *Store) SummarizeUsageByModel(ctx context.Context, filter UsageFilter) (
 	}
 	defer rows.Close()
 	result := UsageModelBreakdown{Models: []UsageModelSummary{}}
-	total := new(big.Rat)
+	totalOriginal, totalCharged := new(big.Rat), new(big.Rat)
 	for rows.Next() {
 		var value UsageModelSummary
 		if err := rows.Scan(&value.Model, &value.RequestCount, &value.ErrorCount, &value.InProgressCount,
-			&value.InputTokens, &value.CachedInputTokens, &value.OutputTokens, &value.ChargedUSD); err != nil {
+			&value.InputTokens, &value.CachedInputTokens, &value.OutputTokens, &value.OriginalCostUSD, &value.ChargedUSD); err != nil {
 			return UsageModelBreakdown{}, fmt.Errorf("scan usage model summary: %w", err)
 		}
-		charged, ok := new(big.Rat).SetString(value.ChargedUSD)
-		if !ok {
-			return UsageModelBreakdown{}, fmt.Errorf("usage model summary charge %q is not a decimal", value.ChargedUSD)
+		original, err := billingRat(value.OriginalCostUSD)
+		if err != nil {
+			return UsageModelBreakdown{}, fmt.Errorf("usage model summary original cost: %w", err)
 		}
-		total.Add(total, charged)
+		charged, err := billingRat(value.ChargedUSD)
+		if err != nil {
+			return UsageModelBreakdown{}, fmt.Errorf("usage model summary charge: %w", err)
+		}
+		totalOriginal.Add(totalOriginal, original)
+		totalCharged.Add(totalCharged, charged)
 		result.TotalRequests += value.RequestCount
 		result.TotalTokens += value.InputTokens + value.OutputTokens
 		if len(result.Models) < maxUsageModelSummaries {
@@ -82,6 +90,7 @@ func (s *Store) SummarizeUsageByModel(ctx context.Context, filter UsageFilter) (
 	if err := rows.Err(); err != nil {
 		return UsageModelBreakdown{}, mapDBError("summarize usage by model", err)
 	}
-	result.TotalChargedUSD = total.FloatString(12)
+	result.TotalOriginalCostUSD = totalOriginal.FloatString(12)
+	result.TotalChargedUSD = totalCharged.FloatString(12)
 	return result, nil
 }

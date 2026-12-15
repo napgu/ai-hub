@@ -80,12 +80,41 @@ func TestSummarizeGlobalUsageUsesLedgerAmountsAndReportsCoverage(t *testing.T) {
 	}
 }
 
+func TestGlobalUsageSeparatesOriginalPriceFromChargeAndSortsByCharge(t *testing.T) {
+	response, err := summarizeGlobalUsage([]store.GlobalUsageRow{
+		{UserID: "self", Username: "a", Model: "priced", RequestCount: 1, InputTokens: 20, LedgerTokens: 20,
+			OriginalCostUSD: "9", ActualCostUSD: "18", ChargedUSD: "0", SelfUseUSD: "18"},
+		{UserID: "partial", Username: "b", Model: "priced", RequestCount: 1, InputTokens: 10, LedgerTokens: 10,
+			OriginalCostUSD: "4", ActualCostUSD: "6", ChargedUSD: "1", UncoveredUSD: "5"},
+		{UserID: "full", Username: "c", Model: "priced", RequestCount: 1, InputTokens: 10, LedgerTokens: 10,
+			OriginalCostUSD: "1.5", ActualCostUSD: "3", ChargedUSD: "3"},
+	}, testUsagePricing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Users) != 3 || response.Users[0].ID != "full" || response.Users[1].ID != "partial" ||
+		response.Users[2].ID != "self" || response.Users[2].Share != "0.5000" {
+		t.Fatalf("charge order or token share = %+v", response.Users)
+	}
+	if first := response.Users[0].Usage; first.OriginalCostUSD != "1.500000" || first.OriginalCostCNY != "10.800000" ||
+		first.ChargedUSD != "3.000000" || first.ChargedCNY != "21.600000" {
+		t.Fatalf("user amounts = %+v", first)
+	}
+	total := response.Summary.Usage
+	if total.OriginalCostUSD != "14.500000" || total.OriginalCostCNY != "104.400000" ||
+		total.ChargedUSD != "4.000000" || total.ChargedCNY != "28.800000" ||
+		total.ActualCostUSD != "27.000000" || total.EstimatedUSD != total.ActualCostUSD ||
+		total.EstimatedCNY != "194.400000" || total.UncoveredUSD != "5.000000" || total.SelfUseUSD != "18.000000" {
+		t.Fatalf("usage totals = %+v", total)
+	}
+}
+
 func TestSummarizeGlobalUsageReconcilesRoundedUserAmounts(t *testing.T) {
 	pricing := testUsagePricing()
 	pricing.USDCNYRate = "1"
 	rows := []store.GlobalUsageRow{
-		{UserID: "b", Username: "b", DisplayName: "B", Model: "priced", RequestCount: 1, InputTokens: 1, LedgerTokens: 1, ActualCostUSD: "0.0000005", ChargedUSD: "0.0000005", UncoveredUSD: "0"},
-		{UserID: "a", Username: "a", DisplayName: "A", Model: "priced", RequestCount: 1, InputTokens: 1, LedgerTokens: 1, ActualCostUSD: "0.0000005", ChargedUSD: "0.0000005", UncoveredUSD: "0"},
+		{UserID: "b", Username: "b", DisplayName: "B", Model: "priced", RequestCount: 1, InputTokens: 1, LedgerTokens: 1, OriginalCostUSD: "0.0000015", ActualCostUSD: "0.0000005", ChargedUSD: "0.0000005", UncoveredUSD: "0"},
+		{UserID: "a", Username: "a", DisplayName: "A", Model: "priced", RequestCount: 1, InputTokens: 1, LedgerTokens: 1, OriginalCostUSD: "0.0000015", ActualCostUSD: "0.0000005", ChargedUSD: "0.0000005", UncoveredUSD: "0"},
 	}
 
 	response, err := summarizeGlobalUsage(rows, pricing)
@@ -104,6 +133,8 @@ func TestSummarizeGlobalUsageReconcilesRoundedUserAmounts(t *testing.T) {
 		t.Fatalf("summary estimate does not reconcile: %s", response.Summary.Usage.EstimatedUSD)
 	}
 	if response.Summary.Usage.EstimatedCNY != "0.000002" ||
+		response.Summary.Usage.OriginalCostUSD != "0.000004" || response.Summary.Usage.OriginalCostCNY != "0.000004" ||
+		response.Summary.Usage.ChargedUSD != "0.000002" || response.Summary.Usage.ChargedCNY != "0.000002" ||
 		response.Summary.Usage.Requests != 2 || response.Summary.Usage.Tokens != 2 {
 		t.Fatalf("summary does not reconcile with user rows: %+v", response.Summary.Usage)
 	}

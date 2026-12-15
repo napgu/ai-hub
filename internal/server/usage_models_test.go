@@ -35,10 +35,10 @@ func TestUsageModelsDefaultsToLast24HoursForTheSessionUser(t *testing.T) {
 	s, _ := newBillingSourceTestServer(t, store.UserRoleMember, nil)
 	repo := &fakeUsageModelRepository{result: store.UsageModelBreakdown{
 		Models: []store.UsageModelSummary{
-			{Model: "gpt-5.6", RequestCount: 3, ErrorCount: 1, InputTokens: 100, CachedInputTokens: 40, OutputTokens: 20, ChargedUSD: "1.250000000000"},
-			{Model: "claude-sonnet-5", RequestCount: 1, InProgressCount: 1, ChargedUSD: "0"},
+			{Model: "gpt-5.6", RequestCount: 3, ErrorCount: 1, InputTokens: 100, CachedInputTokens: 40, OutputTokens: 20, OriginalCostUSD: "2.500000000000", ChargedUSD: "1.250000000000"},
+			{Model: "claude-sonnet-5", RequestCount: 1, InProgressCount: 1, OriginalCostUSD: "0", ChargedUSD: "0"},
 		},
-		TotalRequests: 4, TotalTokens: 120, TotalChargedUSD: "1.250000000000",
+		TotalRequests: 4, TotalTokens: 120, TotalOriginalCostUSD: "2.500000000000", TotalChargedUSD: "1.250000000000",
 	}}
 	s.usageModelRepo = repo
 
@@ -70,12 +70,12 @@ func TestUsageModelsDefaultsToLast24HoursForTheSessionUser(t *testing.T) {
 	if !body.From.Equal(*filter.From) || !body.Until.Equal(*filter.Until) || body.GeneratedAt.IsZero() || body.Truncated {
 		t.Fatalf("window = %+v", body)
 	}
-	if body.Total != (usageModelTotal{Requests: 4, Tokens: 120, ChargedUSD: "1.250000000000"}) {
+	if body.Total != (usageModelTotal{Requests: 4, Tokens: 120, OriginalCostUSD: "2.500000000000", ChargedUSD: "1.250000000000"}) {
 		t.Fatalf("total = %+v", body.Total)
 	}
 	want := []usageModelRow{
-		{Model: "gpt-5.6", Requests: 3, Errors: 1, InputTokens: 100, CachedInputTokens: 40, OutputTokens: 20, Tokens: 120, ChargedUSD: "1.250000000000"},
-		{Model: "claude-sonnet-5", Requests: 1, InProgress: 1, ChargedUSD: "0"},
+		{Model: "gpt-5.6", Requests: 3, Errors: 1, InputTokens: 100, CachedInputTokens: 40, OutputTokens: 20, Tokens: 120, OriginalCostUSD: "2.500000000000", ChargedUSD: "1.250000000000"},
+		{Model: "claude-sonnet-5", Requests: 1, InProgress: 1, OriginalCostUSD: "0", ChargedUSD: "0"},
 	}
 	if len(body.Models) != len(want) || body.Models[0] != want[0] || body.Models[1] != want[1] {
 		t.Fatalf("models = %+v", body.Models)

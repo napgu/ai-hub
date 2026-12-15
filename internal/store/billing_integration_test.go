@@ -2033,6 +2033,7 @@ func billingIntegrationFundingLayerSchema(t *testing.T, ctx context.Context, rep
 	t.Helper()
 	billingIntegrationHelperMigration(t, ctx, repository, "0043_billing_reservation_layers.sql")
 	billingIntegrationHelperMigration(t, ctx, repository, "0072_usage_feature_routing.sql")
+	billingIntegrationHelperMigration(t, ctx, repository, "0074_original_cost.sql")
 }
 
 func billingIntegrationHelperMigration(t *testing.T, ctx context.Context, repository *Store, name string) {

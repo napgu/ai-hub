@@ -34,16 +34,17 @@ func TestSummarizeUsageDoesNotDoubleCountCachedOrReasoning(t *testing.T) {
 	}
 }
 
-func TestSummaryFromStorePreservesExactChargedUSD(t *testing.T) {
+func TestSummaryFromStorePreservesExactUsageAmounts(t *testing.T) {
 	summary := summaryFromStore(store.UsageSummary{
 		RequestCount: 2, InputTokens: 100, CachedInputTokens: 80,
-		OutputTokens: 50, ReasoningTokens: 25, ChargedUSD: "123456789.000001",
+		OutputTokens: 50, ReasoningTokens: 25,
+		OriginalCostUSD: "111111111.000000000001", ChargedUSD: "123456789.000001",
 	})
 	if summary.Tokens != 150 {
 		t.Fatalf("tokens = %d, want input + output only", summary.Tokens)
 	}
-	if summary.ChargedUSD != "123456789.000001" {
-		t.Fatalf("charged_usd = %q, want exact database string", summary.ChargedUSD)
+	if summary.OriginalCostUSD != "111111111.000000000001" || summary.ChargedUSD != "123456789.000001" {
+		t.Fatalf("usage amounts lost precision: %+v", summary)
 	}
 }
 

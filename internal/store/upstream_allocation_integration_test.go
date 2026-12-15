@@ -15,6 +15,72 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
+func TestUpstreamAllocationIgnoresChannelPricePostgresIntegration(t *testing.T) {
+	f := newBillingPlanFixture(t)
+	f.fund(t, "2")
+	ids := []string{upstreamIntegrationAccountID("allocation-oauth"), upstreamIntegrationAccountID("allocation-supplier")}
+	if _, err := f.s.db.ExecContext(f.ctx, `UPDATE marketplace_settings SET enabled=true WHERE singleton`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.db.ExecContext(f.ctx, `INSERT INTO upstream_accounts(id,provider,status,credential_kind)
+		VALUES ($1,'codex','available','oauth'), ($2,'codex','available','supplier')`, ids[0], ids[1]); err != nil {
+		t.Fatal(err)
+	}
+	plan := f.plan(t, BillingTierDay, 1)
+	bought, err := f.s.PurchaseBillingPlan(f.ctx, f.purchase(t, plan, 0, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.SetPlanProviderScope(f.ctx, SetPlanProviderScopeParams{
+		PlanID: plan.ID, Mode: PlanProviderScopeSelected, AccountIDs: ids, ActorUserID: f.actor.ID, At: f.now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The first account's usage costs twice as much at original prices,
+	// but its discounted subscription debit is half the second's debit.
+	for i, tc := range []struct {
+		tokens             int64
+		multiplier, billed string
+	}{
+		{2_000_000, "0.5", "1.000000000000"},
+		{1_000_000, "2", "2.000000000000"},
+	} {
+		if _, err := f.s.db.ExecContext(f.ctx, `UPDATE billing_channels SET gpt_multiplier=$1 WHERE is_default`, tc.multiplier); err != nil {
+			t.Fatal(err)
+		}
+		requestID := "allocation-channel-" + ids[i]
+		if _, err := f.s.AdmitRequest(f.ctx, billingIntegrationAdmission(f.user, f.device, f.key, requestID, f.now)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.s.CompleteUsageRequest(f.ctx, CompleteUsageRequestParams{
+			RequestID: requestID, State: "completed", HTTPStatus: 200, CompletedAt: f.now.Add(time.Second),
+			InputTokens: tc.tokens, ActualModel: "billing-priced-model", UpstreamAccountID: ids[i],
+		}); err != nil {
+			t.Fatal(err)
+		}
+		settled, err := f.s.SettleBilling(f.ctx, requestID, f.now.Add(2*time.Second))
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertBillingChannelSettlement(t, settled, tc.billed, tc.billed, "0.000000000000")
+	}
+	until := f.now.Add(time.Minute)
+	layer := UpstreamAllocationGroup{GroupID: bought.Subscription.ID, AccountIDs: ids}
+	if selected, err := f.s.SelectLayerUpstreamAccount(f.ctx, f.user.ID, layer, until); err != nil || selected != ids[1] {
+		t.Fatalf("restricted subscription selection by original cost: %s, %v", selected, err)
+	}
+	summaries, err := f.s.SummarizeUpstreamAccounts(f.ctx, UpstreamAccountSummaryFilter{All: true, LiveFrom: f.now, Until: until})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"2", "1"} {
+		account := findUpstreamAccountSummary(summaries, &ids[i])
+		if account == nil || !equalAllocationDecimal(account.EquivalentCostUSD, want) {
+			t.Fatalf("all-history account %s: %+v, want original cost %s", ids[i], account, want)
+		}
+	}
+}
+
 func TestUpstreamAllocationPostgresIntegration(t *testing.T) {
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {

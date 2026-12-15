@@ -72,6 +72,19 @@ func TestBillingChannelChargesPostgresIntegration(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(replayed, settled) {
 		t.Fatalf("settlement replay = %+v, %v", replayed, err)
 	}
+	assertOriginalCostTotals(t, f, "billing-priced-model", "2.5", "7")
+	// Reconstruct both pre-upgrade cases: the normal reservation snapshot
+	// and an imported entry where only channel allocations remain.
+	var historical, imported string
+	if err := f.s.db.QueryRowContext(f.ctx, `SELECT
+		billing_original_cost_usd(jsonb_populate_record(l, '{"original_cost_usd":null}'))::text,
+		billing_original_cost_usd(jsonb_populate_record(l, '{"original_cost_usd":null,"request_id":null}'))::text
+		FROM billing_ledger_entries l WHERE request_id=$1`, r.RequestID).Scan(&historical, &imported); err != nil {
+		t.Fatal(err)
+	}
+	if !equalAllocationDecimal(historical, "2.5") || !equalAllocationDecimal(imported, "2.5") {
+		t.Fatalf("historical original price with/without reservation = %s/%s", historical, imported)
+	}
 }
 
 func TestBillingChannelFamilyFundingPostgresIntegration(t *testing.T) {
@@ -146,6 +159,8 @@ func TestBillingChannelFamilyFundingPostgresIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertBillingChannelSettlement(t, r, "5.000000000000", "4.000000000000", "1.000000000000")
+	// The $2 original price includes the uncovered dollar. Only $4 was debited.
+	assertOriginalCostTotals(t, f, "claude-channel-model", "2", "4")
 }
 
 func TestBillingRestrictedChannelFundingPostgresIntegration(t *testing.T) {

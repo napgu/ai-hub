@@ -47,10 +47,10 @@ async function main() {
       const row = {UserID: user, State: "failed", Model: url.searchParams.get("model") || "gpt-example",
         RequestedAt: "2026-12-14T10:30:45Z", RequestID: requestID, HTTPStatus: 429, ErrorCode: "upstream_rate_limited",
         UpstreamRequestID: "private-upstream", upstream_account_id: "private-account", upstream_alias: "private-alias"};
-      return send({summary: {requests: 503, tokens: 50000, charged_usd: "0.010001"}, requests: [
+      return send({summary: {requests: 503, tokens: 50000, original_cost_usd: "0.005", charged_usd: "0.010001"}, requests: [
         row, {...row, Model: "example-model", ErrorCode: "cgk_v1_secret", RequestID: "private-secret", HTTPStatus: 502},
         {...row, State: "degraded", HTTPStatus: 200, ErrorCode: null, RequestedModel: "gpt-original"},
-        {...row, State: "completed", HTTPStatus: 200, ErrorCode: null, Endpoint: "alpha.search"},
+        {...row, State: "completed", HTTPStatus: 200, ErrorCode: null, Endpoint: "alpha.search", original_cost_usd: "0.005", charged_usd: "0.010001"},
       ]});
     });
     await page.goto("http://127.0.0.1:8765/#usage");
@@ -77,7 +77,13 @@ async function main() {
     assert.doesNotMatch(await rows.textContent(), /cgk_v1|private|secret/);
     assert.match(await rows.textContent(), /Alpha Search 联网搜索/);
     assert.equal(await rows.locator(".usage-help").count(), 2);
+    assert.equal(await page.locator("#usage-original-usd").textContent(), "US$0.005");
+    assert.equal(await page.locator("#usage-charged-usd").textContent(), "≈US$0.01");
     const first = rows.locator("tr").first();
+    assert.match(await first.locator(".usage-cost-details").first().textContent(), /原价 —实际扣款 —/);
+    const costs = rows.locator("tr").last().locator(".usage-cost-details:visible");
+    await costs.locator("summary").click();
+    assert.match(await costs.innerText(), /原价 US\$0\.005\s+实际扣款 US\$0\.010001/);
     await first.locator(".usage-help summary").press("Enter");
     assert.equal(await first.getByText("查看额度").getAttribute("href"), "#billing");
     await first.getByText("复制请求编号").click();
@@ -95,7 +101,15 @@ async function main() {
       }, width);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       assert.equal(await first.locator(".usage-help").evaluate((node) => node.scrollWidth <= node.clientWidth + 1), true);
-      if (width < 850) assert.match(await first.innerText(), /HTTP 429/);
+      if (width < 850) {
+        assert.match(await first.innerText(), /HTTP 429/);
+        const details = rows.locator("tr").last().locator(".record-details");
+        if (width === 390) {
+          await details.locator("summary").first().click();
+          await costs.locator("summary").click();
+        }
+        assert.match(await costs.innerText(), /原价 US\$0\.005\s+实际扣款 US\$0\.010001/);
+      }
       await page.screenshot({path: path.join(screenshots, "usage-details-" + width + ".png"), fullPage: true, animations: "disabled"});
     }
     const download = page.waitForEvent("download");
@@ -138,6 +152,8 @@ async function main() {
     await apply.click(); await done();
     assert.equal(await href(), null);
     assert.doesNotMatch(await rows.textContent(), /private/);
+    assert.equal(await page.locator("#usage-original-usd").textContent(), "—");
+    assert.equal(await page.locator("#usage-charged-usd").textContent(), "—");
     failure = "slow";
     const waiting = page.waitForRequest((req) => new URL(req.url()).pathname === "/admin/usage");
     await apply.click();
@@ -149,6 +165,8 @@ async function main() {
     assert.equal(await href(), null);
     assert.equal(await filter.locator("[name=user_id]").inputValue(), "");
     assert.doesNotMatch(await rows.textContent(), /private/);
+    assert.equal(await page.locator("#usage-original-usd").textContent(), "—");
+    assert.equal(await page.locator("#usage-charged-usd").textContent(), "—");
     assert.deepEqual(errors, []);
     console.log("usage details browser checks passed");
   } finally {

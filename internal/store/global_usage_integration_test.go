@@ -27,6 +27,12 @@ func TestGlobalUsageAlphaSearchPostgresIntegration(t *testing.T) {
 	}
 	search := searchTestAdmission(f, "global-search-request")
 	model := search.Usage.Model
+	if _, err := f.s.SetModelMultiplier(f.ctx, SetModelMultiplierParams{
+		BillingWriteParams: billingIntegrationWrite(t, f.actor.ID, "double token prices only", f.now),
+		Model:              model, Multiplier: "2",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	pricing := modelPriceAcceptanceCatalog(model, config.PricingSchemaV2, "1")
 	token := modelPriceAcceptanceAdmission(t, f.user, f.device, f.key, model,
 		"global-tokens-request", pricing, f.now.Add(time.Minute))
@@ -52,17 +58,17 @@ func TestGlobalUsageAlphaSearchPostgresIntegration(t *testing.T) {
 	// The same user and model have both per-request and token-based charges.
 	// Only the latter has a service tier and a context class.
 	for _, tc := range []struct {
-		name, model string
-		until       time.Time
-		all         bool
-		requests    int64
-		tokens      int64
-		cost        string
+		name, model       string
+		until             time.Time
+		all               bool
+		requests          int64
+		tokens            int64
+		original, charged string
 	}{
-		{"search only", "", token.Usage.RequestedAt, false, 1, 0, "0.010000000000"},
-		{"mixed", "", f.now.Add(2 * time.Minute), false, 2, 1000, "0.011000000000"},
-		{"all history by model", model, f.now.Add(2 * time.Minute), true, 2, 1000, "0.011000000000"},
-		{"no matching model", "another-model", f.now.Add(2 * time.Minute), false, 0, 0, "0"},
+		{"search only", "", token.Usage.RequestedAt, false, 1, 0, "0.010000000000", "0.010000000000"},
+		{"mixed", "", f.now.Add(2 * time.Minute), false, 2, 1000, "0.011000000000", "0.012000000000"},
+		{"all history by model", model, f.now.Add(2 * time.Minute), true, 2, 1000, "0.011000000000", "0.012000000000"},
+		{"no matching model", "another-model", f.now.Add(2 * time.Minute), false, 0, 0, "0", "0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rows, err := f.s.GlobalUsage(f.ctx, f.now, tc.until, tc.model, tc.all, f.now.AddDate(0, -1, 0))
@@ -71,8 +77,19 @@ func TestGlobalUsageAlphaSearchPostgresIntegration(t *testing.T) {
 			}
 			assertGlobalUsageIntegrationTotals(t, rows, tc.requests, tc.tokens, 0)
 			user := findGlobalUsageIntegrationRow(t, rows, f.user.ID)
-			if user.ActualCostUSD != tc.cost || user.ChargedUSD != tc.cost || user.LedgerTokens != tc.tokens {
+			if !equalAllocationDecimal(user.OriginalCostUSD, tc.original) || user.ActualCostUSD != tc.charged ||
+				user.ChargedUSD != tc.charged || user.LedgerTokens != tc.tokens {
 				t.Fatalf("unexpected user totals: %+v", user)
+			}
+			filter := UsageFilter{UserID: f.user.ID, Model: tc.model, From: &f.now, Until: &tc.until}
+			summary, err := f.s.SummarizeUsageRequests(f.ctx, filter)
+			if err != nil || !equalAllocationDecimal(summary.OriginalCostUSD, tc.original) || summary.ChargedUSD != tc.charged {
+				t.Fatalf("personal usage = %+v, %v", summary, err)
+			}
+			models, err := f.s.SummarizeUsageByModel(f.ctx, filter)
+			if err != nil || !equalAllocationDecimal(models.TotalOriginalCostUSD, tc.original) ||
+				!equalAllocationDecimal(models.TotalChargedUSD, tc.charged) {
+				t.Fatalf("model usage = %+v, %v", models, err)
 			}
 			if idle := findGlobalUsageIntegrationRow(t, rows, f.actor.ID); idle.RequestCount != 0 {
 				t.Fatalf("unexpected idle user usage: %+v", idle)
@@ -86,7 +103,9 @@ func TestGlobalUsageAlphaSearchPostgresIntegration(t *testing.T) {
 				want = map[string]string{"service_tier": "standard", "context_class": "short"}
 			}
 			for _, row := range breakdown {
-				if row.Value == "" || row.Value != want[row.Dimension] || row.RequestCount != 1 || row.ActualCostUSD != "0.001000000000" {
+				if row.Value == "" || row.Value != want[row.Dimension] || row.RequestCount != 1 ||
+					!equalAllocationDecimal(row.OriginalCostUSD, "0.001") || row.ChargedUSD != "0.002000000000" ||
+					row.ActualCostUSD != row.ChargedUSD {
 					t.Fatalf("unexpected pricing dimension: %+v", row)
 				}
 				delete(want, row.Dimension)

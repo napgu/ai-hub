@@ -197,6 +197,9 @@ func (APIKeySecret) MarshalJSON() ([]byte, error) {
 }
 
 type UsageRequest struct {
+	// Only the usage report joins settled ledger amounts. Nil means no settlement.
+	OriginalCostUSD         *string `json:"-"`
+	ChargedUSD              *string `json:"-"`
 	ID                      int64
 	RequestID               string
 	ConversationHash        *string `json:"-"`
@@ -317,6 +320,7 @@ type UsageSummary struct {
 	ResponseBytes      int64
 	P95TTFTMillis      int64
 	P95DurationMillis  int64
+	OriginalCostUSD    string
 	ChargedUSD         string
 }
 
@@ -333,6 +337,7 @@ type GlobalUsageRow struct {
 	CacheWrite1hTokens int64
 	OutputTokens       int64
 	ReasoningTokens    int64
+	OriginalCostUSD    string
 	ActualCostUSD      string
 	ChargedUSD         string
 	UncoveredUSD       string
@@ -349,6 +354,8 @@ type GlobalPricingBreakdownRow struct {
 	CacheWriteTokens   int64
 	CacheWrite5mTokens int64
 	CacheWrite1hTokens int64
+	OriginalCostUSD    string
+	ChargedUSD         string
 	ActualCostUSD      string
 }
 
@@ -383,8 +390,8 @@ type UpstreamAccountSnapshot struct {
 }
 
 // UpstreamAccountSummary joins durable account metadata to local attribution.
-// AccountID is nil for the synthetic unattributed row. EquivalentCostUSD is
-// read from immutable usage-charge ledger entries rather than recalculated.
+// AccountID is nil for the synthetic unattributed row. EquivalentCostUSD
+// sums original ledger prices before model and channel multipliers.
 type UpstreamAccountSummary struct {
 	AccountID          *string
 	CredentialKind     string

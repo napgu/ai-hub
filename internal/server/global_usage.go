@@ -34,7 +34,10 @@ type pricedUsage struct {
 	EstimatedUSD       string `json:"estimated_usd"`
 	EstimatedCNY       string `json:"estimated_cny"`
 	ActualCostUSD      string `json:"actual_cost_usd"`
+	OriginalCostUSD    string `json:"original_cost_usd"`
+	OriginalCostCNY    string `json:"original_cost_cny"`
 	ChargedUSD         string `json:"charged_usd"`
+	ChargedCNY         string `json:"charged_cny"`
 	UncoveredUSD       string `json:"uncovered_usd"`
 	// SelfUseUSD is usage of the users' own accounts, charged nothing.
 	SelfUseUSD string `json:"self_use_usd"`
@@ -83,6 +86,8 @@ type globalPricingDimension struct {
 	CacheWriteTokens   int64  `json:"cache_write_tokens"`
 	CacheWrite5mTokens int64  `json:"cache_write_5m_tokens"`
 	CacheWrite1hTokens int64  `json:"cache_write_1h_tokens"`
+	OriginalCostUSD    string `json:"original_cost_usd"`
+	ChargedUSD         string `json:"charged_usd"`
 	ActualCostUSD      string `json:"actual_cost_usd"`
 }
 
@@ -110,6 +115,7 @@ type globalUsageQuery struct {
 
 type usageAccumulator struct {
 	usage        pricedUsage
+	originalUSD  *big.Rat
 	actualUSD    *big.Rat
 	chargedUSD   *big.Rat
 	uncoveredUSD *big.Rat
@@ -176,7 +182,8 @@ func formatGlobalPricingBreakdown(rows []store.GlobalPricingBreakdownRow) global
 	for _, row := range rows {
 		value := globalPricingDimension{
 			Value: row.Value, Requests: row.RequestCount,
-			CacheWriteTokens: row.CacheWriteTokens, CacheWrite5mTokens: row.CacheWrite5mTokens, CacheWrite1hTokens: row.CacheWrite1hTokens, ActualCostUSD: row.ActualCostUSD,
+			CacheWriteTokens: row.CacheWriteTokens, CacheWrite5mTokens: row.CacheWrite5mTokens, CacheWrite1hTokens: row.CacheWrite1hTokens,
+			OriginalCostUSD: row.OriginalCostUSD, ChargedUSD: row.ChargedUSD, ActualCostUSD: row.ActualCostUSD,
 		}
 		switch row.Dimension {
 		case "service_tier":
@@ -322,7 +329,6 @@ func summarizeGlobalUsage(rows []store.GlobalUsageRow, pricing config.UsagePrici
 	}
 
 	users := make([]globalUserUsage, 0, len(usersByID))
-	userExactUSD := make(map[string]*big.Rat, len(usersByID))
 	for _, accumulator := range usersByID {
 		usage := finalizeUsage(accumulator.usage, rate)
 		searchFields := deriveUserSearchFields(accumulator.username, accumulator.displayName)
@@ -339,10 +345,9 @@ func summarizeGlobalUsage(rows []store.GlobalUsageRow, pricing config.UsagePrici
 			PricingCoverage: ratioString(usage.PricedTokens, usage.Tokens),
 			PricingStatus:   pricingStatus(usage),
 		})
-		userExactUSD[accumulator.id] = new(big.Rat).Set(accumulator.usage.actualUSD)
 	}
 	sort.Slice(users, func(i, j int) bool {
-		comparison := userExactUSD[users[i].ID].Cmp(userExactUSD[users[j].ID])
+		comparison := usersByID[users[i].ID].usage.chargedUSD.Cmp(usersByID[users[j].ID].usage.chargedUSD)
 		if comparison != 0 {
 			return comparison > 0
 		}
@@ -357,41 +362,29 @@ func summarizeGlobalUsage(rows []store.GlobalUsageRow, pricing config.UsagePrici
 		models = append(models, model)
 	}
 	sort.Strings(models)
-	totalUsage := finalizeUsage(total, rate)
+	totalUsage := total.usage
 	// The public contract uses fixed six-place decimal amounts. Summing the
 	// already-rounded per-user amounts keeps the summary exactly reconcilable
 	// with the rows, including half-micro rounding boundaries.
-	totalUsage.EstimatedUSD, err = sumUserAmounts(users, func(usage pricedUsage) string {
-		return usage.EstimatedUSD
-	})
-	if err != nil {
-		return globalUsageResponse{}, err
-	}
-	totalUsage.EstimatedCNY, err = sumUserAmounts(users, func(usage pricedUsage) string {
-		return usage.EstimatedCNY
-	})
-	if err != nil {
-		return globalUsageResponse{}, err
+	for _, field := range []struct {
+		total *string
+		value func(pricedUsage) string
+	}{
+		{&totalUsage.OriginalCostUSD, func(u pricedUsage) string { return u.OriginalCostUSD }},
+		{&totalUsage.OriginalCostCNY, func(u pricedUsage) string { return u.OriginalCostCNY }},
+		{&totalUsage.ChargedUSD, func(u pricedUsage) string { return u.ChargedUSD }},
+		{&totalUsage.ChargedCNY, func(u pricedUsage) string { return u.ChargedCNY }},
+		{&totalUsage.EstimatedUSD, func(u pricedUsage) string { return u.EstimatedUSD }},
+		{&totalUsage.EstimatedCNY, func(u pricedUsage) string { return u.EstimatedCNY }},
+		{&totalUsage.UncoveredUSD, func(u pricedUsage) string { return u.UncoveredUSD }},
+		{&totalUsage.SelfUseUSD, func(u pricedUsage) string { return u.SelfUseUSD }},
+	} {
+		*field.total, err = sumUserAmounts(users, field.value)
+		if err != nil {
+			return globalUsageResponse{}, err
+		}
 	}
 	totalUsage.ActualCostUSD = totalUsage.EstimatedUSD
-	totalUsage.ChargedUSD, err = sumUserAmounts(users, func(usage pricedUsage) string {
-		return usage.ChargedUSD
-	})
-	if err != nil {
-		return globalUsageResponse{}, err
-	}
-	totalUsage.UncoveredUSD, err = sumUserAmounts(users, func(usage pricedUsage) string {
-		return usage.UncoveredUSD
-	})
-	if err != nil {
-		return globalUsageResponse{}, err
-	}
-	totalUsage.SelfUseUSD, err = sumUserAmounts(users, func(usage pricedUsage) string {
-		return usage.SelfUseUSD
-	})
-	if err != nil {
-		return globalUsageResponse{}, err
-	}
 	return globalUsageResponse{
 		Summary: globalUsageSummary{
 			Usage:           totalUsage,
@@ -405,14 +398,15 @@ func summarizeGlobalUsage(rows []store.GlobalUsageRow, pricing config.UsagePrici
 			FXAsOf:         pricing.FXAsOf,
 			USDCNYRate:     pricing.USDCNYRate,
 			UnpricedModels: models,
-			Disclaimer:     "模型 API Token 等价费用，不代表上游订阅的实际账单；AGY 模型按对应 Gemini API 家族的 Standard 付费价结算。USD 金额来自请求价格快照，包含服务层、上下文档位及缓存规则。订阅月费、缓存存储、云端工具、税费和基础设施费用不在本报表范围内。",
+			Disclaimer:     "原价按请求价格快照中的服务层、上下文档位及缓存规则计算。AGY 模型按对应 Gemini API 家族的 Standard 付费价结算，Alpha Search 按成功请求计价。报表金额不代表上游订阅的实际账单，不含订阅月费、缓存存储、税费和基础设施费用。",
 		},
 	}, nil
 }
 
 func newUsageAccumulator() usageAccumulator {
 	return usageAccumulator{
-		actualUSD: new(big.Rat), chargedUSD: new(big.Rat), uncoveredUSD: new(big.Rat), selfUseUSD: new(big.Rat),
+		originalUSD: new(big.Rat), actualUSD: new(big.Rat), chargedUSD: new(big.Rat),
+		uncoveredUSD: new(big.Rat), selfUseUSD: new(big.Rat),
 	}
 }
 
@@ -470,6 +464,10 @@ func addUsageRow(
 	if unpricedModels != nil && row.Model != "" && unpricedTokens > 0 {
 		unpricedModels[row.Model] = struct{}{}
 	}
+	original, err := parseLedgerDecimal(row.OriginalCostUSD)
+	if err != nil {
+		return fmt.Errorf("parse ledger original cost for model %q: %w", row.Model, err)
+	}
 	actual, err := parseLedgerDecimal(row.ActualCostUSD)
 	if err != nil {
 		return fmt.Errorf("parse ledger actual cost for model %q: %w", row.Model, err)
@@ -489,6 +487,7 @@ func addUsageRow(
 	if new(big.Rat).Add(new(big.Rat).Add(new(big.Rat).Set(charged), uncovered), selfUse).Cmp(actual) != 0 {
 		return fmt.Errorf("ledger cost does not reconcile for model %q", row.Model)
 	}
+	destination.originalUSD.Add(destination.originalUSD, original)
 	destination.actualUSD.Add(destination.actualUSD, actual)
 	destination.chargedUSD.Add(destination.chargedUSD, charged)
 	destination.uncoveredUSD.Add(destination.uncoveredUSD, uncovered)
@@ -538,9 +537,12 @@ func parseDecimal(value string) (*big.Rat, error) {
 
 func finalizeUsage(accumulator usageAccumulator, rate *big.Rat) pricedUsage {
 	usage := accumulator.usage
+	usage.OriginalCostUSD = accumulator.originalUSD.FloatString(moneyDecimalPlaces)
+	usage.OriginalCostCNY = new(big.Rat).Mul(accumulator.originalUSD, rate).FloatString(moneyDecimalPlaces)
 	usage.ActualCostUSD = accumulator.actualUSD.FloatString(moneyDecimalPlaces)
 	usage.EstimatedUSD = usage.ActualCostUSD
 	usage.ChargedUSD = accumulator.chargedUSD.FloatString(moneyDecimalPlaces)
+	usage.ChargedCNY = new(big.Rat).Mul(accumulator.chargedUSD, rate).FloatString(moneyDecimalPlaces)
 	usage.UncoveredUSD = accumulator.uncoveredUSD.FloatString(moneyDecimalPlaces)
 	usage.SelfUseUSD = accumulator.selfUseUSD.FloatString(moneyDecimalPlaces)
 	cny := new(big.Rat).Mul(accumulator.actualUSD, rate)
@@ -568,7 +570,7 @@ func ratioString(value, total int64) string {
 }
 
 func pricingStatus(usage pricedUsage) string {
-	if usage.Tokens == 0 && usage.ActualCostUSD == "0.000000" {
+	if usage.Tokens == 0 && usage.ActualCostUSD == "0.000000" && usage.OriginalCostUSD == "0.000000" {
 		return "no_usage"
 	}
 	if usage.UnpricedTokens == 0 {

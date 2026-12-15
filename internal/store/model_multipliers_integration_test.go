@@ -168,6 +168,15 @@ func TestModelMultipliersPostgresIntegration(t *testing.T) {
 		if charges != 2 {
 			t.Fatalf("repeated settlement produced %d charges", charges)
 		}
+		// B has 50% of the original cost but 2/3 of the billed amount.
+		// A 60% target for B distinguishes the two policies without a tie.
+		for i, weight := range []int{2, 3} {
+			if _, err := s.SetUpstreamAccountAllocationWeight(ctx, SetUpstreamAccountAllocationWeightParams{
+				AccountID: accounts[i].ID, Weight: weight, ActorUserID: actor.ID, At: now,
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
 		checkReports := func() {
 			t.Helper()
 			rows, err := s.GlobalUsage(ctx, now.Add(-time.Second), now.Add(time.Hour), model, false, now.Add(-time.Second))
@@ -175,25 +184,57 @@ func TestModelMultipliersPostgresIntegration(t *testing.T) {
 				t.Fatal(err)
 			}
 			row := findGlobalUsageIntegrationRow(t, rows, user.ID)
-			if row.ActualCostUSD != "3.000000000000" || row.ChargedUSD != "3.000000000000" || row.UncoveredUSD != "0.000000000000" {
-				t.Fatalf("report did not use multiplied immutable costs: %+v", row)
+			if row.OriginalCostUSD != "2.000000000000" || row.ActualCostUSD != "3.000000000000" ||
+				row.ChargedUSD != "3.000000000000" || row.UncoveredUSD != "0.000000000000" {
+				t.Fatalf("report did not preserve original cost and billed amounts: %+v", row)
 			}
-			allocations, err := s.ListUpstreamAccountAllocations(ctx, now.Add(time.Hour))
+			until := now.Add(time.Hour)
+			summaries, err := s.SummarizeUpstreamAccounts(ctx, UpstreamAccountSummaryFilter{From: now, Until: until})
+			if err != nil || len(summaries) != 2 {
+				t.Fatalf("upstream summaries: %+v, %v", summaries, err)
+			}
+			for _, summary := range summaries {
+				if summary.InputTokens != 1_000_000 || !equalAllocationDecimal(summary.EquivalentCostUSD, "1") {
+					t.Fatalf("account usage should exclude model multipliers: %+v", summary)
+				}
+			}
+			breakdown, err := s.GroupUsageBreakdown(ctx, group.ID, group.PeriodID)
+			if err != nil || len(breakdown.Accounts) != 2 || !equalAllocationDecimal(breakdown.UsedUSD, "3") {
+				t.Fatalf("group breakdown: %+v, %v", breakdown, err)
+			}
+			for _, account := range breakdown.Accounts {
+				paid := "1"
+				if account.AccountID == accounts[1].ID {
+					paid = "2"
+				}
+				if !equalAllocationDecimal(account.TotalCostUSD, "1") || !equalAllocationDecimal(account.MemberCostUSD, "1") ||
+					!equalAllocationDecimal(account.GroupChargedUSD, paid) {
+					t.Fatalf("expected original account cost and actual group payment: %+v", account)
+				}
+			}
+			// The payment share compares two billed amounts. The group paid
+			// 100% on both accounts, even where the payment was twice the price.
+			stats, err := s.GroupAccountStats(ctx, group.ID, []string{group.PeriodID})
+			if err != nil || len(stats) != 2 {
+				t.Fatalf("group payment shares: %+v, %v", stats, err)
+			}
+			for _, stat := range stats {
+				if stat.Share == nil || !equalAllocationDecimal(*stat.Share, "1") {
+					t.Fatalf("group paid the entire charge: %+v", stat)
+				}
+			}
+			allocations, err := s.ListUpstreamAccountAllocations(ctx, until)
 			if err != nil || len(allocations) != 2 {
 				t.Fatalf("upstream allocation statistics: %+v, %v", allocations, err)
 			}
 			for _, allocation := range allocations {
-				want := "1"
-				if allocation.AccountID == accounts[1].ID {
-					want = "2"
-				}
-				if !equalAllocationDecimal(allocation.CostUSD, want) {
-					t.Fatalf("upstream allocation ignored multiplier: %+v", allocation)
+				if !equalAllocationDecimal(allocation.CostUSD, "1") || !equalAllocationDecimal(allocation.CostShare, "0.5") {
+					t.Fatalf("upstream allocation should use original cost: %+v", allocation)
 				}
 			}
-			selected, err := s.SelectUpstreamAccount(ctx, user.ID, []string{accounts[0].ID, accounts[1].ID}, now.Add(time.Hour))
-			if err != nil || selected != accounts[0].ID {
-				t.Fatalf("selection by multiplied cost: %s, %v", selected, err)
+			ids := []string{accounts[0].ID, accounts[1].ID}
+			if selected, err := s.SelectUpstreamAccount(ctx, user.ID, ids, until); err != nil || selected != ids[1] {
+				t.Fatalf("platform selection by original cost: %s, %v", selected, err)
 			}
 		}
 		checkReports()
@@ -305,6 +346,15 @@ func TestModelMultipliersPostgresIntegration(t *testing.T) {
 				}
 				if cost != tc.cost || !equalAllocationDecimal(snapshot, multiplier) {
 					t.Fatalf("cost=%s multiplier=%s, want %s and %s", cost, snapshot, tc.cost, multiplier)
+				}
+				var stored, historical string
+				if err := s.db.QueryRowContext(ctx, `SELECT original_cost_usd::text,
+					billing_original_cost_usd(jsonb_populate_record(l, '{"original_cost_usd":null}'))::text
+					FROM billing_ledger_entries l WHERE request_id=$1`, id).Scan(&stored, &historical); err != nil {
+					t.Fatal(err)
+				}
+				if !equalAllocationDecimal(stored, historical) || (tc.round && !equalAllocationDecimal(stored, "0")) {
+					t.Fatalf("original price mismatch: stored=%s historical=%s charged=%s", stored, historical, cost)
 				}
 				if !tc.v1 {
 					parsed, err := config.ParsePricingSnapshot(params.Billing.PricingSnapshot)
@@ -626,6 +676,7 @@ func TestModelMultiplierMigrationPostgresIntegration(t *testing.T) {
 	user, device, key := legacyBillingPrincipal(t, ctx, s, "multiplier-legacy")
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	billingIntegrationHelperMigration(t, ctx, s, "0072_usage_feature_routing.sql")
+	billingIntegrationHelperMigration(t, ctx, s, "0074_original_cost.sql")
 	requestID := "multiplier-legacy-settled-request"
 	billingIntegrationComplete(t, ctx, s, user, device, key, requestID, now, 1_000_000, "billing-priced-model")
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO billing_reservations

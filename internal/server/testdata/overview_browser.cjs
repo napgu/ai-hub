@@ -19,7 +19,7 @@ const ownBilling = (id) => ({user: {id, username: id}, cash_balance_usd: id === 
     month: {enabled: true, remaining_usd: "150.67", quota_usd: "300", period_count: 0, expires_at: null, period_ends_at: "2099-10-15T00:00:00Z"},
   }, ledger_entries: [], pagination: {offset: 0, limit: 50, total: 0}});
 const account = {status: "available", cliproxy_status: "active", gateway_manual_status: "enabled", gateway_quota_status: "available"};
-const usage = {summary: {requests: 128, tokens: 180234, error_rate: 2 / 128, charged_usd: "0.000012", cache_rate: .78, cache_write_tokens: 125, p95_ttft_ms: 280, p95_duration_ms: 2840},
+const usage = {summary: {requests: 128, tokens: 180234, error_rate: 2 / 128, original_cost_usd: "0.0012", charged_usd: "0.000012", cache_rate: .78, cache_write_tokens: 125, p95_ttft_ms: 280, p95_duration_ms: 2840},
   requests: Array.from({length: 7}, (_, index) => ({Model: index === 2 ? "model-with-a-very-long-provider-name-and-version-that-must-wrap-cleanly" : ["gpt-example", "gemini-example"][index % 2],
     RequestedAt: `2026-09-29T06:${String(50 - index).padStart(2, "0")}:00Z`, State: index === 3 ? "failed" : "completed", HTTPStatus: index === 3 ? 503 : 200,
     DeviceID: "device", APIKeyID: "key", KeyPrefix: "gw_demo", InputTokens: 110, OutputTokens: 45}))};
@@ -111,8 +111,8 @@ async function main() {
         return send({api_key: "gw_synthetic", prefix: "gw_demo"});
       }
       if (url.pathname === "/admin/usage") return send(recent);
-      if (url.pathname === "/admin/usage/models") return send({models: [], total: {requests: 0, tokens: 0, charged_usd: "0"}});
-      if (url.pathname === "/admin/usage/global") return send({summary: {usage: {tokens: 9012345, requests: 2010, actual_cost_usd: "128.123456789", unpriced_tokens: 45}, pricing_coverage: "0.99", active_users: 7, total_users: 12}});
+      if (url.pathname === "/admin/usage/models") return send({models: [], total: {requests: 0, tokens: 0, original_cost_usd: "0", charged_usd: "0"}});
+      if (url.pathname === "/admin/usage/global") return send({summary: {usage: {tokens: 9012345, requests: 2010, original_cost_usd: "109.432100", charged_usd: "127.123456", actual_cost_usd: "128.123456", unpriced_tokens: 45}, pricing_coverage: "0.99", active_users: 7, total_users: 12}});
       if (url.pathname === "/admin/upstream-accounts") return send({accounts: [account, {...account, status: "unavailable"}]});
       if (url.pathname === "/admin/antigravity-accounts") return failAGY ? send({error: {message: "模拟 Antigravity 加载失败"}}, 503) : send({accounts: [account]});
       if (url.pathname === "/admin/anthropic-accounts") return send({accounts: [account]});
@@ -124,6 +124,10 @@ async function main() {
     await page.waitForFunction(() => Object.values(overviewSnapshots).filter(Boolean).length === 7);
     assert.equal(await page.locator("#overview-cash").textContent(), "≈US$123.46");
     assert.match(await page.locator("#overview-cash button").getAttribute("title"), /US\$123\.456789123456/);
+    assert.equal(await page.locator("#metric-original").textContent(), "US$0.0012");
+    assert.equal(await page.locator("#metric-charged").textContent(), "< US$0.0001");
+    assert.equal(await page.locator("#metric-global-original").textContent(), "≈US$109.43");
+    assert.equal(await page.locator("#metric-global-charged").textContent(), "≈US$127.12");
     await checkMoneyDialog(page);
     assert.equal(await page.locator("#overview-recent-requests .overview-request-row").count(), 5);
     assert.equal(await page.locator("#onboarding-complete").isVisible(), true);

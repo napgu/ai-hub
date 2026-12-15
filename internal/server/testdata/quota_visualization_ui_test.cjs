@@ -186,11 +186,11 @@ test("group details record the time their quota was read", () => {
 
 const usageModels = (extra = {}) => ({
   from: "2026-11-05T06:00:00Z", until: "2026-11-06T06:00:01Z", generated_at: "2026-11-06T06:00:01Z", truncated: false,
-  total: {requests: 9, tokens: 4200, charged_usd: "3.750000000001"},
+  total: {requests: 9, tokens: 4200, original_cost_usd: "7.000000000001", charged_usd: "3.750000000001"},
   models: [
-    {model: "gpt-5.6", requests: 6, errors: 1, in_progress: 0, tokens: 3000, charged_usd: "3.000000000001"},
-    {model: "claude-sonnet-5", requests: 2, errors: 0, in_progress: 1, tokens: 1200, charged_usd: "0.75"},
-    {model: "gpt-5.6-mini", requests: 1, errors: 0, in_progress: 0, tokens: 0, charged_usd: "0"},
+    {model: "gpt-5.6", requests: 6, errors: 1, in_progress: 0, tokens: 3000, original_cost_usd: "4.000000000001", charged_usd: "3.000000000001"},
+    {model: "claude-sonnet-5", requests: 2, errors: 0, in_progress: 1, tokens: 1200, original_cost_usd: "1", charged_usd: "0.75"},
+    {model: "gpt-5.6-mini", requests: 1, errors: 0, in_progress: 0, tokens: 0, original_cost_usd: "2", charged_usd: "0"},
   ], ...extra,
 });
 
@@ -261,6 +261,7 @@ test("the usage page opens on 24-hour per-model charges and keeps the request li
   ui.context.respond = async (url) => url.startsWith("/admin/usage/models") ? usageModels() : {summary: {requests: 1}, requests: []};
   await ui.run(`loadUsageModels()`);
   assert.deepEqual(ui.calls.map(({url}) => url), ["/admin/usage/models"]);
+  assert.equal(ui.node("usage-models-original").textContent, "≈US$7.00");
   assert.equal(ui.node("usage-models-charged").textContent, "≈US$3.75");
   assert.match(ui.node("usage-models-charged").querySelector("button").attributes.title, /US\$3\.750000000001/);
   assert.equal(ui.node("usage-models-requests").textContent, "9");
@@ -271,9 +272,9 @@ test("the usage page opens on 24-hour per-model charges and keeps the request li
   assert.deepEqual(segments.map((node) => node.attributes.title), ["gpt-5.6：US$3.000000000001（80.0%）", "claude-sonnet-5：US$0.75（20.0%）"]);
   const rows = ui.node("usage-model-rows").children;
   assert.equal(rows.length, 3);
-  assert.equal(rows[0].textContent, "gpt-5.6US$3.00000000000180.0%61 个失败3,000");
-  assert.equal(rows[1].textContent, "claude-sonnet-5US$0.7520.0%21 个进行中1,200");
-  assert.equal(rows[2].textContent, "gpt-5.6-miniUS$0.000.0%10");
+  assert.equal(rows[0].textContent, "gpt-5.6US$4.000000000001US$3.00000000000180.0%61 个失败3,000");
+  assert.equal(rows[1].textContent, "claude-sonnet-5US$1.00US$0.7520.0%21 个进行中1,200");
+  assert.equal(rows[2].textContent, "gpt-5.6-miniUS$2.00US$0.000.0%10");
   assert.equal(rows[2].querySelector(".usage-model-swatch").dataset.tone, "other", "models without charges have no slot");
 
   assert.equal(ui.run("usageDetailsOpen"), false);
@@ -331,6 +332,33 @@ test("only a validated gateway request ID can be shown or copied", async () => {
   await item.querySelector("button").dispatch("click");
   assert.match(item.textContent, /手动选择/);
   assert.doesNotMatch(item.textContent, /secret/);
+});
+
+test("personal and global summaries show original prices and settled charges separately", () => {
+  const ui = dashboard();
+  const usage = {tokens: 800, priced_tokens: 800, requests: 4, original_cost_usd: "4.25", charged_usd: "6.5",
+    original_cost_cny: "29.75", charged_cny: "45.5", uncovered_usd: "1", self_use_usd: "0.75", actual_cost_usd: "8.25", estimated_cny: "57.75"};
+  ui.context.usage = usage;
+  ui.run("renderPersonalUsage({summary: usage, requests: []})");
+  assert.equal(ui.node("usage-original-usd").textContent, "US$4.25");
+  assert.equal(ui.node("usage-charged-usd").textContent, "US$6.50");
+  ui.run("resetPersonalUsageSummary()");
+  assert.equal(ui.node("usage-original-usd").textContent, "—");
+  assert.equal(ui.node("usage-charged-usd").textContent, "—");
+
+  ui.run(`globalUserSearch = {setUsers() {}};
+    renderGlobalUsage({summary: {usage}, users: [{id: "id", username: "member", usage, share: 0.25}],
+      breakdown: {service_tiers: [{value: "priority", ...usage}]}})`);
+  const ids = ["global-original-usd", "global-original-cny", "global-charged-usd", "global-charged-cny"];
+  assert.deepEqual(ids.map((id) => ui.node(id).textContent), ["US$4.25", "¥29.75", "US$6.50", "¥45.50"]);
+  assert.equal(ui.node("global-charge-detail").textContent, "未覆盖 US$1.00 · 自用 US$0.75");
+  assert.match(ui.node("pricing-breakdown").textContent, /priority.*原价 US\$4\.25 \/ 实际扣款 US\$6\.50/);
+  const cells = ui.node("global-rows").children[0].children;
+  assert.equal(cells[3].textContent, "US$4.25¥29.75");
+  assert.equal(cells[4].textContent, "US$6.50¥45.50");
+  assert.equal(cells[5].textContent, "25.0%");
+  ui.run("clearGlobalUsageSummary()");
+  for (const id of ids) assert.equal(ui.node(id).textContent, "—");
 });
 
 test("CSV uses the last successful scope, filters and time boundaries across drafts, refresh and failure", async () => {
@@ -397,6 +425,7 @@ test("model usage follows the drilled-down user and reports failures beside the 
   await assert.rejects(ui.run(`loadUsageModels()`), /服务暂不可用/);
   assert.equal(ui.calls[0].url, "/admin/usage/models?user_id=member-2");
   assert.equal(ui.node("usage-models-time").textContent, "数据时间：加载失败");
+  assert.equal(ui.node("usage-models-original").textContent, "—");
   assert.equal(ui.node("usage-models-charged").textContent, "—");
   assert.match(ui.node("usage-model-rows").textContent, /模型用量加载失败：服务暂不可用/);
 
@@ -410,8 +439,10 @@ test("model usage only reconstructs a missing total when the supplied rows are c
   const ui = dashboard();
   ui.context.summary = usageModels({total: {}});
   ui.run("renderUsageModels(summary)");
+  assert.equal(ui.node("usage-models-original").textContent, "≈US$7.00");
   assert.equal(ui.node("usage-models-charged").textContent, "≈US$3.75");
   ui.run("renderUsageModels({...summary, truncated: true})");
+  assert.equal(ui.node("usage-models-original").textContent, "—");
   assert.equal(ui.node("usage-models-charged").textContent, "—");
 });
 
@@ -459,7 +490,7 @@ test("the group usage card splits the quota by member and each account by member
   assert.equal(accountSegments[1].dataset.tone, quotaSegments[1].dataset.tone);
   assert.notEqual(quotaSegments[0].dataset.tone, quotaSegments[1].dataset.tone);
   const cards = body.querySelectorAll(".group-usage-account");
-  assert.match(cards[0].textContent, /^Codex 主力Codex账号池总成本 US\$50\.00 · 群组成员 84\.0% · 非群组用户 16\.0% · 群组支付 US\$37\.00/);
+  assert.match(cards[0].textContent, /^Codex 主力Codex账号池原价合计 US\$50\.00 · 群组成员 84\.0% · 非群组用户 16\.0% · 群组支付 US\$37\.00/);
   assert.match(cards[1].textContent, /^c\*\*\*@example\.testClaude不在账号池 · 本周期群组曾支付本周期暂无用量/);
 
   const limits = body.querySelectorAll(".group-usage-member-limit");

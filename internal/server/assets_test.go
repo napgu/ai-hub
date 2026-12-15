@@ -567,7 +567,7 @@ func TestAPIKeyLifecycleAndPersonalUsageDashboard(t *testing.T) {
 	javascript := string(appJS)
 	stylesheet := string(styleCSS)
 	for _, required := range []string{
-		`id="usage-tokens"`, `id="usage-charged-usd"`, `id="personal-usage-metrics"`,
+		`id="usage-tokens"`, `id="usage-original-usd"`, `id="usage-charged-usd"`, `id="personal-usage-metrics"`,
 		`id="secret-eyebrow"`, `检查 Key 是否活跃、是否过期`, `实际扣款`,
 	} {
 		if !strings.Contains(html, required) {
@@ -578,7 +578,7 @@ func TestAPIKeyLifecycleAndPersonalUsageDashboard(t *testing.T) {
 		`/reveal`, `/status`, `method: "DELETE"`, `async function revealKey(key)`,
 		`async function changeKeyStatus(key, status)`, `async function deleteKey(key)`,
 		`state.api_keys = state.api_keys.filter`, `sensitiveAction(() => api(`,
-		`moneySummary(summary.charged_usd, "USD")`, `resetPersonalUsageSummary()`,
+		`moneySummary(summary.original_cost_usd, "USD")`, `moneySummary(summary.charged_usd, "USD")`, `resetPersonalUsageSummary()`,
 		`clearSensitiveDOM();`, `secretDismissible`,
 	} {
 		if !strings.Contains(javascript, required) {
@@ -586,6 +586,7 @@ func TestAPIKeyLifecycleAndPersonalUsageDashboard(t *testing.T) {
 		}
 	}
 	for _, forbidden := range []string{
+		`Number(summary.original_cost_usd)`, `parseFloat(summary.original_cost_usd)`,
 		`Number(summary.charged_usd)`, `parseFloat(summary.charged_usd)`, `async function revokeKey`,
 	} {
 		if strings.Contains(javascript, forbidden) {

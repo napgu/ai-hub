@@ -246,8 +246,8 @@ func (s *Store) scanEligibility(ctx context.Context, operation, query string, ar
 }
 
 // SelectLayerUpstreamAccount chooses one account of a funding layer for a new
-// binding: the layer's eligible candidates, by allocation weight and recent
-// spend. A layer with no eligible candidate returns ErrNoUpstreamAccount.
+// binding by allocation weight and recent original cost. A layer with no
+// eligible candidate returns ErrNoUpstreamAccount.
 func (s *Store) SelectLayerUpstreamAccount(ctx context.Context, userID string, layer UpstreamAllocationGroup, at time.Time) (string, error) {
 	eligible, err := s.LayerEligibleAccounts(ctx, userID, []UpstreamAllocationGroup{layer})
 	if err != nil {
@@ -288,13 +288,7 @@ func (s *Store) selectAuthorizedUpstreamAccount(ctx context.Context, candidateID
 		SELECT c.id, a.allocation_weight, COALESCE(l.cost, '0')
 		FROM candidates c
 		JOIN upstream_accounts a ON a.id = c.id AND a.provider = $3
-		LEFT JOIN LATERAL (
-			SELECT COALESCE(sum(actual_cost_usd), 0::numeric)::text cost
-			FROM billing_ledger_entries
-			WHERE entry_type = 'usage_charge' AND upstream_account_id = a.id
-			  AND COALESCE(usage_requested_at, created_at) >= $1
-			  AND COALESCE(usage_requested_at, created_at) < $2
-		) l ON true
+		`+upstreamCandidateCostJoin+`
 		WHERE NOT `+upstreamQuotaGuardHeld("c.id", "$2"), args...)
 	if err != nil {
 		return "", mapDBError("read authorized upstream allocation snapshot", err)

@@ -359,6 +359,8 @@
             <div class="metrics overview-personal-metrics">
               <article><span class="overview-metric-label"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M15 10h6m-6 4h6m-6-4a2 2 0 0 0 0 4m1-2h.01"/></svg>现金余额</span><strong id="overview-cash">—</strong><div class="quota-freshness"><small id="overview-billing-updated">正在加载本人账务…</small><button class="text-button quota-refresh" type="button" data-overview-billing-refresh aria-label="刷新现金余额与订阅额度">刷新</button></div><button class="text-button" type="button" data-overview-billing>查看账务</button></article>
               <article class="overview-subscription-metric"><span class="overview-metric-label"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></svg>各订阅剩余</span><div id="overview-subscriptions" class="overview-subscription-list" aria-live="polite">—</div><small id="overview-next-expiry">—</small><div class="quota-freshness"><small id="overview-subscriptions-updated">正在加载订阅额度…</small><button class="text-button quota-refresh" type="button" data-overview-billing-refresh aria-label="刷新现金余额与订阅额度">刷新</button></div><button class="text-button" type="button" data-overview-billing>查看订阅</button></article>
+              <article><span class="overview-metric-label"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h9l9 9-9 9-9-9Z"/><circle cx="8" cy="8" r="1.5"/></svg>最近 7 天原价</span><strong id="metric-original">—</strong><small>不含模型和渠道倍率</small></article>
+              <article><span class="overview-metric-label"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h3"/></svg>最近 7 天实际扣款</span><strong id="metric-charged">—</strong><small>含适用的模型和渠道倍率</small></article>
               <article><span class="overview-metric-label"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18h18M4 13l5-5 4 3 6-6m-4 0h4v4"/></svg>最近 7 天请求</span><strong id="metric-requests">—</strong><small>本人用量 · <b id="metric-tokens">—</b> Token</small><button class="text-button" type="button" data-overview-usage>查看使用记录</button></article>
               <article><span class="overview-metric-label overview-metric-rate"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>最近 7 天错误率</span><strong id="metric-errors">—</strong><small>失败或 HTTP 4xx/5xx</small><button class="text-button" type="button" data-overview-usage>查看请求结果</button></article>
             </div>
@@ -371,7 +373,8 @@
               <div class="panel-heading"><h2 id="overview-management-title">管理概况</h2><button id="overview-global-usage" class="text-button" type="button">查看全员本月用量</button></div>
               <div class="metrics overview-management-metrics">
                 <article><span>本月全员 Token</span><strong id="metric-global-tokens">—</strong><small id="overview-global-updated">所有用户聚合</small></article>
-                <article><span>本月计费成本（含倍率）</span><strong id="metric-global-cost">—</strong><small id="metric-global-coverage">计价覆盖：—</small></article>
+                <article><span>本月全员原价</span><strong id="metric-global-original">—</strong><small>不含模型和渠道倍率</small></article>
+                <article><span>本月全员实际扣款</span><strong id="metric-global-charged">—</strong><small>含适用的模型和渠道倍率</small></article>
               </div>
               <div id="global-overview" class="summary-list overview-global-summary" aria-live="polite" aria-busy="true">正在加载全员统计…</div>
               <div class="overview-grid">
@@ -1153,7 +1156,7 @@ cli_auth_credentials_store = "file"</code></pre>
 
           <section class="view owner-only hidden" data-section="model-multipliers" aria-labelledby="model-multipliers-title">
             <div class="section-head">
-              <div><p class="eyebrow">OWNER · MODEL PRICING</p><h2 id="model-multipliers-title">模型倍率</h2><p>按模型调整计费倍率，支持折扣和加价。个人扣费、群组额度、费用报表与上游账号分配均使用倍率后的金额。</p></div>
+              <div><p class="eyebrow">OWNER · MODEL PRICING</p><h2 id="model-multipliers-title">模型倍率</h2><p>模型倍率影响个人扣费和群组额度消耗。上游账号统计与分配使用原价，不含模型和渠道倍率。</p></div>
               <button id="model-multipliers-refresh" type="button" class="secondary">刷新倍率</button>
             </div>
             <p class="callout" role="note"><strong>仅影响新请求。</strong>保存成功后进入准入的新请求使用新倍率；已准入的请求继续按原倍率结算。默认倍率为 1.0，未舍入的配置费用乘以请求倍率后，统一舍入至 12 位小数。</p>
@@ -1253,16 +1256,17 @@ cli_auth_credentials_store = "file"</code></pre>
                   <div class="quota-freshness"><time id="usage-models-time" class="quota-freshness-time">数据时间：尚未加载</time><button id="usage-models-refresh" type="button" class="text-button quota-refresh" aria-label="刷新最近 24 小时各模型用量">刷新</button></div>
                 </div>
                 <div class="metrics compact usage-models-metrics" aria-live="polite">
-                  <article><span>实际扣款</span><strong id="usage-models-charged">—</strong><small>已结算费用，包含模型倍率</small></article>
+                  <article><span>原价</span><strong id="usage-models-original">—</strong><small>不含模型和渠道倍率</small></article>
+                  <article><span>实际扣款</span><strong id="usage-models-charged">—</strong><small>含适用的模型和渠道倍率</small></article>
                   <article><span>请求</span><strong id="usage-models-requests">—</strong><small id="usage-models-count">—</small></article>
                   <article><span>Token</span><strong id="usage-models-tokens">—</strong><small>输入 + 输出</small></article>
                 </div>
                 <div id="usage-models-share" class="usage-models-share"></div>
                 <div class="table-wrap">
                   <table class="usage-models-table">
-                    <caption>按实际扣款降序。实际扣款来自已结算的用量扣费，进行中的请求结算后计入。</caption>
-                    <thead><tr><th scope="col">模型</th><th scope="col">实际扣款</th><th scope="col">扣款占比</th><th scope="col">请求</th><th scope="col">Token</th></tr></thead>
-                    <tbody id="usage-model-rows"><tr><td colspan="5" class="table-message">正在加载…</td></tr></tbody>
+                    <caption>按实际扣款降序。金额只统计已结算请求。实际扣款含群组支付，不含自用和未覆盖金额。</caption>
+                    <thead><tr><th scope="col">模型</th><th scope="col">原价</th><th scope="col">实际扣款</th><th scope="col">扣款占比</th><th scope="col">请求</th><th scope="col">Token</th></tr></thead>
+                    <tbody id="usage-model-rows"><tr><td colspan="6" class="table-message">正在加载…</td></tr></tbody>
                   </table>
                 </div>
               </article>
@@ -1319,7 +1323,8 @@ cli_auth_credentials_store = "file"</code></pre>
               <div id="personal-usage-metrics" class="metrics compact" aria-live="polite" aria-busy="true">
                 <article><span>请求</span><strong id="usage-requests">—</strong></article>
                 <article><span>Token</span><strong id="usage-tokens">—</strong><small>输入 + 输出</small></article>
-                <article><span>实际扣款</span><strong id="usage-charged-usd">—</strong><small>已结算费用，包含模型倍率</small></article>
+                <article><span>原价</span><strong id="usage-original-usd">—</strong><small>不含模型和渠道倍率</small></article>
+                <article><span>实际扣款</span><strong id="usage-charged-usd">—</strong><small>含适用的模型和渠道倍率</small></article>
                 <article><span>缓存率</span><strong id="metric-cache">—</strong></article>
                 <article><span>缓存写入 Token</span><strong id="metric-cache-write">—</strong><small id="metric-cache-write-detail">已观测缓存写入 TTL 分项</small></article>
                 <article><span>p95 TTFT</span><strong id="metric-ttft">—</strong></article>
@@ -1327,7 +1332,7 @@ cli_auth_credentials_store = "file"</code></pre>
               </div>
               <div class="table-wrap panel">
                 <table class="responsive-record-table usage-record-table">
-                  <caption>最多显示 500 条请求元数据；汇总卡基于完整筛选区间。<span class="owner-only hidden">上游账号与 CSV 显示最终使用或最后尝试的账号；历史缺失显示“未归因”。</span></caption>
+                  <caption>汇总卡基于完整筛选区间，下表最多显示 500 条。费用明细中的“—”表示暂无结算记录。<span class="owner-only hidden">上游账号与 CSV 显示最终使用或最后尝试的账号；历史缺失显示“未归因”。</span></caption>
                   <thead><tr><th>时间</th><th class="record-secondary">设备</th><th class="record-secondary">Key</th><th class="record-secondary">项目</th><th>模型</th><th>状态</th><th class="record-secondary">HTTP</th><th class="record-secondary">Token</th><th class="record-secondary owner-only hidden">上游账号</th><th class="record-details-cell">详情</th></tr></thead>
                   <tbody id="usage-rows"><tr><td colspan="8" class="table-message">展开后加载请求明细。</td></tr></tbody>
                 </table>
@@ -1368,18 +1373,19 @@ cli_auth_credentials_store = "file"</code></pre>
               </form>
               <div id="global-loading" class="inline-loading hidden" role="status">正在聚合全员用量…</div>
               <div class="metrics compact global-metrics">
-                <article><span>计费成本 USD（含倍率）</span><strong id="global-usd">—</strong><small id="global-charge-detail">不可变 ledger</small></article>
-                <article><span>计费成本 CNY（含倍率）</span><strong id="global-cny">—</strong><small>当前固定汇率换算</small></article>
+                <article><span>原价</span><strong id="global-original-usd">—</strong><small id="global-original-cny">—</small></article>
+                <article><span>实际扣款</span><strong id="global-charged-usd">—</strong><small id="global-charged-cny">—</small></article>
                 <article><span>Token</span><strong id="global-total-tokens">—</strong><small id="global-coverage">—</small></article>
                 <article><span>请求 / 用户</span><strong id="global-request-users">—</strong><small id="global-period">—</small></article>
               </div>
+              <p id="global-charge-detail" class="muted">—</p>
               <div id="pricing-note" class="pricing-note muted" role="note"></div>
               <div id="pricing-breakdown" class="pricing-note muted" role="note"></div>
               <div class="table-wrap panel">
-                <table>
-                  <caption>按已结算费用降序，包含各请求保存的模型倍率。</caption>
-                  <thead><tr><th>用户</th><th>请求</th><th>Token</th><th>USD / CNY 计费成本</th><th>使用占比</th><th>计价覆盖</th></tr></thead>
-                  <tbody id="global-rows"><tr><td colspan="6" class="table-message">选择“全员汇总”后加载。</td></tr></tbody>
+                <table class="usage-users-table">
+                  <caption>按实际扣款降序。原价和实际扣款均显示美元与人民币金额。</caption>
+                  <thead><tr><th>用户</th><th>请求</th><th>Token</th><th>原价</th><th>实际扣款</th><th>Token 占比</th><th>计价覆盖</th></tr></thead>
+                  <tbody id="global-rows"><tr><td colspan="7" class="table-message">选择“全员汇总”后加载。</td></tr></tbody>
                 </table>
               </div>
             </div>
@@ -2069,7 +2075,7 @@ cli_auth_credentials_store = "file"</code></pre>
             <div class="upstream-account-toolbar">
               <label>搜索账号<input id="upstream-account-search" type="search" placeholder="别名、名称或脱敏邮箱" autocomplete="off"></label>
               <label>账号状态<select id="upstream-account-status-filter"><option value="all">全部状态</option><option value="available">可用</option><option value="unavailable">不可用</option><option value="unknown">未知</option><option value="quota_limited">达到限额</option></select></label>
-              <label>排序<select id="upstream-account-sort"><option value="default">默认顺序</option><option value="name">名称</option><option value="cost">近 24 小时费用</option></select></label>
+              <label>排序<select id="upstream-account-sort"><option value="default">默认顺序</option><option value="name">名称</option><option value="cost">近 24 小时原价</option></select></label>
             </div>
             <form id="upstream-quota-guard-form" class="upstream-quota-guard-form" novalidate>
               <label>剩余用量保险额度
@@ -2083,7 +2089,7 @@ cli_auth_credentials_store = "file"</code></pre>
             <summary>分配、并发与额度说明</summary>
             <p class="callout" role="note"><strong>剩余用量保险额度：</strong>5 小时或周额度剩余不超过全局设定值时，账号标记为“达到限额”并停止分配。额度刷新 5 分钟后自动恢复为“有剩余额度”。只在账号接收请求时查询额度，同一账号至少间隔 10 分钟，余量越多查询越少。可以用卡片上的按钮手动切换，下一次自动查询仍按实际额度判断。</p>
             <p id="upstream-account-control-help" class="callout" role="note">手动禁用或明确额度耗尽后，账号将持续退出分流，直到 Owner 重新启用。重新启用会清除冷却并直接恢复分流；若额度仍不足，将再次锁定。普通限流仍会在冷却后自动重试，已开始的请求不受禁用影响。</p>
-            <p id="upstream-allocation-help" class="callout" role="note"><strong>新对话分配：</strong>按近 24 小时已结算费用逐步接近系数比例，默认系数为 1。设为 0 后停止接收新对话，已有有效绑定继续使用。参考目标按当前启用账号计算；实际分配会根据当前模型和实时可用账号重算。费用包含请求模型倍率，跨用户、跨模型汇总，不计进行中请求。</p>
+            <p id="upstream-allocation-help" class="callout" role="note"><strong>新对话分配：</strong>按近 24 小时已结算请求的原价分配，使各账号的原价占比逐步接近系数比例，默认系数为 1。设为 0 后停止接收新对话，已有有效绑定继续使用。参考目标按当前启用账号计算；实际分配会根据当前模型和实时可用账号重算。原价跨用户、跨模型汇总，不含模型和渠道倍率。</p>
             <p id="upstream-concurrency-limit-help" class="callout" role="note"><strong>并发对话数量：</strong>新 OAuth 登录账号默认上限为 3，API Key 供应商默认上限为 10000，按活跃 root 对话计数。同一 root 的重叠主请求、subagent、fork 和 side 对话在同一账号只占一个名额；不同 root 分别计数。Gateway 自身的请求级并发仍按每个请求计数。所有账号都无法接收新对话时返回 429。降低上限不会中断正在执行的请求；占用降到上限以下后才接收新的 root 对话，活跃 root 的后续请求仍可进入。</p>
             <p id="upstream-quota-warning" class="callout upstream-quota-warning" role="note"><strong>即时额度提示：</strong>额度来自未公开的 ChatGPT 上游接口，可能随时变更或失效；查询失败不会影响代理分流和本地统计。</p>
             </details>
@@ -2103,14 +2109,14 @@ cli_auth_credentials_store = "file"</code></pre>
               <p class="form-message hidden" role="alert"></p>
             </form>
             <p id="upstream-account-period" class="upstream-account-period muted" aria-live="polite">—</p>
-            <p id="upstream-allocation-period" class="upstream-account-period muted" aria-live="polite">近 24 小时费用独立于历史统计筛选；费用占比以所有已归因账号费用为分母。</p>
+            <p id="upstream-allocation-period" class="upstream-account-period muted" aria-live="polite">近 24 小时原价独立于历史统计筛选。原价占比以所有已归因账号的原价合计为分母。</p>
             </details>
             <p id="upstream-account-action-message" class="form-message hidden" role="status" aria-live="polite"></p>
             <p id="upstream-account-refresh-message" class="form-message hidden" role="alert"></p>
             <div id="upstream-account-loading" class="inline-loading hidden" role="status">正在加载上游账号和本地统计…</div>
             <div class="upstream-account-list-meta">
               <p id="upstream-account-match-count" class="upstream-account-period muted" aria-live="polite"></p>
-              <div class="quota-freshness upstream-account-freshness"><time id="upstream-account-list-time" class="quota-freshness-time">数据时间：尚未加载</time><button id="upstream-account-list-refresh" type="button" class="text-button quota-refresh" aria-label="刷新账号列表、状态与近 24 小时费用">刷新</button></div>
+              <div class="quota-freshness upstream-account-freshness"><time id="upstream-account-list-time" class="quota-freshness-time">数据时间：尚未加载</time><button id="upstream-account-list-refresh" type="button" class="text-button quota-refresh" aria-label="刷新账号列表、状态与近 24 小时原价">刷新</button></div>
             </div>
             <p id="upstream-concurrency-sampled" class="upstream-account-period muted" aria-live="polite">实时并发暂不可用 · 每 5 秒刷新</p>
             <p id="upstream-account-no-match" class="empty hidden" role="status">没有匹配的账号，试试其他名称或状态。</p>
