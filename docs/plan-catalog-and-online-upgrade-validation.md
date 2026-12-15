@@ -13,7 +13,8 @@
 - `python3 -m unittest scripts.tests.test_version_manager -v` 通过，共 7 项。
 - `python3 -m unittest scripts.tests.test_version_operations -v` 通过，共 15 项。
 - `billing_plans_browser.cjs` 的桌面和移动端浏览器检查通过，包含厂商筛选、自选金额套餐保留、排序控件与窄屏溢出检查。
-- PostgreSQL 集成测试需要 `TEST_DATABASE_URL`，本次未连接数据库执行集成场景。
+- 使用本地 PostgreSQL 16 和 `TEST_DATABASE_URL` 执行套餐排序、官方与成员套餐交错排序、退款历史迁移回放及域名顺序四个集成用例，均通过。
+- 全量 PostgreSQL 集成套件在本地运行超时，未取得全量结果。
 
 ## 套餐目录截图
 

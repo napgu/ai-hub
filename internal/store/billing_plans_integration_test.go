@@ -158,8 +158,9 @@ func TestMarketplacePlanDisplayOrderMovesAcrossPlatformAndSellerPlans(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	approved, err := f.s.ReviewSellerPlan(f.ctx, ReviewSellerPlanParams{PlanID: submitted.ID, Version: submitted.Version,
-		ActorUserID: owner.ID, At: f.now, Approve: true})
+	approved, err := f.s.ReviewSellerPlan(f.ctx, ReviewSellerPlanParams{PlanReviewWriteParams: PlanReviewWriteParams{
+		PlanID: submitted.ID, Version: submitted.Version, ActorUserID: owner.ID, At: f.now,
+	}, Approve: true})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -303,14 +303,12 @@ func (s *Store) MoveBillingPlan(ctx context.Context, params MoveBillingPlanParam
 		for rows.Next() {
 			var item orderedPlan
 			if err := rows.Scan(&item.id, &item.order); err != nil {
-				rows.Close()
-				return mapDBError("scan public billing plan order", err)
+				return mapDBError("scan public billing plan order", errors.Join(err, rows.Close()))
 			}
 			ordered = append(ordered, item)
 		}
 		if err := rows.Err(); err != nil {
-			rows.Close()
-			return mapDBError("iterate public billing plan order", err)
+			return mapDBError("iterate public billing plan order", errors.Join(err, rows.Close()))
 		}
 		if err := rows.Close(); err != nil {
 			return mapDBError("close public billing plan order", err)
@@ -332,8 +330,8 @@ func (s *Store) MoveBillingPlan(ctx context.Context, params MoveBillingPlanParam
 			return ErrConflict
 		}
 		planOrder, neighborOrder := ordered[planIndex].order, ordered[neighborIndex].order
-		if _, err := tx.ExecContext(ctx, `UPDATE billing_plans SET display_order=CASE id
-			WHEN $1::uuid THEN $3 WHEN $2::uuid THEN $4 END
+		if _, err := tx.ExecContext(ctx, `UPDATE billing_plans SET display_order=CASE
+			WHEN id=$1::uuid THEN $3::bigint WHEN id=$2::uuid THEN $4::bigint END
 			WHERE id IN ($1::uuid,$2::uuid)`, params.PlanID, params.NeighborPlanID, neighborOrder, planOrder); err != nil {
 			return mapDBError("move billing plan", err)
 		}
