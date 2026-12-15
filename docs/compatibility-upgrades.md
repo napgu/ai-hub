@@ -92,6 +92,9 @@ oauth-excluded-models:
     - "claude-*"
     - "gpt-*"
     - "gemini-3.1-flash-image"
+    - "gemini-3.1-pro"
+    - "gemini-3.6-flash"
+    - "gemini-3.8-flash"
     - "gemini-3.8-flash-tiered"
     - "gemini-4-carbon-high"
     - "gemini-4-hydrogen-xhigh"
@@ -99,7 +102,9 @@ oauth-excluded-models:
 ```
 
 Gemini 3.8 Flash Tiered、Gemini 4 Carbon 与 Gemini 4 Hydrogen 在 v8.0.69 加入排除列表。
-Gemini 4 Neon XHigh 在 v8.1.1 加入。精确匹配这些 ID 可保留已审的 `gemini-4-argon-high`。
+Gemini 4 Neon XHigh 在 v8.1.1 加入。v8.1.27 会从账号发现的带档位型号生成不带档位的 ID。
+仅排除未定价的 `gemini-3.1-pro`、`gemini-3.6-flash`、`gemini-3.8-flash`，保留对应的
+`-low` 或 `-high` 型号。已审核的 `gemini-4-argon` 和 `gemini-4-argon-high` 均保留。
 
 构建与部署使用三项检查核对排除规则与模型目录。
 
@@ -121,10 +126,10 @@ Gemini 4 Neon XHigh 在 v8.1.1 加入。精确匹配这些 ID 可保留已审的
 
 ### Provider 缓存与会话标识
 
-CPA 推导的会话身份包含调用方作用域。v8.1.22 的 Antigravity 推理重放在有上游凭证作用域时
+CPA 推导的会话身份包含调用方作用域。v8.1.27 的 Antigravity 推理重放在有上游凭证作用域时
 也将其纳入缓存键，续传凭证绑定使用调用方与续传令牌作为键。客户端提供的 `prompt_cache_key`
 沿用 CPA 原生传递规则。已知的缓存键缺口与本次升级的核对记录见
-[CPA Provider 缓存键核对](cpa-provider-cache-audit.md) 和 [v8.1.22 验证记录](cpa-v8.1.22-validation.md)。
+[CPA Provider 缓存键核对](cpa-provider-cache-audit.md) 和 [v8.1.27 验证记录](cpa-v8.1.27-validation.md)。
 
 ### 额度查询
 
@@ -368,6 +373,9 @@ Antigravity 新增的 `gemini-4-neon-xhigh` 加入排除列表。过程见 [v8.1
 2026-12-12 升级到 v8.1.22。插件使用上游 schema 13，现有插件源码和残余补丁均无需修改。
 Codex 目录新增 `gpt-6.3-astra`，Gateway 增加该模型的 Standard 和 Fast 价格，旧模型价格不变。
 过程见 [v8.1.22 验证记录](cpa-v8.1.22-validation.md)。
+
+2026-12-15 升级到 v8.1.27。内置目录的模型 ID 未变。为保持 Antigravity 的十个已审模型范围，
+排除 CPA 根据账号目录额外生成的三个 ID。过程见 [v8.1.27 验证记录](cpa-v8.1.27-validation.md)。
 
 ### 回退
 

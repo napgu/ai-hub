@@ -249,3 +249,11 @@ Codex 与 Claude 两行经过实测（真实 CPA 进程，同一个上游账号�
   Gateway 的请求头白名单不转发该头。Codex WebSocket 在原有连接内按响应 ID 保存推理强度，
   更换连接时重置。新增的 Google Ultra 思考重放缓存按调用方、会话、凭证、端点和模型分区，
   Meta 连接池按凭证、代理及用途等分区，Gateway 均未接入。详见 [v8.1.22 验证记录](cpa-v8.1.22-validation.md)。
+- **v8.1.22 → v8.1.27（2026-12-15）。** 同一范围的 `git grep` 从 324 处减至 313 处。
+  `internal/cache` 和 `sdk/cliproxy/session` 未变。Codex 的 HTTP 和 WebSocket 请求共用
+  `codexPromptCacheID`，Responses 请求仍优先沿用客户端的非空 `prompt_cache_key`，否则取
+  `ProviderSessionUUID`。Codex 仍按刷新令牌合并并发刷新请求，完成后从 `codexRefreshGroup` 移除该请求。
+  Antigravity 将签名缓存的凭证绑定移到 `sdk/cliproxy/auth/antigravity_signature_grant.go`，
+  推理重放键仍包含调用方作用域，有凭证作用域时也包含该作用域。Gemini 并行工具调用的拼接状态
+  仅保留在当前响应流中，Claude 的工具别名分配表按请求生成，新增的 gzip 压缩默认关闭。
+  未发现新增的跨调用方共享对话状态，缺口 1–4 的缓存键均未变。详见 [v8.1.27 验证记录](cpa-v8.1.27-validation.md)。

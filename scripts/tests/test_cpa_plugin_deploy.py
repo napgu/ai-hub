@@ -171,7 +171,8 @@ class CPAPluginDeploymentTests(unittest.TestCase):
         # catalog unchanged, as they did in the source-patched image.
         self.assertEqual(config.count("oauth-excluded-models:"), 1)
         rules = re.findall(r'^    - "([^"]+)"$', block.group(1), flags=re.M)
-        self.assertEqual(rules, ["claude-*", "gpt-*", "gemini-3.1-flash-image", "gemini-3.8-flash-tiered",
+        self.assertEqual(rules, ["claude-*", "gpt-*", "gemini-3.1-flash-image", "gemini-3.1-pro",
+                                 "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.8-flash-tiered",
                                  "gemini-4-carbon-high", "gemini-4-hydrogen-xhigh", "gemini-4-neon-xhigh"])
 
         def excluded(model):
@@ -180,8 +181,8 @@ class CPAPluginDeploymentTests(unittest.TestCase):
                        for rule in rules)
 
         # The reviewed models are the Gateway's own allowlist; no rule may hide
-        # one, and every other model the pinned catalog names for the provider
-        # must be covered.
+        # one. Cover the embedded catalog and the unreviewed family IDs CPA
+        # derives from the discovered variants.
         gateway = read(ROOT / "internal" / "config" / "antigravity.go")
         body = gateway[gateway.index("func AntigravityModels() []string {"):gateway.index("// RetiredAntigravityModels")]
         reviewed = re.findall(r'"([a-z0-9.-]+)"', body)
@@ -190,6 +191,7 @@ class CPAPluginDeploymentTests(unittest.TestCase):
             self.assertFalse(excluded(model), model)
         for model in ("claude-opus-4-6-thinking", "claude-sonnet-4-6", "claude-opus-5-5-high",
                       "claude-sonnet-5-5-high", "gemini-3.1-flash-image", "gpt-oss-120b-medium",
+                      "gemini-3.1-pro", "gemini-3.6-flash", "gemini-3.8-flash",
                       "gemini-3.8-flash-tiered", "gemini-4-carbon-high", "gemini-4-hydrogen-xhigh",
                       "gemini-4-neon-xhigh"):
             self.assertTrue(excluded(model), model)
