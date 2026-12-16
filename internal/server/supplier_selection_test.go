@@ -73,6 +73,7 @@ func TestSupplierFeatureCatalogScope(t *testing.T) {
 		{feature.Rule{}, true},
 		{feature.Rule{Exclude: []string{"responses"}}, false},
 		{feature.Rule{Only: []string{"alpha_search", "alpha_weather"}}, false},
+		{feature.Rule{Only: []string{"responses_compact"}}, false},
 		{feature.Rule{Only: []string{"alpha_search", "input_audio"}}, true},
 	} {
 		if offersResponses(tc.rule) != tc.want {
@@ -130,6 +131,7 @@ func TestSupplierNativeEndpointPreviewMatchesDispatch(t *testing.T) {
 		provider, endpoint, raw, selectID, required string
 	}{
 		{"codex", "responses", `{"input":[{"type":"video_read_call","execution":"server"}]}`, "video_read_server", "video_read"},
+		{"codex", "responses.compact", `{"input":"previous conversation"}`, "responses_compact", "responses_compact"},
 		{"codex", "alpha.search", `{"commands":{"weather":[{"location":"test"}]}}`, "alpha_weather", "alpha_search"},
 		{"anthropic", "messages", `{"thinking":{"type":"enabled"}}`, "thinking", "messages"},
 		{"anthropic", "messages.count_tokens", `{"messages":[]}`, "count_tokens", "count_tokens"},
@@ -153,8 +155,11 @@ func TestSupplierNativeEndpointPreviewMatchesDispatch(t *testing.T) {
 			req := preparedAPIRequest{endpoint: tc.endpoint, model: "m", body: &countingBody{
 				replay: func() io.Reader { return strings.NewReader(tc.raw) },
 			}}
-			if tc.endpoint == "alpha.search" {
+			switch tc.endpoint {
+			case "alpha.search":
 				req.upstreamPath = "/v1/alpha/search"
+			case "responses.compact":
+				req.upstreamPath = "/v1/responses/compact"
 			}
 			eligible := []store.UpstreamLayerEligibility{{Accounts: []store.UpstreamAccountEligibility{
 				{ID: "basic", ConcurrentLimit: 1}, {ID: "special", ConcurrentLimit: 1}, {ID: "official", ConcurrentLimit: 1},

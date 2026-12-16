@@ -53,11 +53,12 @@
 | 原生接口 | 典型识别项 |
 | --- | --- |
 | Codex `POST /v1/responses` | 音频、图片、文件、视频、工具与历史调用、结构化输出、流式、推理强度、服务等级、缓存和会话引用 |
+| Codex `POST /v1/responses/compact` | 上下文压缩。只有「仅接受」中明确选择 `responses_compact` 的供应商才会接收 |
 | Codex `POST /v1/alpha/search` | 独立搜索接口及网页、文献、图片、打开、点击、页内查找、截图、金融、天气、体育、时间 11 类命令 |
 | Claude `POST /v1/messages`、`/v1/messages/count_tokens` | 文本、图片、文档、工具、思考、缓存和结构化输出 |
 | Gemini `POST /v1beta/models/{model}:generateContent`、`:streamGenerateContent` | 文本、函数、工具选择、思考、流式与结构化输出 |
 
-完整清单见[功能目录](../internal/feature/catalog.go)。识别以客户端请求为准，不能预知模型输出时会调用什么工具。「忽略仅声明的工具」仍匹配指定工具选择、历史调用和相关输入。网页搜索工具和 Alpha Search 是不同功能。仅接独立搜索或排除 Responses 的供应商不会给 `/v1/models` 增补模型。本功能未开放新转发接口，Compact、WebSocket 和跨协议转换沿用原有路径。
+完整清单见[功能目录](../internal/feature/catalog.go)。识别以客户端请求为准，不能预知模型输出时会调用什么工具。「忽略仅声明的工具」仍匹配指定工具选择、历史调用和相关输入。网页搜索工具和 Alpha Search 是不同功能，Compact 也单独路由，不会因选中普通 Responses 而自动开放。选择 `responses` 会让供应商接收普通 Responses 请求；选择其他普通 Responses 功能时，包含这些功能的请求也按现有「仅接受」命中规则参与。Compact 则必须单独选择 `responses_compact`。现有空规则不会自动让供应商接收 Compact。供应商明确返回 404、405 或 501 时，网关会在响应开始前尝试下一个符合规则的账号；严格分流不允许官方账号兜底，超时等结果不确定时不会重试。仅接独立搜索或上下文压缩的供应商不会给 `/v1/models` 增补模型。本功能未开放新转发接口，Compact、WebSocket 和跨协议转换沿用原有路径。
 
 可按协议添加精确标识，如 `tool:my_tool`、`function:web.run`、`mcp:docs`、`item:my_call`、`content:my_content`。类型后缀用小写，函数名和 MCP 标签区分大小写。后缀最多 128 个 ASCII 字符，允许字母、数字、点、下划线、短横线，至少包含一个字母或数字。不支持通配符、正则或正文匹配。每条规则最多 128 项，禁止重复或同时列入两栏。
 

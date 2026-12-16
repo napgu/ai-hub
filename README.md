@@ -219,6 +219,7 @@ CSV 使用最近一次成功查询的条件，在下载时重新读取，期间�
 
 启用 `SUPPLIERS_ENABLED=true` 后，已配置相应模型的 [Codex API Key 供应商](docs/model-suppliers.md)
 默认与 OAuth 账号共同参与搜索调度。可在「功能路由」中按 [接口、音视频输入和工具](docs/supplier-feature-routing.md) 对供应商分流。供应商需要支持原生 `POST /v1/alpha/search`，并能看到发给它的搜索正文。
+Compact 也可由 Codex API Key 供应商承接，但必须在该供应商的「仅接受」规则中显式选择 `responses_compact`。供应商返回 404、405 或 501 时，网关会按功能路由策略尝试下一可用账号，超时等结果不确定时不会重试。详情见[Compact 供应商验证](docs/supplier-compact-validation.md)。
 网关单价为 0 时，供应商仍可能按自己的价格向 Key 持有人收费。
 首次升级到支持搜索的版本时需同时重建 `codex-compat` 与 `gateway`，见[调用示例](docs/client-config.md#codex-独立联网搜索)
 和[升级与验证说明](docs/alpha-search-validation.md)。
