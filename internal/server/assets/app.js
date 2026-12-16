@@ -14122,10 +14122,10 @@ function setSupplierRuleFeature(view, key, id, checked) {
   if (view.simulating && key === "features") {
     // A request uses a single native endpoint. Search commands and
     // Antigravity streaming implicitly select their own endpoint.
-    const endpoints = ["responses", "alpha_search", "messages", "count_tokens", "generate_content", "stream_generate_content"];
+    const endpoints = ["responses", "responses_compact", "alpha_search", "messages", "count_tokens", "generate_content", "stream_generate_content"];
     if (endpoints.includes(id)) draft.features = draft.features.filter((item) => !endpoints.includes(item));
-    if (id.startsWith("alpha_")) draft.features = draft.features.filter((item) => item !== "responses");
-    if (id === "responses") draft.features = draft.features.filter((item) => !item.startsWith("alpha_"));
+    if (id.startsWith("alpha_")) draft.features = draft.features.filter((item) => item !== "responses" && item !== "responses_compact");
+    if (id === "responses" || id === "responses_compact") draft.features = draft.features.filter((item) => !item.startsWith("alpha_"));
     if (id === "stream") draft.features = draft.features.filter((item) => item !== "generate_content");
     if (id === "generate_content") draft.features = draft.features.filter((item) => item !== "stream");
   }

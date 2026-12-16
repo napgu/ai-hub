@@ -38,6 +38,86 @@ func TestForwardSupplierNativeProtocols(t *testing.T) {
 	}
 }
 
+func TestForwardSupplierCompactResponseFormats(t *testing.T) {
+	for _, test := range []struct {
+		name, response, wantID, wantModel, wantTier string
+	}{
+		{
+			name:     "official compact envelope",
+			response: `{"id":"cmp_official","object":"response.compaction","model":"gpt-6-astra","service_tier":"default","output":[{"type":"compaction","encrypted_content":"opaque"}],"usage":{"input_tokens":10,"input_tokens_details":{"cached_tokens":4,"cache_write_tokens":0},"output_tokens":5,"output_tokens_details":{"reasoning_tokens":2},"total_tokens":15}}`,
+			wantID:   "cmp_official", wantModel: "gpt-6-astra", wantTier: "default",
+		},
+		{
+			name:     "CPA nested compact envelope",
+			response: `{"type":"response.compaction","response":{"id":"cmp_cpa","model":"gpt-6-astra","service_tier":"default","usage":{"input_tokens":10,"input_tokens_details":{"cached_tokens":4,"cache_write_tokens":0},"output_tokens":5,"output_tokens_details":{"reasoning_tokens":2},"total_tokens":15}}}`,
+			wantID:   "cmp_cpa", wantModel: "gpt-6-astra", wantTier: "default",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost || r.URL.Path != "/v1/responses/compact" {
+					t.Errorf("unexpected supplier request %s %s", r.Method, r.URL.Path)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, test.response)
+			}))
+			defer remote.Close()
+			request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, remote.URL+"/v1/responses/compact", strings.NewReader(`{"model":"gpt-6-astra"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.Header.Set("Authorization", "Bearer sk-test")
+			writer := httptest.NewRecorder()
+			result, failure := ForwardSupplier(t.Context(), writer, request, remote.Client(), "codex", "/v1/responses/compact", "gpt-6-astra", "abcdef0123456789", "")
+			if failure != nil || writer.Body.String() != test.response || result.ResponseID != test.wantID ||
+				result.Model != test.wantModel || result.ServiceTier != test.wantTier || result.Usage.InputTokens != 10 ||
+				result.Usage.CachedTokens != 4 || result.Usage.CacheWriteTokens != 0 || !result.Usage.CacheWriteTokensPresent ||
+				result.Usage.OutputTokens != 5 || result.Usage.ReasoningTokens != 2 {
+				t.Fatalf("result=%+v failure=%+v body=%q", result, failure, writer.Body.String())
+			}
+		})
+	}
+}
+
+func TestSupplierCompactRejectsMissingUsageBeforeForwarding(t *testing.T) {
+	for _, response := range []string{
+		`{"object":"response.compaction","output":[{"type":"compaction","encrypted_content":"opaque"}]}`,
+		`{"object":"response.compaction","usage":{"input_tokens":-1,"output_tokens":2}}`,
+	} {
+		remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, response)
+		}))
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, remote.URL+"/v1/responses/compact", strings.NewReader(`{"model":"gpt-6-astra"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writer := httptest.NewRecorder()
+		result, failure := ForwardSupplier(t.Context(), writer, request, remote.Client(), "codex", "/v1/responses/compact", "gpt-6-astra", "abcdef0123456789", "")
+		remote.Close()
+		if failure == nil || result.BytesOut != 0 || writer.Body.Len() != 0 {
+			t.Fatalf("invalid compact response reached caller: result=%+v failure=%+v body=%q", result, failure, writer.Body.String())
+		}
+	}
+}
+
+func TestSupplierCompactUnsupportedStatusIsRetryable(t *testing.T) {
+	for _, status := range []int{http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented} {
+		remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+		}))
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, remote.URL+"/v1/responses/compact", strings.NewReader(`{"model":"gpt-6-astra"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, failure := ForwardSupplier(t.Context(), httptest.NewRecorder(), request, remote.Client(), "codex", "/v1/responses/compact", "gpt-6-astra", "abcdef0123456789", "")
+		remote.Close()
+		if failure == nil || failure.Code != "supplier_endpoint_unsupported" || failure.Status != http.StatusBadGateway {
+			t.Fatalf("status %d produced failure %+v", status, failure)
+		}
+	}
+}
+
 func TestSupplierResponsesRejectInvalidStream(t *testing.T) {
 	for _, stream := range []string{
 		"data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":-1,\"output_tokens\":2}}}\n\n",

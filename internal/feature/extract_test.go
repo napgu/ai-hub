@@ -61,6 +61,20 @@ func TestExtractSeparatesDeclarationsAndContent(t *testing.T) {
 	}
 }
 
+func TestExtractCompactEndpointIsDistinctFromResponses(t *testing.T) {
+	f := extractFixture(t, "responses.compact", `{"input":"previous conversation"}`)
+	checkIDs(t, f.Present, "responses_compact input_text")
+	if f.Present["responses"] {
+		t.Fatal("compact endpoint was also classified as ordinary Responses")
+	}
+	if !slices.Contains(f.SafeIDs(), "responses_compact") {
+		t.Fatalf("compact endpoint missing from safe features: %v", f.SafeIDs())
+	}
+	if (Facts{Present: map[string]bool{"responses": true, "responses_compact": true}}).Validate("codex") == nil {
+		t.Fatal("simulator accepted two Codex endpoints in one request")
+	}
+}
+
 func TestExtractResponsesToolTypes(t *testing.T) {
 	for _, typ := range strings.Fields("function file_search computer computer_use_preview web_search mcp code_interpreter clock programmatic_tool_calling image_generation local_shell shell custom namespace tool_search web_search_preview apply_patch video_read") {
 		t.Run(typ, func(t *testing.T) {

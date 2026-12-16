@@ -77,7 +77,7 @@ func offersResponses(rule feature.Rule) bool {
 		return false
 	}
 	for _, id := range rule.Only {
-		if !strings.HasPrefix(id, "alpha_") {
+		if id != "responses_compact" && !strings.HasPrefix(id, "alpha_") {
 			return true
 		}
 	}
@@ -112,7 +112,7 @@ func (in simulateSupplierInput) facts(provider string) (feature.Facts, bool) {
 	f.Expand(provider)
 	switch provider {
 	case store.UpstreamProviderCodex:
-		if !f.Present["alpha_search"] {
+		if !f.Present["alpha_search"] && !f.Present["responses_compact"] {
 			f.Present["responses"] = true
 		}
 	case store.UpstreamProviderAnthropic:

@@ -97,6 +97,10 @@ func ForwardSupplier(ctx context.Context, w http.ResponseWriter, outgoing *http.
 	result.UpstreamRequestID = firstHeader(response.Header, "Request-Id", "X-Request-Id", "Openai-Request-Id")
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		result.CompletedAt = time.Now()
+		if path == "/v1/responses/compact" &&
+			(response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusMethodNotAllowed || response.StatusCode == http.StatusNotImplemented) {
+			return result, &Failure{Status: http.StatusBadGateway, Code: "supplier_endpoint_unsupported", Type: "upstream_error", Message: "供应商不支持上下文压缩接口"}
+		}
 		return result, sanitizeSupplierFailure(response)
 	}
 	if path == AlphaSearchPath {
@@ -142,6 +146,15 @@ func supplierResponsesUsage(data []byte, responseID *string) (string, string, Us
 		return "", "", Usage{}, errors.New("invalid supplier Responses object")
 	}
 	raw := fields["usage"]
+	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		if nestedRaw := fields["response"]; len(nestedRaw) != 0 {
+			nested, nestedErr := cpaprotocol.Object(nestedRaw)
+			if nestedErr != nil {
+				return "", "", Usage{}, errors.New("invalid supplier Responses envelope")
+			}
+			raw = nested["usage"]
+		}
+	}
 	counts, err := cpaprotocol.Object(raw)
 	if err != nil || counts["input_tokens"] == nil || counts["output_tokens"] == nil || nativeUsageCounts(raw, "input_tokens", "output_tokens", "total_tokens") != nil {
 		return "", "", Usage{}, errors.New("missing or invalid supplier Responses usage")
@@ -151,6 +164,15 @@ func supplierResponsesUsage(data []byte, responseID *string) (string, string, Us
 		return "", "", Usage{}, errors.New("invalid supplier Responses usage fields")
 	}
 	usage := convertUsage(envelope.Usage)
+	if !usagePresent(envelope.Usage) && envelope.Response != nil {
+		usage = convertUsage(envelope.Response.Usage)
+		if envelope.Model == "" {
+			envelope.Model = envelope.Response.Model
+		}
+		if envelope.ServiceTier == "" {
+			envelope.ServiceTier = envelope.Response.ServiceTier
+		}
+	}
 	if usage.CachedTokens < 0 || usage.CachedTokens > usage.InputTokens || usage.CacheWriteTokens < 0 || usage.ReasoningTokens < 0 || usage.ReasoningTokens > usage.OutputTokens {
 		return "", "", Usage{}, errors.New("inconsistent supplier Responses usage")
 	}

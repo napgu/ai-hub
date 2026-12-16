@@ -20,6 +20,7 @@ type Definition struct {
 var catalogs = map[string][]Definition{
 	"codex": {
 		{"responses", "Responses 对话", "接口", false},
+		{"responses_compact", "Responses 上下文压缩", "接口", false},
 		{"alpha_search", "Alpha Search 独立联网搜索", "接口", false},
 
 		{"input_text", "文本输入", "输入", false},

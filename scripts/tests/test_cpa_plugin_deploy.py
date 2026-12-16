@@ -71,6 +71,12 @@ class CPAPluginDeploymentTests(unittest.TestCase):
         self.assertIn(self.lock["model_catalog_sha256"], self.dockerfile)
         for module, version in self.lock["security_modules"].items():
             self.assertIn(f"{module}@{version}", self.dockerfile)
+        self.assertIn("libapt-pkg6.0 login passwd", self.dockerfile)
+        for package in ("login", "passwd"):
+            self.assertIn(
+                f"dpkg-query -W -f='${{Version}}' {package})\" ge '1:4.13.1+dfsg1-0+deb12u1'",
+                self.dockerfile,
+            )
         # The residual patch must apply exactly; fuzz would hide upstream drift.
         self.assertIn("git apply --check /tmp/cliproxy-residual.patch", self.dockerfile)
         self.assertNotIn("--ignore-space-change", self.dockerfile)

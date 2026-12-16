@@ -137,6 +137,13 @@ func (p preparedAPIRequest) acceptsSupplier(value store.ModelSupplier) bool {
 	if !value.Enabled || !value.Rule.Allows(p.features) {
 		return false
 	}
+	// Compact requests carry the full conversation and are supported only by
+	// Codex API Key suppliers that explicitly opt in through their feature rule.
+	// A seller-quota loopback is not an external supplier capability.
+	if p.upstreamPath == "/v1/responses/compact" &&
+		(value.OwnQuota || value.Provider != store.UpstreamProviderCodex || !slices.Contains(value.Rule.Only, "responses_compact")) {
+		return false
+	}
 	// Seller-quota loopbacks have no API key and are excluded from
 	// the search funding snapshot. Recheck at acquisition as well.
 	if p.upstreamPath == gatewayproxy.AlphaSearchPath && (value.OwnQuota || value.Provider != store.UpstreamProviderCodex) {
@@ -409,7 +416,8 @@ func (s *Server) supportsMixedRequest(prepared preparedAPIRequest, provider stri
 	if prepared.upstreamPath == gatewayproxy.AlphaSearchPath {
 		return provider == store.UpstreamProviderCodex
 	}
-	return prepared.anthropic || prepared.gemini || provider == store.UpstreamProviderCodex && prepared.upstreamPath == "/v1/responses"
+	return prepared.anthropic || prepared.gemini || provider == store.UpstreamProviderCodex &&
+		(prepared.upstreamPath == "/v1/responses" || prepared.upstreamPath == "/v1/responses/compact")
 }
 
 func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared *preparedAPIRequest, provider string, options gatewayproxy.ForwardOptions, official func(http.ResponseWriter, *http.Request, gatewayproxy.ForwardOptions) (gatewayproxy.Result, *gatewayproxy.Failure)) (gatewayproxy.Result, *gatewayproxy.Failure, bool) {
@@ -434,7 +442,7 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared *
 		// Authorization must precede policy evaluation. A disabled supplier
 		// can still reserve a feature, but can never acquire a slot.
 		if value.OwnQuota {
-			if prepared.upstreamPath == gatewayproxy.AlphaSearchPath {
+			if prepared.upstreamPath == gatewayproxy.AlphaSearchPath || prepared.upstreamPath == "/v1/responses/compact" {
 				continue
 			}
 		} else if !slices.Contains(value.Models, prepared.model) ||
@@ -631,6 +639,17 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared *
 func mixedRetryable(path string, result gatewayproxy.Result, failure *gatewayproxy.Failure) bool {
 	if path == gatewayproxy.AlphaSearchPath {
 		return alphaSearchRetryable(result, failure)
+	}
+	if path == "/v1/responses/compact" {
+		switch failure.Code {
+		case "supplier_endpoint_unsupported", "supplier_egress_unavailable", "supplier_credentials_rejected", "supplier_rate_limited",
+			"upstream_allocation_unavailable", "upstream_concurrency_exceeded", "upstream_access_protocol_unavailable":
+			return true
+		default:
+			// Ambiguous server errors and timeouts may have reached a paid
+			// supplier, so a compact request must not be replayed for them.
+			return false
+		}
 	}
 	switch failure.Code {
 	case "supplier_rate_limited", "supplier_egress_unavailable", "supplier_unavailable", "supplier_credentials_rejected",

@@ -37,7 +37,7 @@ func TestSupplierFeatureRoutingPostgresIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	const basic, special, oauth = "aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb", "cccccccccccccccc"
+	const basic, special, compact, oauth = "aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb", "eeeeeeeeeeeeeeee", "cccccccccccccccc"
 	actor := store.EgressActor{UserID: f.owner.ID}
 	features := []string{"input_audio", "video_read", "alpha_search"}
 	rule := feature.Rule{Only: features, Policy: "strict"}
@@ -57,12 +57,14 @@ func TestSupplierFeatureRoutingPostgresIntegration(t *testing.T) {
 
 	create(basic, feature.Rule{Exclude: features})
 	create(special, rule)
+	create(compact, feature.Rule{Only: []string{"responses_compact"}, Policy: "fallback"})
 
 	// Only the internally dispatched supplier requests have the public host.
 	// This keeps the real mux, body replay, supplier transport and accounting.
 	var mu sync.Mutex
 	var attempts []string
 	var specialStatus atomic.Int32
+	var compactStatus atomic.Int32
 	serve := func(w http.ResponseWriter, r *http.Request, id string) {
 		mu.Lock()
 		attempts = append(attempts, id)
@@ -75,16 +77,22 @@ func TestSupplierFeatureRoutingPostgresIntegration(t *testing.T) {
 			w.WriteHeader(int(code))
 			return
 		}
+		if code := compactStatus.Load(); id == compact && code != 0 {
+			w.WriteHeader(int(code))
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == gatewayproxy.AlphaSearchPath {
 			_, _ = io.WriteString(w, searchTestResult)
+		} else if r.URL.Path == "/v1/responses/compact" {
+			_, _ = io.WriteString(w, `{"type":"response.compaction","response":{"id":"compact-`+id+`","model":"`+searchTestModel+`","service_tier":"default","usage":{"input_tokens":10,"input_tokens_details":{"cached_tokens":2,"cache_write_tokens":0},"output_tokens":3,"output_tokens_details":{"reasoning_tokens":1}}},"output":[{"type":"compaction","encrypted_content":"opaque"}]}`)
 		} else {
 			_, _ = io.WriteString(w, `{"id":"resp_`+id+`","model":"`+searchTestModel+`","usage":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}`)
 		}
 	}
 	s.mux.HandleFunc("POST "+s.config.PublicURL.Host+"/v1/", func(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer sk-")
-		if id != basic && id != special {
+		if id != basic && id != special && id != compact {
 			t.Error("wrong supplier credential")
 			w.WriteHeader(http.StatusForbidden)
 			return
@@ -113,7 +121,7 @@ func TestSupplierFeatureRoutingPostgresIntegration(t *testing.T) {
 			writeJSON(w, 200, map[string]string{"protocol": "alpha_search_v1"})
 		case pluginPath("upstream-accounts/alpha-search/complete"):
 			writeJSON(w, 200, map[string]string{"status": "ok"})
-		case "/v1/responses", gatewayproxy.AlphaSearchPath:
+		case "/v1/responses", "/v1/responses/compact", gatewayproxy.AlphaSearchPath:
 			reportAllocation(t, s, "codex", r, oauth)
 			serve(w, r, oauth)
 		default:
@@ -152,6 +160,7 @@ func TestSupplierFeatureRoutingPostgresIntegration(t *testing.T) {
 			}
 		}
 		preview(map[string]any{}, basic)
+		preview(map[string]any{"features": []string{"responses_compact"}}, compact)
 		preview(map[string]any{"features": []string{"input_audio"}}, special)
 		preview(map[string]any{"features": []string{"alpha_search_query"}}, special)
 		draft := feature.Rule{Match: "used", Exclude: []string{"web_search"}}
@@ -161,7 +170,7 @@ func TestSupplierFeatureRoutingPostgresIntegration(t *testing.T) {
 		f.send(t, http.MethodPost, path, map[string]any{"model": searchTestModel, "id": "ffffffffffffffff"}, f.cookie, 404)
 		f.send(t, http.MethodPost, path, map[string]any{"model": searchTestModel, "features": []string{"responses", "alpha_search_query"}}, f.cookie, 400)
 		var unchanged bool
-		if err := repo.DB().QueryRowContext(ctx, `SELECT count(*)=2 AND bool_and(revision=1)
+		if err := repo.DB().QueryRowContext(ctx, `SELECT count(*)=3 AND bool_and(revision=1)
 			AND NOT EXISTS(SELECT 1 FROM usage_requests) FROM model_suppliers`).Scan(&unchanged); err != nil || !unchanged {
 			t.Fatalf("preview changed supplier configuration or usage: %v", err)
 		}
@@ -171,13 +180,19 @@ func TestSupplierFeatureRoutingPostgresIntegration(t *testing.T) {
 		send := func(body, featureID, reason string, status int, want ...string) {
 			t.Helper()
 			path := "/v1/responses"
-			if featureID == "alpha_search" {
+			if featureID == "responses_compact" {
+				path = "/v1/responses/compact"
+			} else if featureID == "alpha_search" {
 				path = gatewayproxy.AlphaSearchPath
 			}
 			r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 			r.Header.Set("Authorization", "Bearer "+f.token)
 			r.Header.Set("Content-Type", "application/json")
-			r.Header.Set("Session-Id", "same-session")
+			sessionID := "same-session"
+			if featureID == "responses_compact" {
+				sessionID = "compact-session"
+			}
+			r.Header.Set("Session-Id", sessionID)
 			w := httptest.NewRecorder()
 			s.Handler().ServeHTTP(w, r)
 			mu.Lock()
@@ -205,6 +220,17 @@ func TestSupplierFeatureRoutingPostgresIntegration(t *testing.T) {
 			if status == 200 && (u.UpstreamAccountID == nil || *u.UpstreamAccountID != want[len(want)-1]) {
 				t.Fatalf("wrong attribution for request %s", requestID)
 			}
+			if featureID == "responses_compact" && status == http.StatusOK {
+				if u.InputTokens != 10 || u.CachedInputTokens != 2 || u.CacheWriteTokens != 0 || !u.CacheWriteTokensPresent ||
+					u.OutputTokens != 3 || u.ReasoningTokens != 1 || !strings.Contains(w.Body.String(), `"encrypted_content":"opaque"`) {
+					t.Fatalf("compact response or usage was not preserved: body=%s usage=%+v", w.Body, u)
+				}
+				var charged bool
+				if err := repo.DB().QueryRowContext(ctx, `SELECT actual_cost_usd > 0 AND charged_usd > 0
+					FROM billing_reservations WHERE request_id=$1`, requestID).Scan(&charged); err != nil || !charged {
+					t.Fatalf("compact request was not billed: %v", err)
+				}
+			}
 			var settled bool
 			err = repo.DB().QueryRowContext(ctx, `SELECT state='settled' AND ($2 OR charged_usd=0)
 			AND NOT EXISTS (SELECT 1 FROM concurrency_leases WHERE request_id=$1)
@@ -219,6 +245,8 @@ func TestSupplierFeatureRoutingPostgresIntegration(t *testing.T) {
 			audio = `{"model":"alias","input":[{"role":"user","content":[{"type":"input_audio","audio_url":"data:audio/wav;base64,QQ=="}]}]}`
 			video = `{"model":"alias","input":"hello","tools":[{"type":"video_read","execution":"client"}]}`
 		)
+		const compactRequest = `{"model":"alias","input":[{"role":"user","content":"context"}]}`
+		send(compactRequest, "responses_compact", "preferred", 200, compact)
 		send(plain, "responses", "supplier", 200, basic)
 		send(audio, "input_audio", "strict", 200, special)
 		send(plain, "responses", "supplier", 200, basic)
@@ -273,9 +301,21 @@ func TestSupplierFeatureRoutingPostgresIntegration(t *testing.T) {
 		specialStatus.Store(http.StatusInternalServerError)
 		send(searchTestRequest, "alpha_search", "preferred", 502, special)
 
+		// An explicitly unsupported Compact endpoint may fall back to the next
+		// eligible account. Strict Compact routing keeps the error on the opted-in
+		// supplier and does not open the official account pool.
+		compactStatus.Store(http.StatusNotFound)
+		send(compactRequest, "responses_compact", "fallback", 200, compact, oauth)
+		compactRule := feature.Rule{Only: []string{"responses_compact"}, Policy: "strict"}
+		if err := repo.ReplaceModelSupplierRule(ctx, compact, 1, compactRule, actor); err != nil {
+			t.Fatal(err)
+		}
+		send(compactRequest, "responses_compact", "strict", 502, compact)
+		compactStatus.Store(0)
+
 		// Turning off all supplier rules must not send a supplier's old
 		// response ID to the remaining OAuth account.
-		for id, revision := range map[string]int64{basic: 1, special: 2, images: 1} {
+		for id, revision := range map[string]int64{basic: 1, special: 2, compact: 2, images: 1} {
 			if err := repo.ReplaceModelSupplierRule(ctx, id, revision, feature.Rule{}, actor); err != nil {
 				t.Fatal(err)
 			}

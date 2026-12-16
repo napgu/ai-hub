@@ -347,6 +347,8 @@ test("the Owner replaces a supplier's key without resending its address or egres
 });
 
 const featureCatalog = [
+  {id: "responses", label: "Responses 对话", group: "接口"},
+  {id: "responses_compact", label: "Responses 上下文压缩", group: "接口"},
   {id: "alpha_search", label: "独立联网搜索", group: "接口"},
   {id: "video_read", label: "视频读取", group: "工具", declared: true},
   {id: "input_audio", label: "音频输入", group: "输入"},
@@ -415,6 +417,11 @@ test("the new supplier carries its feature rule on creation, never on key replac
   ui.responses.push({results: [{id: "", reason: "符合规则，可参与常规调度", eligible: true}]});
   await ui.button("apply");
   assert.deepEqual(ui.calls.at(-1).body.features, ["alpha_search"]);
+  ui.run('setSupplierRuleFeature(supplierRuleView, "features", "responses_compact", true)');
+  ui.responses.push({results: [{id: "", reason: "符合规则，可参与常规调度", eligible: true}]});
+  await ui.button("apply");
+  assert.deepEqual(ui.calls.at(-1).body.features, ["responses_compact"]);
+  assert.equal(ui.calls.at(-1).body.features.includes("responses"), false);
   assert.equal(ui.calls.at(-1).body.id, "");
   assert.match(ui.node("supplier-rule-results").textContent, /新供应商（模拟）/);
   ui.button("preview");

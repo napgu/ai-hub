@@ -11,13 +11,14 @@ const read = (name) => fs.readFileSync(path.join(__dirname, "../assets", name), 
 const source = read("app.js");
 const script = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const catalog = [
-  ["responses", "Responses 对话", "接口"], ["alpha_search", "Alpha Search 独立联网搜索", "接口"],
+  ["responses", "Responses 对话", "接口"], ["responses_compact", "Responses 上下文压缩", "接口"],
+  ["alpha_search", "Alpha Search 独立联网搜索", "接口"],
   ["input_text", "文本输入", "输入"], ["input_image", "图片输入", "输入"], ["input_file", "文件输入", "输入"],
   ["input_audio", "音频输入", "输入"], ["input_video", "视频输入", "输入"], ["file_id", "已上传的文件 ID", "输入"],
   ["video_read", "视频读取", "工具", true], ["web_search", "网页搜索（含预览版）", "工具", true],
   ["reasoning_effort_disabled", "推理强度 disabled", "推理"],
 ].map(([id, label, group, declared = false]) => ({id, label, group, declared}));
-const cheap = {id: "a000000000000001", alias: "日常对话", rule: {exclude: ["alpha_search", "input_audio", "video_read"]}};
+const cheap = {id: "a000000000000001", alias: "日常对话", rule: {exclude: ["alpha_search", "input_audio", "video_read", "responses_compact"]}};
 const premium = {id: "b000000000000002", alias: "音视频与搜索", rule: {}};
 
 async function checkRules(browser, role, viewport) {
@@ -78,7 +79,7 @@ async function checkRules(browser, role, viewport) {
   const fits = () => dialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.querySelector("fieldset").scrollWidth <= el.querySelector("fieldset").clientWidth);
   assert.ok(await fits());
   await control("selected").check();
-  assert.equal(await dialog.locator(".supplier-rule-item:visible").count(), 3);
+  assert.equal(await dialog.locator(".supplier-rule-item:visible").count(), 4);
   if (screenshots) await page.screenshot({path: path.join(screenshots, "supplier-rules-" + role + ".png")});
   await control("selected").uncheck();
   await control("query").fill("video_read");
@@ -93,7 +94,7 @@ async function checkRules(browser, role, viewport) {
   await control("apply").click();
   await control("results").getByText("命中仅接受规则").waitFor();
   assert.equal(writes.length, 1);
-  const rule = {only: ["alpha_search", "input_audio", "video_read"], exclude: [], policy: "strict", match: "used"};
+  const rule = {only: ["alpha_search", "input_audio", "responses_compact", "video_read"], exclude: [], policy: "strict", match: "used"};
   assert.deepEqual(writes[0], [prefix + "/simulate", "POST", {id: premium.id, model: "gpt-6-sol", features: [], declared: ["video_read"], rule}]);
   assert.ok(await fits());
   await control("preview").click();
@@ -109,7 +110,7 @@ async function checkRules(browser, role, viewport) {
   await checkbox(/排除 函数名 function:web.run/).click();
   await control("apply").click();
   await card.locator(".supplier-rule-caption").filter({hasText: "排除 1 项"}).waitFor();
-  assert.deepEqual(writes.at(-1)[2].rule, {...rule, exclude: ["function:web.run"]});
+  assert.deepEqual(writes.at(-1)[2].rule, {...rule, only: ["alpha_search", "input_audio", "video_read", "responses_compact"], exclude: ["function:web.run"]});
   assert.deepEqual(errors, []);
   await page.close();
 }

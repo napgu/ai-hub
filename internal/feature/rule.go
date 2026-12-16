@@ -195,7 +195,7 @@ func (f Facts) Validate(provider string) error {
 			continue
 		}
 		switch id {
-		case "responses", "alpha_search", "messages", "count_tokens", "generate_content", "stream_generate_content":
+		case "responses", "responses_compact", "alpha_search", "messages", "count_tokens", "generate_content", "stream_generate_content":
 			if endpoint != "" {
 				return errors.New("每次模拟只能使用一个接口")
 			}

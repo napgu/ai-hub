@@ -15,7 +15,7 @@ FROM ${RUNTIME_IMAGE} AS runtime-base
 # 1:1.2.13.dfsg-1+deb12u1) and glibc (CVE-2026-136270, fixed in
 # 2.36-9+deb12u15). The pinned base predates these updates.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates libpcre2-8-0 netcat-openbsd perl-base util-linux apt libapt-pkg6.0 \
+    && apt-get install -y --no-install-recommends ca-certificates libpcre2-8-0 netcat-openbsd perl-base util-linux apt libapt-pkg6.0 login passwd \
         libpam0g libpam-modules libpam-modules-bin libpam-runtime libzstd1 zlib1g libc6 libc-bin \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' perl-base)" ge '5.36.0-7+deb12u4' \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' apt)" ge '2.6.2' \
@@ -28,6 +28,8 @@ RUN apt-get update \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' zlib1g)" ge '1:1.2.13.dfsg-1+deb12u1' \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc6)" ge '2.36-9+deb12u15' \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc-bin)" ge '2.36-9+deb12u15' \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' login)" ge '1:4.13.1+dfsg1-0+deb12u1' \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' passwd)" ge '1:4.13.1+dfsg1-0+deb12u1' \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 10001 cliproxy \
     && useradd --system --no-create-home --uid 10001 --gid 10001 --shell /usr/sbin/nologin cliproxy \
@@ -75,7 +77,7 @@ RUN set -eu; \
         github.com/klauspost/compress@v1.20.2 \
         github.com/pion/dtls/v3@v3.1.14 \
         golang.org/x/crypto@v0.58.0 \
-        golang.org/x/net@v0.62.0; do \
+        golang.org/x/net@v0.64.0; do \
         module=${pin%@*}; floor=${pin#*@}; \
         current=$(go list -m -f '{{.Version}}' "$module"); \
         if test "$(printf '%s\n%s\n' "$current" "$floor" | sort -V | head -n 1)" != "$floor"; then \

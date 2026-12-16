@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/wsw/codex-gateway/internal/egress"
+	"github.com/wsw/codex-gateway/internal/feature"
 	gatewayproxy "github.com/wsw/codex-gateway/internal/proxy"
 	"github.com/wsw/codex-gateway/internal/store"
 )
@@ -47,8 +48,66 @@ func TestAlphaSearchSupplierEligibility(t *testing.T) {
 		t.Fatal("virtual seller quota was treated as an API key")
 	}
 	p.upstreamPath = "/v1/responses/compact"
-	if s.supportsMixedRequest(p, "codex") {
-		t.Fatal("supplier support extended to compact")
+	if !s.supportsMixedRequest(p, "codex") {
+		t.Fatal("compact was not added to the Codex supplier path")
+	}
+}
+
+func TestResponsesCompactSupplierRequiresExplicitOptIn(t *testing.T) {
+	s := &Server{}
+	s.config.SuppliersEnabled = true
+	p := preparedAPIRequest{
+		upstreamPath: "/v1/responses/compact", endpoint: "responses.compact", model: "gpt-6-astra",
+		body:     &countingBody{replay: func() io.Reader { return strings.NewReader(`{"model":"gpt-6-astra"}`) }},
+		features: feature.Facts{Present: map[string]bool{"responses_compact": true}},
+	}
+	if !s.supportsMixedRequest(p, store.UpstreamProviderCodex) ||
+		s.supportsMixedRequest(p, store.UpstreamProviderAnthropic) ||
+		s.supportsMixedRequest(p, store.UpstreamProviderAntigravity) {
+		t.Fatal("compact must use only the Codex supplier pool")
+	}
+
+	value := store.ModelSupplier{Enabled: true, Provider: store.UpstreamProviderCodex, Models: []string{p.model}}
+	for _, rule := range []feature.Rule{
+		{},
+		{Only: []string{"responses"}},
+	} {
+		value.Rule = rule
+		if p.acceptsSupplier(value) {
+			t.Errorf("compact supplier accepted without explicit opt-in: %+v", rule)
+		}
+	}
+	value.Rule = feature.Rule{Only: []string{"responses_compact"}}
+	if !p.acceptsSupplier(value) {
+		t.Fatal("compact supplier was rejected despite explicit opt-in")
+	}
+	value.Rule = feature.Rule{Only: []string{"responses", "responses_compact"}}
+	if !p.acceptsSupplier(value) {
+		t.Fatal("supplier serving both Responses paths was rejected")
+	}
+	value.OwnQuota = true
+	if p.acceptsSupplier(value) {
+		t.Fatal("compact was routed through a seller quota loopback")
+	}
+}
+
+func TestCompactSupplierRetryPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		code string
+		want bool
+	}{
+		{"supplier_endpoint_unsupported", true},
+		{"supplier_egress_unavailable", true},
+		{"supplier_credentials_rejected", true},
+		{"supplier_rate_limited", true},
+		{"upstream_concurrency_exceeded", true},
+		{"supplier_timeout", false},
+		{"supplier_unavailable", false},
+		{"upstream_timeout", false},
+	} {
+		if got := mixedRetryable("/v1/responses/compact", gatewayproxy.Result{}, &gatewayproxy.Failure{Code: tc.code}); got != tc.want {
+			t.Errorf("mixedRetryable(compact, %q) = %t, want %t", tc.code, got, tc.want)
+		}
 	}
 }
 
