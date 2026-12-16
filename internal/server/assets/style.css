@@ -4292,7 +4292,18 @@ button:hover, .button:hover, nav a:hover { text-decoration: none; }
   line-height: 1.35;
 }
 .auth-card p { font-size: .92rem; line-height: 1.72; }
-.auth-card .auth-intro { margin: 0 0 1.35rem; color: var(--muted); }
+.auth-card .auth-intro { margin: 0 0 .65rem; color: var(--muted); }
+.auth-card .auth-registration-notice {
+  margin: 0 0 1.2rem;
+  border: 1px solid var(--accent-text);
+  border-left: 4px solid var(--accent);
+  border-radius: .65rem;
+  padding: .85rem 1rem;
+  color: var(--accent-text);
+  background: var(--surface-strong);
+  font-size: 1rem;
+  line-height: 1.5;
+}
 .auth-card form { gap: .95rem; }
 .auth-method-form { margin-top: 0 !important; border-top: 0; padding-top: 0; }
 .auth-card label { color: var(--text); font-size: .88rem; font-weight: 600; }

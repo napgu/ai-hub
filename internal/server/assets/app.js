@@ -1858,9 +1858,11 @@ function renderIdentityLink() {
 async function loadOIDCConfig() {
   try {
     const result = await api("/auth/oidc/config");
-    byId("oidc-login")?.classList.toggle("hidden", result.enabled !== true || oidcLinkRequested);
+    const oidcUnavailable = result.enabled !== true || oidcLinkRequested;
+    byId("oidc-login")?.classList.toggle("hidden", oidcUnavailable);
+    byId("oidc-registration-guidance")?.classList.toggle("hidden", oidcUnavailable);
     return result.enabled === true;
-  } catch (_) { hide("oidc-login"); return false; }
+  } catch (_) { hide("oidc-login"); hide("oidc-registration-guidance"); return false; }
 }
 
 function takeOIDCRequest(name) {
