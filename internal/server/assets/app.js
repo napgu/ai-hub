@@ -109,6 +109,7 @@ let billingSettings = null;
 let billingPlans = [];
 let billingPlansLoading = false;
 let billingPlansSequence = 0;
+let billingPlanOrderBusy = false;
 let billingPurchaseDraft = null;
 let billingRefundDraft = null;
 let billingPlanEdit = null;
@@ -6769,6 +6770,8 @@ function resetBillingPlans() {
   if (byId("billing-subscription-dialog")?.open) byId("billing-subscription-dialog").close();
   billingPlans = [];
   billingPlansLoading = false;
+  billingPlanOrderBusy = false;
+  clearBillingPlanFilters();
   billingPurchaseDraft = null;
   billingRefundDraft = null;
   billingPlanEdit = null;
@@ -6827,6 +6830,10 @@ function syncBillingPlanControls() {
     button.disabled = !billingSourceReady() || Boolean(pending) || billingPlansLoading;
   });
   all("[data-billing-plan-edit]").forEach((button) => { button.disabled = !owner || Boolean(pending) || billingPlansLoading; });
+  all("[data-billing-plan-order]").forEach((button) => {
+    button.disabled = !owner || Boolean(pending) || billingPlansLoading || billingPlanOrderBusy || button.dataset.neighborPlanId === "" ||
+      billingPlanFiltersActive(readBillingPlanFilters());
+  });
   const create = byId("billing-plan-create");
   if (create) create.disabled = !owner || Boolean(pending) || billingPlansLoading;
   byId("billing-plan-readonly")?.classList.toggle("hidden", self || !state);
@@ -6865,8 +6872,7 @@ function syncBillingPlanControls() {
 
 // mergeMarketPlans decides the catalog: members buy from the marketplace
 // (platform and approved seller plans); the Owner manages platform plans and
-// sees seller plans on sale after them. Without the marketplace the platform
-// list is the catalog, exactly as before stage 4.
+// sees every seller plan on sale. The shared sort_order determines the order.
 function mergeMarketPlans(platform, market, role) {
   const plans = Array.isArray(platform) ? platform : [];
   if (!Array.isArray(market)) return plans;
@@ -6963,16 +6969,162 @@ async function resetBillingPlanPurchases(plan) {
   await loadBillingPlans();
 }
 
+const billingPlanFilterFields = [
+  "plan-filter-period-day", "plan-filter-period-week", "plan-filter-period-month", "plan-filter-period-custom",
+  "plan-filter-days-min", "plan-filter-days-max", "plan-filter-price-min", "plan-filter-price-max",
+  "plan-filter-allowance-min", "plan-filter-allowance-max", "plan-filter-family-gpt", "plan-filter-family-gemini",
+  "plan-filter-family-claude",
+];
+
+function clearBillingPlanFilters() {
+  for (const id of billingPlanFilterFields) {
+    const input = byId(id);
+    if (!input) continue;
+    if (input.type === "checkbox") input.checked = false;
+    else input.value = "";
+  }
+  const message = byId("billing-plan-filter-message");
+  if (message) { message.textContent = ""; message.classList.add("hidden"); }
+}
+
+function readBillingPlanFilters() {
+  const checked = (id) => Boolean(byId(id)?.checked);
+  const value = (id) => String(byId(id)?.value ?? "").trim();
+  const periodKinds = ["day", "week", "month", "custom"].filter((kind) => checked(`plan-filter-period-${kind}`));
+  const families = ["gpt", "gemini", "claude"].filter((family) => checked(`plan-filter-family-${family}`));
+  const filters = {
+    periodKinds, families,
+    daysMin: value("plan-filter-days-min"), daysMax: value("plan-filter-days-max"),
+    priceMin: value("plan-filter-price-min"), priceMax: value("plan-filter-price-max"),
+    allowanceMin: value("plan-filter-allowance-min"), allowanceMax: value("plan-filter-allowance-max"),
+    error: "",
+  };
+  for (const [label, min, max, decimal] of [
+    ["周期天数", filters.daysMin, filters.daysMax, false],
+    ["每期价格", filters.priceMin, filters.priceMax, true],
+    ["每期额度", filters.allowanceMin, filters.allowanceMax, true],
+  ]) {
+    const pattern = decimal ? billingPlanDecimalPattern : /^[1-9][0-9]{0,3}$/;
+    if ([min, max].some((bound) => bound && !pattern.test(bound))) {
+      filters.error = `${label}范围格式无效。`;
+      break;
+    }
+    if (!decimal && [min, max].some((bound) => bound && Number(bound) > 3650)) {
+      filters.error = "周期天数须在 1–3650 天之间。";
+      break;
+    }
+    if (min && max && (decimal ? decimalUnits(min) > decimalUnits(max) : Number(min) > Number(max))) {
+      filters.error = `${label}最低值不能大于最高值。`;
+      break;
+    }
+  }
+  return filters;
+}
+
+function billingPlanFiltersActive(filters = readBillingPlanFilters()) {
+  return Boolean(filters.periodKinds.length || filters.families.length || filters.daysMin || filters.daysMax ||
+    filters.priceMin || filters.priceMax || filters.allowanceMin || filters.allowanceMax);
+}
+
+function billingPlanRangeMatches(value, min, max) {
+  if (value == null || String(value).trim() === "") return false;
+  const amount = decimalUnits(value);
+  if (amount == null) return false;
+  return (!min || amount >= decimalUnits(min)) && (!max || amount <= decimalUnits(max));
+}
+
+function billingPlanMatchesFilters(plan, filters = readBillingPlanFilters()) {
+  if (filters.error) return true;
+  if (filters.periodKinds.length && !filters.periodKinds.includes(plan?.tier)) return false;
+  const days = billingPeriodDays(plan);
+  if (filters.daysMin && days < Number(filters.daysMin)) return false;
+  if (filters.daysMax && days > Number(filters.daysMax)) return false;
+
+  const customAmount = Array.isArray(plan?.amount_tiers) && plan.amount_tiers.length > 0;
+  if (!customAmount && (filters.priceMin || filters.priceMax)) {
+    let displayPrice = plan?.price_usd;
+    try { displayPrice = billingPlanQuote(plan, activeOfficialDiscount()).unit; } catch (_) {}
+    if (!billingPlanRangeMatches(displayPrice, filters.priceMin, filters.priceMax)) return false;
+  }
+  if (!customAmount && (filters.allowanceMin || filters.allowanceMax) &&
+      !billingPlanRangeMatches(plan?.allowance_usd, filters.allowanceMin, filters.allowanceMax)) return false;
+
+  if (filters.families.length) {
+    const familyNames = {gpt: "GPT", gemini: "Gemini", claude: "Claude"};
+    const models = billingModels(plan);
+    if (!filters.families.some((family) => models.some((id) => id === `family:${family}` || modelFamilyGroup(id) === familyNames[family]))) return false;
+  }
+  return true;
+}
+
+function orderedBillingPlans(plans = billingPlans) {
+  return plans.map((plan, index) => ({plan, index})).sort((left, right) => {
+    const a = Number(left.plan.sort_order), b = Number(right.plan.sort_order);
+    if (Number.isFinite(a) && Number.isFinite(b) && a !== b) return a - b;
+    if (Number.isFinite(a) && !Number.isFinite(b)) return -1;
+    if (!Number.isFinite(a) && Number.isFinite(b)) return 1;
+    return left.index - right.index;
+  }).map(({plan}) => plan);
+}
+
+function billingPlanOrderCandidates(plans = billingPlans) {
+  return orderedBillingPlans(plans).filter((plan) => plan.active === true &&
+    (!billingPlanMember(plan) || plan.on_sale !== false));
+}
+
+async function moveBillingPlan(plan, neighbor, direction) {
+  if (!plan || !neighbor || !["up", "down"].includes(direction) || loggingOut || state?.user?.role !== "owner" || billingPlanOrderBusy) return;
+  const generation = identityGeneration, actor = state.user.id;
+  const current = () => !loggingOut && generation === identityGeneration && state?.user?.id === actor && state.user.role === "owner";
+  billingPlanOrderBusy = true;
+  syncBillingPlanControls();
+  try {
+    await sensitiveAction(() => api(`/admin/billing/plans/${encodeURIComponent(plan.id)}/order`, {
+      method: "PUT", body: JSON.stringify({direction, neighbor_plan_id: neighbor.id}),
+    }, current), current);
+    if (!current()) return;
+    billingPlanMessage(`已调整「${plan.name}」的默认顺序。`, false);
+    await loadBillingPlans();
+  } catch (error) {
+    if (!current()) return;
+    billingPlanMessage(`套餐顺序调整失败：${friendlyError(error)}`);
+    if (error.status === 409 || error.status === 404 || error.network || error.status >= 500) {
+      try { await loadBillingPlans(); } catch (_) {}
+    }
+  } finally {
+    if (current()) {
+      billingPlanOrderBusy = false;
+      syncBillingPlanControls();
+    }
+  }
+}
+
 function renderBillingPlans() {
   const host = byId("billing-plans");
   if (!host) return;
-  if (!billingPlans.length) {
+  const plans = orderedBillingPlans();
+  const filters = readBillingPlanFilters();
+  const matchingPlans = plans.filter((plan) => billingPlanMatchesFilters(plan, filters));
+  const filterMessage = byId("billing-plan-filter-message");
+  if (filterMessage) {
+    filterMessage.textContent = filters.error || (billingPlanFiltersActive(filters) ? `显示 ${matchingPlans.length} / ${plans.length} 个套餐。` : "");
+    filterMessage.classList.toggle("hidden", !filters.error && !billingPlanFiltersActive(filters));
+    filterMessage.dataset.kind = filters.error ? "error" : "ok";
+  }
+  if (!plans.length) {
     host.replaceChildren(element("p", {className: "muted", text: state?.user?.role === "owner" ? "尚未创建套餐。新套餐默认下架。" : "暂无上架套餐。"}));
     syncBillingPlanControls();
     return;
   }
+  if (!matchingPlans.length) {
+    host.replaceChildren(element("p", {className: "muted", text: "没有符合筛选条件的套餐。"}));
+    syncBillingPlanControls();
+    return;
+  }
+  const orderCandidates = billingPlanOrderCandidates(plans);
+  const candidateIndex = new Map(orderCandidates.map((plan, index) => [plan.id, index]));
   const discount = activeOfficialDiscount();
-  host.replaceChildren(...billingPlans.map((plan) => {
+  host.replaceChildren(...matchingPlans.map((plan) => {
       const seller = billingPlanMember(plan);
       const singlePeriod = billingPlanSinglePeriod(plan);
       const custom = Boolean(plan.amount_tiers?.length);
@@ -7042,6 +7194,23 @@ function renderBillingPlans() {
         actions.append(scope);
       }
     }
+    const orderPosition = candidateIndex.get(plan.id);
+    if (state?.user?.role === "owner" && orderPosition != null) {
+      const orderActions = element("div", {className: "billing-plan-order-actions", attributes: {"aria-label": `调整「${plan.name}」的默认顺序`}});
+      for (const [direction, neighbor, label] of [
+        ["up", orderCandidates[orderPosition - 1], "前移"],
+        ["down", orderCandidates[orderPosition + 1], "后移"],
+      ]) {
+        const button = element("button", {type: "button", className: "secondary", text: label,
+          dataset: {billingPlanOrder: plan.id, neighborPlanId: neighbor?.id || "", direction},
+          attributes: {"aria-label": `${label}套餐「${plan.name}」`}});
+        button.disabled = !neighbor || billingPlanFiltersActive(filters);
+        if (billingPlanFiltersActive(filters)) button.title = "清除筛选后可调整默认顺序";
+        if (neighbor) button.addEventListener("click", () => runButton(button, () => moveBillingPlan(plan, neighbor, direction), "保存中…"));
+        orderActions.append(button);
+      }
+      actions.append(orderActions);
+    }
     card.append(actions);
     return card;
   }));
@@ -7070,7 +7239,7 @@ async function loadBillingPlans() {
       }
       if (!current()) return;
     }
-    billingPlans = mergeMarketPlans(result.plans, marketPlans, state.user.role);
+    billingPlans = orderedBillingPlans(mergeMarketPlans(result.plans, marketPlans, state.user.role));
     await loadBillingPlanScopes(current);
     if (!current()) return;
     renderBillingPlans();
@@ -8383,6 +8552,14 @@ function resumeBillingPlanOperation() {
 function bindBillingPlanUI() {
   bindPlanDraftGuard("billing");
   bindPlanDraftGuard("seller");
+  const filters = byId("billing-plan-filters");
+  filters?.addEventListener("submit", (event) => event.preventDefault());
+  filters?.addEventListener("input", renderBillingPlans);
+  filters?.addEventListener("change", renderBillingPlans);
+  byId("billing-plan-filter-clear")?.addEventListener("click", () => {
+    clearBillingPlanFilters();
+    renderBillingPlans();
+  });
   byId("billing-plan-create")?.addEventListener("click", () => openBillingPlanEditor());
   byId("billing-plan-channel-retry")?.addEventListener("click", () => loadBillingPlanChannels(billingPlanEdit));
   byId("billing-plan-form")?.elements.pricing_mode.addEventListener("change", (event) => {
@@ -16051,7 +16228,7 @@ function bindModelIdentification() {
 
 // Version jobs belong to the host and can outlive both this tab and Gateway.
 // Only status reads are retried. A lost POST response may mean the job started.
-const versionActions = {fetch: "拉取 Git 提交", select: "切换提交", pull: "拉取镜像", upgrade: "升级", rollback: "回退", backup: "加密备份", drill: "恢复演练", delete_backup: "删除备份", restart: "重启"};
+const versionActions = {fetch: "拉取 Git 提交", select: "切换提交", pull: "拉取镜像", upgrade: "升级", online_upgrade: "不停机升级", rollback: "回退", backup: "加密备份", drill: "恢复演练", delete_backup: "删除备份", restart: "重启"};
 const versionServices = new Set(["gateway", "codex-compat", "account-egress"]);
 const versionBackupPageSize = 30;
 let versionSnapshot = null;
@@ -16077,6 +16254,8 @@ function resetVersions() {
     node?.replaceChildren();
     node?.removeAttribute?.("title");
   }
+  byId("versions-online-upgrade")?.setAttribute?.("hidden", "");
+  byId("versions-online-upgrade-legacy")?.classList?.add?.("hidden");
 }
 
 function versionMessage(message = "", kind = "error") {
@@ -16108,9 +16287,18 @@ function syncVersionControls() {
   byId("versions-backup-next").disabled = busy || !versionSnapshot?.has_more_backups;
   byId("versions-target").textContent = commit ? `${formatDateTime(commit.date, "—")} · ${commit.revision}` : "请先拉取 Git 提交。";
   byId("versions-service-target").textContent = commit ? `单独升级至 ${versionHash(commit.revision)} 时，其余应用的镜像和配置须与目标一致。` : "";
+  const onlineUpgrade = byId("versions-online-upgrade");
+  const onlineUpgradeSupported = versionSnapshot?.supports_online_upgrade === true;
+  if (onlineUpgrade) {
+    if (onlineUpgradeSupported) onlineUpgrade.removeAttribute?.("hidden");
+    else onlineUpgrade.setAttribute?.("hidden", "");
+    onlineUpgrade.disabled = busy || !commit || !onlineUpgradeSupported;
+  }
+  byId("versions-online-upgrade-legacy")?.classList?.toggle?.("hidden", !versionSnapshot || onlineUpgradeSupported);
   for (const button of all("[data-version-action]")) {
     const action = button.dataset.versionAction;
-    button.disabled = busy || (["select", "pull", "upgrade"].includes(action) && !commit) ||
+    button.disabled = busy || (["select", "pull", "upgrade", "online_upgrade"].includes(action) && !commit) ||
+      (action === "online_upgrade" && !onlineUpgradeSupported) ||
       (action === "rollback" && !versionSnapshot?.previous);
   }
 }
@@ -16259,9 +16447,10 @@ async function loadVersions(offset = versionSnapshot?.backupOffset || 0) {
 
 async function submitVersionJob({versionAction: action, service, backup}) {
   if (!ownerSectionVisible("versions") || versionBusy()) return;
+  if (action === "online_upgrade" && versionSnapshot?.supports_online_upgrade !== true) return;
   const payload = {action};
   if (action === "rollback") payload.revision = versionSnapshot.previous;
-  if (["select", "pull", "upgrade"].includes(action)) payload.revision = byId("versions-revision").value;
+  if (["select", "pull", "upgrade", "online_upgrade"].includes(action)) payload.revision = byId("versions-revision").value;
   if (service) payload.service = service;
   if (backup) payload.backup = backup;
   if (action === "delete_backup") {
@@ -16270,6 +16459,9 @@ async function submitVersionJob({versionAction: action, service, backup}) {
     if (!window.confirm(`确定永久删除以下数据库备份？\n${backup}\n\n加密备份和校验文件将一并删除。此操作不可撤销。`)) return;
   }
   if (action === "restart" && !window.confirm(`确定重启 ${service}？正在处理的请求可能中断。`)) return;
+  if (action === "online_upgrade") {
+    if (!window.confirm(`确定对全部应用服务执行不停机备份升级至以下版本？\n${payload.revision}\n\n旧服务会在数据库加密备份和校验期间继续运行。校验通过后切换容器时请求可能短暂中断，本次不执行隔离恢复演练。数据库迁移后系统不会自动恢复生产库。`)) return;
+  }
   if (action === "upgrade" || action === "rollback") {
     const scope = service ? ` ${service} ` : "全部应用服务";
     if (!window.confirm(`确定将${scope}${versionActions[action]}至以下版本？\n${payload.revision}\n\n网关将在备份、恢复演练和部署期间暂停服务，耗时取决于数据量。数据库迁移后可能无法回退，系统不会自动恢复生产库。`)) return;

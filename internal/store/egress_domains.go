@@ -46,7 +46,7 @@ func NormalizeEgressAllowedDomains(raw []string) ([]string, error) {
 func egressAllowedDomains(ctx context.Context, q interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }) ([]string, error) {
-	rows, err := q.QueryContext(ctx, `SELECT domain FROM egress_allowed_domains ORDER BY domain`)
+	rows, err := q.QueryContext(ctx, `SELECT domain FROM egress_allowed_domains ORDER BY domain COLLATE "C"`)
 	if err != nil {
 		return nil, mapDBError("list allowed egress domains", err)
 	}

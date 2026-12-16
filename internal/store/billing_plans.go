@@ -31,6 +31,7 @@ var ErrNextPeriodAlreadyPaid = fmt.Errorf("next subscription period already paid
 type BillingPlan struct {
 	MemberPlan     bool                    `json:"member_plan,omitempty"`
 	AmountTiers    []BillingPlanAmountTier `json:"amount_tiers,omitempty"`
+	DisplayOrder   int64                   `json:"sort_order"`
 	PeriodDays     int                     `json:"period_days"`
 	ModelIDs       []string                `json:"model_ids"`
 	ChannelID      string                  `json:"channel_id,omitempty"`
@@ -82,6 +83,15 @@ type UpdateBillingPlanParams struct {
 	Active                             bool
 	PurchaseLimit                      *int // nil keeps the current limit
 	ExpectedPurchaseLimit              *int // optional precondition for a limit change
+}
+
+// MoveBillingPlanParams moves a public catalog plan beside its current public
+// neighbor. The write audit identifies both plans and the requested direction.
+type MoveBillingPlanParams struct {
+	BillingWriteParams
+	PlanID         string
+	NeighborPlanID string
+	Direction      string
 }
 
 const MaxBillingPlanQuantity = 99
@@ -158,7 +168,7 @@ func billingPlanAuditMetadata(plan BillingPlan) map[string]any {
 }
 
 const fixedBillingPlanColumns = `id,name,COALESCE(price_usd::text,''),tier,COALESCE(allowance_usd::text,''),min_period_count,active,version,created_at,updated_at,period_days,model_ids,deleted_at`
-const billingPlanColumns = fixedBillingPlanColumns + `,amount_tiers`
+const billingPlanColumns = fixedBillingPlanColumns + `,amount_tiers,display_order`
 
 const billingPlanChannelProjection = `,(SELECT ` + billingChannelJSON + ` FROM billing_channels c WHERE c.id=channel_id)`
 
@@ -176,7 +186,7 @@ func scanBillingPlan(row rowScanner) (BillingPlan, error) {
 func scanBillingPlanWithChannel(row rowScanner, hasChannels bool) (BillingPlan, error) {
 	var p BillingPlan
 	var models, tiers, channel []byte
-	fields := []any{&p.ID, &p.Name, &p.PriceUSD, &p.Tier, &p.AllowanceUSD, &p.MinPeriodCount, &p.Active, &p.Version, &p.CreatedAt, &p.UpdatedAt, &p.PeriodDays, &models, &p.DeletedAt, &tiers}
+	fields := []any{&p.ID, &p.Name, &p.PriceUSD, &p.Tier, &p.AllowanceUSD, &p.MinPeriodCount, &p.Active, &p.Version, &p.CreatedAt, &p.UpdatedAt, &p.PeriodDays, &models, &p.DeletedAt, &tiers, &p.DisplayOrder}
 	if hasChannels {
 		fields = append(fields, &channel)
 	}
@@ -208,18 +218,26 @@ func (p *BillingPlan) decodeChannel(raw []byte) error {
 // ListBillingPlans lists platform plans. Seller plans are listed by the
 // marketplace and seller routes.
 func (s *Store) ListBillingPlans(ctx context.Context, includeInactive bool) ([]BillingPlan, error) {
-	columns := fixedBillingPlanColumns + `,NULL::jsonb`
+	columns := fixedBillingPlanColumns
 	platformOnly := ""
-	// Upgrade checks also list the catalog on historical schemas. The seller
-	// and custom pricing columns arrived in different migrations.
-	var sellers, customAmounts, hasChannels bool
+	// Upgrade checks also list the catalog on historical schemas. The seller,
+	// custom pricing and display order columns arrived in different migrations.
+	var sellers, customAmounts, hasChannels, hasDisplayOrder bool
 	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE attname='seller_user_id') > 0,
-		count(*) FILTER (WHERE attname='amount_tiers') > 0, `+billingChannelSchemaSQL+` FROM pg_attribute
-		WHERE attrelid='billing_plans'::regclass AND NOT attisdropped`).Scan(&sellers, &customAmounts, &hasChannels); err != nil {
+		count(*) FILTER (WHERE attname='amount_tiers') > 0, `+billingChannelSchemaSQL+`,
+		count(*) FILTER (WHERE attname='display_order') > 0 FROM pg_attribute
+		WHERE attrelid='billing_plans'::regclass AND NOT attisdropped`).Scan(&sellers, &customAmounts, &hasChannels, &hasDisplayOrder); err != nil {
 		return nil, mapDBError("check plan catalog schema", err)
 	}
 	if customAmounts {
-		columns = billingPlanColumns
+		columns += `,amount_tiers`
+	} else {
+		columns += `,NULL::jsonb`
+	}
+	if hasDisplayOrder {
+		columns += `,display_order`
+	} else {
+		columns += `,0::bigint`
 	}
 	if sellers {
 		platformOnly = ` AND seller_user_id IS NULL`
@@ -227,8 +245,12 @@ func (s *Store) ListBillingPlans(ctx context.Context, includeInactive bool) ([]B
 	if hasChannels {
 		columns += billingPlanChannelProjection
 	}
+	orderBy := `created_at,id`
+	if hasDisplayOrder {
+		orderBy = `display_order,id`
+	}
 	// #nosec G202 -- columns and predicate are fixed SQL fragments; includeInactive is bound.
-	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+` FROM billing_plans WHERE deleted_at IS NULL AND (active OR $1)`+platformOnly+` ORDER BY created_at,id`, includeInactive)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+` FROM billing_plans WHERE deleted_at IS NULL AND (active OR $1)`+platformOnly+` ORDER BY `+orderBy, includeInactive)
 	if err != nil {
 		return nil, mapDBError("list billing plans", err)
 	}
@@ -254,6 +276,69 @@ func (s *Store) ListBillingPlans(ctx context.Context, includeInactive bool) ([]B
 		plans[i].applyPurchaseState(purchases[plans[i].ID])
 	}
 	return plans, nil
+}
+
+// MoveBillingPlan swaps a plan's display position with its adjacent neighbor
+// in the public catalog. The catalog lock serializes concurrent Owner moves.
+func (s *Store) MoveBillingPlan(ctx context.Context, params MoveBillingPlanParams) error {
+	if !validUUIDText(params.PlanID) || !validUUIDText(params.NeighborPlanID) || params.PlanID == params.NeighborPlanID ||
+		(params.Direction != "up" && params.Direction != "down") || !validUUIDText(params.ActorUserID) {
+		return fmt.Errorf("%w: invalid plan order request", ErrInvalid)
+	}
+	params.At = normalizedBillingTime(params.At, s.now)
+	return s.withTx(ctx, nil, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(731640598198274)`); err != nil {
+			return mapDBError("lock billing plan order", err)
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT p.id::text,p.display_order FROM billing_plans p
+			WHERE `+planOnSaleSQL+` ORDER BY p.display_order,p.id FOR UPDATE OF p`)
+		if err != nil {
+			return mapDBError("read public billing plan order", err)
+		}
+		type orderedPlan struct {
+			id    string
+			order int64
+		}
+		ordered := make([]orderedPlan, 0)
+		for rows.Next() {
+			var item orderedPlan
+			if err := rows.Scan(&item.id, &item.order); err != nil {
+				return mapDBError("scan public billing plan order", errors.Join(err, rows.Close()))
+			}
+			ordered = append(ordered, item)
+		}
+		if err := rows.Err(); err != nil {
+			return mapDBError("iterate public billing plan order", errors.Join(err, rows.Close()))
+		}
+		if err := rows.Close(); err != nil {
+			return mapDBError("close public billing plan order", err)
+		}
+		planIndex, neighborIndex := -1, -1
+		for i, item := range ordered {
+			if item.id == params.PlanID {
+				planIndex = i
+			}
+			if item.id == params.NeighborPlanID {
+				neighborIndex = i
+			}
+		}
+		if planIndex < 0 || neighborIndex < 0 {
+			return ErrNotFound
+		}
+		if (params.Direction == "up" && neighborIndex != planIndex-1) ||
+			(params.Direction == "down" && neighborIndex != planIndex+1) {
+			return ErrConflict
+		}
+		planOrder, neighborOrder := ordered[planIndex].order, ordered[neighborIndex].order
+		if _, err := tx.ExecContext(ctx, `UPDATE billing_plans SET display_order=CASE
+			WHEN id=$1::uuid THEN $3::bigint WHEN id=$2::uuid THEN $4::bigint END
+			WHERE id IN ($1::uuid,$2::uuid)`, params.PlanID, params.NeighborPlanID, neighborOrder, planOrder); err != nil {
+			return mapDBError("move billing plan", err)
+		}
+		return appendBillingAuditTx(ctx, tx, params.BillingWriteParams, "billing.plan_order_changed", "billing_plan", params.PlanID,
+			map[string]any{"direction": params.Direction, "neighbor_plan_id": params.NeighborPlanID,
+				"previous_display_order": planOrder, "new_display_order": neighborOrder})
+	})
 }
 
 func normalizeBillingPlan(p *BillingPlan) error {

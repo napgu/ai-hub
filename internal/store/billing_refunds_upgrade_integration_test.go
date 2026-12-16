@@ -16,7 +16,7 @@ func TestBillingRefundMigrationBackfillsHistoricalSalesPostgresIntegration(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	var upgrade, trust Migration
+	var upgrade, trust, displayOrder Migration
 	for _, migration := range migrations {
 		if migration.Name == "0064_negative_balance_and_refunds.sql" {
 			upgrade = migration
@@ -29,7 +29,9 @@ func TestBillingRefundMigrationBackfillsHistoricalSalesPostgresIntegration(t *te
 	for _, migration := range migrations {
 		if migration.Name == "0067_marketplace_seller_trust.sql" {
 			trust = migration
-			break
+		}
+		if migration.Name == "0075_billing_plan_display_order.sql" {
+			displayOrder = migration
 		}
 	}
 	if upgrade.SQL == "" {
@@ -38,11 +40,19 @@ func TestBillingRefundMigrationBackfillsHistoricalSalesPostgresIntegration(t *te
 	if trust.SQL == "" {
 		t.Fatal("marketplace seller trust migration missing")
 	}
+	if displayOrder.SQL == "" {
+		t.Fatal("billing plan display order migration missing")
+	}
 	// Current seller-plan readers include the trust flag. Apply its independent
 	// schema change before creating the historical seller-sale fixture, then
 	// apply 0064 below to verify its backfill against that fixture.
 	if _, err := s.db.ExecContext(ctx, trust.SQL); err != nil {
 		t.Fatalf("apply %s: %v", trust.Name, err)
+	}
+	// Current plan writers require the display_order column. Apply this later,
+	// independent schema migration while keeping the refund migration pending.
+	if _, err := s.db.ExecContext(ctx, displayOrder.SQL); err != nil {
+		t.Fatalf("apply %s: %v", displayOrder.Name, err)
 	}
 
 	billingIntegrationModelScopes(t, ctx, s, "billing-priced-model")

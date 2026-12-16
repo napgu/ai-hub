@@ -131,6 +131,52 @@ test("decimal totals and single transaction counts are exact", () => {
   assert.equal(page.run('billingPlanPeriodCount("99", 2)'), 99);
 });
 
+test("plan catalog filters combine inclusive intervals and model families", () => {
+  const page = dashboard();
+  const filters = {periodKinds: ["week"], families: ["gemini", "claude"], daysMin: "7", daysMax: "14",
+    priceMin: "2", priceMax: "4", allowanceMin: "10", allowanceMax: "30", error: ""};
+  const matches = (value) => page.run(`billingPlanMatchesFilters(${JSON.stringify(value)}, ${JSON.stringify(filters)})`);
+  const candidate = {tier: "week", period_days: 7, price_usd: "2", allowance_usd: "30", model_ids: ["gemini-pro"]};
+  assert.equal(matches(candidate), true);
+  assert.equal(matches({...candidate, price_usd: "4", model_ids: ["family:claude"]}), true);
+  assert.equal(matches({...candidate, tier: "month"}), false);
+  assert.equal(matches({...candidate, tier: "custom", period_days: 15}), false);
+  assert.equal(matches({...candidate, price_usd: "4.000000000001"}), false);
+  assert.equal(matches({...candidate, allowance_usd: "30.000000000001"}), false);
+  assert.equal(matches({...candidate, model_ids: ["codex-auto-review"]}), false);
+});
+
+test("custom amount plans remain in numeric price and allowance filters", () => {
+  const page = dashboard();
+  const filters = {periodKinds: [], families: ["gpt"], daysMin: "", daysMax: "", priceMin: "100", priceMax: "200",
+    allowanceMin: "1000", allowanceMax: "2000", error: ""};
+  assert.equal(page.run(`billingPlanMatchesFilters({tier:"custom",period_days:30,amount_tiers:[{threshold_usd:"10",multiplier:"2"}],model_ids:["family:gpt"]}, ${JSON.stringify(filters)})`), true);
+  assert.equal(page.run(`billingPlanMatchesFilters({tier:"custom",period_days:30,amount_tiers:[{}],model_ids:["family:claude"]}, ${JSON.stringify(filters)})`), false);
+});
+
+test("official fixed price filters use the current discounted card price", () => {
+  const page = dashboard();
+  page.run(`adoptOfficialDiscount({enabled:true,ratio:"0.8",revision:1});`);
+  const filters = {periodKinds: [], families: [], daysMin: "", daysMax: "", priceMin: "8", priceMax: "8",
+    allowanceMin: "", allowanceMax: "", error: ""};
+  assert.equal(page.run(`billingPlanMatchesFilters({...initialPlan,price_usd:"10",allowance_usd:"20"}, ${JSON.stringify(filters)})`), true);
+});
+
+test("owner ordering controls use the merged public plan order and disable at boundaries", () => {
+  const page = dashboard("owner");
+  page.run(`billingPlans = [
+    {...initialPlan,id:"platform",name:"平台套餐",sort_order:10,active:true},
+    {...initialPlan,id:"member",name:"成员套餐",platform:false,member_plan:true,sort_order:20,active:true},
+  ]; renderBillingPlans();`);
+  const controls = page.controls("[data-billing-plan-order]");
+  assert.equal(controls.length, 4);
+  const action = (id, direction) => controls.find((button) => button.dataset.billingPlanOrder === id && button.dataset.direction === direction);
+  assert.equal(action("platform", "up").disabled, true);
+  assert.equal(action("platform", "down").dataset.neighborPlanId, "member");
+  assert.equal(action("member", "up").dataset.neighborPlanId, "platform");
+  assert.equal(action("member", "down").disabled, true);
+});
+
 test("only platform plan quotes display channel rates and omit closed model families", () => {
   const page = dashboard();
   page.open();

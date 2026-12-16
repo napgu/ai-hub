@@ -66,6 +66,8 @@ func (c versionCommand) valid() bool {
 		return c.Revision != nil && c.Service == nil && c.Backup == nil
 	case "upgrade":
 		return c.Revision != nil && c.Backup == nil
+	case "online_upgrade":
+		return c.Revision != nil && c.Service == nil && c.Backup == nil
 	case "restart":
 		return c.Revision == nil && c.Service != nil && c.Backup == nil
 	case "drill", "delete_backup":
@@ -110,9 +112,10 @@ type versionState struct {
 		CreatedAt string `json:"created_at"`
 		IsLatest  bool   `json:"is_latest"`
 	} `json:"backups"`
-	CanDeleteBackup bool         `json:"can_delete_backup"`
-	HasMoreBackups  bool         `json:"has_more_backups"`
-	Jobs            []versionJob `json:"jobs"`
+	CanDeleteBackup       bool         `json:"can_delete_backup"`
+	HasMoreBackups        bool         `json:"has_more_backups"`
+	SupportsOnlineUpgrade bool         `json:"supports_online_upgrade"`
+	Jobs                  []versionJob `json:"jobs"`
 }
 
 func (j *versionJob) valid() bool {

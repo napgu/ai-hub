@@ -43,7 +43,7 @@ function dashboard() {
       confirm(message) { prompts.push(message); return true; },
     },
     location: {hash: "#versions"}, URLSearchParams,
-    snapshot: {previous, jobs: [], services: [], backups: [], commits: [{revision: target, subject: "test"}]},
+    snapshot: {previous, supports_online_upgrade: true, jobs: [], services: [], backups: [], commits: [{revision: target, subject: "test"}]},
     async fetch(url, options) {
       if (options.method === "POST") {
         assert.equal(url, "/admin/versions/jobs");
@@ -144,6 +144,7 @@ test("confirmed jobs send only the requested fields, with the selected full SHA 
   for (const command of [
     {action: "fetch"}, {action: "select", revision: target}, {action: "pull", revision: target},
     {action: "upgrade", revision: target}, {action: "upgrade", revision: target, service: "gateway"},
+    {action: "online_upgrade", revision: target},
     {action: "rollback", revision: previous}, {action: "backup"},
     {action: "drill", backup: "gateway-20261212T040000Z.dump.age"}, {action: "restart", service: "codex-compat"},
   ]) {
@@ -151,12 +152,25 @@ test("confirmed jobs send only the requested fields, with the selected full SHA 
     await run(`submitVersionJob(${JSON.stringify({versionAction, service, backup})})`);
     assert.deepEqual(posts.at(-1), command);
   }
-  assert.equal(prompts.length, 4);
+  assert.equal(prompts.length, 5);
   assert.ok(prompts[1].includes("gateway") && prompts[1].includes(target));
-  assert.ok(prompts[2].includes(previous));
+  assert.ok(prompts[2].includes("旧服务") && prompts[2].includes("短暂中断") && prompts[2].includes("不执行隔离恢复演练"));
+  assert.ok(prompts[3].includes(previous));
   run("window.confirm = () => false");
   await run('submitVersionJob({versionAction: "upgrade"})');
-  assert.equal(posts.length, 9);
+  assert.equal(posts.length, 10);
+});
+
+test("online upgrade requires host capability and remains hidden for an older manager", async () => {
+  const {run, context, posts, node} = dashboard();
+  await run("loadVersions()");
+  assert.equal(node("versions-online-upgrade").hidden, undefined);
+  context.snapshot.supports_online_upgrade = false;
+  await run("loadVersions()");
+  assert.equal(node("versions-online-upgrade").hidden, "");
+  assert.equal(node("versions-online-upgrade-legacy").classList.contains("hidden"), false);
+  await run('submitVersionJob({versionAction:"online_upgrade"})');
+  assert.equal(posts.length, 0);
 });
 
 test("reauthentication locks the selected operation and rejects stale identities", async () => {

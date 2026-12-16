@@ -77,6 +77,8 @@ func TestVersionJobStrictInput(t *testing.T) {
 		`{"action":"delete_backup","backup":"gateway-20261212T110000Z.dump.age.sha256"}`,
 		`{"action":"delete_backup","backup":"gateway-20261212T110000Z.dump.age","service":"gateway"}`,
 		`{"action":"select","revision":"main"}`, `{"action":"upgrade","revision":"HEAD"}`,
+		`{"action":"online_upgrade"}`, `{"action":"online_upgrade","revision":"HEAD"}`,
+		`{"action":"online_upgrade","revision":"ffffffffffffffffffffffffffffffffffffffff","service":"gateway"}`,
 		`{"action":"rollback"}`, `{"action":"pull","revision":"ffffffffffffffffffffffffffffffffffffffff","service":"gateway"}`,
 	} {
 		if w := versionTestRequest(t, s, body, false, "https://gateway.example"); w.Code != 400 {
@@ -123,6 +125,7 @@ func TestVersionManagerSocketProtocol(t *testing.T) {
 		{"action": "delete_backup", "backup": "gateway-20261212T110000Z.dump.age"},
 		{"action": "select", "revision": rev}, {"action": "pull", "revision": rev},
 		{"action": "upgrade", "revision": rev}, {"action": "upgrade", "revision": rev, "service": "gateway"},
+		{"action": "online_upgrade", "revision": rev},
 		{"action": "rollback", "revision": rev}, {"action": "restart", "service": "codex-compat"},
 		{"action": "restart", "service": "account-egress"},
 	} {
@@ -172,13 +175,13 @@ func TestVersionBackupPagination(t *testing.T) {
 					_, _ = io.WriteString(w, `{"commits":[],"services":[],"jobs":[],"backups":[{"name":"latest"}]}`)
 					return
 				}
-				_, _ = io.WriteString(w, `{"commits":[],"services":[],"jobs":[],"backups":[{"name":"latest","is_latest":true}],"can_delete_backup":true,"has_more_backups":true}`)
+				_, _ = io.WriteString(w, `{"commits":[],"services":[],"jobs":[],"backups":[{"name":"latest","is_latest":true}],"can_delete_backup":true,"has_more_backups":true,"supports_online_upgrade":true}`)
 			case "/state?backup_offset=30":
 				if legacy {
 					w.WriteHeader(http.StatusNotFound)
 					return
 				}
-				_, _ = io.WriteString(w, `{"commits":[],"services":[],"jobs":[],"backups":[{"name":"older","is_latest":false}],"can_delete_backup":true,"has_more_backups":false}`)
+				_, _ = io.WriteString(w, `{"commits":[],"services":[],"jobs":[],"backups":[{"name":"older","is_latest":false}],"can_delete_backup":true,"has_more_backups":false,"supports_online_upgrade":true}`)
 			default:
 				t.Errorf("unexpected host URL: %s", r.RequestURI)
 				w.WriteHeader(http.StatusBadRequest)
@@ -190,6 +193,7 @@ func TestVersionBackupPagination(t *testing.T) {
 			var state versionState
 			if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &state) != nil ||
 				state.CanDeleteBackup != !legacy || state.HasMoreBackups != (first && !legacy) ||
+				state.SupportsOnlineUpgrade != !legacy ||
 				len(state.Backups) != 1 || state.Backups[0].IsLatest != first ||
 				!strings.Contains(w.Body.String(), `"is_latest":`) {
 				t.Errorf("legacy=%t query=%q: %d %s", legacy, query, w.Code, w.Body.String())

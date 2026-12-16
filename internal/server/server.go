@@ -294,6 +294,7 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /admin/billing/plans", s.requireSession(http.HandlerFunc(s.billingPlans)))
 	s.mux.Handle("POST /admin/billing/plans", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.createBillingPlan)))))
 	s.mux.Handle("PUT /admin/billing/plans/{plan_id}", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.updateBillingPlan)))))
+	s.mux.Handle("PUT /admin/billing/plans/{plan_id}/order", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.moveBillingPlan)))))
 	s.mux.Handle("DELETE /admin/billing/plans/{plan_id}", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.deleteBillingPlan)))))
 	s.planScopeRoutes()
 	s.marketplacePlanRoutes()

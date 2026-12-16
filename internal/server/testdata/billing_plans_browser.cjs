@@ -15,8 +15,8 @@ const models = [{id: "gpt-example", group: "GPT"}, {id: "gpt-extra", group: "GPT
 const channel = {id: "default", name: "默认渠道", is_default: true, revision: 1, families: {
   gpt: {enabled: true, multiplier: "1"}, gemini: {enabled: true, multiplier: "1"}, claude: {enabled: true, multiplier: "1"},
 }};
-const plans = [{id: "plan-one", name: "创作月卡", tier: "month", period_days: 31, price_usd: "20.000000000001", allowance_usd: "100", model_ids: ["family:claude", "family:gpt", "gemini-example"], min_period_count: 1, active: true, version: 4},
-  {id: "plan-custom", name: "十日自选金额", tier: "custom", period_days: 10, amount_tiers: [{threshold_usd: "10", multiplier: "1.5"}, {threshold_usd: "20", multiplier: "2"}], model_ids: ["gpt-example"], min_period_count: 1, active: true, version: 1}]
+const plans = [{id: "plan-one", name: "创作月卡", tier: "month", period_days: 31, price_usd: "20.000000000001", allowance_usd: "100", model_ids: ["family:claude", "family:gpt", "gemini-example"], min_period_count: 1, active: true, version: 4, sort_order: 1},
+  {id: "plan-custom", name: "十日自选金额", tier: "custom", period_days: 10, amount_tiers: [{threshold_usd: "10", multiplier: "1.5"}, {threshold_usd: "20", multiplier: "2"}], model_ids: ["gpt-example"], min_period_count: 1, active: true, version: 1, sort_order: 2}]
   .map((plan) => ({...plan, channel_id: channel.id, channel}));
 let subscriptions = [{id: "sub-one", name: "已购月卡", tier: "month", period_days: 31, model_ids: ["gpt-example"], priority: 1, charge_enabled: true, enabled: true, quota_usd: "80", remaining_usd: "61.25", period_count: 3, current_period_number: 1, period_started_at: "2099-01-01T00:00:00Z", period_ends_at: "2099-02-01T00:00:00Z", expires_at: "2099-04-04T00:00:00Z", plan: plans[0], can_renew: true, config_version: 8},
   {id: "sub-two", name: "团队月卡", tier: "month", period_days: 31, model_ids: ["family:claude", "gemini-example"], priority: 2, charge_enabled: false, enabled: true, quota_usd: "50", remaining_usd: "49.000000000001", period_count: 0, current_period_number: 1, period_started_at: "2099-01-01T00:00:00Z", period_ends_at: "2099-02-01T00:00:00Z", expires_at: null, plan: null, can_renew: false, config_version: 1},
@@ -125,8 +125,29 @@ async function main() {
       // Dialogs fade in; capture the settled frame rather than the transition.
       await page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== "running" || animation.effect?.getTiming().iterations === Infinity), null, {timeout: 2000}).catch(() => {});
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "viewport overflow");
-      await page.screenshot({path: path.join(screenshots, `${name}.png`), fullPage: false});
+      await page.screenshot({path: path.join(screenshots, `${name}.png`), fullPage: name.startsWith("plan-catalog-")});
     };
+    await page.evaluate(() => { location.hash = "plans"; });
+    await page.waitForSelector('[data-section="plans"]:visible');
+    await page.waitForSelector("#billing-plan-filters:visible");
+    assert.equal(await page.locator("#billing-plans .billing-plan-card").count(), 2);
+    assert.equal(await page.locator("#billing-plans [data-billing-plan-order]").count(), 4);
+    await page.locator("#plan-filter-family-gemini").check();
+    assert.equal(await page.locator("#billing-plans .billing-plan-card").count(), 1);
+    assert.match(await page.locator("#billing-plans").textContent(), /创作月卡/);
+    await page.locator("#plan-filter-family-gemini").uncheck();
+    await page.locator("#plan-filter-price-min").fill("100");
+    await page.locator("#plan-filter-price-max").fill("200");
+    assert.equal(await page.locator("#billing-plans .billing-plan-card").count(), 1);
+    assert.match(await page.locator("#billing-plans").textContent(), /十日自选金额/);
+    await page.locator("#billing-plan-filter-clear").click();
+    await page.setViewportSize({width: 1440, height: 1080});
+    await snapshot("plan-catalog-desktop");
+    await page.setViewportSize({width: 390, height: 844});
+    await snapshot("plan-catalog-mobile");
+    await page.setViewportSize({width: 1440, height: 1080});
+    await page.evaluate(() => { location.hash = "billing"; });
+    await page.waitForSelector('[data-section="billing"]:visible');
     assert.equal(await page.locator(".subscription-card").count(), 2);
     assert.equal(await page.locator('[data-subscription-id="sub-two"] [data-billing-source-state]').textContent(), "已禁用扣费");
     assert.equal(await page.locator('[data-subscription-id="sub-two"] .subscription-models').textContent(), "适用模型：Claude 全系、gemini-example");

@@ -190,6 +190,7 @@ Current migrations:
 - `internal/store/migrations/0072_usage_feature_routing.sql` adds feature identifiers and a routing reason to usage records. Both are empty for historical requests.
 - `internal/store/migrations/0073_gateway_settings.sql` stores the Owner's global API request switch. Requests start enabled at revision 1. Changes persist across restarts.
 - `internal/store/migrations/0074_original_cost.sql` records the original price on new usage ledger entries. The reporting function reads historical prices from snapshots without rewriting ledger rows. Account allocation uses this same price before model and channel multipliers.
+- `internal/store/migrations/0075_billing_plan_display_order.sql` adds a shared display order for platform and marketplace plans. Existing plans keep their creation order, and new plans receive an order after existing plans.
 
 Run migrations through `store.Migrate`; do not execute copied, out-of-band SQL.
 The runner verifies the SHA-256 checksum of every migration that has already

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -89,6 +90,116 @@ func (f *billingPlanFixture) state(t *testing.T, tier string) BillingSubscriptio
 	}
 	t.Fatalf("missing subscription %s: %+v", tier, s)
 	return BillingSubscriptionState{}
+}
+
+func TestBillingPlanDisplayOrderMovesPublicNeighborsAndPersists(t *testing.T) {
+	f := newBillingPlanFixture(t)
+	first := f.plan(t, BillingTierDay, 1)
+	second := f.plan(t, BillingTierWeek, 1)
+	third := f.plan(t, BillingTierMonth, 1)
+	list := func() []BillingPlan {
+		t.Helper()
+		plans, err := f.s.ListBillingPlans(f.ctx, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return plans
+	}
+	assertIDs := func(want ...string) {
+		t.Helper()
+		plans := list()
+		got := make([]string, len(plans))
+		for i := range plans {
+			got[i] = plans[i].ID
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("order=%v want %v", got, want)
+		}
+	}
+	assertIDs(first.ID, second.ID, third.ID)
+	params := func(planID, neighborID, direction string) MoveBillingPlanParams {
+		return MoveBillingPlanParams{BillingWriteParams: BillingWriteParams{ActorUserID: f.actor.ID, At: f.now},
+			PlanID: planID, NeighborPlanID: neighborID, Direction: direction}
+	}
+	if err := f.s.MoveBillingPlan(f.ctx, params(third.ID, second.ID, "up")); err != nil {
+		t.Fatal(err)
+	}
+	assertIDs(first.ID, third.ID, second.ID)
+	if err := f.s.MoveBillingPlan(f.ctx, params(first.ID, second.ID, "down")); !errors.Is(err, ErrConflict) {
+		t.Fatalf("nonadjacent move error=%v", err)
+	}
+	if err := f.s.MoveBillingPlan(f.ctx, params(third.ID, second.ID, "down")); err != nil {
+		t.Fatal(err)
+	}
+	assertIDs(first.ID, second.ID, third.ID)
+	fourth := f.plan(t, BillingTierDay, 1)
+	assertIDs(first.ID, second.ID, third.ID, fourth.ID)
+	var audits int
+	if err := f.s.db.QueryRowContext(f.ctx, `SELECT count(*) FROM audit_events WHERE event_type='billing.plan_order_changed' AND subject_id=$1`, third.ID).Scan(&audits); err != nil || audits != 2 {
+		t.Fatalf("order audits=%d err=%v", audits, err)
+	}
+}
+
+func TestMarketplacePlanDisplayOrderMovesAcrossPlatformAndSellerPlans(t *testing.T) {
+	f := newBillingPlanFixture(t)
+	if _, err := f.s.db.ExecContext(f.ctx, `UPDATE marketplace_settings SET enabled=true,max_plans_per_user=20 WHERE singleton`); err != nil {
+		t.Fatal(err)
+	}
+	owner, _ := globalUsageIntegrationOwner(t, f.ctx, f.s, "plan-order-owner")
+	first := f.plan(t, BillingTierDay, 1)
+	seller, err := f.s.CreateSellerPlan(f.ctx, SellerPlanParams{UseOwnQuota: new(false),
+		BillingWriteParams: billingIntegrationWrite(t, f.actor.ID, "create ordered seller plan", f.now),
+		Name:               "Ordered seller", Description: "Order test", PriceUSD: "2", Tier: BillingTierDay,
+		AllowanceUSD: "10", ModelIDs: []string{"billing-priced-model"}, MinPeriodCount: 1, Active: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	submitted, err := f.s.SubmitSellerPlan(f.ctx, PlanReviewWriteParams{PlanID: seller.ID, Version: seller.Version, ActorUserID: f.actor.ID, At: f.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved, err := f.s.ReviewSellerPlan(f.ctx, ReviewSellerPlanParams{PlanReviewWriteParams: PlanReviewWriteParams{
+		PlanID: submitted.ID, Version: submitted.Version, ActorUserID: owner.ID, At: f.now,
+	}, Approve: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	third := f.plan(t, BillingTierWeek, 1)
+	list := func() []MarketPlan {
+		t.Helper()
+		plans, err := f.s.MarketPlans(f.ctx, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return plans
+	}
+	assertIDs := func(want ...string) {
+		t.Helper()
+		plans := list()
+		got := make([]string, len(plans))
+		for i := range plans {
+			got[i] = plans[i].ID
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("market order=%v want %v", got, want)
+		}
+	}
+	assertIDs(first.ID, approved.ID, third.ID)
+	move := func(planID, neighborID, direction string) error {
+		return f.s.MoveBillingPlan(f.ctx, MoveBillingPlanParams{BillingWriteParams: BillingWriteParams{ActorUserID: owner.ID, At: f.now},
+			PlanID: planID, NeighborPlanID: neighborID, Direction: direction})
+	}
+	if err := move(third.ID, approved.ID, "up"); err != nil {
+		t.Fatal(err)
+	}
+	assertIDs(first.ID, third.ID, approved.ID)
+	if err := move(first.ID, approved.ID, "down"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("nonadjacent cross-seller move error=%v", err)
+	}
+	if err := move(approved.ID, third.ID, "up"); err != nil {
+		t.Fatal(err)
+	}
+	assertIDs(first.ID, approved.ID, third.ID)
 }
 
 func assertBillingPlanReplay(t *testing.T, first, replay any) {
