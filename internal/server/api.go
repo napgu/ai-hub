@@ -340,7 +340,7 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 			Limits: s.quotaLimits(key),
 		},
 		Usage: store.BeginUsageRequestParams{
-			RequestID: requestID, UserID: key.UserID, DeviceID: key.DeviceID,
+			RequestID: requestID, UserID: key.UserID,
 			APIKeyID: key.ID, ProjectID: projectID, Model: model, Endpoint: endpoint,
 			RequestedModel:       prepared.requestedModel,
 			RequestedServiceTier: requestedServiceTier,
@@ -630,7 +630,7 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 			s.createQuotaThresholdAlerts(writeCtx, key, completedAt)
 		}
 	}
-	_ = s.store.RecordAPIKeyUse(writeCtx, key.ID, key.DeviceID, completedAt)
+	_ = s.store.RecordAPIKeyUse(writeCtx, key.ID, completedAt)
 	if failure != nil {
 		s.createUpstreamAlert(writeCtx, key.UserID, requestID, failure)
 	}

@@ -66,7 +66,7 @@ const output = process.env.SCREENSHOT_DIR || "/tmp/gateway-egress-screenshots";
       throw new Error(`Unexpected fixture request ${request.method()} ${url.pathname}`);
     });
     await page.goto(origin + "/#egress-servers");
-    await page.evaluate(value => {bindUI(); initializeDateFilters(); renderState(value);}, {user: {id: "owner", role: "owner", display_name: "管理员"}, recently_verified: true, devices: [], projects: [], api_keys: [], passkeys: []});
+    await page.evaluate(value => {bindUI(); initializeDateFilters(); renderState(value);}, {user: {id: "owner", role: "owner", display_name: "管理员"}, recently_verified: true, projects: [], api_keys: [], passkeys: []});
     await page.getByRole("button", {name: "新增节点", exact: true}).click();
     const dialog = page.locator("#egress-dialog");
     await dialog.locator('select[name="protocol"]').selectOption("https");

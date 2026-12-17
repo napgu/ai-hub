@@ -86,9 +86,9 @@ func TestFundingLayersPostgresIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	admit := func(u User, d Device, k APIKey, id string) RequestAdmission {
+	admit := func(u User, k APIKey, id string) RequestAdmission {
 		t.Helper()
-		admission, err := s.AdmitRequest(ctx, billingIntegrationAdmission(u, d, k, id, now))
+		admission, err := s.AdmitRequest(ctx, billingIntegrationAdmission(u, k, id, now))
 		if err != nil {
 			t.Fatalf("admit %s: %v", id, err)
 		}
@@ -131,7 +131,7 @@ func TestFundingLayersPostgresIntegration(t *testing.T) {
 	}
 
 	t.Run("incident replay falls through empty pools to personal funds", func(t *testing.T) {
-		u, d, k := billingIntegrationPrincipal(t, ctx, s, "layers-incident-"+suffix)
+		u, k := billingIntegrationPrincipal(t, ctx, s, "layers-incident-"+suffix)
 		exclusive := account(u)
 		reauth := account()
 		emptyPool := group("Empty pool")
@@ -140,7 +140,7 @@ func TestFundingLayersPostgresIntegration(t *testing.T) {
 		join(reauthPool, 100, u)
 		credit(u, "100")
 		id := billingIntegrationRequestID(suffix, "incident", 1)
-		admission := admit(u, d, k, id)
+		admission := admit(u, k, id)
 		want := []UpstreamAllocationGroup{
 			{GroupID: reauthPool.ID, AccountIDs: []string{reauth}},
 			{GroupID: PersonalFundingLayerID, AccountIDs: []string{}, AllAccounts: true},
@@ -164,14 +164,14 @@ func TestFundingLayersPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("serving account selects the first funded group that may use it", func(t *testing.T) {
-		u, d, k := billingIntegrationPrincipal(t, ctx, s, "layers-shared-"+suffix)
+		u, k := billingIntegrationPrincipal(t, ctx, s, "layers-shared-"+suffix)
 		shared := account()
 		first, second := group("First", shared), group("Second", shared)
 		join(first, 1, u)
 		join(second, 2, u)
 		credit(u, "50")
 		id := billingIntegrationRequestID(suffix, "second-pays", 1)
-		admission := admit(u, d, k, id)
+		admission := admit(u, k, id)
 		if got := layers(admission.Billing); len(got) != 3 || got[0].GroupID != first.ID || got[1].GroupID != second.ID || !got[2].AllAccounts {
 			t.Fatalf("priority layers = %+v", got)
 		}
@@ -197,7 +197,7 @@ func TestFundingLayersPostgresIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 		missing := billingIntegrationRequestID(suffix, "unattributed", 1)
-		if got := layers(admit(u, d, k, missing).Billing); len(got) != 2 || got[0].GroupID != first.ID || !got[1].AllAccounts {
+		if got := layers(admit(u, k, missing).Billing); len(got) != 2 || got[0].GroupID != first.ID || !got[1].AllAccounts {
 			t.Fatalf("layers after the pool edit = %+v", got)
 		}
 		complete(missing, "", 3)
@@ -209,20 +209,20 @@ func TestFundingLayersPostgresIntegration(t *testing.T) {
 
 		// A request that never reached an account is free and binds no money.
 		failed := billingIntegrationRequestID(suffix, "failed", 1)
-		admit(u, d, k, failed)
+		admit(u, k, failed)
 		complete(failed, "", 0)
 		r = settle(failed)
 		groupBillingAssertSplit(t, r, "0", "0", "0")
 	})
 
 	t.Run("no usable pool and no personal funds rejects before any write", func(t *testing.T) {
-		u, d, k := billingIntegrationPrincipal(t, ctx, s, "layers-none-"+suffix)
+		u, k := billingIntegrationPrincipal(t, ctx, s, "layers-none-"+suffix)
 		join(group("Unusable", account()), 100, u)
 		if _, err := s.db.ExecContext(ctx, `INSERT INTO user_upstream_access(user_id,provider,mode) VALUES($1,'codex','selected')`, u.ID); err != nil {
 			t.Fatal(err)
 		}
 		id := billingIntegrationRequestID(suffix, "rejected", 1)
-		_, err := s.AdmitRequest(ctx, billingIntegrationAdmission(u, d, k, id, now))
+		_, err := s.AdmitRequest(ctx, billingIntegrationAdmission(u, k, id, now))
 		var noAccount *NoUpstreamAccountError
 		if !errors.As(err, &noAccount) {
 			t.Fatalf("admission error = %v", err)
@@ -236,12 +236,12 @@ func TestFundingLayersPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("rule 3 reservations settle with their admission group", func(t *testing.T) {
-		u, d, k := billingIntegrationPrincipal(t, ctx, s, "layers-legacy-"+suffix)
+		u, k := billingIntegrationPrincipal(t, ctx, s, "layers-legacy-"+suffix)
 		shared := account()
 		g := group("Legacy", shared)
 		join(g, 100, u)
 		id := billingIntegrationRequestID(suffix, "rule3", 1)
-		admit(u, d, k, id)
+		admit(u, k, id)
 		if _, err := s.db.ExecContext(ctx, `DELETE FROM billing_reservation_layers WHERE request_id=$1`, id); err != nil {
 			t.Fatal(err)
 		}
@@ -262,12 +262,12 @@ func TestFundingLayersPostgresIntegration(t *testing.T) {
 		type request struct{ id string }
 		var requests []request
 		for i, order := range [][2]Group{{left, right}, {right, left}} {
-			u, d, k := billingIntegrationPrincipal(t, ctx, s, fmt.Sprintf("layers-parallel-%d-%s", i, suffix))
+			u, k := billingIntegrationPrincipal(t, ctx, s, fmt.Sprintf("layers-parallel-%d-%s", i, suffix))
 			join(order[0], 1, u)
 			join(order[1], 2, u)
 			for n := range 4 {
 				id := billingIntegrationRequestID(suffix, fmt.Sprintf("parallel-%d", i), n+1)
-				admit(u, d, k, id)
+				admit(u, k, id)
 				complete(id, shared, 1)
 				requests = append(requests, request{id})
 			}

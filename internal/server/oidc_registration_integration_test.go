@@ -187,11 +187,7 @@ func TestOIDCHTTPPostgresSSOOnlySensitiveActions(t *testing.T) {
 	f.s.config.KeyPepper = []byte(strings.Repeat("k", 32))
 	f.s.config.APIKeyEncryptionKey = []byte(strings.Repeat("e", 32))
 	f.s.config.BrowserClientURL, _ = url.Parse("https://client.example/")
-	device, err := f.s.store.CreateDevice(context.Background(), store.CreateDeviceParams{UserID: session.UserID, Name: "SSO device"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	key := invitationResponse(t, f.request(t, "/admin/api-keys", "POST", cookie, "", map[string]any{"name": "SSO key", "device_id": device.ID}, 201))
+	key := invitationResponse(t, f.request(t, "/admin/api-keys", "POST", cookie, "", map[string]any{"name": "SSO key"}, 201))
 	revealed := invitationResponse(t, f.request(t, "/admin/api-keys/"+key["id"].(string)+"/reveal", "POST", cookie, "", nil, 200))
 	if revealed["api_key"] != key["api_key"] {
 		t.Fatal("SSO key reveal mismatch")

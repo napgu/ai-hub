@@ -75,7 +75,7 @@ func TestCPAV848ModelMigrationPostgresIntegration(t *testing.T) {
 	if err := s.SyncModelAccessCatalog(ctx, []string{retired, unchanged}); err != nil {
 		t.Fatal(err)
 	}
-	user, device, key := legacyBillingPrincipal(t, ctx, s, "cpa-v848")
+	user, key := legacyBillingPrincipal(t, ctx, s, "cpa-v848")
 	disabled := legacyIntegrationUser(t, ctx, s, "cpa-v848-disabled", UserRoleMember)
 	if err := s.DisableUser(ctx, disabled.ID, time.Now().UTC()); err != nil {
 		t.Fatal(err)
@@ -114,7 +114,7 @@ func TestCPAV848ModelMigrationPostgresIntegration(t *testing.T) {
 	rule := pricing.Models["gpt-5.4"]
 	requestID := "cpa-v848-settled-before-cutover"
 	billingIntegrationFundingLayerSchema(t, ctx, s)
-	params := billingIntegrationAdmission(user, device, key, requestID, now)
+	params := billingIntegrationAdmission(user, key, requestID, now)
 	params.Usage.Model, params.Billing.Model = retired, retired
 	params.Usage.PricingRuleVersion, params.Billing.PricingRuleVersion = config.PricingSchemaV2, config.PricingSchemaV2
 	params.Usage.RequestedServiceTier, params.Billing.RequestedServiceTier = "default", "default"

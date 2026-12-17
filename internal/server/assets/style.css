@@ -905,7 +905,7 @@ nav a.active {
 .key-card .list-title code { color: var(--muted); font-size: .81rem; }
 .key-main { display: grid; gap: .35rem; min-width: 0; }
 .key-main > span { font-size: .88rem; font-variant-numeric: tabular-nums; }
-.key-main small, .key-card .status-badge:is([data-status="expired"], [data-status="inactive_device"]) { color: var(--danger); }
+.key-main small, .key-card .status-badge[data-status="expired"] { color: var(--danger); }
 .key-details { grid-column: 1 / -1; min-width: 0; border-top: 1px solid var(--line); margin-top: .25rem; }
 .key-details summary { color: var(--accent-text); padding: .65rem 0 .25rem; cursor: pointer; font-size: .87rem; }
 .key-details .list-detail { display: grid; margin: .5rem 0 .8rem; overflow-wrap: anywhere; }
@@ -5603,7 +5603,7 @@ details.collapsible[open] > summary::before,
 .model-combo .model-combo-pending:hover { background: transparent; }
 .model-combo .model-combo-pending .model-pending-badge { margin-left: .6rem; }
 
-/* API Keys sit below devices and projects on the merged page. */
+/* API Keys follow the optional project list on the resources page. */
 .resources-keys { margin-top: 2rem; }
 .resources-keys > .subsection-head { margin-bottom: 1rem; }
 .resources-keys > .subsection-head h3 { margin: 0; }

@@ -99,15 +99,11 @@ func TestModelAccessPostgresIntegration(t *testing.T) {
 	assertModelAccessIntegrationUser(t, users, disabled.ID, StatusDisabled, false)
 	assertModelAccessIntegrationUser(t, users, ownerID, "", false)
 
-	device, err := repository.CreateDevice(ctx, CreateDeviceParams{UserID: existing.ID, Name: "model-access-test"})
-	if err != nil {
-		t.Fatalf("CreateDevice: %v", err)
-	}
 	keyHash := sha256.Sum256([]byte("model-access-key-" + suffix))
 	key, err := repository.CreateAPIKey(ctx, CreateAPIKeyParams{
 		PublicID: "makey_" + suffix, KeyPrefix: "cgk_model_" + suffix,
 		KeyHash: keyHash[:], SecretCiphertext: []byte{1}, UserID: existing.ID,
-		DeviceID: device.ID, Name: "model access admission", CreatedAt: now,
+		Name: "model access admission", CreatedAt: now,
 		ExpiresAt: now.Add(24 * time.Hour),
 	})
 	if err != nil {
@@ -115,7 +111,7 @@ func TestModelAccessPostgresIntegration(t *testing.T) {
 	}
 	deniedRequestID := "model-access-denied-" + suffix
 	before := modelAccessIntegrationAdmissionArtifacts(t, ctx, repository, existing.ID, key.ID, deniedRequestID)
-	_, err = repository.AdmitRequest(ctx, modelAccessIntegrationAdmission(existing.ID, device.ID, key.ID, modelA, deniedRequestID, now.Add(2*time.Second)))
+	_, err = repository.AdmitRequest(ctx, modelAccessIntegrationAdmission(existing.ID, key.ID, modelA, deniedRequestID, now.Add(2*time.Second)))
 	if !errors.Is(err, ErrModelNotAllowed) {
 		t.Fatalf("AdmitRequest(disabled) error = %v, want ErrModelNotAllowed", err)
 	}
@@ -204,7 +200,7 @@ func TestModelAccessPostgresIntegration(t *testing.T) {
 	}
 	missingRequestID := "model-access-missing-" + suffix
 	before = modelAccessIntegrationAdmissionArtifacts(t, ctx, repository, existing.ID, key.ID, missingRequestID)
-	_, err = repository.AdmitRequest(ctx, modelAccessIntegrationAdmission(existing.ID, device.ID, key.ID, modelA, missingRequestID, now.Add(5*time.Second)))
+	_, err = repository.AdmitRequest(ctx, modelAccessIntegrationAdmission(existing.ID, key.ID, modelA, missingRequestID, now.Add(5*time.Second)))
 	if !errors.Is(err, ErrModelAccessUnavailable) {
 		t.Fatalf("AdmitRequest(missing access) error = %v, want ErrModelAccessUnavailable", err)
 	}
@@ -267,7 +263,7 @@ func assertModelAccessIntegrationUser(t *testing.T, users []ModelAccessUser, use
 	t.Fatalf("model access user %s not listed", userID)
 }
 
-func modelAccessIntegrationAdmission(userID, deviceID, keyID, model, requestID string, at time.Time) AdmitRequestParams {
+func modelAccessIntegrationAdmission(userID, keyID, model, requestID string, at time.Time) AdmitRequestParams {
 	return AdmitRequestParams{
 		Quota: ReserveQuotaParams{
 			RequestID: requestID, UserID: userID, APIKeyID: keyID, Now: at,
@@ -279,7 +275,7 @@ func modelAccessIntegrationAdmission(userID, deviceID, keyID, model, requestID s
 			},
 		},
 		Usage: BeginUsageRequestParams{
-			RequestID: requestID, UserID: userID, DeviceID: deviceID, APIKeyID: keyID,
+			RequestID: requestID, UserID: userID, APIKeyID: keyID,
 			Model: model, Endpoint: "models", RequestedAt: at,
 		},
 		RequireModelAccess: true,

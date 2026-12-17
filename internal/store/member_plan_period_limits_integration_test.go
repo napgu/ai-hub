@@ -292,9 +292,9 @@ func TestMemberPlanPeriodPolicyMigrationPostgresIntegration(t *testing.T) {
 	}
 
 	billingIntegrationModelScopes(t, ctx, s, "billing-priced-model")
-	buyer, device, key := billingIntegrationPrincipal(t, ctx, s, "member-period-upgrade-buyer")
+	buyer, key := billingIntegrationPrincipal(t, ctx, s, "member-period-upgrade-buyer")
 	actor := globalUsageIntegrationUser(t, ctx, s, "member-period-upgrade-actor", UserRoleMember)
-	f := &billingPlanFixture{s: s, ctx: ctx, actor: actor, user: buyer, device: device, key: key, now: time.Now().UTC().Truncate(time.Microsecond)}
+	f := &billingPlanFixture{s: s, ctx: ctx, actor: actor, user: buyer, key: key, now: time.Now().UTC().Truncate(time.Microsecond)}
 	s.now = func() time.Time { return f.now }
 	f.fund(t, "20")
 	official := f.plan(t, BillingTierWeek, 2)

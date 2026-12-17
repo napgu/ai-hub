@@ -72,7 +72,7 @@ func TestModelMultipliersPostgresIntegration(t *testing.T) {
 		if err := s.SyncModelAccessCatalog(ctx, []string{model}); err != nil {
 			t.Fatal(err)
 		}
-		user, device, key := billingIntegrationPrincipal(t, ctx, s, "multiplier-snapshot")
+		user, key := billingIntegrationPrincipal(t, ctx, s, "multiplier-snapshot")
 		credit(user.ID, "5")
 		if _, err := s.PutSubscription(ctx, PutSubscriptionParams{Name: "Multiplier subscription", ModelIDs: []string{model},
 			BillingWriteParams: billingIntegrationWrite(t, actor.ID, "subscription split", now),
@@ -102,7 +102,7 @@ func TestModelMultipliersPostgresIntegration(t *testing.T) {
 		}
 		admit := func(id, wantMultiplier, accountID string) {
 			t.Helper()
-			params := billingIntegrationAdmission(user, device, key, id, now.Add(time.Second))
+			params := billingIntegrationAdmission(user, key, id, now.Add(time.Second))
 			params.Usage.Model, params.Billing.Model = model, model
 			result, err := s.AdmitRequest(ctx, params)
 			if err != nil || result.Billing == nil || !equalAllocationDecimal(result.Billing.PricingMultiplier, wantMultiplier) {
@@ -240,7 +240,7 @@ func TestModelMultipliersPostgresIntegration(t *testing.T) {
 		checkReports()
 		set(model, "0.5")
 		checkReports()
-		fallback := billingIntegrationAdmission(user, device, key, "multiplier-exhausted-group-request", now.Add(time.Minute))
+		fallback := billingIntegrationAdmission(user, key, "multiplier-exhausted-group-request", now.Add(time.Minute))
 		fallback.Usage.Model, fallback.Billing.Model = model, model
 		admitted, err := s.AdmitRequest(ctx, fallback)
 		if err != nil || admitted.Billing == nil || admitted.Billing.GroupPeriodID != nil || (len(admitted.Billing.OrderedFundingSources) == 0 || admitted.Billing.OrderedFundingSources[0].SourceType != "subscription") {
@@ -278,7 +278,7 @@ func TestModelMultipliersPostgresIntegration(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				model := "multiplier-" + tc.name
-				user, device, key := billingIntegrationPrincipal(t, ctx, s, model)
+				user, key := billingIntegrationPrincipal(t, ctx, s, model)
 				credit(user.ID, "1")
 				multiplier := "1.5"
 				if tc.multiplier != "" {
@@ -289,7 +289,7 @@ func TestModelMultipliersPostgresIntegration(t *testing.T) {
 				}
 				set(model, multiplier)
 				id := fmt.Sprintf("multiplier-pricing-request-%02d", i)
-				params := billingIntegrationAdmission(user, device, key, id, now)
+				params := billingIntegrationAdmission(user, key, id, now)
 				params.Usage.Model, params.Billing.Model = model, model
 				params.Billing.CachedInputUSDPerMillion, params.Billing.OutputUSDPerMillion = "0.1", "3"
 				rule := config.ModelPricing{CacheWriteMode: config.CacheWriteSeparate, MaxInputTokens: 300, LongContextThresholdTokens: 100,
@@ -449,10 +449,10 @@ func TestModelMultipliersPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("multiplier database read failure rolls back admission", func(t *testing.T) {
-		user, device, key := billingIntegrationPrincipal(t, ctx, s, "multiplier-db-failure")
+		user, key := billingIntegrationPrincipal(t, ctx, s, "multiplier-db-failure")
 		credit(user.ID, "1")
 		set("multiplier-db-failure", "3")
-		pending := billingIntegrationAdmission(user, device, key, "multiplier-db-independent-settlement", now)
+		pending := billingIntegrationAdmission(user, key, "multiplier-db-independent-settlement", now)
 		pending.Usage.Model, pending.Billing.Model = "multiplier-db-failure", "multiplier-db-failure"
 		if _, err := s.AdmitRequest(ctx, pending); err != nil {
 			t.Fatal(err)
@@ -484,7 +484,7 @@ func TestModelMultipliersPostgresIntegration(t *testing.T) {
 		if err := s.db.QueryRowContext(ctx, `SELECT amount_usd::text FROM billing_ledger_entries WHERE request_id=$1`, pending.Quota.RequestID).Scan(&recoveredCost); err != nil || recoveredCost != "0.300000000000" {
 			t.Fatalf("recovery lost original multiplier: cost=%s err=%v", recoveredCost, err)
 		}
-		params := billingIntegrationAdmission(user, device, key, "multiplier-db-failure-request", now)
+		params := billingIntegrationAdmission(user, key, "multiplier-db-failure-request", now)
 		params.Usage.Model, params.Billing.Model = "multiplier-db-failure", "multiplier-db-failure"
 		blocked, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
 		_, err = s.AdmitRequest(blocked, params)
@@ -506,8 +506,8 @@ func TestModelMultipliersPostgresIntegration(t *testing.T) {
 
 	t.Run("internal zero model keeps multiplier one without funding", func(t *testing.T) {
 		const model = "codex-auto-review"
-		user, device, key := billingIntegrationPrincipal(t, ctx, s, "multiplier-internal-zero")
-		params := billingIntegrationAdmission(user, device, key, "multiplier-internal-zero-request", now)
+		user, key := billingIntegrationPrincipal(t, ctx, s, "multiplier-internal-zero")
+		params := billingIntegrationAdmission(user, key, "multiplier-internal-zero-request", now)
 		params.Usage.Model, params.Usage.PricingRuleVersion = model, config.PricingSchemaV2
 		params.Billing = &BillingReservationParams{
 			RequestID: params.Quota.RequestID, UserID: user.ID, APIKeyID: key.ID, Model: model,
@@ -541,10 +541,10 @@ func TestModelMultipliersPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("multiplied cost overflow rolls back the entire settlement", func(t *testing.T) {
-		user, device, key := billingIntegrationPrincipal(t, ctx, s, "multiplier-overflow")
+		user, key := billingIntegrationPrincipal(t, ctx, s, "multiplier-overflow")
 		credit(user.ID, "1")
 		set("multiplier-overflow", "2")
-		params := billingIntegrationAdmission(user, device, key, "multiplier-overflow-request", now)
+		params := billingIntegrationAdmission(user, key, "multiplier-overflow-request", now)
 		params.Usage.Model, params.Billing.Model = "multiplier-overflow", "multiplier-overflow"
 		params.Billing.InputUSDPerMillion = "999999999999999999"
 		if _, err := s.AdmitRequest(ctx, params); err != nil {
@@ -673,12 +673,12 @@ func TestModelMultiplierMigrationPostgresIntegration(t *testing.T) {
 			}
 		}
 	}
-	user, device, key := legacyBillingPrincipal(t, ctx, s, "multiplier-legacy")
+	user, key := legacyBillingPrincipal(t, ctx, s, "multiplier-legacy")
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	billingIntegrationHelperMigration(t, ctx, s, "0072_usage_feature_routing.sql")
 	billingIntegrationHelperMigration(t, ctx, s, "0074_original_cost.sql")
 	requestID := "multiplier-legacy-settled-request"
-	billingIntegrationComplete(t, ctx, s, user, device, key, requestID, now, 1_000_000, "billing-priced-model")
+	billingIntegrationComplete(t, ctx, s, user, key, requestID, now, 1_000_000, "billing-priced-model")
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO billing_reservations
 		(request_id,user_id,api_key_id,requested_model,input_usd_per_million,cached_input_usd_per_million,output_usd_per_million,
 		 cash_lot_cutoff,state,actual_input_tokens,actual_cached_input_tokens,actual_output_tokens,actual_cost_usd,charged_usd,uncovered_usd,settled_at)

@@ -222,29 +222,29 @@ func rebuildInformationMonthTx(ctx context.Context, tx *sql.Tx, cutoff time.Time
 		return mapDBError("clear retained monthly usage", err)
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO usage_monthly (
-		usage_month,user_id,device_id,api_key_id,project_id,upstream_account_id,model,endpoint,status_class,error_code,
+		usage_month,user_id,api_key_id,project_id,upstream_account_id,model,endpoint,status_class,error_code,
 		request_count,error_count,input_tokens,cached_input_tokens,cache_write_tokens,cache_write_5m_tokens,cache_write_1h_tokens,output_tokens,reasoning_tokens,
 		request_bytes,response_bytes,p95_ttft_ms,p95_duration_ms)
-		SELECT $1::date,user_id,device_id,api_key_id,project_id,upstream_account_id,model,endpoint,status_class,error_code,
+		SELECT $1::date,user_id,api_key_id,project_id,upstream_account_id,model,endpoint,status_class,error_code,
 		sum(request_count),sum(error_count),sum(input_tokens),sum(cached_input_tokens),sum(cache_write_tokens),sum(cache_write_5m_tokens),sum(cache_write_1h_tokens),sum(output_tokens),sum(reasoning_tokens),
 		sum(request_bytes),sum(response_bytes),NULL,NULL
 		FROM usage_daily WHERE usage_day >= $2::date AND usage_day >= $1::date AND usage_day < ($1::date+interval '1 month')::date
-		GROUP BY user_id,device_id,api_key_id,project_id,upstream_account_id,model,endpoint,status_class,error_code`, month, cutoff)
+		GROUP BY user_id,api_key_id,project_id,upstream_account_id,model,endpoint,status_class,error_code`, month, cutoff)
 	if err != nil {
 		return mapDBError("rebuild retained monthly usage", err)
 	}
 	// Exact p95 is available only for dimensions whose complete retained
 	// request population is still present. Never substitute an average p95.
 	_, err = tx.ExecContext(ctx, `WITH exact AS (
-		SELECT user_id,device_id,api_key_id,project_id,upstream_account_id,model,endpoint,
+		SELECT user_id,api_key_id,project_id,upstream_account_id,model,endpoint,
 		COALESCE(http_status/100,0)::smallint status_class,error_code,count(*) n,
 		ROUND(percentile_cont(0.95) WITHIN GROUP (ORDER BY ttft_ms))::bigint ttft,
 		ROUND(percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms))::bigint duration
 		FROM usage_requests WHERE state<>'in_progress' AND completed_at IS NOT NULL AND requested_at >= $2
 		AND date_trunc('month',requested_at AT TIME ZONE $3)::date=$1::date
-		GROUP BY user_id,device_id,api_key_id,project_id,upstream_account_id,model,endpoint,COALESCE(http_status/100,0)::smallint,error_code)
+		GROUP BY user_id,api_key_id,project_id,upstream_account_id,model,endpoint,COALESCE(http_status/100,0)::smallint,error_code)
 		UPDATE usage_monthly m SET p95_ttft_ms=e.ttft,p95_duration_ms=e.duration FROM exact e
-		WHERE m.usage_month=$1::date AND m.request_count=e.n AND m.user_id=e.user_id AND m.device_id=e.device_id AND m.api_key_id=e.api_key_id
+		WHERE m.usage_month=$1::date AND m.request_count=e.n AND m.user_id=e.user_id AND m.api_key_id=e.api_key_id
 		AND m.project_id IS NOT DISTINCT FROM e.project_id AND m.upstream_account_id IS NOT DISTINCT FROM e.upstream_account_id
 		AND m.model=e.model AND m.endpoint=e.endpoint AND m.status_class=e.status_class AND m.error_code IS NOT DISTINCT FROM e.error_code`, month, cutoff, timezone)
 	return mapDBError("restore exact retained monthly percentiles", err)
@@ -258,14 +258,14 @@ func rebuildInformationMonthTx(ctx context.Context, tx *sql.Tx, cutoff time.Time
 func persistInformationMonthDaysTx(ctx context.Context, tx *sql.Tx, cutoff time.Time, timezone string) error {
 	_, err := tx.ExecContext(ctx, `WITH raw AS (
 		SELECT u.*,d.id snapshot_id,d.updated_at snapshot_at FROM usage_requests u LEFT JOIN usage_daily d
-		ON d.usage_day=(u.requested_at AT TIME ZONE $3)::date AND u.user_id=d.user_id AND u.device_id=d.device_id AND u.api_key_id=d.api_key_id
+		ON d.usage_day=(u.requested_at AT TIME ZONE $3)::date AND u.user_id=d.user_id AND u.api_key_id=d.api_key_id
 		AND u.project_id IS NOT DISTINCT FROM d.project_id AND u.upstream_account_id IS NOT DISTINCT FROM d.upstream_account_id
 		AND u.model=d.model AND u.endpoint=d.endpoint AND COALESCE(u.http_status/100,0)::smallint=d.status_class
 		AND u.error_code IS NOT DISTINCT FROM d.error_code
 		WHERE u.state<>'in_progress' AND u.completed_at IS NOT NULL AND u.requested_at >= $2
 		AND date_trunc('month',u.requested_at AT TIME ZONE $3)::date=$1::date
 	), detail AS (
-		SELECT (requested_at AT TIME ZONE $3)::date usage_day,user_id,device_id,api_key_id,project_id,upstream_account_id,model,endpoint,
+		SELECT (requested_at AT TIME ZONE $3)::date usage_day,user_id,api_key_id,project_id,upstream_account_id,model,endpoint,
 		COALESCE(http_status/100,0)::smallint status_class,error_code,count(*)::bigint request_count,
 		count(*) FILTER (WHERE state IN ('failed', 'cancelled') OR http_status>=400 OR error_code IS NOT NULL)::bigint error_count,
 		sum(input_tokens)::bigint input_tokens,sum(cached_input_tokens)::bigint cached_input_tokens,
@@ -276,7 +276,7 @@ func persistInformationMonthDaysTx(ctx context.Context, tx *sql.Tx, cutoff time.
 		count(duration_ms)::bigint duration_count,COALESCE(sum(duration_ms),0)::numeric duration_sum_ms,
 		ROUND(percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms))::bigint p95_duration_ms,
 		GREATEST(now(),max(completed_at)) updated_at
-		FROM raw GROUP BY (requested_at AT TIME ZONE $3)::date,user_id,device_id,api_key_id,project_id,upstream_account_id,model,endpoint,COALESCE(http_status/100,0)::smallint,error_code
+		FROM raw GROUP BY (requested_at AT TIME ZONE $3)::date,user_id,api_key_id,project_id,upstream_account_id,model,endpoint,COALESCE(http_status/100,0)::smallint,error_code
 	), late AS (
 		SELECT snapshot_id,count(*)::bigint request_count,
 		count(*) FILTER (WHERE state IN ('failed', 'cancelled') OR http_status>=400 OR error_code IS NOT NULL)::bigint error_count,
@@ -287,7 +287,7 @@ func persistInformationMonthDaysTx(ctx context.Context, tx *sql.Tx, cutoff time.
 		count(duration_ms)::bigint duration_count,COALESCE(sum(duration_ms),0)::numeric duration_sum_ms,max(completed_at) completed_through
 		FROM raw WHERE snapshot_id IS NOT NULL AND completed_at>snapshot_at GROUP BY snapshot_id
 	), candidates AS (
-		SELECT d.usage_day,d.user_id,d.device_id,d.api_key_id,d.project_id,d.upstream_account_id,d.model,d.endpoint,d.status_class,d.error_code,
+		SELECT d.usage_day,d.user_id,d.api_key_id,d.project_id,d.upstream_account_id,d.model,d.endpoint,d.status_class,d.error_code,
 		d.request_count+COALESCE(l.request_count,0) request_count,d.error_count+COALESCE(l.error_count,0) error_count,d.input_tokens+COALESCE(l.input_tokens,0) input_tokens,
 		d.cached_input_tokens+COALESCE(l.cached_input_tokens,0) cached_input_tokens,d.cache_write_tokens+COALESCE(l.cache_write_tokens,0) cache_write_tokens,
 		d.cache_write_5m_tokens+COALESCE(l.cache_write_5m_tokens,0) cache_write_5m_tokens,d.cache_write_1h_tokens+COALESCE(l.cache_write_1h_tokens,0) cache_write_1h_tokens,
@@ -302,13 +302,13 @@ func persistInformationMonthDaysTx(ctx context.Context, tx *sql.Tx, cutoff time.
 		WHERE d.usage_day >= $2::date AND d.usage_day >= $1::date AND d.usage_day < ($1::date+interval '1 month')::date
 		UNION ALL SELECT detail.*,1 preference FROM detail
 	), retained AS (
-		SELECT *,row_number() OVER (PARTITION BY usage_day,user_id,device_id,api_key_id,project_id,upstream_account_id,model,endpoint,status_class,error_code
+		SELECT *,row_number() OVER (PARTITION BY usage_day,user_id,api_key_id,project_id,upstream_account_id,model,endpoint,status_class,error_code
 		ORDER BY request_count DESC,preference DESC) selected FROM candidates
 	) INSERT INTO usage_daily (
-		usage_day,user_id,device_id,api_key_id,project_id,upstream_account_id,model,endpoint,status_class,error_code,
+		usage_day,user_id,api_key_id,project_id,upstream_account_id,model,endpoint,status_class,error_code,
 		request_count,error_count,input_tokens,cached_input_tokens,cache_write_tokens,cache_write_5m_tokens,cache_write_1h_tokens,output_tokens,reasoning_tokens,request_bytes,response_bytes,
 		ttft_count,ttft_sum_ms,p95_ttft_ms,duration_count,duration_sum_ms,p95_duration_ms,updated_at)
-		SELECT usage_day,user_id,device_id,api_key_id,project_id,upstream_account_id,model,endpoint,status_class,error_code,
+		SELECT usage_day,user_id,api_key_id,project_id,upstream_account_id,model,endpoint,status_class,error_code,
 		request_count,error_count,input_tokens,cached_input_tokens,cache_write_tokens,cache_write_5m_tokens,cache_write_1h_tokens,output_tokens,reasoning_tokens,request_bytes,response_bytes,
 		ttft_count,ttft_sum_ms,p95_ttft_ms,duration_count,duration_sum_ms,p95_duration_ms,updated_at FROM retained WHERE selected=1
 		ON CONFLICT ON CONSTRAINT usage_daily_dimensions_key DO UPDATE SET

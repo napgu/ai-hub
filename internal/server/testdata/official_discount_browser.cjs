@@ -110,7 +110,7 @@ async function main() {
         return send({ok: true});
       });
       await page.goto(`${origin}/#plans`);
-      const session = {user, recently_verified: true, login_methods: {password: true}, devices: [], projects: [], api_keys: [], passkeys: [],
+      const session = {user, recently_verified: true, login_methods: {password: true}, projects: [], api_keys: [], passkeys: [],
         marketplace, promotions: {official_discount: discount, default_channel: standard}};
       await page.evaluate(async (value) => {
         bindUI(); initializeDateFilters(); renderState(value);

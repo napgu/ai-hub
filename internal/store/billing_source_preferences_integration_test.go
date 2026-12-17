@@ -87,7 +87,7 @@ func TestBillingSourcePreferencesPostgresIntegration(t *testing.T) {
 	t.Run("every source combination preserves order and admission snapshot", func(t *testing.T) {
 		for mask := 0; mask < 16; mask++ {
 			t.Run(fmt.Sprintf("disabled_%04b", mask), func(t *testing.T) {
-				user, device, key := billingIntegrationPrincipal(t, ctx, repository,
+				user, key := billingIntegrationPrincipal(t, ctx, repository,
 					fmt.Sprintf("source-mask-%d-%s", mask, suffix))
 				fund(t, user.ID, sources[:3], "1", "1", 2)
 				// Each independent subscription owns its own preferences.
@@ -102,7 +102,7 @@ func TestBillingSourcePreferencesPostgresIntegration(t *testing.T) {
 				billingSourcePreferenceAssertState(t, ctx, repository, user.ID, wantDisabled)
 				requestID := billingIntegrationRequestID(suffix, "source-mask", mask)
 				admission, err := repository.AdmitRequest(ctx,
-					billingIntegrationAdmission(user, device, key, requestID, base.Add(time.Second)))
+					billingIntegrationAdmission(user, key, requestID, base.Add(time.Second)))
 				if mask == 15 {
 					billingSourcePreferenceAssertInsufficient(t, err, 0)
 					var requestRows int
@@ -173,7 +173,7 @@ func TestBillingSourcePreferencesPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("disabling every source leaves accepted requests chargeable", func(t *testing.T) {
-		user, device, key := billingIntegrationPrincipal(t, ctx, repository, "source-bound-"+suffix)
+		user, key := billingIntegrationPrincipal(t, ctx, repository, "source-bound-"+suffix)
 		fund(t, user.ID, sources[:3], "1", "1", 2)
 		reservation, err := reserve(user, key, "source-bound", base.Add(time.Second))
 		if err != nil {
@@ -182,7 +182,7 @@ func TestBillingSourcePreferencesPostgresIntegration(t *testing.T) {
 		for _, source := range sources {
 			setSource(t, user.ID, source, true, base.Add(2*time.Second))
 		}
-		billingIntegrationComplete(t, ctx, repository, user, device, key,
+		billingIntegrationComplete(t, ctx, repository, user, key,
 			reservation.RequestID, base.Add(time.Second), 4_000_000, "")
 		if _, err := repository.SettleBilling(ctx, reservation.RequestID, base.Add(3*time.Second)); err != nil {
 			t.Fatal(err)
@@ -192,9 +192,9 @@ func TestBillingSourcePreferencesPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("retry time ignores disabled subscriptions", func(t *testing.T) {
-		user, device, key := billingIntegrationPrincipal(t, ctx, repository, "source-retry-"+suffix)
+		user, key := billingIntegrationPrincipal(t, ctx, repository, "source-retry-"+suffix)
 		fund(t, user.ID, sources[:3], "1", "", 2)
-		used := billingIntegrationReserveAndComplete(t, ctx, repository, user, device, key,
+		used := billingIntegrationReserveAndComplete(t, ctx, repository, user, key,
 			billingIntegrationRequestID(suffix, "source-deplete", 1), base.Add(time.Second), 3_000_000, "1", "")
 		if _, err := repository.SettleBilling(ctx, used.RequestID, base.Add(2*time.Second)); err != nil {
 			t.Fatal(err)
@@ -214,9 +214,9 @@ func TestBillingSourcePreferencesPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("disabled subscriptions renew and expire without restoring spent credits", func(t *testing.T) {
-		user, device, key := billingIntegrationPrincipal(t, ctx, repository, "source-period-"+suffix)
+		user, key := billingIntegrationPrincipal(t, ctx, repository, "source-period-"+suffix)
 		fund(t, user.ID, []string{BillingTierDay}, "2", "", 2)
-		used := billingIntegrationReserveAndComplete(t, ctx, repository, user, device, key,
+		used := billingIntegrationReserveAndComplete(t, ctx, repository, user, key,
 			billingIntegrationRequestID(suffix, "source-period-used", 1), base.Add(time.Second), 1_000_000, "1", "")
 		if _, err := repository.SettleBilling(ctx, used.RequestID, base.Add(2*time.Second)); err != nil {
 			t.Fatal(err)
@@ -264,7 +264,7 @@ func TestBillingSourcePreferencesPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("recharge and administrator reopen preserve preferences", func(t *testing.T) {
-		user, _, _ := billingIntegrationPrincipal(t, ctx, repository, "source-reopen-"+suffix)
+		user, _ := billingIntegrationPrincipal(t, ctx, repository, "source-reopen-"+suffix)
 		fund(t, user.ID, sources[:3], "1", "1", 2)
 		for _, source := range sources {
 			setSource(t, user.ID, source, true, base.Add(time.Second))
@@ -296,7 +296,7 @@ func TestBillingSourcePreferencesPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("preference audit is atomic and priorities validated", func(t *testing.T) {
-		user, _, _ := billingIntegrationPrincipal(t, ctx, repository, "source-audit-"+suffix)
+		user, _ := billingIntegrationPrincipal(t, ctx, repository, "source-audit-"+suffix)
 		fund(t, user.ID, []string{BillingTierDay}, "1", "1", 2)
 		var id string
 		if err := repository.db.QueryRowContext(ctx, `SELECT id FROM billing_subscriptions WHERE user_id=$1`, user.ID).Scan(&id); err != nil {
@@ -340,14 +340,14 @@ func TestBillingSourcePreferencesPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("internal zero requests remain admissible with all sources disabled", func(t *testing.T) {
-		user, device, key := billingIntegrationPrincipal(t, ctx, repository, "source-zero-"+suffix)
+		user, key := billingIntegrationPrincipal(t, ctx, repository, "source-zero-"+suffix)
 		fund(t, user.ID, sources[:3], "1", "1", 2)
 		for _, source := range sources {
 			setSource(t, user.ID, source, true, base)
 		}
 		model := "codex-auto-review"
 		requestID := billingIntegrationRequestID(suffix, "source-internal-zero", 1)
-		params := billingIntegrationAdmission(user, device, key, requestID, base.Add(time.Second))
+		params := billingIntegrationAdmission(user, key, requestID, base.Add(time.Second))
 		params.Usage.Model = model
 		params.Usage.PricingRuleVersion = config.PricingSchemaV2
 		params.Billing = &BillingReservationParams{
@@ -378,7 +378,7 @@ func TestBillingSourcePreferencesPostgresIntegration(t *testing.T) {
 	t.Run("account lock orders preference changes and request admission", func(t *testing.T) {
 		for _, preferenceFirst := range []bool{true, false} {
 			t.Run(fmt.Sprintf("preference_first_%t", preferenceFirst), func(t *testing.T) {
-				user, device, key := billingIntegrationPrincipal(t, ctx, repository,
+				user, key := billingIntegrationPrincipal(t, ctx, repository,
 					fmt.Sprintf("source-lock-%t-%s", preferenceFirst, suffix))
 				fund(t, user.ID, nil, "", "1", 0)
 				lockCtx, lockCancel := context.WithTimeout(ctx, 10*time.Second)
@@ -408,7 +408,7 @@ func TestBillingSourcePreferencesPostgresIntegration(t *testing.T) {
 				}
 				startAdmission := func() {
 					go func() {
-						value, err := repository.AdmitRequest(lockCtx, billingIntegrationAdmission(user, device, key,
+						value, err := repository.AdmitRequest(lockCtx, billingIntegrationAdmission(user, key,
 							billingIntegrationRequestID(suffix, fmt.Sprintf("source-lock-%t", preferenceFirst), 1), base.Add(time.Second)))
 						admissionDone <- reservationResult{value: value, err: err}
 					}()

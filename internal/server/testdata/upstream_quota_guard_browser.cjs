@@ -12,7 +12,7 @@ const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../..
 const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const initialState = {user: {id: "owner", username: "owner", display_name: "团队管理员", role: "owner", status: "active"},
-  recently_verified: true, login_methods: {password: true}, devices: [], projects: [], api_keys: [], passkeys: []};
+  recently_verified: true, login_methods: {password: true}, projects: [], api_keys: [], passkeys: []};
 const hour = 60 * 60 * 1000;
 const at = (offset) => new Date(Date.now() + offset).toISOString();
 const base = {plan: "Plus", status: "available", cliproxy_status: "active", gateway_manual_status: "enabled", gateway_quota_status: "available",

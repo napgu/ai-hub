@@ -13,7 +13,7 @@ const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const origin = "http://127.0.0.1:8765";
 const owner = {id: "owner", username: "owner", display_name: "团队管理员", role: "owner", status: "active"};
 const member = {id: "alice", username: "alice", display_name: "Alice", role: "member", status: "active"};
-const initial = (user) => ({user, recently_verified: true, login_methods: {password: true}, devices: [], projects: [], api_keys: [], passkeys: []});
+const initial = (user) => ({user, recently_verified: true, login_methods: {password: true}, projects: [], api_keys: [], passkeys: []});
 const group = {id: "research", name: "研究组", period: "month", custom_days: 0, limit_usd: "100.000000000000", used_usd: "42.500000000000",
   remaining_usd: "57.500000000000", member_limit_usd: null, member_count: 2, period_count: 0, current_period_number: 2, expires_at: null,
   starts_at: "2026-10-01T00:00:00Z", period_starts_at: "2026-11-01T00:00:00Z", period_ends_at: "2026-12-02T00:00:00Z",

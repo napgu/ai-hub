@@ -174,8 +174,7 @@ func TestUpstreamProvidersIsolateUsageAndCostSummaries(t *testing.T) {
 	suffix := strconv.FormatInt(time.Now().UnixNano(), 36)
 	at := time.Now().UTC().Truncate(time.Microsecond)
 	actor := usageSummaryUser(t, ctx, repository, "provider-usage-"+suffix)
-	device := usageSummaryDevice(t, ctx, repository, actor.ID, "provider-usage-"+suffix)
-	key := usageSummaryKey(t, ctx, repository, actor.ID, device.ID, suffix, at.Add(-time.Hour))
+	key := usageSummaryKey(t, ctx, repository, actor.ID, suffix, at.Add(-time.Hour))
 	codexID := upstreamIntegrationAccountID("provider-usage-codex-" + suffix)
 	agyID := upstreamIntegrationAccountID("provider-usage-agy-" + suffix)
 	oldAt := at.AddDate(0, -4, 0)
@@ -190,7 +189,7 @@ func TestUpstreamProvidersIsolateUsageAndCostSummaries(t *testing.T) {
 		for _, requestedAt := range []time.Time{at.Add(-time.Minute), oldAt} {
 			requestID := fixture.id + "-" + strconv.FormatInt(requestedAt.UnixNano(), 36)
 			if _, err := repository.BeginUsageRequest(ctx, BeginUsageRequestParams{
-				RequestID: requestID, UserID: actor.ID, DeviceID: device.ID, APIKeyID: key.ID,
+				RequestID: requestID, UserID: actor.ID, APIKeyID: key.ID,
 				Model: "provider-fixture", Endpoint: "responses", RequestedAt: requestedAt,
 			}); err != nil {
 				t.Fatal(err)

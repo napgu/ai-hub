@@ -58,9 +58,9 @@ func TestGroupPriorityBillingPostgresIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	complete := func(user User, device Device, key APIKey, scenario string, sequence int, amount int64) BillingReservation {
+	complete := func(user User, key APIKey, scenario string, sequence int, amount int64) BillingReservation {
 		id := billingIntegrationRequestID(suffix, scenario, sequence)
-		return billingIntegrationReserveAndComplete(t, ctx, s, user, device, key, id, now, amount*1000000, "1", "billing-priced-model")
+		return billingIntegrationReserveAndComplete(t, ctx, s, user, key, id, now, amount*1000000, "1", "billing-priced-model")
 	}
 	settle := func(r BillingReservation, group, personal, uncovered string) BillingReservation {
 		got, err := s.SettleBilling(ctx, r.RequestID, now.Add(time.Second))
@@ -81,7 +81,7 @@ func TestGroupPriorityBillingPostgresIntegration(t *testing.T) {
 
 	t.Run("group only admission and cancellation with disabled personal sources", func(t *testing.T) {
 		g := create("Group only", "100", ptr("50"))
-		u, d, k := billingIntegrationPrincipal(t, ctx, s, "priority-only-"+suffix)
+		u, k := billingIntegrationPrincipal(t, ctx, s, "priority-only-"+suffix)
 		add(g, u)
 		credit(u, "7")
 		for _, source := range []string{"day", "week", "month", "cash"} {
@@ -89,7 +89,7 @@ func TestGroupPriorityBillingPostgresIntegration(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		r := complete(u, d, k, "only", 1, 20)
+		r := complete(u, k, "only", 1, 20)
 		if r.FundingRuleVersion != 4 || r.GroupPeriodID == nil || r.CashLotCutoff != nil || r.DayPeriodID != nil || r.WeekPeriodID != nil || r.MonthPeriodID != nil {
 			t.Fatalf("group-only bindings = %+v", r)
 		}
@@ -100,7 +100,7 @@ func TestGroupPriorityBillingPostgresIntegration(t *testing.T) {
 		}
 		billingIntegrationAssertAllocations(t, ctx, s, r.RequestID, []string{"group"}, []string{"20.000000000000"})
 		cancelledID := billingIntegrationRequestID(suffix, "cancel", 1)
-		admitted, err := s.AdmitRequest(ctx, billingIntegrationAdmission(u, d, k, cancelledID, now))
+		admitted, err := s.AdmitRequest(ctx, billingIntegrationAdmission(u, k, cancelledID, now))
 		if err != nil || admitted.Billing == nil || admitted.Billing.GroupPeriodID == nil {
 			t.Fatalf("group-only request admission = %+v %v", admitted, err)
 		}
@@ -123,9 +123,9 @@ func TestGroupPriorityBillingPostgresIntegration(t *testing.T) {
 
 	t.Run("member boundary shares remainder with personal sources in order", func(t *testing.T) {
 		g := create("Member boundary", "1000", ptr("100"))
-		u, d, k := billingIntegrationPrincipal(t, ctx, s, "priority-member-"+suffix)
+		u, k := billingIntegrationPrincipal(t, ctx, s, "priority-member-"+suffix)
 		add(g, u)
-		settle(complete(u, d, k, "member", 1, 95), "95", "0", "0")
+		settle(complete(u, k, "member", 1, 95), "95", "0", "0")
 		for i, tier := range []string{"day", "week", "month"} {
 			if _, err := s.PutSubscription(ctx, PutSubscriptionParams{Name: "Test subscription", ModelIDs: billingIntegrationSubscriptionModels(t, ctx, s), BillingWriteParams: write(), UserID: u.ID,
 				Tier: tier, AllowanceUSD: fmt.Sprint(i + 2), PeriodCount: 1}); err != nil {
@@ -133,14 +133,14 @@ func TestGroupPriorityBillingPostgresIntegration(t *testing.T) {
 			}
 		}
 		credit(u, "10")
-		r := complete(u, d, k, "member", 2, 20)
+		r := complete(u, k, "member", 2, 20)
 		settle(r, "5", "15", "0")
 		billingIntegrationAssertAllocations(t, ctx, s, r.RequestID, []string{"group", "subscription", "subscription", "subscription", "cash"},
 			[]string{"5.000000000000", "4.000000000000", "3.000000000000", "2.000000000000", "6.000000000000"})
 		if got := get(g); got.UsedUSD != "100.000000000000" || got.Members[0].UsedUSD != "100.000000000000" {
 			t.Fatalf("member boundary totals = %+v", got)
 		}
-		r = complete(u, d, k, "member", 3, 1)
+		r = complete(u, k, "member", 3, 1)
 		if r.GroupPeriodID != nil {
 			t.Fatal("exhausted member acquired group funding")
 		}
@@ -149,17 +149,17 @@ func TestGroupPriorityBillingPostgresIntegration(t *testing.T) {
 
 	t.Run("group boundary and insufficient accepted cash create debt", func(t *testing.T) {
 		g := create("Group boundary", "5", nil)
-		u, d, k := billingIntegrationPrincipal(t, ctx, s, "priority-boundary-"+suffix)
+		u, k := billingIntegrationPrincipal(t, ctx, s, "priority-boundary-"+suffix)
 		add(g, u)
 		credit(u, "3")
-		r := complete(u, d, k, "boundary", 1, 10)
+		r := complete(u, k, "boundary", 1, 10)
 		settle(r, "5", "5", "0")
 		billingIntegrationAssertAllocations(t, ctx, s, r.RequestID, []string{"group", "cash", "cash"}, []string{"5.000000000000", "3.000000000000", "2.000000000000"})
 		if got := get(g); got.UsedUSD != "5.000000000000" || got.RemainingUSD != "0.000000000000" {
 			t.Fatalf("group boundary exceeded = %+v", got)
 		}
 		id := billingIntegrationRequestID(suffix, "all-empty", 1)
-		_, err := s.AdmitRequest(ctx, billingIntegrationAdmission(u, d, k, id, now))
+		_, err := s.AdmitRequest(ctx, billingIntegrationAdmission(u, k, id, now))
 		var insufficient *InsufficientFundsError
 		if !errors.As(err, &insufficient) {
 			t.Fatalf("all-empty admission = %v", err)
@@ -182,7 +182,7 @@ func TestGroupPriorityBillingPostgresIntegration(t *testing.T) {
 					member = ptr("0")
 				}
 				g := create("Fallback "+scenario, limit, member)
-				u, d, k := billingIntegrationPrincipal(t, ctx, s, "priority-fallback-"+scenario+suffix)
+				u, k := billingIntegrationPrincipal(t, ctx, s, "priority-fallback-"+scenario+suffix)
 				add(g, u)
 				credit(u, "10")
 				if scenario == "group-exhausted" {
@@ -197,7 +197,7 @@ func TestGroupPriorityBillingPostgresIntegration(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				r := complete(u, d, k, scenario, 1, 2)
+				r := complete(u, k, scenario, 1, 2)
 				if r.GroupID != nil || r.GroupPeriodID != nil {
 					t.Fatal("unavailable group bound at admission")
 				}
@@ -214,11 +214,11 @@ func TestGroupPriorityBillingPostgresIntegration(t *testing.T) {
 
 	t.Run("limits lowered after acceptance preserve bindings and avoid overshoot", func(t *testing.T) {
 		g := create("Bound limits", "20", ptr("10"))
-		u, d, k := billingIntegrationPrincipal(t, ctx, s, "priority-lowered-"+suffix)
+		u, k := billingIntegrationPrincipal(t, ctx, s, "priority-lowered-"+suffix)
 		add(g, u)
 		credit(u, "20")
-		settle(complete(u, d, k, "lowered", 1, 5), "5", "0", "0")
-		r := complete(u, d, k, "lowered", 2, 8)
+		settle(complete(u, k, "lowered", 1, 5), "5", "0", "0")
+		r := complete(u, k, "lowered", 2, 8)
 		g, err = s.PutGroup(ctx, PutGroupParams{BillingWriteParams: write(), GroupID: g.ID, Name: g.Name,
 			LimitUSD: "4", MemberLimitUSD: ptr("3"), MemberLimitSet: true, Period: g.Period})
 		if err != nil || g.PeriodID != *r.GroupPeriodID {
@@ -237,15 +237,14 @@ func TestGroupPriorityBillingPostgresIntegration(t *testing.T) {
 				const count = 12
 				ids := make([]string, 0, count)
 				var u User
-				var d Device
 				var k APIKey
 				for i := 0; i < count; i++ {
 					if multiple || i == 0 {
-						u, d, k = billingIntegrationPrincipal(t, ctx, s, fmt.Sprintf("priority-concurrent-%t-%d-%s", multiple, i, suffix))
+						u, k = billingIntegrationPrincipal(t, ctx, s, fmt.Sprintf("priority-concurrent-%t-%d-%s", multiple, i, suffix))
 						add(g, u)
 						credit(u, "20")
 					}
-					r := complete(u, d, k, fmt.Sprintf("concurrent-%t", multiple), i, 1)
+					r := complete(u, k, fmt.Sprintf("concurrent-%t", multiple), i, 1)
 					ids = append(ids, r.RequestID)
 				}
 				errs := make(chan error, count)

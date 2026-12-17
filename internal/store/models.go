@@ -119,17 +119,6 @@ type Session struct {
 	RevokeReason       string
 }
 
-type Device struct {
-	ID         string
-	UserID     string
-	Name       string
-	Status     string
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
-	LastSeenAt *time.Time
-	DisabledAt *time.Time
-}
-
 type Project struct {
 	ID         string
 	UserID     string
@@ -147,7 +136,6 @@ type APIKey struct {
 	KeyPrefix          string
 	KeyHash            []byte
 	UserID             string
-	DeviceID           string
 	DefaultProjectID   *string
 	Name               string
 	Status             string
@@ -157,12 +145,12 @@ type APIKey struct {
 	DailyRequestLimit  *int
 	DailyTokenLimit    *int64
 	CreatedAt          time.Time
+	// ExpiresAt is zero when the key has no expiration.
 	ExpiresAt          time.Time
 	LastUsedAt         *time.Time
 	SecretAvailable    bool
 	RotatedFromID      *string
 	UserStatus         string
-	DeviceStatus       string
 	DefaultProjectSlug *string
 	// Populated by ListAPIKeys from retained request history only.
 	HasSuccessfulRequest bool
@@ -173,7 +161,6 @@ type APIKey struct {
 type APIKeyHistory struct {
 	ID        string
 	UserID    string
-	DeviceID  string
 	KeyPrefix string
 	CreatedAt time.Time
 }
@@ -204,7 +191,6 @@ type UsageRequest struct {
 	RequestID               string
 	ConversationHash        *string `json:"-"`
 	UserID                  string
-	DeviceID                string
 	APIKeyID                string
 	KeyPrefix               string
 	ProjectID               *string
@@ -249,7 +235,6 @@ func (u UsageRequest) TotalTokens() int64 { return u.InputTokens + u.OutputToken
 type DailyUsage struct {
 	Day                time.Time
 	UserID             string
-	DeviceID           string
 	APIKeyID           string
 	ProjectID          *string
 	UpstreamAccountID  *string `json:"-"`
@@ -282,7 +267,6 @@ type DailyUsage struct {
 type MonthlyUsage struct {
 	Month              time.Time
 	UserID             string
-	DeviceID           string
 	APIKeyID           string
 	ProjectID          *string
 	UpstreamAccountID  *string `json:"-"`

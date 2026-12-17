@@ -40,9 +40,9 @@ func modelPriceAcceptanceWrite(t *testing.T, actor, model string, pricing config
 		Pricing: pricing, Model: model, Action: "save", Version: version, StructureID: structure, Price: &rule}
 }
 
-func modelPriceAcceptanceAdmission(t *testing.T, user User, device Device, key APIKey, model, request string, pricing config.UsagePricing, now time.Time) AdmitRequestParams {
+func modelPriceAcceptanceAdmission(t *testing.T, user User, key APIKey, model, request string, pricing config.UsagePricing, now time.Time) AdmitRequestParams {
 	t.Helper()
-	params := billingIntegrationAdmission(user, device, key, request, now)
+	params := billingIntegrationAdmission(user, key, request, now)
 	params.Usage.Model, params.Billing.Model = model, model
 	params.Usage.PricingRuleVersion, params.Billing.PricingRuleVersion = pricing.SchemaVersion, pricing.SchemaVersion
 	rule := pricing.Models[model]
@@ -64,7 +64,7 @@ func TestModelPriceSnapshotRecoveryPostgresIntegration(t *testing.T) {
 			defer cancel()
 			s := informationIntegrationStore(t, ctx)
 			now := time.Now().UTC().Truncate(time.Microsecond)
-			user, device, key := billingIntegrationPrincipal(t, ctx, s, "price-snapshot")
+			user, key := billingIntegrationPrincipal(t, ctx, s, "price-snapshot")
 			if _, err := s.AdjustUserBalance(ctx, AdjustUserBalanceParams{BillingWriteParams: billingIntegrationWrite(t, user.ID, "Fund snapshot test", now), UserID: user.ID, USDAmount: "100"}); err != nil {
 				t.Fatal(err)
 			}
@@ -74,7 +74,7 @@ func TestModelPriceSnapshotRecoveryPostgresIntegration(t *testing.T) {
 			if _, err := s.SetModelMultiplier(ctx, SetModelMultiplierParams{BillingWriteParams: billingIntegrationWrite(t, user.ID, "Snapshot multiplier", now), Model: model, Multiplier: "2"}); err != nil {
 				t.Fatal(err)
 			}
-			old := modelPriceAcceptanceAdmission(t, user, device, key, model, "model-price-old-request", pricing, now)
+			old := modelPriceAcceptanceAdmission(t, user, key, model, "model-price-old-request", pricing, now)
 			if _, err := s.AdmitRequest(ctx, old); err != nil {
 				t.Fatal(err)
 			}
@@ -82,7 +82,7 @@ func TestModelPriceSnapshotRecoveryPostgresIntegration(t *testing.T) {
 			if _, err := other.SetModelPrice(ctx, modelPriceAcceptanceWrite(t, user.ID, model, pricing, 0, "3", now)); err != nil {
 				t.Fatal(err)
 			}
-			fresh := modelPriceAcceptanceAdmission(t, user, device, key, model, "model-price-new-request", pricing, now.Add(time.Second))
+			fresh := modelPriceAcceptanceAdmission(t, user, key, model, "model-price-new-request", pricing, now.Add(time.Second))
 			if _, err := s.AdmitRequest(ctx, fresh); err != nil {
 				t.Fatal(err)
 			}
@@ -111,7 +111,7 @@ func TestModelPriceSnapshotRecoveryPostgresIntegration(t *testing.T) {
 			if err != nil || count != 2 {
 				t.Fatalf("recover old price snapshots: count=%d err=%v", count, err)
 			}
-			blocked := modelPriceAcceptanceAdmission(t, user, device, key, model, "model-price-blocked-request", pricing, now.Add(3*time.Second))
+			blocked := modelPriceAcceptanceAdmission(t, user, key, model, "model-price-blocked-request", pricing, now.Add(3*time.Second))
 			blockedCtx, blockedCancel := context.WithTimeout(ctx, 150*time.Millisecond)
 			_, err = s.AdmitRequest(blockedCtx, blocked)
 			blockedCancel()
@@ -142,7 +142,7 @@ func TestModelPriceAdmissionLockPostgresIntegration(t *testing.T) {
 	defer cancel()
 	s := informationIntegrationStore(t, ctx)
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	user, device, key := billingIntegrationPrincipal(t, ctx, s, "price-concurrency")
+	user, key := billingIntegrationPrincipal(t, ctx, s, "price-concurrency")
 	if _, err := s.AdjustUserBalance(ctx, AdjustUserBalanceParams{BillingWriteParams: billingIntegrationWrite(t, user.ID, "Fund concurrency test", now), UserID: user.ID, USDAmount: "10"}); err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestModelPriceAdmissionLockPostgresIntegration(t *testing.T) {
 	billingIntegrationModelScopes(t, ctx, s, model)
 	pricing := modelPriceAcceptanceCatalog(model, config.PricingSchemaV1, "1")
 	other := modelMultiplierIntegrationReopen(t, ctx, s)
-	params := modelPriceAcceptanceAdmission(t, user, device, key, model, "price-lock-reader", pricing, now)
+	params := modelPriceAcceptanceAdmission(t, user, key, model, "price-lock-reader", pricing, now)
 	reader, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -188,7 +188,7 @@ func TestModelPriceAdmissionLockPostgresIntegration(t *testing.T) {
 	if _, err := writer.ExecContext(ctx, `UPDATE billing_model_prices SET override_price=jsonb_set(override_price,'{input_usd_per_million}','"7"'::jsonb) WHERE model=$1`, model); err != nil {
 		t.Fatal(err)
 	}
-	newParams := modelPriceAcceptanceAdmission(t, user, device, key, model, "price-lock-writer", pricing, now.Add(time.Second))
+	newParams := modelPriceAcceptanceAdmission(t, user, key, model, "price-lock-writer", pricing, now.Add(time.Second))
 	admitted := make(chan RequestAdmission, 1)
 	go func() { result, err := s.AdmitRequest(ctx, newParams); admitted <- result; done <- err }()
 	modelPriceAcceptanceWaitLock(t, ctx, s, model)

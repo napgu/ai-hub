@@ -28,7 +28,7 @@ func TestModelFamilyScopesFundLaterModelsPostgresIntegration(t *testing.T) {
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	s.now = func() time.Time { return now }
-	user, device, key := billingIntegrationPrincipal(t, ctx, s, "model-families")
+	user, key := billingIntegrationPrincipal(t, ctx, s, "model-families")
 	billingIntegrationFundingAccount(t, ctx, s)
 	write := func(reason string) BillingWriteParams { return billingIntegrationWrite(t, user.ID, reason, now) }
 	reserve := func(id, model string) (BillingReservation, error) {
@@ -74,7 +74,7 @@ func TestModelFamilyScopesFundLaterModelsPostgresIntegration(t *testing.T) {
 	// Exhausting the period leaves only the renewal, which the retry hint finds
 	// through the family token as well.
 	if _, err := s.BeginUsageRequest(ctx, BeginUsageRequestParams{
-		RequestID: later.RequestID, UserID: user.ID, DeviceID: device.ID, APIKeyID: key.ID,
+		RequestID: later.RequestID, UserID: user.ID, APIKeyID: key.ID,
 		Model: "gpt-new", Endpoint: "responses", RequestedAt: now,
 	}); err != nil {
 		t.Fatal(err)
@@ -202,7 +202,7 @@ func TestModelFamilyMigrationConvertsCoveredScopesPostgresIntegration(t *testing
 	if err := s.InitializeBillingModelScopes(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
-	user, _, _ := legacyBillingPrincipal(t, ctx, s, "family-migration-"+id)
+	user, _ := legacyBillingPrincipal(t, ctx, s, "family-migration-"+id)
 	write := func(reason string) BillingWriteParams { return billingIntegrationWrite(t, user.ID, reason, now) }
 	subscription := func(name string, models []string) BillingSubscriptionState {
 		t.Helper()

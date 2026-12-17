@@ -70,16 +70,12 @@ func TestPendingUserBusinessGuardsPostgresIntegration(t *testing.T) {
 			_, err := s.CreateInvitation(ctx, CreateInvitationParams{Kind: InvitationRecovery, TokenHash: hash[:], InviterID: owner.ID, TargetUserID: u.ID, ExpiresAt: now.Add(time.Hour)})
 			return err
 		}},
-		{"device", func() error {
-			_, err := s.CreateDevice(ctx, CreateDeviceParams{UserID: u.ID, Name: "pending device"})
-			return err
-		}},
 		{"project", func() error {
 			_, err := s.CreateProject(ctx, CreateProjectParams{UserID: u.ID, Slug: "pending", Name: "pending project"})
 			return err
 		}},
 		{"API key", func() error {
-			_, err := s.CreateAPIKey(ctx, CreateAPIKeyParams{UserID: u.ID, DeviceID: owner.ID, Name: "pending key", PublicID: "pending-key", KeyPrefix: "pending-key", KeyHash: hash[:], SecretCiphertext: []byte("ciphertext"), CreatedAt: now})
+			_, err := s.CreateAPIKey(ctx, CreateAPIKeyParams{UserID: u.ID, Name: "pending key", PublicID: "pending-key", KeyPrefix: "pending-key", KeyHash: hash[:], SecretCiphertext: []byte("ciphertext"), CreatedAt: now})
 			return err
 		}},
 		{"billing preference", func() error {
@@ -139,7 +135,6 @@ func TestPendingUserBusinessGuardsPostgresIntegration(t *testing.T) {
 		(SELECT count(*) FROM billing_operations WHERE target_user_id=$1) +
 		(SELECT count(*) FROM billing_subscriptions WHERE user_id=$1) +
 		(SELECT count(*) FROM billing_cash_credit_lots WHERE user_id=$1) +
-		(SELECT count(*) FROM devices WHERE user_id=$1) +
 		(SELECT count(*) FROM projects WHERE user_id=$1) +
 		(SELECT count(*) FROM api_key_history WHERE user_id=$1) +
 		(SELECT count(*) FROM upstream_account_users WHERE user_id=$1) +

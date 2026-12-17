@@ -34,7 +34,7 @@ func TestBillingChannelChargesPostgresIntegration(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	r := billingIntegrationReserveAndComplete(t, f.ctx, f.s, f.user, f.device, f.key, "split-channel-funding", f.now,
+	r := billingIntegrationReserveAndComplete(t, f.ctx, f.s, f.user, f.key, "split-channel-funding", f.now,
 		5_000_000, "0.5", "billing-priced-model")
 	channels, err := readTestBillingChannelSnapshot(f, r.RequestID)
 	if err != nil {
@@ -109,7 +109,7 @@ func TestBillingChannelFamilyFundingPostgresIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	admit := func(id, model, provider string) (RequestAdmission, error) {
-		params := billingIntegrationAdmission(f.user, f.device, f.key, id, f.now)
+		params := billingIntegrationAdmission(f.user, f.key, id, f.now)
 		params.Usage.Model, params.Billing.Model, params.UpstreamProvider = model, model, provider
 		if provider == UpstreamProviderAnthropic {
 			// This request was routed from a Gemini model whose channel is
@@ -189,7 +189,7 @@ func TestBillingRestrictedChannelFundingPostgresIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	const requestID = "restricted-channel-funding"
-	admission, err := f.s.AdmitRequest(f.ctx, billingIntegrationAdmission(f.user, f.device, f.key, requestID, f.now))
+	admission, err := f.s.AdmitRequest(f.ctx, billingIntegrationAdmission(f.user, f.key, requestID, f.now))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +257,7 @@ func TestBillingSellerPlanUsesNoChannelPostgresIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	const requestID = "seller-channel-exemption"
-	if _, err := f.s.AdmitRequest(f.ctx, billingIntegrationAdmission(f.user, f.device, f.key, requestID, f.now)); err != nil {
+	if _, err := f.s.AdmitRequest(f.ctx, billingIntegrationAdmission(f.user, f.key, requestID, f.now)); err != nil {
 		t.Fatal(err)
 	}
 	if channels, err := readTestBillingChannelSnapshot(f, requestID); err != nil || len(channels) != 0 {

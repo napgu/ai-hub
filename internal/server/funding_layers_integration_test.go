@@ -58,12 +58,8 @@ func TestFundingLayersGatewayPostgresIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	device, err := repo.CreateDevice(ctx, store.CreateDeviceParams{UserID: user.ID, Name: "layers"})
-	if err != nil {
-		t.Fatal(err)
-	}
 	h := newResponsesWebSocketTestHarness(t)
-	if _, err := repo.CreateAPIKey(ctx, store.CreateAPIKeyParams{UserID: user.ID, DeviceID: device.ID, Name: "layers", PublicID: h.database.publicID, KeyPrefix: h.database.keyPrefix, KeyHash: h.database.keyHash, SecretCiphertext: h.database.secretCiphertext, ModelAllowlist: []string{model}, CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(time.Hour)}); err != nil {
+	if _, err := repo.CreateAPIKey(ctx, store.CreateAPIKeyParams{UserID: user.ID, Name: "layers", PublicID: h.database.publicID, KeyPrefix: h.database.keyPrefix, KeyHash: h.database.keyHash, SecretCiphertext: h.database.secretCiphertext, ModelAllowlist: []string{model}, CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	write := func() store.BillingWriteParams {

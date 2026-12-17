@@ -95,7 +95,7 @@ func TestBillingEntitlementsAppendLatestConfigurationPostgresIntegration(t *test
 	if atWeekly.Tier != BillingTierWeek || atWeekly.CurrentPeriodNumber != 5 || atWeekly.RemainingUSD != "30.000000000000" || atWeekly.ModelIDs[0] != "claude-future" || !atWeekly.PeriodStartsAt.Equal(originalNow.Add(8*24*time.Hour)) {
 		t.Fatalf("long idle segment activation: %+v", atWeekly)
 	}
-	billingIntegrationComplete(t, f.ctx, f.s, f.user, f.device, f.key, boundID, originalNow, 2_000_000, "billing-priced-model")
+	billingIntegrationComplete(t, f.ctx, f.s, f.user, f.key, boundID, originalNow, 2_000_000, "billing-priced-model")
 	if _, err := f.s.SettleBilling(f.ctx, boundID, originalNow.Add(14*24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}

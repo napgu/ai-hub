@@ -86,13 +86,13 @@ func TestFundingRule5PostgresIntegration(t *testing.T) {
 		}
 		return value
 	}
-	admit := func(u User, d Device, k APIKey, id string) (RequestAdmission, error) {
+	admit := func(u User, k APIKey, id string) (RequestAdmission, error) {
 		t.Helper()
-		return s.AdmitRequest(ctx, billingIntegrationAdmission(u, d, k, id, now))
+		return s.AdmitRequest(ctx, billingIntegrationAdmission(u, k, id, now))
 	}
-	mustAdmit := func(u User, d Device, k APIKey, id string) []UpstreamAllocationGroup {
+	mustAdmit := func(u User, k APIKey, id string) []UpstreamAllocationGroup {
 		t.Helper()
-		admission, err := admit(u, d, k, id)
+		admission, err := admit(u, k, id)
 		if err != nil {
 			t.Fatalf("admit %s: %v", id, err)
 		}
@@ -189,14 +189,14 @@ func TestFundingRule5PostgresIntegration(t *testing.T) {
 
 	t.Run("marketplace off keeps rule 4 and ignores own accounts", func(t *testing.T) {
 		marketplace(false)
-		u, d, k := billingIntegrationPrincipal(t, ctx, s, "rule5-off-"+suffix)
+		u, k := billingIntegrationPrincipal(t, ctx, s, "rule5-off-"+suffix)
 		account(&u)
-		if _, err := admit(u, d, k, "rule5-off-unfunded-"+suffix); !errors.As(err, new(*InsufficientFundsError)) {
+		if _, err := admit(u, k, "rule5-off-unfunded-"+suffix); !errors.As(err, new(*InsufficientFundsError)) {
 			t.Fatalf("unfunded admission with own accounts while off = %v", err)
 		}
 		credit(u, "5")
 		id := "rule5-off-" + suffix
-		if got := mustAdmit(u, d, k, id); !reflect.DeepEqual(got, []UpstreamAllocationGroup{personalLayer}) {
+		if got := mustAdmit(u, k, id); !reflect.DeepEqual(got, []UpstreamAllocationGroup{personalLayer}) {
 			t.Fatalf("layers = %+v", got)
 		}
 		var rule int
@@ -208,12 +208,12 @@ func TestFundingRule5PostgresIntegration(t *testing.T) {
 	marketplace(true)
 
 	t.Run("self-use alone admits and settles at zero", func(t *testing.T) {
-		u, d, k := billingIntegrationPrincipal(t, ctx, s, "rule5-self-"+suffix)
+		u, k := billingIntegrationPrincipal(t, ctx, s, "rule5-self-"+suffix)
 		own := account(&u)
 		stranger := globalUsageIntegrationUser(t, ctx, s, "rule5-stranger-"+suffix, UserRoleMember)
 		account(&stranger)
 		id := "rule5-self-" + suffix
-		got := mustAdmit(u, d, k, id)
+		got := mustAdmit(u, k, id)
 		if !reflect.DeepEqual(got, []UpstreamAllocationGroup{{GroupID: SelfFundingLayerID, AccountIDs: []string{own}, Tenant: true}}) {
 			t.Fatalf("layers = %+v", got)
 		}
@@ -247,7 +247,7 @@ func TestFundingRule5PostgresIntegration(t *testing.T) {
 		// Missing attribution never counts as self-use: the cost is left
 		// uncovered instead.
 		unattributed := "rule5-self-unattributed-" + suffix
-		mustAdmit(u, d, k, unattributed)
+		mustAdmit(u, k, unattributed)
 		complete(unattributed, "", 2)
 		if settled := settle(unattributed); settled.SelfUse || amounts(settled) != [3]string{"2.000000000000", "0.000000000000", "2.000000000000"} {
 			t.Fatalf("unattributed self-only settlement = %v %v", settled.SelfUse, amounts(settled))
@@ -257,7 +257,7 @@ func TestFundingRule5PostgresIntegration(t *testing.T) {
 		if _, err := s.SetSelfUse(ctx, SetSelfUseParams{UserID: u.ID, Enabled: false, At: now}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := admit(u, d, k, "rule5-self-off-"+suffix); !errors.As(err, new(*InsufficientFundsError)) {
+		if _, err := admit(u, k, "rule5-self-off-"+suffix); !errors.As(err, new(*InsufficientFundsError)) {
 			t.Fatalf("admission with self-use off = %v", err)
 		}
 		eligible, err := codex.LayerEligibleAccounts(ctx, u.ID, []UpstreamAllocationGroup{layer(SelfFundingLayerID, own)})
@@ -270,11 +270,11 @@ func TestFundingRule5PostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("self-use comes first and personal funds pay for platform accounts", func(t *testing.T) {
-		u, d, k := billingIntegrationPrincipal(t, ctx, s, "rule5-mixed-"+suffix)
+		u, k := billingIntegrationPrincipal(t, ctx, s, "rule5-mixed-"+suffix)
 		own := account(&u)
 		platform := account(nil)
 		credit(u, "10")
-		got := mustAdmit(u, d, k, "rule5-mixed-platform-"+suffix)
+		got := mustAdmit(u, k, "rule5-mixed-platform-"+suffix)
 		if len(got) != 2 || got[0].GroupID != SelfFundingLayerID || !got[1].AllAccounts {
 			t.Fatalf("layers = %+v", got)
 		}
@@ -282,7 +282,7 @@ func TestFundingRule5PostgresIntegration(t *testing.T) {
 		if settled := settle("rule5-mixed-platform-" + suffix); settled.SelfUse || amounts(settled) != [3]string{"4.000000000000", "4.000000000000", "0.000000000000"} {
 			t.Fatalf("platform settlement = %v", amounts(settled))
 		}
-		mustAdmit(u, d, k, "rule5-mixed-own-"+suffix)
+		mustAdmit(u, k, "rule5-mixed-own-"+suffix)
 		complete("rule5-mixed-own-"+suffix, own, 4)
 		if settled := settle("rule5-mixed-own-" + suffix); !settled.SelfUse {
 			t.Fatalf("own account settlement = %v", amounts(settled))
@@ -317,13 +317,13 @@ func TestFundingRule5PostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("platform plan scope applies from the next request", func(t *testing.T) {
-		u, d, k := billingIntegrationPrincipal(t, ctx, s, "rule5-scope-"+suffix)
+		u, k := billingIntegrationPrincipal(t, ctx, s, "rule5-scope-"+suffix)
 		x, y, other := account(nil), account(nil), account(nil)
 		plan := platformPlan("Scoped", "5")
 		subscription := buy(u, plan)
 		credit(u, "10")
 		// Unrestricted: the subscription is a personal source.
-		if got := mustAdmit(u, d, k, "rule5-scope-all-"+suffix); !reflect.DeepEqual(got, []UpstreamAllocationGroup{personalLayer}) {
+		if got := mustAdmit(u, k, "rule5-scope-all-"+suffix); !reflect.DeepEqual(got, []UpstreamAllocationGroup{personalLayer}) {
 			t.Fatalf("unrestricted layers = %+v", got)
 		}
 		saved := scope(plan, "", PlanProviderScopeSelected, x)
@@ -331,13 +331,13 @@ func TestFundingRule5PostgresIntegration(t *testing.T) {
 			t.Fatalf("saved scope = %+v", saved)
 		}
 		first := "rule5-scope-x-" + suffix
-		got := mustAdmit(u, d, k, first)
+		got := mustAdmit(u, k, first)
 		if !reflect.DeepEqual(got, []UpstreamAllocationGroup{layer(subscription.ID, x), personalLayer}) {
 			t.Fatalf("first layers = %+v", got)
 		}
 		scope(plan, "", PlanProviderScopeSelected, y)
 		second := "rule5-scope-y-" + suffix
-		if got := mustAdmit(u, d, k, second); !reflect.DeepEqual(got, []UpstreamAllocationGroup{layer(subscription.ID, y), personalLayer}) {
+		if got := mustAdmit(u, k, second); !reflect.DeepEqual(got, []UpstreamAllocationGroup{layer(subscription.ID, y), personalLayer}) {
 			t.Fatalf("second layers = %+v", got)
 		}
 		// The layer check follows the current scope, even for the first
@@ -380,7 +380,7 @@ func TestFundingRule5PostgresIntegration(t *testing.T) {
 		}
 		// With the marketplace off the scope no longer restricts.
 		marketplace(false)
-		got = mustAdmit(u, d, k, "rule5-scope-off-"+suffix)
+		got = mustAdmit(u, k, "rule5-scope-off-"+suffix)
 		marketplace(true)
 		if !reflect.DeepEqual(got, []UpstreamAllocationGroup{personalLayer}) {
 			t.Fatalf("layers with marketplace off = %+v", got)
@@ -389,7 +389,7 @@ func TestFundingRule5PostgresIntegration(t *testing.T) {
 
 	t.Run("99 restricted copies share routing and charge their periods in priority order", func(t *testing.T) {
 		const quantity = 99
-		u, d, k := billingIntegrationPrincipal(t, ctx, s, "rule5-many-copies-"+suffix)
+		u, k := billingIntegrationPrincipal(t, ctx, s, "rule5-many-copies-"+suffix)
 		platform := account(nil)
 		plan := platformPlan("Restricted copies", "1")
 		scope(plan, "", PlanProviderScopeSelected, platform)
@@ -411,7 +411,7 @@ func TestFundingRule5PostgresIntegration(t *testing.T) {
 		}
 
 		id := "rule5-many-copies-" + suffix
-		if got := mustAdmit(u, d, k, id); !reflect.DeepEqual(got, []UpstreamAllocationGroup{layer(subscriptionIDs[0], platform)}) {
+		if got := mustAdmit(u, k, id); !reflect.DeepEqual(got, []UpstreamAllocationGroup{layer(subscriptionIDs[0], platform)}) {
 			t.Fatalf("routing groups = %+v", got)
 		}
 		var periods int
@@ -437,13 +437,13 @@ func TestFundingRule5PostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("restricted platform subscription can overdraw cash without a personal layer", func(t *testing.T) {
-		u, d, k := billingIntegrationPrincipal(t, ctx, s, "rule5-scope-overdraft-"+suffix)
+		u, k := billingIntegrationPrincipal(t, ctx, s, "rule5-scope-overdraft-"+suffix)
 		platform := account(nil)
 		plan := platformPlan("Restricted overdraft", "1")
 		scope(plan, "", PlanProviderScopeSelected, platform)
 		subscription := buy(u, plan)
 		id := "rule5-scope-overdraft-" + suffix
-		if got := mustAdmit(u, d, k, id); !reflect.DeepEqual(got, []UpstreamAllocationGroup{layer(subscription.ID, platform)}) {
+		if got := mustAdmit(u, k, id); !reflect.DeepEqual(got, []UpstreamAllocationGroup{layer(subscription.ID, platform)}) {
 			t.Fatalf("restricted platform layer = %+v", got)
 		}
 		complete(id, platform, 3)
@@ -457,7 +457,7 @@ func TestFundingRule5PostgresIntegration(t *testing.T) {
 
 	t.Run("supplier overage does not consume another subscription covering the same account", func(t *testing.T) {
 		seller := globalUsageIntegrationUser(t, ctx, s, "rule5-seller-overdraft-"+suffix, UserRoleMember)
-		u, d, k := billingIntegrationPrincipal(t, ctx, s, "rule5-shared-seller-"+suffix)
+		u, k := billingIntegrationPrincipal(t, ctx, s, "rule5-shared-seller-"+suffix)
 		upstream := account(&seller)
 		plan := sellerPlan(seller, "Overlapping seller", "3")
 		first := buy(u, plan)
@@ -467,7 +467,7 @@ func TestFundingRule5PostgresIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 		id := "rule5-shared-seller-" + suffix
-		if got := mustAdmit(u, d, k, id); len(got) != 3 || got[0].GroupID != first.ID || got[1].GroupID != second.ID {
+		if got := mustAdmit(u, k, id); len(got) != 3 || got[0].GroupID != first.ID || got[1].GroupID != second.ID {
 			t.Fatalf("overlapping seller layers = %+v", got)
 		}
 		complete(id, upstream, 5)
@@ -486,14 +486,14 @@ func TestFundingRule5PostgresIntegration(t *testing.T) {
 
 	t.Run("seller plan pays only for seller accounts and never touches cash", func(t *testing.T) {
 		seller := globalUsageIntegrationUser(t, ctx, s, "rule5-seller-"+suffix, UserRoleMember)
-		u, d, k := billingIntegrationPrincipal(t, ctx, s, "rule5-buyer-"+suffix)
+		u, k := billingIntegrationPrincipal(t, ctx, s, "rule5-buyer-"+suffix)
 		first := account(&seller)
 		platform := account(nil)
 		plan := sellerPlan(seller, "Seller", "3")
 		subscription := buy(u, plan)
 		credit(u, "10")
 		id := "rule5-seller-" + suffix
-		got := mustAdmit(u, d, k, id)
+		got := mustAdmit(u, k, id)
 		if !reflect.DeepEqual(got, []UpstreamAllocationGroup{{GroupID: subscription.ID, AccountIDs: []string{first}, Tenant: true}, personalLayer}) {
 			t.Fatalf("seller layers = %+v", got)
 		}
@@ -504,7 +504,7 @@ func TestFundingRule5PostgresIntegration(t *testing.T) {
 		if first > second {
 			want = []string{second, first}
 		}
-		next := mustAdmit(u, d, k, "rule5-seller-next-"+suffix)
+		next := mustAdmit(u, k, "rule5-seller-next-"+suffix)
 		if !reflect.DeepEqual(next[0].AccountIDs, want) {
 			t.Fatalf("seller pool after a new account = %+v", next[0])
 		}
@@ -522,7 +522,7 @@ func TestFundingRule5PostgresIntegration(t *testing.T) {
 		if _, err := s.db.ExecContext(ctx, `UPDATE upstream_accounts SET credential_removed_at=now() WHERE id=$1`, second); err != nil {
 			t.Fatal(err)
 		}
-		if got := mustAdmit(u, d, k, "rule5-seller-released-"+suffix); !reflect.DeepEqual(got[0].AccountIDs, []string{first}) {
+		if got := mustAdmit(u, k, "rule5-seller-released-"+suffix); !reflect.DeepEqual(got[0].AccountIDs, []string{first}) {
 			t.Fatalf("pool after release = %+v", got[0])
 		}
 		scopes, err := s.PlanProviderScopes(ctx, seller.ID)
@@ -590,7 +590,7 @@ func TestFundingRule5PostgresIntegration(t *testing.T) {
 		}
 		// Marketplace off: the seller subscription pays for nothing.
 		marketplace(false)
-		got = mustAdmit(u, d, k, "rule5-seller-off-"+suffix)
+		got = mustAdmit(u, k, "rule5-seller-off-"+suffix)
 		closed, err := codex.LayerEligibleAccounts(ctx, u.ID, []UpstreamAllocationGroup{layer(subscription.ID, first)})
 		marketplace(true)
 		if !reflect.DeepEqual(got, []UpstreamAllocationGroup{personalLayer}) {
@@ -603,13 +603,13 @@ func TestFundingRule5PostgresIntegration(t *testing.T) {
 
 	t.Run("a paid subscription without accounts is reported", func(t *testing.T) {
 		seller := globalUsageIntegrationUser(t, ctx, s, "rule5-empty-seller-"+suffix, UserRoleMember)
-		u, d, k := billingIntegrationPrincipal(t, ctx, s, "rule5-empty-buyer-"+suffix)
+		u, k := billingIntegrationPrincipal(t, ctx, s, "rule5-empty-buyer-"+suffix)
 		own := account(&u)
 		sold := account(&seller)
 		plan := sellerPlan(seller, "Empty", "3")
 		subscription := buy(u, plan)
 		credit(u, "5")
-		admission, err := admit(u, d, k, "rule5-empty-full-"+suffix)
+		admission, err := admit(u, k, "rule5-empty-full-"+suffix)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -622,7 +622,7 @@ func TestFundingRule5PostgresIntegration(t *testing.T) {
 		if _, err := s.db.ExecContext(ctx, `UPDATE upstream_accounts SET credential_removed_at=now() WHERE id=$1`, sold); err != nil {
 			t.Fatal(err)
 		}
-		admission, err = admit(u, d, k, "rule5-empty-released-"+suffix)
+		admission, err = admit(u, k, "rule5-empty-released-"+suffix)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -636,7 +636,7 @@ func TestFundingRule5PostgresIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 		credit(u, "-5")
-		_, err = admit(u, d, k, "rule5-empty-refused-"+suffix)
+		_, err = admit(u, k, "rule5-empty-refused-"+suffix)
 		var refused *NoUpstreamAccountError
 		if !errors.As(err, &refused) || !reflect.DeepEqual(refused.EmptySubscriptionLayers, want) {
 			t.Fatalf("refusal = %v (%+v)", err, refused)
@@ -645,7 +645,7 @@ func TestFundingRule5PostgresIntegration(t *testing.T) {
 
 	t.Run("seller API suppliers serve a subscription only with the buyer's consent", func(t *testing.T) {
 		seller := globalUsageIntegrationUser(t, ctx, s, "rule5-consent-seller-"+suffix, UserRoleMember)
-		u, d, k := billingIntegrationPrincipal(t, ctx, s, "rule5-consent-buyer-"+suffix)
+		u, k := billingIntegrationPrincipal(t, ctx, s, "rule5-consent-buyer-"+suffix)
 		official := account(&seller)
 		plan := sellerPlan(seller, "Consent", "3")
 		subscription := buy(u, plan)
@@ -662,7 +662,7 @@ func TestFundingRule5PostgresIntegration(t *testing.T) {
 		}
 		check := func(name string, wantPool []string, consent bool) {
 			t.Helper()
-			got := mustAdmit(u, d, k, "rule5-consent-"+name+"-"+suffix)
+			got := mustAdmit(u, k, "rule5-consent-"+name+"-"+suffix)
 			if !reflect.DeepEqual(got[0], UpstreamAllocationGroup{GroupID: subscription.ID, AccountIDs: wantPool, Tenant: true}) {
 				t.Fatalf("%s: subscription layer = %+v", name, got[0])
 			}
@@ -701,7 +701,7 @@ func TestFundingRule5PostgresIntegration(t *testing.T) {
 		if _, err := s.db.ExecContext(ctx, `UPDATE upstream_accounts SET credential_removed_at=now() WHERE id=$1`, official); err != nil {
 			t.Fatal(err)
 		}
-		admission, err := admit(u, d, k, "rule5-consent-supplier-only-"+suffix)
+		admission, err := admit(u, k, "rule5-consent-supplier-only-"+suffix)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -734,11 +734,11 @@ func TestFundingRule5PostgresIntegration(t *testing.T) {
 
 	t.Run("rule 4 reservations in flight settle unchanged", func(t *testing.T) {
 		marketplace(false)
-		u, d, k := billingIntegrationPrincipal(t, ctx, s, "rule5-inflight-"+suffix)
+		u, k := billingIntegrationPrincipal(t, ctx, s, "rule5-inflight-"+suffix)
 		credit(u, "5")
 		platform := account(nil)
 		id := "rule5-inflight-" + suffix
-		mustAdmit(u, d, k, id)
+		mustAdmit(u, k, id)
 		marketplace(true)
 		account(&u)
 		complete(id, platform, 2)

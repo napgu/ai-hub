@@ -34,12 +34,12 @@ func TestInformationUserDeletionPostgresIntegration(t *testing.T) {
 	deletion := func(ids ...string) DeleteInformationUsersParams {
 		return DeleteInformationUsersParams{BillingWriteParams: billingIntegrationWrite(t, actor.ID, "delete integration", now), UserIDs: ids}
 	}
-	makeUser := func(label string) (User, Device, APIKey) {
+	makeUser := func(label string) (User, APIKey) {
 		return billingIntegrationPrincipal(t, ctx, s, "del-"+label+"-"+suffix)
 	}
 
 	t.Run("empty account credentials audit group and idempotent replay", func(t *testing.T) {
-		u, _, key := makeUser("empty")
+		u, key := makeUser("empty")
 		hash := sha256.Sum256([]byte(u.ID))
 		session, err := s.CreateSession(ctx, CreateSessionParams{UserID: u.ID, TokenHash: hash[:], CSRFSecret: hash[:], CreatedAt: now, IdleExpiresAt: now.Add(time.Hour), AbsoluteExpiresAt: now.Add(24 * time.Hour)})
 		if err != nil {
@@ -124,16 +124,15 @@ func TestInformationUserDeletionPostgresIntegration(t *testing.T) {
 		if _, err := s.DeleteInformationUsers(ctx, params); err != nil {
 			t.Fatalf("idempotent replay: %v", err)
 		}
-		other, _, _ := makeUser("other")
-		params.UserIDs = []string{other.ID}
+		other, _ := makeUser("other")		params.UserIDs = []string{other.ID}
 		if _, err := s.DeleteInformationUsers(ctx, params); !errors.Is(err, ErrConflict) {
 			t.Fatalf("replay mismatch: %v", err)
 		}
 	})
 
 	t.Run("recharge after selection rolls entire batch back", func(t *testing.T) {
-		u, _, _ := makeUser("credited")
-		clean, _, _ := makeUser("rollback")
+		u, _ := makeUser("credited")
+		clean, _ := makeUser("rollback")
 		users, err := s.ListDeletableInformationUsers(ctx, u.Username, 100, 0)
 		if err != nil || len(users) != 1 {
 			t.Fatal("initial candidate absent", err)
@@ -160,8 +159,8 @@ func TestInformationUserDeletionPostgresIntegration(t *testing.T) {
 		if _, err := s.DeleteInformationUsers(ctx, deletion(actor.ID)); !errors.Is(err, ErrConflict) {
 			t.Fatalf("Owner deletion: %v", err)
 		}
-		u, d, k := makeUser("request")
-		if _, err := s.BeginUsageRequest(ctx, BeginUsageRequestParams{RequestID: "information-request-" + suffix, UserID: u.ID, DeviceID: d.ID, APIKeyID: k.ID, Model: "catalog", Endpoint: "models", RequestedAt: now}); err != nil {
+		u, k := makeUser("request")
+		if _, err := s.BeginUsageRequest(ctx, BeginUsageRequestParams{RequestID: "information-request-" + suffix, UserID: u.ID, APIKeyID: k.ID, Model: "catalog", Endpoint: "models", RequestedAt: now}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.DeleteInformationUsers(ctx, deletion(u.ID)); !errors.Is(err, ErrConflict) {
@@ -170,7 +169,7 @@ func TestInformationUserDeletionPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("zero balance historical user becomes eligible after cleanup", func(t *testing.T) {
-		u, _, _ := makeUser("historical")
+		u, _ := makeUser("historical")
 		old := now.AddDate(0, 0, -120)
 		for _, amount := range []string{"1", "-1"} {
 			if _, err := s.AdjustUserBalance(ctx, AdjustUserBalanceParams{BillingWriteParams: billingIntegrationWrite(t, actor.ID, "historical credit", old), UserID: u.ID, USDAmount: amount}); err != nil {
@@ -211,7 +210,7 @@ func TestInformationUserDeletionPostgresIntegration(t *testing.T) {
 
 	t.Run("concurrent credit and request admission cannot escape recheck", func(t *testing.T) {
 		for i := 0; i < 6; i++ {
-			u, d, k := makeUser(fmt.Sprintf("race%d", i))
+			u, k := makeUser(fmt.Sprintf("race%d", i))
 			start := make(chan struct{})
 			mutation := make(chan error, 1)
 			params := deletion(u.ID)
@@ -223,7 +222,7 @@ func TestInformationUserDeletionPostgresIntegration(t *testing.T) {
 					_, err = s.AdjustUserBalance(ctx, AdjustUserBalanceParams{BillingWriteParams: credit, UserID: u.ID, USDAmount: "1"})
 				} else {
 					id := fmt.Sprintf("information-race-%d-%s", i, suffix)
-					_, err = s.AdmitRequest(ctx, AdmitRequestParams{Quota: ReserveQuotaParams{RequestID: id, UserID: u.ID, APIKeyID: k.ID, Now: now}, Usage: BeginUsageRequestParams{RequestID: id, UserID: u.ID, DeviceID: d.ID, APIKeyID: k.ID, Model: "catalog", Endpoint: "models", RequestedAt: now}})
+					_, err = s.AdmitRequest(ctx, AdmitRequestParams{Quota: ReserveQuotaParams{RequestID: id, UserID: u.ID, APIKeyID: k.ID, Now: now}, Usage: BeginUsageRequestParams{RequestID: id, UserID: u.ID, APIKeyID: k.ID, Model: "catalog", Endpoint: "models", RequestedAt: now}})
 				}
 				mutation <- err
 			}()

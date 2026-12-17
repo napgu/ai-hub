@@ -56,7 +56,7 @@ func TestExternalIdentityLifecyclePostgresIntegration(t *testing.T) {
 	s := informationIntegrationStore(t, ctx)
 	at := time.Now().UTC().Truncate(time.Microsecond)
 	s.now = func() time.Time { return at }
-	user, _, key := billingIntegrationPrincipal(t, ctx, s, "external-lifecycle")
+	user, key := billingIntegrationPrincipal(t, ctx, s, "external-lifecycle")
 	local := externalIdentityTestLocalSession(t, ctx, s, user.ID, at)
 	if err := s.SetPassword(ctx, user.ID, local.ID, strings.Repeat("x", 80), at); err != nil {
 		t.Fatal(err)

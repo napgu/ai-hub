@@ -62,7 +62,7 @@ func TestExternalIdentityMigrationPreservesLegacyPostgresIntegration(t *testing.
 		t.Fatal("external identity migration missing")
 	}
 	at := time.Now().UTC().Truncate(time.Microsecond)
-	user, _, key := legacyBillingPrincipal(t, ctx, s, "legacy-external")
+	user, key := legacyBillingPrincipal(t, ctx, s, "legacy-external")
 	legacy := externalIdentityTestSession(t, user.ID, at)
 	var sessionID string
 	if err := s.db.QueryRowContext(ctx, `INSERT INTO sessions(user_id,token_hash,csrf_secret,created_at,last_seen_at,idle_expires_at,absolute_expires_at,recently_verified_at)

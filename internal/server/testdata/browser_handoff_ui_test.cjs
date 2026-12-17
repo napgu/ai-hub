@@ -20,14 +20,13 @@ class Element {
   reset() {}
 }
 const user = {id: "user", role: "member", status: "active"};
-const device = {id: "device", name: "设备", status: "active", created_at: "2026-01-01"};
-const key = {id: "key", name: "工作密钥", device_id: "device", status: "active", secret_available: true, key_prefix: "gw_public", expires_at: "2099-01-01"};
-const initial = (overrides = {}) => ({user, browser_client_enabled: true, recently_verified: true, devices: [device], api_keys: [key], projects: [], passkeys: [], ...overrides});
+const key = {id: "key", name: "工作密钥", status: "active", secret_available: true, key_prefix: "gw_public", expires_at: "2099-01-01"};
+const initial = (overrides = {}) => ({user, browser_client_enabled: true, recently_verified: true, api_keys: [key], projects: [], passkeys: [], ...overrides});
 function deferred() { let resolve, reject; const promise = new Promise((a, b) => {resolve = a; reject = b;}); return {promise, resolve, reject}; }
 function setup(value = initial(), handler = () => ({})) {
   const nodes = new Map(), calls = [], navigation = [], messages = [];
   const node = (id) => { if (!nodes.has(id)) nodes.set(id, new Element(id)); return nodes.get(id); };
-  node("browser-handoff-name").value = "网页工作台"; node("browser-handoff-days").value = "90";
+  node("browser-handoff-name").value = "网页工作台"; node("browser-handoff-days").value = "0";
   const context = vm.createContext({URLSearchParams, initial: value, document: {getElementById: node, querySelectorAll: () => [], createElement: () => new Element()},
     location: {assign: (url) => navigation.push(url)}, localMessage: (_, message) => messages.push(message),
     request: async (pathname, options = {}, current) => { calls.push({pathname, options}); if (current && !current()) throw Object.assign(new Error("stale"), {code: "stale_request"}); return pathname === "/admin/state" ? value : handler(pathname, options); },
@@ -35,17 +34,14 @@ function setup(value = initial(), handler = () => ({})) {
   vm.runInContext(application, context);
   const run = (code) => vm.runInContext(code, context);
   run(`state = initial; api = request; setLocalMessage = localMessage; renderState = (value) => {state = value; renderBrowserHandoff();};
-    renderDevices = renderAPIKeys = renderSelects = renderResourceSummary = renderOnboarding = () => {};
+    renderAPIKeys = renderSelects = renderResourceSummary = renderOnboarding = () => {};
     bindBrowserHandoff();`);
   return {run, context, node, calls, navigation, messages, value, submit: () => run("submitBrowserHandoff({preventDefault() {}})")};
 }
 
-test("only current, retrievable keys with active devices are selectable; devices sort newest and unique names include disabled entries", () => {
-  const ui = setup(initial({devices: [device, {...device, id: "new", created_at: "2026-09-01"}, {...device, id: "off", name: "网页工作台设备", status: "disabled"}, {...device, id: "off2", name: "网页工作台设备 2", status: "disabled"}],
-    api_keys: [key, {...key, id: "expired", expires_at: "2020-01-01"}, {...key, id: "invalid-time", expires_at: "bad"}, {...key, id: "disabled", status: "disabled"}, {...key, id: "old", secret_available: false}, {...key, id: "orphan", device_id: "gone"}, {...key, id: "off-device", device_id: "off"}]}));
+test("only current, retrievable, enabled, unexpired keys are selectable", () => {
+  const ui = setup(initial({api_keys: [key, {...key, id: "expired", expires_at: "2020-01-01"}, {...key, id: "invalid-time", expires_at: "bad"}, {...key, id: "disabled", status: "disabled"}, {...key, id: "old", secret_available: false}]}));
   assert.equal(ui.run("browserHandoffKeys().map(k => k.id).join(',')"), "key");
-  assert.equal(ui.run("browserHandoffDevices()[0].id"), "new");
-  assert.equal(ui.run("browserHandoffDeviceName()"), "网页工作台设备 3");
 });
 
 test("unconfigured entry cannot open; both HTML entries share one modal", async () => {
@@ -68,9 +64,9 @@ test("existing key launches same tab, remembers only explicit choice, and double
   assert.deepEqual(ui.navigation, ["https://ai.water555.com/#handoff_version=1&code=synthetic"]);
 });
 
-test("create defaults inherit models and newest device; issuance failure retries same key ID only", async () => {
+test("create defaults to unlimited validity; issuance failure retries the same key ID only", async () => {
   let issuance = 0; const result = {id: "new-key", prefix: "gw_created", api_key: "secret-must-be-cleared", expires_at: "2099-01-01"};
-  const ui = setup(initial({devices: [device, {...device, id: "new-device", created_at: "2026-09-01"}], api_keys: []}), (pathname) => {
+  const ui = setup(initial({api_keys: []}), (pathname) => {
     if (pathname === "/admin/api-keys") return result;
     if (++issuance === 1) throw Object.assign(new Error("签发失败"), {status: 503});
     return {launch_url: "https://ai.water555.com/#handoff_version=1&code=retry"};
@@ -78,16 +74,15 @@ test("create defaults inherit models and newest device; issuance failure retries
   await ui.run("openBrowserHandoff()"); await ui.submit();
   assert.equal(result.api_key, ""); assert.equal(ui.run("browserHandoffDraft.keyID"), "new-key"); assert.equal(ui.run("browserHandoffDraft.create"), false);
   const create = ui.calls.find(c => c.pathname === "/admin/api-keys");
-  assert.deepEqual(JSON.parse(create.options.body), {name: "网页工作台", device_id: "new-device", expires_days: 90, model_scope: "unrestricted", models: []});
+  assert.deepEqual(JSON.parse(create.options.body), {name: "网页工作台", expires_days: 0, model_scope: "unrestricted", models: []});
   await ui.submit(); assert.equal(ui.calls.filter(c => c.pathname === "/admin/api-keys").length, 1); assert.equal(ui.navigation.length, 1);
 });
 
-test("no active device creates a unique device then key; verification cancellation creates nothing", async () => {
-  const ui = setup(initial({devices: [{...device, name: "网页工作台设备", status: "disabled"}], api_keys: []}), (pathname) => pathname === "/admin/devices" ? {...device, id: "created", name: "网页工作台设备 2"} : pathname === "/admin/api-keys" ? {id: "created-key", prefix: "gw_created", expires_at: "2099-01-01"} : {launch_url: "https://ai.water555.com/#code=valid"});
+test("key creation does not require a device; verification cancellation creates nothing", async () => {
+  const ui = setup(initial({api_keys: []}), (pathname) => pathname === "/admin/api-keys" ? {id: "created-key", prefix: "gw_created", expires_at: null} : {launch_url: "https://ai.water555.com/#code=valid"});
   await ui.run("openBrowserHandoff()"); await ui.submit();
-  assert.deepEqual(JSON.parse(ui.calls.find(c => c.pathname === "/admin/devices").options.body), {name: "网页工作台设备 2"});
-  assert.equal(JSON.parse(ui.calls.find(c => c.pathname === "/admin/api-keys").options.body).device_id, "created");
-  const cancelled = setup(initial({devices: [], api_keys: [], recently_verified: false}));
+  assert.deepEqual(JSON.parse(ui.calls.find(c => c.pathname === "/admin/api-keys").options.body), {name: "网页工作台", expires_days: 0, model_scope: "unrestricted", models: []});
+  const cancelled = setup(initial({api_keys: [], recently_verified: false}));
   cancelled.run(`reauthenticate = async () => {throw Object.assign(new Error("已取消"), {code: "reauth_cancelled"});}`);
   await cancelled.run("openBrowserHandoff()"); await cancelled.submit();
   assert.equal(cancelled.calls.length, 1); assert.equal(cancelled.run("browserHandoffDraft.busy"), false);

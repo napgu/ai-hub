@@ -30,7 +30,7 @@ func TestBillingAdmissionSnapshotsGroupUpstreamPolicyPostgresIntegration(t *test
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	s.now = func() time.Time { return now }
 	billingIntegrationModelScopes(t, ctx, s, "billing-priced-model")
-	user, device, key := billingIntegrationPrincipal(t, ctx, s, "permission-snapshot")
+	user, key := billingIntegrationPrincipal(t, ctx, s, "permission-snapshot")
 	group, err := s.PutGroup(ctx, PutGroupParams{
 		BillingWriteParams: billingIntegrationWrite(t, user.ID, "create permission snapshot group", now),
 		Name:               "Permission snapshot", LimitUSD: "100", Period: "month",
@@ -62,7 +62,7 @@ func TestBillingAdmissionSnapshotsGroupUpstreamPolicyPostgresIntegration(t *test
 	}
 	setPolicy(first)
 	requestID := billingIntegrationRequestID("permission-snapshot", "admission", 1)
-	params := billingIntegrationAdmission(user, device, key, requestID, now)
+	params := billingIntegrationAdmission(user, key, requestID, now)
 	params.UpstreamProvider = UpstreamProviderCodex
 	admitted, err := s.AdmitRequest(ctx, params)
 	if err != nil || admitted.Billing == nil || len(admitted.Billing.AllocationGroups) != 1 {

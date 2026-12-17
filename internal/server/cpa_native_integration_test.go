@@ -56,12 +56,8 @@ func TestCPANativeGatewayPostgresIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	device, err := repo.CreateDevice(ctx, store.CreateDeviceParams{UserID: user.ID, Name: "native"})
-	if err != nil {
-		t.Fatal(err)
-	}
 	h := newResponsesWebSocketTestHarness(t)
-	key, err := repo.CreateAPIKey(ctx, store.CreateAPIKeyParams{UserID: user.ID, DeviceID: device.ID, Name: "native", PublicID: h.database.publicID, KeyPrefix: h.database.keyPrefix, KeyHash: h.database.keyHash, SecretCiphertext: h.database.secretCiphertext, ModelAllowlist: []string{"gemini-3.8-flash-high"}, CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(time.Hour)})
+	key, err := repo.CreateAPIKey(ctx, store.CreateAPIKeyParams{UserID: user.ID, Name: "native", PublicID: h.database.publicID, KeyPrefix: h.database.keyPrefix, KeyHash: h.database.keyHash, SecretCiphertext: h.database.secretCiphertext, ModelAllowlist: []string{"gemini-3.8-flash-high"}, CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}

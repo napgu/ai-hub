@@ -70,8 +70,8 @@ func TestGroupsPostgresIntegration(t *testing.T) {
 
 	t.Run("group pays first and personal funds cover the remainder", func(t *testing.T) {
 		g := create("Shared budget", "1")
-		u1, d1, k1 := billingIntegrationPrincipal(t, ctx, s, "group-a-"+suffix)
-		u2, d2, k2 := billingIntegrationPrincipal(t, ctx, s, "group-b-"+suffix)
+		u1, k1 := billingIntegrationPrincipal(t, ctx, s, "group-a-"+suffix)
+		u2, k2 := billingIntegrationPrincipal(t, ctx, s, "group-b-"+suffix)
 		credit(u1, "0.1")
 		credit(u2, "3")
 		g = members(g, "add", u1.ID, u2.ID)
@@ -81,8 +81,8 @@ func TestGroupsPostgresIntegration(t *testing.T) {
 		if err := s.ReleaseBilling(ctx, released.RequestID, now); err != nil {
 			t.Fatal(err)
 		}
-		billingIntegrationComplete(t, ctx, s, u1, d1, k1, r1.RequestID, now, 1000000, "billing-priced-model")
-		billingIntegrationComplete(t, ctx, s, u2, d2, k2, r2.RequestID, now, 500000, "billing-priced-model")
+		billingIntegrationComplete(t, ctx, s, u1, k1, r1.RequestID, now, 1000000, "billing-priced-model")
+		billingIntegrationComplete(t, ctx, s, u2, k2, r2.RequestID, now, 500000, "billing-priced-model")
 		settled, err := s.SettleBilling(ctx, r1.RequestID, now)
 		if err != nil {
 			t.Fatal(err)
@@ -100,7 +100,7 @@ func TestGroupsPostgresIntegration(t *testing.T) {
 		if g.UsedUSD != "1.000000000000" || g.RemainingUSD != "0.000000000000" {
 			t.Fatalf("group accumulated: %+v", g)
 		}
-		request := billingIntegrationAdmission(u1, d1, k1, "group-both-exhausted-"+suffix, now)
+		request := billingIntegrationAdmission(u1, k1, "group-both-exhausted-"+suffix, now)
 		admission, err := s.AdmitRequest(ctx, request)
 		if err != nil || admission.Billing.GroupPeriodID != nil {
 			t.Fatalf("exhausted group should fall back to personal funds: %+v %v", admission, err)
@@ -115,7 +115,7 @@ func TestGroupsPostgresIntegration(t *testing.T) {
 		if err := s.SettleRequest(ctx, request.Quota.RequestID, now); err != nil {
 			t.Fatal(err)
 		}
-		request = billingIntegrationAdmission(u1, d1, k1, "group-all-exhausted-"+suffix, now)
+		request = billingIntegrationAdmission(u1, k1, "group-all-exhausted-"+suffix, now)
 		_, err = s.AdmitRequest(ctx, request)
 		var fundsErr *InsufficientFundsError
 		if !errors.As(err, &fundsErr) {
@@ -151,7 +151,7 @@ func TestGroupsPostgresIntegration(t *testing.T) {
 	t.Run("moving and reopening retain original admission period", func(t *testing.T) {
 		g := create("Original", "5")
 		next := create("Destination", "5")
-		u, d, k := billingIntegrationPrincipal(t, ctx, s, "group-move-"+suffix)
+		u, k := billingIntegrationPrincipal(t, ctx, s, "group-move-"+suffix)
 		credit(u, "5")
 		members(g, "add", u.ID)
 		r := reserve(u, k, "group-old-period-"+suffix)
@@ -165,7 +165,7 @@ func TestGroupsPostgresIntegration(t *testing.T) {
 		if r.GroupPeriodID == nil || g.PeriodID == *r.GroupPeriodID {
 			t.Fatal("period did not reopen")
 		}
-		billingIntegrationComplete(t, ctx, s, u, d, k, r.RequestID, now, 2000000, "billing-priced-model")
+		billingIntegrationComplete(t, ctx, s, u, k, r.RequestID, now, 2000000, "billing-priced-model")
 		if _, err := s.SettleBilling(ctx, r.RequestID, now); err != nil {
 			t.Fatal(err)
 		}
@@ -201,11 +201,11 @@ func TestGroupsPostgresIntegration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		u, d, k := billingIntegrationPrincipal(t, ctx, s, "group-cap-edit-"+suffix)
+		u, k := billingIntegrationPrincipal(t, ctx, s, "group-cap-edit-"+suffix)
 		credit(u, "10")
 		members(g, "add", u.ID)
 		first := reserve(u, k, "group-cap-edit-first-"+suffix)
-		billingIntegrationComplete(t, ctx, s, u, d, k, first.RequestID, now, 3000000, "billing-priced-model")
+		billingIntegrationComplete(t, ctx, s, u, k, first.RequestID, now, 3000000, "billing-priced-model")
 		if _, err := s.SettleBilling(ctx, first.RequestID, now); err != nil {
 			t.Fatal(err)
 		}
@@ -240,7 +240,7 @@ func TestGroupsPostgresIntegration(t *testing.T) {
 		if personal.GroupPeriodID != nil {
 			t.Fatalf("member over cap must use personal funds: %+v", personal)
 		}
-		billingIntegrationComplete(t, ctx, s, u, d, k, personal.RequestID, now, 1000000, "billing-priced-model")
+		billingIntegrationComplete(t, ctx, s, u, k, personal.RequestID, now, 1000000, "billing-priced-model")
 		if _, err := s.SettleBilling(ctx, personal.RequestID, now); err != nil {
 			t.Fatal(err)
 		}
@@ -276,7 +276,7 @@ func TestGroupsPostgresIntegration(t *testing.T) {
 		if err != nil || g.PeriodID == oldPeriod || g.Members[0].UsedUSD != "0.000000000000" || *g.Members[0].RemainingUSD != "6.000000000000" {
 			t.Fatalf("anchor edit starts fresh member period: %+v %v", g, err)
 		}
-		billingIntegrationComplete(t, ctx, s, u, d, k, late.RequestID, now, 1000000, "billing-priced-model")
+		billingIntegrationComplete(t, ctx, s, u, k, late.RequestID, now, 1000000, "billing-priced-model")
 		if _, err := s.SettleBilling(ctx, late.RequestID, now); err != nil {
 			t.Fatal(err)
 		}
@@ -288,7 +288,7 @@ func TestGroupsPostgresIntegration(t *testing.T) {
 			t.Fatal("late settlement changed current member usage")
 		}
 		current := reserve(u, k, "group-cap-edit-current-"+suffix)
-		billingIntegrationComplete(t, ctx, s, u, d, k, current.RequestID, now, 1000000, "billing-priced-model")
+		billingIntegrationComplete(t, ctx, s, u, k, current.RequestID, now, 1000000, "billing-priced-model")
 		if _, err := s.SettleBilling(ctx, current.RequestID, now); err != nil {
 			t.Fatal(err)
 		}
@@ -301,7 +301,7 @@ func TestGroupsPostgresIntegration(t *testing.T) {
 
 	t.Run("group funding preserves subscription and cash balances", func(t *testing.T) {
 		g := create("Subscription and cash", "1")
-		u, d, k := billingIntegrationPrincipal(t, ctx, s, "group-sub-"+suffix)
+		u, k := billingIntegrationPrincipal(t, ctx, s, "group-sub-"+suffix)
 		credit(u, "0.3")
 		if _, err := s.PutSubscription(ctx, PutSubscriptionParams{Name: "Test subscription", ModelIDs: billingIntegrationSubscriptionModels(t, ctx, s), BillingWriteParams: write(), UserID: u.ID, Tier: "day", AllowanceUSD: "0.2", PeriodCount: 1}); err != nil {
 			t.Fatal(err)
@@ -309,7 +309,7 @@ func TestGroupsPostgresIntegration(t *testing.T) {
 		members(g, "add", u.ID)
 		first := reserve(u, k, "group-sub-first-"+suffix)
 		second := reserve(u, k, "group-sub-second-"+suffix)
-		billingIntegrationComplete(t, ctx, s, u, d, k, first.RequestID, now, 250000, "billing-priced-model")
+		billingIntegrationComplete(t, ctx, s, u, k, first.RequestID, now, 250000, "billing-priced-model")
 		if _, err := s.SettleBilling(ctx, first.RequestID, now); err != nil {
 			t.Fatal(err)
 		}
@@ -317,7 +317,7 @@ func TestGroupsPostgresIntegration(t *testing.T) {
 		if err != nil || state.BalanceUSD != "0.300000000000" || state.Subscriptions[0].RemainingUSD != "0.200000000000" {
 			t.Fatalf("subscription then cash fallback: %+v %v", state, err)
 		}
-		billingIntegrationComplete(t, ctx, s, u, d, k, second.RequestID, now, 750000, "billing-priced-model")
+		billingIntegrationComplete(t, ctx, s, u, k, second.RequestID, now, 750000, "billing-priced-model")
 		settled, err := s.SettleBilling(ctx, second.RequestID, now)
 		if err != nil || *settled.UncoveredUSD != "0.000000000000" {
 			t.Fatalf("in-flight uncovered cost: %+v %v", settled, err)
@@ -329,10 +329,10 @@ func TestGroupsPostgresIntegration(t *testing.T) {
 
 	t.Run("model queries are exempt and exhausted group falls back to personal funding", func(t *testing.T) {
 		g := create("Blocked", "0")
-		u, d, k := billingIntegrationPrincipal(t, ctx, s, "group-endpoints-"+suffix)
+		u, k := billingIntegrationPrincipal(t, ctx, s, "group-endpoints-"+suffix)
 		credit(u, "1")
 		members(g, "add", u.ID)
-		models := billingIntegrationAdmission(u, d, k, "group-models-"+suffix, now)
+		models := billingIntegrationAdmission(u, k, "group-models-"+suffix, now)
 		models.Usage.Endpoint = "models"
 		models.Billing = nil
 		models.Quota.Limits.KeyRequestsPerMinute = 1
@@ -343,7 +343,7 @@ func TestGroupsPostgresIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, endpoint := range []string{"responses", "responses.compact", "gemini.generateContent", "gemini.streamGenerateContent"} {
-			request := billingIntegrationAdmission(u, d, k, "group-cap-"+endpoint+suffix, now)
+			request := billingIntegrationAdmission(u, k, "group-cap-"+endpoint+suffix, now)
 			request.Usage.Endpoint = endpoint
 			request.Quota.Limits.KeyRequestsPerMinute = 1
 			_, err := s.AdmitRequest(ctx, request)
@@ -363,10 +363,10 @@ func TestGroupsPostgresIntegration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		u, d, k := billingIntegrationPrincipal(t, ctx, s, "group-future-"+suffix)
+		u, k := billingIntegrationPrincipal(t, ctx, s, "group-future-"+suffix)
 		credit(u, "5")
 		members(g, "add", u.ID)
-		params := billingIntegrationAdmission(u, d, k, "group-future-request-"+suffix, now)
+		params := billingIntegrationAdmission(u, k, "group-future-request-"+suffix, now)
 		personal, err := s.AdmitRequest(ctx, params)
 		if err != nil || personal.Billing.GroupPeriodID != nil {
 			t.Fatalf("future group should use personal funding: %+v %v", personal, err)
@@ -374,7 +374,7 @@ func TestGroupsPostgresIntegration(t *testing.T) {
 		if err := s.ReleaseRequest(ctx, params.Quota.RequestID, now); err != nil {
 			t.Fatal(err)
 		}
-		params = billingIntegrationAdmission(u, d, k, "group-start-request-"+suffix, future)
+		params = billingIntegrationAdmission(u, k, "group-start-request-"+suffix, future)
 		admission, err := s.AdmitRequest(ctx, params)
 		if err != nil {
 			t.Fatal(err)
@@ -386,7 +386,7 @@ func TestGroupsPostgresIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 		end := future.Add(2 * 24 * time.Hour)
-		params = billingIntegrationAdmission(u, d, k, "group-renew-request-"+suffix, end)
+		params = billingIntegrationAdmission(u, k, "group-renew-request-"+suffix, end)
 		renewed, err := s.AdmitRequest(ctx, params)
 		if err != nil {
 			t.Fatal(err)
@@ -405,7 +405,7 @@ func TestGroupsPostgresIntegration(t *testing.T) {
 
 	t.Run("membership atomicity and competing group additions", func(t *testing.T) {
 		left, right := create("Left", "5"), create("Right", "5")
-		u, _, _ := billingIntegrationPrincipal(t, ctx, s, "group-race-"+suffix)
+		u, _ := billingIntegrationPrincipal(t, ctx, s, "group-race-"+suffix)
 		writes := []BillingWriteParams{write(), write()}
 		errs := make(chan error, 2)
 		var wg sync.WaitGroup
@@ -435,7 +435,7 @@ func TestGroupsPostgresIntegration(t *testing.T) {
 		if get(left).MemberCount+get(right).MemberCount != 2 {
 			t.Fatal("user did not enter both groups")
 		}
-		fresh, _, _ := billingIntegrationPrincipal(t, ctx, s, "group-atomic-"+suffix)
+		fresh, _ := billingIntegrationPrincipal(t, ctx, s, "group-atomic-"+suffix)
 		missing, _ := newUUID()
 		if _, err := s.SetGroupMembers(ctx, SetGroupMembersParams{BillingWriteParams: write(), GroupID: left.ID, UserIDs: []string{fresh.ID, missing}, Action: "add"}); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("invalid bulk membership: %v", err)
@@ -451,12 +451,12 @@ func TestGroupsPostgresIntegration(t *testing.T) {
 		const count = 12
 		ids := make([]string, 0, count)
 		for i := 0; i < count; i++ {
-			u, d, k := billingIntegrationPrincipal(t, ctx, s, fmt.Sprintf("group-par-%d-%s", i, suffix))
+			u, k := billingIntegrationPrincipal(t, ctx, s, fmt.Sprintf("group-par-%d-%s", i, suffix))
 			credit(u, "1")
 			members(g, "add", u.ID)
 			id := fmt.Sprintf("group-par-%d-%s", i, suffix)
 			reserve(u, k, id)
-			billingIntegrationComplete(t, ctx, s, u, d, k, id, now, 100000, "billing-priced-model")
+			billingIntegrationComplete(t, ctx, s, u, k, id, now, 100000, "billing-priced-model")
 			ids = append(ids, id)
 		}
 		errs := make(chan error, count)
@@ -488,7 +488,7 @@ func TestGroupsPostgresIntegration(t *testing.T) {
 		originalNow := now
 		defer func() { now = originalNow }()
 		g := create("Renew then archive", "5")
-		u, d, k := billingIntegrationPrincipal(t, ctx, s, "group-natural-"+suffix)
+		u, k := billingIntegrationPrincipal(t, ctx, s, "group-natural-"+suffix)
 		credit(u, "5")
 		members(g, "add", u.ID)
 		old := reserve(u, k, "group-natural-old-"+suffix)
@@ -497,7 +497,7 @@ func TestGroupsPostgresIntegration(t *testing.T) {
 		if *old.GroupPeriodID == *current.GroupPeriodID {
 			t.Fatal("natural renewal retained old binding")
 		}
-		billingIntegrationComplete(t, ctx, s, u, d, k, old.RequestID, originalNow, 1000000, "billing-priced-model")
+		billingIntegrationComplete(t, ctx, s, u, k, old.RequestID, originalNow, 1000000, "billing-priced-model")
 		if _, err := s.SettleBilling(ctx, old.RequestID, now); err != nil {
 			t.Fatal(err)
 		}
@@ -508,7 +508,7 @@ func TestGroupsPostgresIntegration(t *testing.T) {
 		if _, err := s.ArchiveGroup(ctx, ArchiveGroupParams{BillingWriteParams: write(), GroupID: g.ID}); err != nil {
 			t.Fatal(err)
 		}
-		billingIntegrationComplete(t, ctx, s, u, d, k, current.RequestID, now, 2000000, "billing-priced-model")
+		billingIntegrationComplete(t, ctx, s, u, k, current.RequestID, now, 2000000, "billing-priced-model")
 		if _, err := s.SettleBilling(ctx, current.RequestID, now); err != nil {
 			t.Fatalf("archival prevented accepted settlement: %v", err)
 		}

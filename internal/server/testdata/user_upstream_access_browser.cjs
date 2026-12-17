@@ -10,7 +10,7 @@ const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../..
 const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const initialState = {user: {id: "owner", username: "owner", display_name: "团队管理员", role: "owner", status: "active"},
-  recently_verified: true, login_methods: {password: true}, devices: [], projects: [], api_keys: [], passkeys: []};
+  recently_verified: true, login_methods: {password: true}, projects: [], api_keys: [], passkeys: []};
 const users = [
   {id: "member-1", username: "zhangsan", display_name: "张三", pinyin_full: "zhangsan", pinyin_initials: "zs", role: "member", status: "active"},
   {id: "member-2", username: "lisi", display_name: "李四", pinyin_full: "lisi", pinyin_initials: "ls", role: "member", status: "active"},

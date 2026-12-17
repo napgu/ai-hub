@@ -50,10 +50,6 @@ func TestPostgresIntegration(t *testing.T) {
 		t.Fatalf("GetUserByWebAuthnID: %v", err)
 	}
 
-	device, err := s.CreateDevice(ctx, CreateDeviceParams{UserID: user.ID, Name: "integration-device"})
-	if err != nil {
-		t.Fatalf("CreateDevice: %v", err)
-	}
 	project, err := s.CreateProject(ctx, CreateProjectParams{
 		UserID: user.ID, Slug: "integration", Name: "Integration",
 	})
@@ -76,7 +72,7 @@ func TestPostgresIntegration(t *testing.T) {
 	key, err := s.CreateAPIKey(ctx, CreateAPIKeyParams{
 		PublicID: "integration01", KeyPrefix: "cgk_v1_integ", KeyHash: keyHash,
 		SecretCiphertext: []byte{1},
-		UserID:           user.ID, DeviceID: device.ID, DefaultProjectID: project.ID,
+		UserID:           user.ID, DefaultProjectID: project.ID,
 		Name: "integration-key", ModelAllowlist: []string{"gpt-5-codex"},
 		CreatedAt: now, ExpiresAt: now.Add(90 * 24 * time.Hour),
 	})
@@ -86,7 +82,7 @@ func TestPostgresIntegration(t *testing.T) {
 	if _, err := s.LookupAPIKey(ctx, key.PublicID); err != nil {
 		t.Fatalf("LookupAPIKey: %v", err)
 	}
-	admissionUser, admissionDevice, admissionKey := billingIntegrationPrincipal(
+	admissionUser, admissionKey := billingIntegrationPrincipal(
 		t, ctx, s, "flow-"+user.ID[:8],
 	)
 
@@ -103,8 +99,7 @@ func TestPostgresIntegration(t *testing.T) {
 			},
 		},
 		Usage: BeginUsageRequestParams{
-			RequestID: failedAdmissionID, UserID: admissionUser.ID, DeviceID: admissionDevice.ID,
-			APIKeyID: admissionKey.ID, Model: "gpt-5-codex",
+			RequestID: failedAdmissionID, UserID: admissionUser.ID, APIKeyID: admissionKey.ID, Model: "gpt-5-codex",
 			Endpoint: "responses", RequestBytes: 16,
 		},
 		Billing: &BillingReservationParams{
@@ -145,8 +140,7 @@ func TestPostgresIntegration(t *testing.T) {
 			},
 		},
 		Usage: BeginUsageRequestParams{
-			RequestID: modelsRequestID, UserID: admissionUser.ID, DeviceID: admissionDevice.ID,
-			APIKeyID: admissionKey.ID, Model: "catalog",
+			RequestID: modelsRequestID, UserID: admissionUser.ID, APIKeyID: admissionKey.ID, Model: "catalog",
 			Endpoint: "models", RequestedAt: modelsAt,
 		},
 	}); err != nil {
@@ -205,8 +199,7 @@ func TestPostgresIntegration(t *testing.T) {
 			},
 		},
 		Usage: BeginUsageRequestParams{
-			RequestID: staleRequestID, UserID: admissionUser.ID, DeviceID: admissionDevice.ID,
-			APIKeyID: admissionKey.ID, Model: "catalog",
+			RequestID: staleRequestID, UserID: admissionUser.ID, APIKeyID: admissionKey.ID, Model: "catalog",
 			Endpoint: "models", RequestedAt: staleAt,
 		},
 	}); err != nil {
@@ -245,7 +238,7 @@ func TestPostgresIntegration(t *testing.T) {
 		t.Fatalf("ReserveQuota: %v", err)
 	}
 	if _, err := s.BeginUsageRequest(ctx, BeginUsageRequestParams{
-		RequestID: requestID, UserID: user.ID, DeviceID: device.ID, APIKeyID: key.ID,
+		RequestID: requestID, UserID: user.ID, APIKeyID: key.ID,
 		ProjectID: project.ID, Model: "gpt-5-codex", Endpoint: "responses",
 		RequestedAt: now, RequestBytes: 128,
 	}); err != nil {
@@ -300,7 +293,7 @@ func TestPostgresIntegration(t *testing.T) {
 
 	fallbackRequestID := "abcdef0123456789abcdef0123456789"
 	if _, err := s.BeginUsageRequest(ctx, BeginUsageRequestParams{
-		RequestID: fallbackRequestID, UserID: user.ID, DeviceID: device.ID, APIKeyID: key.ID,
+		RequestID: fallbackRequestID, UserID: user.ID, APIKeyID: key.ID,
 		ProjectID: project.ID, Model: "gpt-5-codex-requested", Endpoint: "responses",
 		RequestedAt: now.Add(2 * time.Second), RequestBytes: 2,
 	}); err != nil {

@@ -10,8 +10,8 @@ const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../..
 const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
 const application = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const initial = {user: {id: "owner", username: "owner", display_name: "管理员示例", role: "owner", status: "active"},
-  recently_verified: true, login_methods: {password: true}, devices: [{id: "device", name: "工作设备", status: "active"}], projects: [],
-  api_keys: [{id: "key", device_id: "device", name: "开发凭证", key_prefix: "gw_demo", status: "active", last_used_at: "2026-09-29T06:00:00Z"}], passkeys: []};
+  recently_verified: true, login_methods: {password: true}, projects: [],
+  api_keys: [{id: "key", name: "开发凭证", key_prefix: "gw_demo", status: "active", last_used_at: "2026-09-29T06:00:00Z"}], passkeys: []};
 const ownBilling = (id) => ({user: {id, username: id}, cash_balance_usd: id === "member" ? "48.75" : "123.456789123456", source_disabled: {},
   subscriptions: {
     day: {enabled: true, remaining_usd: "9.21", quota_usd: "20", period_count: 3, current_period_number: 1, expires_at: "2099-10-01T00:00:00Z", period_ends_at: "2099-09-29T00:00:00Z"},
@@ -22,7 +22,7 @@ const account = {status: "available", cliproxy_status: "active", gateway_manual_
 const usage = {summary: {requests: 128, tokens: 180234, error_rate: 2 / 128, original_cost_usd: "0.0012", charged_usd: "0.000012", cache_rate: .78, cache_write_tokens: 125, p95_ttft_ms: 280, p95_duration_ms: 2840},
   requests: Array.from({length: 7}, (_, index) => ({Model: index === 2 ? "model-with-a-very-long-provider-name-and-version-that-must-wrap-cleanly" : ["gpt-example", "gemini-example"][index % 2],
     RequestedAt: `2026-09-29T06:${String(50 - index).padStart(2, "0")}:00Z`, State: index === 3 ? "failed" : "completed", HTTPStatus: index === 3 ? 503 : 200,
-    DeviceID: "device", APIKeyID: "key", KeyPrefix: "gw_demo", InputTokens: 110, OutputTokens: 45}))};
+    APIKeyID: "key", KeyPrefix: "gw_demo", InputTokens: 110, OutputTokens: 45}))};
 
 async function checkMoneyDialog(page) {
   const cash = page.locator("#overview-cash button");
@@ -75,7 +75,7 @@ async function main() {
   try {
     const page = await browser.newPage({viewport: {width: 1440, height: 1080}, locale: "zh-CN"});
     const errors = [], calls = [];
-    const newcomer = {...initial, user: {...initial.user, role: "member", id: "new", username: "new"}, devices: [], api_keys: []};
+    const newcomer = {...initial, user: {...initial.user, role: "member", id: "new", username: "new"}, api_keys: []};
     let recent = usage;
     let actor = "owner", failAGY = false, delayNextBilling = false, releaseBilling;
     page.on("pageerror", (error) => errors.push(error.message));
@@ -99,16 +99,11 @@ async function main() {
         return send(ownBilling(actor));
       }
       if (url.pathname === "/admin/state") return send(actor === "new" ? newcomer : initial);
-      if (url.pathname === "/admin/devices") {
-        assert.equal(route.request().postDataJSON().name, "工作设备");
-        newcomer.devices = initial.devices;
-        return send(initial.devices[0]);
-      }
       if (url.pathname === "/admin/api-keys") {
-        assert.equal(route.request().postDataJSON().device_id, "device");
-        newcomer.api_keys = [{...initial.api_keys[0], last_used_at: null, expires_at: "2099-01-01T00:00:00Z",
+        assert.deepEqual(route.request().postDataJSON(), {name: "开发凭证", expires_days: 0, default_project_id: "", model_scope: "unrestricted", models: []});
+        newcomer.api_keys = [{...initial.api_keys[0], last_used_at: null, expires_at: null,
           secret_available: true, model_allowlist: ["test-" + "a".repeat(130)]}];
-        return send({api_key: "gw_synthetic", prefix: "gw_demo"});
+        return send({id: "new-key", api_key: "gw_synthetic", prefix: "gw_demo", expires_at: null});
       }
       if (url.pathname === "/admin/usage") return send(recent);
       if (url.pathname === "/admin/usage/models") return send({models: [], total: {requests: 0, tokens: 0, original_cost_usd: "0", charged_usd: "0"}});
@@ -177,7 +172,7 @@ async function main() {
     await page.evaluate((value) => renderState(value), newcomer);
     await page.waitForFunction(() => overviewSnapshots.billing?.user.id === "new" && overviewSnapshots.usage);
     const start = page.locator("#overview-start");
-    const progress = (n) => page.waitForFunction((step) => document.getElementById("onboarding-progress").textContent === step + " / 3", n);
+    const progress = (n) => page.waitForFunction((step) => document.getElementById("onboarding-progress").textContent === step + " / 2", n);
     await progress(0);
     for (const width of [1440, 851, 850, 320, 390]) {
       await page.setViewportSize({width, height: 844});
@@ -187,14 +182,10 @@ async function main() {
       await page.screenshot({path: path.join(screenshots, `onboarding-${width}.png`), animations: "disabled"});
     }
     await start.click();
-    await page.fill("#device-form input[name=name]", "工作设备");
-    await page.click("#device-form button[type=submit]");
-    await progress(1);
-    await start.click();
     await page.fill("#key-form input[name=name]", "开发凭证");
     await page.click("#key-form button[type=submit]");
     await page.click("#save-secret");
-    await progress(2);
+    await progress(1);
     assert.equal(await page.locator("#secret-value").textContent(), "");
     for (const name of ["codex", "claude", "agy", "opencode"]) {
       await page.click(`[data-setup-client="${name}"]`);
@@ -218,12 +209,12 @@ async function main() {
     assert.ok(await page.evaluate(() => document.querySelector("#resources-keys").getBoundingClientRect().top < innerHeight));
     const key = page.locator("#keys .key-card");
     assert.match(await key.innerText(), /开发凭证.*|活跃/);
-    assert.match(await key.innerText(), /到期：2099/);
+    assert.match(await key.innerText(), /到期：永久有效/);
     assert.equal(await key.getByRole("button", {name: "查看", exact: true}).isVisible(), true);
     assert.equal(await key.locator(".list-detail").isVisible(), false);
     await key.locator("summary").focus();
     await page.keyboard.press("Enter");
-    assert.match(await key.locator(".list-detail").innerText(), /工作设备[\s\S]*test-aaa/);
+    assert.match(await key.locator(".list-detail").innerText(), /未分配[\s\S]*test-aaa/);
     await page.setViewportSize({width: 320, height: 844});
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await page.screenshot({path: path.join(screenshots, "key-details-320.png"), animations: "disabled"});
@@ -243,14 +234,14 @@ async function main() {
     const beforeRefresh = calls.length;
     newcomer.api_keys[0].status = "disabled";
     await page.click("#overview-refresh");
-    await progress(1);
+    await progress(0);
     await page.waitForFunction(() => !document.getElementById("overview-refresh").disabled);
     assert.deepEqual(calls.slice(beforeRefresh).sort(), ["/admin/billing/me", "/admin/state", "/admin/usage"]);
     newcomer.api_keys[0].status = "active";
     newcomer.api_keys[0].has_successful_request = true;
     recent = {summary: {requests: 0}, requests: []};
     await page.click("#overview-refresh");
-    await progress(3);
+    await progress(2);
     await page.waitForFunction(() => !document.getElementById("overview-refresh").disabled);
     assert.equal(await page.locator("#onboarding-complete").isVisible(), true);
     assert.deepEqual(errors, []);

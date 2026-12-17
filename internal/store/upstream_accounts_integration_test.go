@@ -51,8 +51,7 @@ func TestUpstreamAccountsPostgresIntegration(t *testing.T) {
 
 	oldAt := now.Add(-110 * 24 * time.Hour).Truncate(time.Second)
 	user := usageSummaryUser(t, ctx, repository, "upstream-"+suffix)
-	device := usageSummaryDevice(t, ctx, repository, user.ID, "upstream-"+suffix)
-	key := usageSummaryKey(t, ctx, repository, user.ID, device.ID, suffix, oldAt.Add(-time.Hour))
+	key := usageSummaryKey(t, ctx, repository, user.ID, suffix, oldAt.Add(-time.Hour))
 	accountRequestID := "upstream-account-" + suffix
 	unattributedRequestID := "upstream-unknown-" + suffix
 
@@ -69,8 +68,7 @@ func TestUpstreamAccountsPostgresIntegration(t *testing.T) {
 		{unattributedRequestID, "failed", 500, "full@example.com", 40, 10},
 	} {
 		if _, err := repository.BeginUsageRequest(ctx, BeginUsageRequestParams{
-			RequestID: fixture.requestID, UserID: user.ID, DeviceID: device.ID,
-			APIKeyID: key.ID, Model: "upstream-summary-model", Endpoint: "responses",
+			RequestID: fixture.requestID, UserID: user.ID, APIKeyID: key.ID, Model: "upstream-summary-model", Endpoint: "responses",
 			RequestedAt: oldAt, RequestBytes: 10,
 		}); err != nil {
 			t.Fatalf("BeginUsageRequest(%s): %v", fixture.requestID, err)

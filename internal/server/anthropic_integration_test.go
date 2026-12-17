@@ -38,11 +38,7 @@ func TestAnthropicMessagesAndCountTokensPostgresIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.config.UsagePricing = pricing
-	device, err := repo.CreateDevice(ctx, store.CreateDeviceParams{UserID: f.owner.ID, Name: "Claude"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	key, err := repo.CreateAPIKey(ctx, store.CreateAPIKeyParams{UserID: f.owner.ID, DeviceID: device.ID, Name: "Claude", PublicID: h.database.publicID, KeyPrefix: h.database.keyPrefix, KeyHash: h.database.keyHash, SecretCiphertext: h.database.secretCiphertext, ModelAllowlist: []string{model}, CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(time.Hour)})
+	key, err := repo.CreateAPIKey(ctx, store.CreateAPIKeyParams{UserID: f.owner.ID, Name: "Claude", PublicID: h.database.publicID, KeyPrefix: h.database.keyPrefix, KeyHash: h.database.keyHash, SecretCiphertext: h.database.secretCiphertext, ModelAllowlist: []string{model}, CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}

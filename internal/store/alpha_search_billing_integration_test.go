@@ -11,7 +11,7 @@ import (
 )
 
 func searchTestAdmission(f *billingPlanFixture, id string) AdmitRequestParams {
-	p := billingIntegrationAdmission(f.user, f.device, f.key, id, f.now)
+	p := billingIntegrationAdmission(f.user, f.key, id, f.now)
 	p.Usage.Endpoint = "alpha.search"
 	p.Usage.PricingRuleVersion = config.PricingSchemaV2
 	p.RequireModelAccess = true

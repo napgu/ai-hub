@@ -92,7 +92,6 @@ func (s *browserHandoffStore) consume(code string, now time.Time) (browserHandof
 type browserHandoffRepository interface {
 	GetActiveSessionByID(context.Context, string, string, time.Time) (store.Session, error)
 	GetUser(context.Context, string) (store.User, error)
-	GetDevice(context.Context, string, string) (store.Device, error)
 	GetAPIKey(context.Context, string, string) (store.APIKey, error)
 	GetAPIKeySecret(context.Context, string, string) (store.APIKeySecret, error)
 }
@@ -156,11 +155,7 @@ func (s *Server) browserHandoffKey(ctx context.Context, entry browserHandoff, no
 	}
 	key, err := repo.GetAPIKey(ctx, entry.UserID, entry.APIKeyID)
 	if err != nil || key.ID != entry.APIKeyID || key.UserID != entry.UserID || key.Status != store.StatusActive ||
-		!key.ExpiresAt.After(now) || !key.SecretAvailable {
-		return "", errBrowserHandoffInvalid
-	}
-	device, err := repo.GetDevice(ctx, entry.UserID, key.DeviceID)
-	if err != nil || device.ID != key.DeviceID || device.UserID != entry.UserID || device.Status != store.StatusActive {
+		(!key.ExpiresAt.IsZero() && !key.ExpiresAt.After(now)) || !key.SecretAvailable {
 		return "", errBrowserHandoffInvalid
 	}
 	secret, err := repo.GetAPIKeySecret(ctx, entry.UserID, entry.APIKeyID)
@@ -194,7 +189,7 @@ func (s *Server) createBrowserHandoff(w http.ResponseWriter, r *http.Request) {
 		APIKeyID: input.APIKeyID, RememberKey: input.RememberKey}
 	now := time.Now().UTC()
 	if _, err := s.browserHandoffKey(r.Context(), entry, now, true); err != nil {
-		httpx.WriteError(w, r, http.StatusForbidden, "authentication_error", "browser_handoff_unavailable", "会话、设备或密钥不可用，请刷新后重新接入")
+		httpx.WriteError(w, r, http.StatusForbidden, "authentication_error", "browser_handoff_unavailable", "会话或密钥不可用，请刷新后重新接入")
 		return
 	}
 	code, expiresAt, err := s.handoffStore().issue(entry, now)
@@ -234,7 +229,7 @@ func (s *Server) exchangeBrowserHandoff(w http.ResponseWriter, r *http.Request) 
 	}
 	plaintext, err := s.browserHandoffKey(r.Context(), entry, time.Now().UTC(), false)
 	if err != nil {
-		httpx.WriteError(w, r, http.StatusForbidden, "authentication_error", "browser_handoff_unavailable", "会话、设备或密钥不可用，请返回网关重新接入")
+		httpx.WriteError(w, r, http.StatusForbidden, "authentication_error", "browser_handoff_unavailable", "会话或密钥不可用，请返回网关重新接入")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

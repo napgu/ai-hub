@@ -11,7 +11,7 @@ const read = (name) => fs.readFileSync(path.join(assets, name), "utf8");
 const source = read("app.js");
 const script = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const requestID = "0123456789abcdef0123456789abcdef";
-const initial = {user: {id: "self", username: "demo", role: "member", status: "active"}, projects: [], devices: [], api_keys: [], passkeys: []};
+const initial = {user: {id: "self", username: "demo", role: "member", status: "active"}, projects: [], api_keys: [], passkeys: []};
 
 async function main() {
   fs.mkdirSync(screenshots, {recursive: true});

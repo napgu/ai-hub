@@ -25,7 +25,7 @@ Home 和 End。
 ## OpenCode
 
 1. 在「使用指导 → OpenCode → Windows」下载 [OpenCode 最新版 Windows 桌面端](https://opencode.ai/download)，按 Windows 的系统类型选择 x64 或 ARM64。
-2. 在「API Keys」创建或查看当前设备的 Gateway Key。点击「下载配置脚本」，从本站当前支持的模型目录中选择 Plan 规划和 Build 写代码的模型。Plan 优先预选 `gpt-6.2-astra`，Build 优先预选 `gpt-6-astra`。目录缺少首选模型时会预选其他模型，两种模式也可以使用同一个模型。
+2. 在「API Keys」创建或查看 Gateway Key。点击「下载配置脚本」，从本站当前支持的模型目录中选择 Plan 规划和 Build 写代码的模型。Plan 优先预选 `gpt-6.2-astra`，Build 优先预选 `gpt-6-astra`。目录缺少首选模型时会预选其他模型，两种模式也可以使用同一个模型。
 3. 用 Windows PowerShell 运行下载的 `configure-opencode.ps1`，按提示输入 Gateway Key。下载文件带有站点地址、当时的本站模型目录和两项默认模型。脚本备份并合并用户配置，将 Key 单独保存在本机。本站在实际模型请求时校验 Key、账号权限和额度。
 4. 完全退出并重新打开 OpenCode，创建会话，在模型选择器核对本次请求的模型。OpenCode V2 的会话会单独记住选中的模型，使用已有会话时也可在模型选择器手动切换。到「使用统计」可以核对实际请求所用模型。
 
@@ -46,7 +46,7 @@ macOS 和 Linux 用户按所选系统的说明[安装 OpenCode CLI](https://open
 1. 使用 npm 或本站配置命令时，安装 [Node.js LTS](https://nodejs.org/en/download)，其中包含 npm。
 2. Windows 按 Win+R，输入 `cmd` 并回车；macOS / Linux 打开终端。安装后重新打开
    终端，运行 `node --version` 和 `npm --version` 确认安装成功。
-3. 为当前设备创建独立 API Key，并确认账号与 Key 的模型权限。需要区分项目时设置
+3. 为当前客户端或用途创建独立 API Key，并确认账号与 Key 的模型权限。需要区分项目时设置
    Key 的默认项目；没有默认项目时记为 `unassigned`。
 
 配置器从同站 `GET /setup/configure-client.cjs` 下载，响应禁止缓存。页面生成的
@@ -82,7 +82,7 @@ cli_auth_credentials_store = "file"
 会明确报错并保留原文件。旧 `profile` 需先按当前 Codex 的提示迁移，再运行配置器。
 
 关闭并重新打开终端，运行 `codex`，发送“请回复 OK”，再到“使用统计”确认请求。
-不要把 Key 写入 Git、项目 `.env` 或命令行参数。设备丢失后应在另一台已认证设备上
+不要把 Key 写入 Git、项目 `.env` 或命令行参数。客户端设备丢失后应在另一台已认证设备上
 停用或删除对应 Key，并撤销会话；删除不影响既有用量与账务历史。
 
 Codex 支持的数据请求为：
@@ -114,7 +114,7 @@ Gateway 不实现真正的 WebSocket、Chat Completions 或任意 URL 代理。C
 
 ### Codex 独立联网搜索
 
-支持独立搜索的 Codex 客户端可继续使用已配置的 `/v1` 基址和设备 Key。直接调用时，
+支持独立搜索的 Codex 客户端可继续使用已配置的 `/v1` 基址和 API Key。直接调用时，
 将 `GATEWAY_URL` 设为网关地址（不含 `/v1`），用 `GET /v1/models` 返回的可用 Codex 模型替换示例中的模型。
 
 ```sh
@@ -128,7 +128,7 @@ curl --fail-with-body "$GATEWAY_URL/v1/alpha/search" \
 搜索使用非流式 JSON，请勿设置 `stream: true` 或 `service_tier`。响应包含文本 `output`，
 也可能包含 `encrypted_output` 和结构化的 `results`。网关按 Key 隔离会话，同时提供
 `Session-Id` 和 `Session_id` 时优先使用带连字符的值。启用 [API Key 供应商](model-suppliers.md#codex-联网搜索)
-后，获授权的供应商可接收搜索正文，网关不会向它转发客户端的会话头或设备 Key。
+后，获授权的供应商可接收搜索正文，网关不会向它转发客户端的会话头或 API Key。
 
 一次成功的 HTTP 请求按一次搜索收费，默认免费，仍占用请求配额。单次请求可包含多个查询。
 如返回 `503 upstream_search_protocol_unavailable`，请管理员核对网关和 CPA 插件版本。

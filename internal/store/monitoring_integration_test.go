@@ -46,8 +46,7 @@ func TestMonitoringAccountNamesPostgresIntegration(t *testing.T) {
 	}
 
 	user := usageSummaryUser(t, ctx, repository, "monitor-"+suffix)
-	device := usageSummaryDevice(t, ctx, repository, user.ID, "monitor-"+suffix)
-	key := usageSummaryKey(t, ctx, repository, user.ID, device.ID, suffix, at.Add(-time.Hour))
+	key := usageSummaryKey(t, ctx, repository, user.ID, suffix, at.Add(-time.Hour))
 	requests := map[string]string{
 		"monitor-named-" + suffix:        named,
 		"monitor-plain-" + suffix:        plain,
@@ -55,7 +54,7 @@ func TestMonitoringAccountNamesPostgresIntegration(t *testing.T) {
 	}
 	for requestID, accountID := range requests {
 		if _, err := repository.BeginUsageRequest(ctx, BeginUsageRequestParams{
-			RequestID: requestID, UserID: user.ID, DeviceID: device.ID, APIKeyID: key.ID,
+			RequestID: requestID, UserID: user.ID, APIKeyID: key.ID,
 			Model: "monitor-model", Endpoint: "responses", RequestedAt: at, RequestBytes: 10,
 		}); err != nil {
 			t.Fatalf("BeginUsageRequest(%s): %v", requestID, err)

@@ -34,7 +34,7 @@ func TestGlobalUsageAlphaSearchPostgresIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	pricing := modelPriceAcceptanceCatalog(model, config.PricingSchemaV2, "1")
-	token := modelPriceAcceptanceAdmission(t, f.user, f.device, f.key, model,
+	token := modelPriceAcceptanceAdmission(t, f.user, f.key, model,
 		"global-tokens-request", pricing, f.now.Add(time.Minute))
 	for _, p := range []AdmitRequestParams{search, token} {
 		if _, err := f.s.AdmitRequest(f.ctx, p); err != nil {
@@ -143,8 +143,8 @@ func TestGlobalUsagePostgresIntegration(t *testing.T) {
 	}
 	member := globalUsageIntegrationUser(t, ctx, repository, "gu-member-"+suffix, UserRoleMember)
 	zeroUsageMember := globalUsageIntegrationUser(t, ctx, repository, "gu-zero-"+suffix, UserRoleMember)
-	ownerDevice, ownerKey := globalUsageIntegrationKey(t, ctx, repository, owner, suffix+"o")
-	memberDevice, memberKey := globalUsageIntegrationKey(t, ctx, repository, member, suffix+"m")
+	ownerKey := globalUsageIntegrationKey(t, ctx, repository, owner, suffix+"o")
+	memberKey := globalUsageIntegrationKey(t, ctx, repository, member, suffix+"m")
 
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	currentMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
@@ -158,9 +158,9 @@ func TestGlobalUsagePostgresIntegration(t *testing.T) {
 	until := now.Add(time.Minute)
 	model := "global-usage-" + suffix
 
-	insertGlobalUsageSeries(t, ctx, repository, owner, ownerDevice, ownerKey, model, suffix+"-old", oldAt, 1, 10, 0, 2, 1)
-	insertGlobalUsageSeries(t, ctx, repository, owner, ownerDevice, ownerKey, model, suffix+"-previous", previousMonthAt, 1, 20, 5, 4, 2)
-	insertGlobalUsageSeries(t, ctx, repository, member, memberDevice, memberKey, model, suffix+"-current", currentAt, 501, 1, 0, 1, 0)
+	insertGlobalUsageSeries(t, ctx, repository, owner, ownerKey, model, suffix+"-old", oldAt, 1, 10, 0, 2, 1)
+	insertGlobalUsageSeries(t, ctx, repository, owner, ownerKey, model, suffix+"-previous", previousMonthAt, 1, 20, 5, 4, 2)
+	insertGlobalUsageSeries(t, ctx, repository, member, memberKey, model, suffix+"-current", currentAt, 501, 1, 0, 1, 0)
 
 	if err := repository.AggregateUsageMonth(ctx, oldAt, "UTC"); err != nil {
 		t.Fatalf("AggregateUsageMonth(old): %v", err)
@@ -257,28 +257,21 @@ func globalUsageIntegrationKey(
 	repository *Store,
 	user User,
 	suffix string,
-) (Device, APIKey) {
+) APIKey {
 	t.Helper()
-	device, err := repository.CreateDevice(ctx, CreateDeviceParams{
-		UserID: user.ID, Name: "global-usage-" + suffix,
-	})
-	if err != nil {
-		t.Fatalf("CreateDevice(%s): %v", user.Username, err)
-	}
 	hash := sha256.Sum256([]byte(user.ID + suffix))
 	now := time.Now().UTC()
 	key, err := repository.CreateAPIKey(ctx, CreateAPIKeyParams{
 		PublicID:  "globalkey" + suffix,
 		KeyPrefix: "cgk_gu_" + suffix,
 		KeyHash:   hash[:], SecretCiphertext: []byte{1},
-		UserID: user.ID, DeviceID: device.ID,
-		Name:      "global-usage-" + suffix,
+		UserID: user.ID, Name:      "global-usage-" + suffix,
 		CreatedAt: now, ExpiresAt: now.Add(90 * 24 * time.Hour),
 	})
 	if err != nil {
 		t.Fatalf("CreateAPIKey(%s): %v", user.Username, err)
 	}
-	return device, key
+	return key
 }
 
 func insertGlobalUsageSeries(
@@ -286,7 +279,6 @@ func insertGlobalUsageSeries(
 	ctx context.Context,
 	repository *Store,
 	user User,
-	device Device,
 	key APIKey,
 	model string,
 	requestBase string,
@@ -297,15 +289,15 @@ func insertGlobalUsageSeries(
 	t.Helper()
 	_, err := repository.db.ExecContext(ctx, `
 		INSERT INTO usage_requests (
-			request_id, user_id, device_id, api_key_id, key_prefix, model,
+			request_id, user_id, api_key_id, key_prefix, model,
 			endpoint, state, http_status, requested_at, completed_at,
 			input_tokens, cached_input_tokens, output_tokens, reasoning_tokens
 		)
-		SELECT 'gu-' || $1 || '-' || series::text, $2, $3, $4, $5, $6,
-			'responses', 'completed', 200, $7, $7::timestamptz + interval '1 second',
-			$8, $9, $10, $11
-		FROM generate_series(1, $12) AS series`,
-		requestBase, user.ID, device.ID, key.ID, key.KeyPrefix, model, requestedAt,
+		SELECT 'gu-' || $1 || '-' || series::text, $2, $3, $4, $5,
+			'responses', 'completed', 200, $6, $6::timestamptz + interval '1 second',
+			$7, $8, $9, $10
+		FROM generate_series(1, $11) AS series`,
+		requestBase, user.ID, key.ID, key.KeyPrefix, model, requestedAt,
 		inputTokens, cachedInputTokens, outputTokens, reasoningTokens, count,
 	)
 	if err != nil {

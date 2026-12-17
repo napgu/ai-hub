@@ -12,10 +12,10 @@ import (
 func TestUsageFeatureRoutingPostgresIntegration(t *testing.T) {
 	ctx := t.Context()
 	s := informationIntegrationStore(t, ctx)
-	user, device, key := billingIntegrationPrincipal(t, ctx, s, "usage-features")
+	user, key := billingIntegrationPrincipal(t, ctx, s, "usage-features")
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	initial, err := s.BeginUsageRequest(ctx, BeginUsageRequestParams{
-		RequestID: "route-audio-video", UserID: user.ID, DeviceID: device.ID, APIKeyID: key.ID,
+		RequestID: "route-audio-video", UserID: user.ID, APIKeyID: key.ID,
 		Model: "gpt-5-codex", Endpoint: "responses", RequestedAt: now,
 	})
 	if err != nil || initial.RouteFeatures == nil || len(initial.RouteFeatures) > 0 || initial.RouteReason != "" {
