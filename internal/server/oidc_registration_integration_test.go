@@ -23,7 +23,9 @@ func (f oidcHTTPFixture) registrationChoice(t *testing.T) (string, string) {
 	w := f.request(t, "/auth/oidc/complete", "POST", "", browser, map[string]string{"state": state, "code": "new-account"}, 200)
 	assertNoOIDCSessionCookie(t, w)
 	value := invitationResponse(t, w)
-	if value["result"] != "registration_required" || value["flow_id"] == state || strings.Contains(w.Body.String(), f.provider.external.Subject) {
+	if value["result"] != "registration_required" || value["flow_id"] == state ||
+		value["suggested_username"] != f.provider.external.SuggestedUsername || value["suggested_display_name"] != f.provider.external.DisplayName ||
+		strings.Contains(w.Body.String(), f.provider.external.Subject) {
 		t.Fatalf("unsafe provisioning choice: %s", w.Body)
 	}
 	return value["flow_id"].(string), browser
@@ -107,6 +109,40 @@ func TestOIDCHTTPPostgresRegistrationChoiceAndDefaults(t *testing.T) {
 	f.request(t, "/admin/password", "PUT", cookie, "", map[string]string{"password": "optional-password-123"}, 200)
 	f.request(t, "/admin/identity-link", "DELETE", cookie, "", nil, 200)
 	f.request(t, "/admin/state", "GET", cookie, "", nil, 401)
+}
+
+func TestOIDCHTTPPostgresRegistrationGeneratesUsernameWhenBlank(t *testing.T) {
+	f := newOIDCHTTPFixture(t)
+	flow, browser := f.registrationChoice(t)
+	w := f.request(t, "/auth/oidc/register", "POST", "", browser,
+		map[string]string{"flow_id": flow, "username": "", "display_name": "Alice Example"}, 200)
+	if invitationResponse(t, w)["result"] != "login" {
+		t.Fatal("blank username registration did not log in")
+	}
+	cookie := oidcResponseCookie(t, w, sessionCookieName)
+	session, err := f.s.oidcCurrentSession(cookieRequest(cookie))
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := f.s.store.GetUser(context.Background(), session.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !generatedUsernameHasPrefix(user.Username, "alice") || user.DisplayName != "Alice Example" {
+		t.Fatalf("generated profile = username %q, display name %q", user.Username, user.DisplayName)
+	}
+}
+
+func generatedUsernameHasPrefix(value, prefix string) bool {
+	if !strings.HasPrefix(value, prefix+"_") || len(value) != len(prefix)+7 {
+		return false
+	}
+	for _, r := range value[len(prefix)+1:] {
+		if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')) {
+			return false
+		}
+	}
+	return true
 }
 
 func TestOIDCHTTPPostgresRegistrationRetainsExchangeTime(t *testing.T) {

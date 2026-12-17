@@ -578,7 +578,12 @@ func (s *Server) completeOIDC(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			s.oidcAudit(r, flow, "registration_offered", true)
-			response := map[string]any{"result": "registration_required", "flow_id": key, "masked_email": external.MaskedEmail, "expires_at": flow.Expires}
+			response := map[string]any{
+				"result": "registration_required", "flow_id": key, "masked_email": external.MaskedEmail,
+				"suggested_username": external.SuggestedUsername,
+				"suggested_display_name": external.DisplayName,
+				"expires_at": flow.Expires,
+			}
 			if flow.groupInvitationDigest != nil {
 				response["group_login"] = true
 			}

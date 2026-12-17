@@ -110,8 +110,10 @@ async function main() {
         if (completeMode === "login") return send({result: "login"});
         if (completeMode === "group-login") {signedIn = true; return send(groupResult());}
         if (completeMode === "group-registration") return send({result: "registration_required", group_login: true,
-          flow_id: "synthetic-registration", masked_email: "l***@example.com", expires_at: registrationExpiry});
-        if (completeMode === "registration") return send({result: "registration_required", flow_id: "synthetic-registration", masked_email: "l***@example.com", expires_at: registrationExpiry});
+          flow_id: "synthetic-registration", masked_email: "l***@example.com", suggested_username: "lin_a1b2c3",
+          suggested_display_name: "林同学", expires_at: registrationExpiry});
+        if (completeMode === "registration") return send({result: "registration_required", flow_id: "synthetic-registration", masked_email: "l***@example.com",
+          suggested_username: "lin_a1b2c3", suggested_display_name: "林同学", expires_at: registrationExpiry});
         if (completeMode === "reauthenticated") {state.recently_verified = true; return send({result: "reauthenticated"});}
         return send({result: "confirm", flow_id: "synthetic-preview", user: {username: "lin"}, masked_email: "l***@example.com", expires_at: "2099-10-03T10:05:00Z"});
       }
@@ -338,33 +340,21 @@ async function main() {
       const creates = count("/auth/oidc/register");
       await goCallback();
       await page.locator("#oidc-registration").waitFor({state: "visible"});
-      assert.equal(count("/auth/oidc/register"), creates, "first-login choice does not create an account");
+      assert.equal(count("/auth/oidc/register"), creates, "opening the new-account form does not create an account");
+      assert.equal(await page.locator("#oidc-register-link").count(), 0, "first-login page has no existing-account binding button");
+      assert.equal(await page.locator('#oidc-register-form input[name="username"]').inputValue(), "lin_a1b2c3");
+      assert.equal(await page.locator('#oidc-register-form input[name="display_name"]').inputValue(), "林同学");
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       await page.screenshot({path: path.join(screenshots, `registration-${width}.png`), fullPage: true});
       const cancels = count("/auth/oidc/cancel");
       await page.locator("#oidc-register-cancel").click();
-      await page.waitForFunction(() => document.getElementById("oidc-message").textContent.includes("未创建本站账号"));
+      await page.waitForFunction(() => document.getElementById("oidc-message").textContent.includes("未创建百川阁账号"));
       assert.equal(count("/auth/oidc/cancel"), cancels + 1);
       assert.deepEqual(requests.filter((value) => value.path === "/auth/oidc/cancel").at(-1).body, {flow_id: "synthetic-state"});
-      await goCallback(); await page.locator("#oidc-register-link").click();
-      await page.waitForURL(`${gateway}/?link=water5`);
-      await page.evaluate(() => start());
-      assert.equal(await page.locator("#oidc-link-guidance").isVisible(), true);
-      assert.equal(new URL(page.url()).search, "");
-      state = initial();
-      await page.locator('#password-login-form input[name="username"]').fill("lin");
-      await page.locator('#password-login-form input[name="password"]').fill("synthetic-password");
-      await page.locator('#password-login-form button[type="submit"]').click();
-      await page.waitForURL(`${gateway}/#security`);
-      await page.locator("#identity-link-begin").waitFor({state: "visible"});
-      await page.waitForFunction(() => document.getElementById("notice").textContent.includes("重新授权"));
-      assert.match(await page.locator("#notice").textContent(), /重新授权/);
-      assert.equal(count("/auth/oidc/register"), creates, "binding choice retains the local account");
-
-      await goCallback(); await page.locator("#oidc-register-create").click();
-      assert.equal(count("/auth/oidc/register"), creates, "opening profile setup does not create an account");
+      await goCallback();
+      await page.locator('#oidc-register-form input[name="display_name"]').fill("");
       await page.locator("#oidc-register-submit").click();
-      assert.equal(count("/auth/oidc/register"), creates, "missing required fields do not create an account");
+      assert.equal(count("/auth/oidc/register"), creates, "missing required display name does not create an account");
       await page.locator('#oidc-register-form input[name="username"]').fill("taken");
       await page.locator('#oidc-register-form input[name="display_name"]').fill("新会员");
       registrationConflict = true;
@@ -481,7 +471,6 @@ async function main() {
       assert.deepEqual(requests.filter((req) => req.path === "/auth/oidc/group/login").at(-1).body, {invitation_token: groupToken});
       await page.locator("#authorize").click();
       if (mode === "group-registration") {
-        await page.locator("#oidc-register-create").click();
         await page.locator('#oidc-register-form input[name="username"]').fill("new_member");
         await page.locator('#oidc-register-form input[name="display_name"]').fill("新会员");
         await page.locator("#oidc-register-submit").click();

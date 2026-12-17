@@ -2,7 +2,9 @@ package identity
 
 import (
 	"context"
+	"errors"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/wsw/codex-gateway/internal/store"
@@ -33,6 +35,25 @@ func (s *Service) LoginExternalAt(ctx context.Context, external OIDCIdentity, ve
 }
 
 func (s *Service) RegisterExternal(ctx context.Context, external OIDCIdentity, username, displayName string, verifiedAt, expiresAt time.Time, sourceIP net.IP, userAgent string) (ExternalLoginResult, error) {
+	if strings.TrimSpace(username) == "" {
+		prefix := usernamePrefixFromSuggestion(external.SuggestedUsername)
+		for range 8 {
+			candidate, err := generatedExternalUsername(prefix)
+			if err != nil {
+				return ExternalLoginResult{}, err
+			}
+			result, err := s.registerExternalWithUsername(ctx, external, candidate, displayName, verifiedAt, expiresAt, sourceIP, userAgent)
+			if errors.Is(err, store.ErrUsernameTaken) {
+				continue
+			}
+			return result, err
+		}
+		return ExternalLoginResult{}, store.ErrUsernameTaken
+	}
+	return s.registerExternalWithUsername(ctx, external, username, displayName, verifiedAt, expiresAt, sourceIP, userAgent)
+}
+
+func (s *Service) registerExternalWithUsername(ctx context.Context, external OIDCIdentity, username, displayName string, verifiedAt, expiresAt time.Time, sourceIP net.IP, userAgent string) (ExternalLoginResult, error) {
 	username, displayName, err := validateNames(username, displayName)
 	if err != nil {
 		return ExternalLoginResult{}, err

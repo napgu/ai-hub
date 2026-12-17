@@ -79,7 +79,7 @@ func newOIDCFixture(t *testing.T, authorizationURL ...string) *oidcFixture {
 	}
 	f.claims = map[string]any{
 		"iss": issuer, "sub": "external-user", "aud": "gateway-client", "nonce": f.nonce,
-		"iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix(), "email": "alice@example.test",
+		"iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix(), "email": "alice@example.test", "name": "Alice Chen",
 	}
 	client.client.Transport.(*oidcTransport).base = oidcRoundTripFunc(f.roundTrip)
 	return f
@@ -169,7 +169,7 @@ func TestOIDCCodeFlowAndLazyDiscovery(t *testing.T) {
 	u, _ := url.Parse(authURL)
 	q := u.Query()
 	if q.Get("state") != state || q.Get("nonce") != f.nonce || q.Get("response_type") != "code" ||
-		q.Get("scope") != "openid email" || q.Get("client_id") != "gateway-client" ||
+		q.Get("scope") != "openid email profile" || q.Get("client_id") != "gateway-client" ||
 		q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") != oauth2.S256ChallengeFromVerifier(f.verifier) ||
 		q.Get("redirect_uri") != "https://gateway.example.test/auth/oidc/callback" || q.Get("client_secret") != "" {
 		t.Fatalf("authorization request is missing security parameters: %s", u)
@@ -178,7 +178,8 @@ func TestOIDCCodeFlowAndLazyDiscovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id.Subject != "external-user" || id.Issuer != f.client.issuer.String() || id.MaskedEmail != "a***@example.test" {
+	if id.Subject != "external-user" || id.Issuer != f.client.issuer.String() || id.MaskedEmail != "a***@example.test" || id.DisplayName != "Alice Chen" ||
+		!validSuggestedUsername(id.SuggestedUsername, "alice") {
 		t.Fatalf("unexpected verified identity: %+v", id)
 	}
 	if _, err := f.client.AuthorizationURL(context.Background(), state, f.nonce, f.verifier); err != nil {
@@ -186,6 +187,47 @@ func TestOIDCCodeFlowAndLazyDiscovery(t *testing.T) {
 	}
 	if f.requests["/auth/v1/.well-known/openid-configuration"] != 1 {
 		t.Fatal("discovery was not cached")
+	}
+}
+
+func validSuggestedUsername(value, prefix string) bool {
+	if !strings.HasPrefix(value, prefix+"_") || len(value) != len(prefix)+7 {
+		return false
+	}
+	for _, r := range value[len(prefix)+1:] {
+		if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')) {
+			return false
+		}
+	}
+	return true
+}
+
+func TestOIDCProfileAndUsernameSuggestionsUseVerifiedClaims(t *testing.T) {
+	tests := []struct {
+		name, email, profileName, wantPrefix, wantDisplay string
+	}{
+		{name: "missing profile name uses email prefix", email: "alice+gateway@example.test", wantPrefix: "alicegateway", wantDisplay: "alice+gateway"},
+		{name: "invalid username prefix gets a letter", email: "7water@example.test", profileName: "吾水阁昵称", wantPrefix: "u7water", wantDisplay: "吾水阁昵称"},
+		{name: "invalid email uses safe defaults", email: "not-an-email", wantPrefix: "user", wantDisplay: "吾水阁用户"},
+		{name: "invalid profile name uses email prefix", email: "river@example.test", profileName: strings.Repeat("界", 81), wantPrefix: "river", wantDisplay: "river"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			f := newOIDCFixture(t)
+			f.claims["email"] = test.email
+			if test.profileName == "" {
+				delete(f.claims, "name")
+			} else {
+				f.claims["name"] = test.profileName
+			}
+			id, err := f.client.Exchange(context.Background(), f.code, f.nonce, f.verifier)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if id.DisplayName != test.wantDisplay || !validSuggestedUsername(id.SuggestedUsername, test.wantPrefix) {
+				t.Fatalf("suggestions = display %q, username %q", id.DisplayName, id.SuggestedUsername)
+			}
+		})
 	}
 }
 
@@ -200,7 +242,7 @@ func TestOIDCBrowserAuthorizationProxy(t *testing.T) {
 	q := u.Query()
 	if u.Scheme != "https" || u.Host != "accounts.example.test" || u.Path != "/oauth/authorize" ||
 		q.Get("state") != state || q.Get("nonce") != f.nonce || q.Get("response_type") != "code" ||
-		q.Get("client_id") != "gateway-client" || q.Get("scope") != "openid email" ||
+		q.Get("client_id") != "gateway-client" || q.Get("scope") != "openid email profile" ||
 		q.Get("redirect_uri") != f.client.redirectURL || q.Get("code_challenge_method") != "S256" ||
 		q.Get("code_challenge") != oauth2.S256ChallengeFromVerifier(f.verifier) ||
 		q.Get("client_secret") != "" || q.Get("prompt") != "" || q.Get("max_age") != "" {

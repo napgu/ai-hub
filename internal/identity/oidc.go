@@ -2,11 +2,13 @@ package identity
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/mail"
@@ -35,12 +37,14 @@ var (
 	ErrOIDCRejected    = errors.New("external authentication was rejected")
 )
 
-// OIDCIdentity contains only verified stable identifiers and a display hint.
-// Access and refresh tokens never leave the exchange operation.
+// OIDCIdentity contains verified stable identifiers and profile suggestions
+// from the signed ID token. Access and refresh tokens never leave the exchange.
 type OIDCIdentity struct {
-	Issuer      string
-	Subject     string
-	MaskedEmail string
+	Issuer            string
+	Subject           string
+	MaskedEmail       string
+	DisplayName       string
+	SuggestedUsername string
 }
 
 // OIDC is a fixed-issuer confidential client. Construction is offline; discovery
@@ -131,6 +135,7 @@ func (o *OIDC) Exchange(ctx context.Context, code, nonce, verifier string) (OIDC
 		AuthorizedParty string `json:"azp"`
 		CodeHash        string `json:"c_hash"`
 		Email           string `json:"email"`
+		Name            string `json:"name"`
 	}
 	if err := id.Claims(&claims); err != nil {
 		return OIDCIdentity{}, ErrOIDCRejected
@@ -155,7 +160,14 @@ func (o *OIDC) Exchange(ctx context.Context, code, nonce, verifier string) (OIDC
 			return OIDCIdentity{}, ErrOIDCRejected
 		}
 	}
-	return OIDCIdentity{Issuer: id.Issuer, Subject: id.Subject, MaskedEmail: maskOIDCEmail(claims.Email)}, nil
+	username, err := generatedExternalUsername(usernamePrefixFromEmail(claims.Email))
+	if err != nil {
+		return OIDCIdentity{}, ErrOIDCUnavailable
+	}
+	return OIDCIdentity{
+		Issuer: id.Issuer, Subject: id.Subject, MaskedEmail: maskOIDCEmail(claims.Email),
+		DisplayName: externalDisplayName(claims.Name, claims.Email), SuggestedUsername: username,
+	}, nil
 }
 
 func (o *OIDC) discover(ctx context.Context) error {
@@ -243,11 +255,89 @@ func (o *OIDC) configureProvider(provider *oidc.Provider) error {
 	defer o.mu.Unlock()
 	o.oauth = &oauth2.Config{
 		ClientID: o.clientID, ClientSecret: o.clientSecret, RedirectURL: o.redirectURL,
-		Endpoint: endpoint, Scopes: []string{oidc.ScopeOpenID, "email"},
+		Endpoint: endpoint, Scopes: []string{oidc.ScopeOpenID, "email", "profile"},
 	}
 	o.verifier = verifier
 	o.provider = provider
 	return nil
+}
+
+const externalUsernameAlphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
+
+func emailLocalPart(value string) string {
+	if len(value) > 320 {
+		return ""
+	}
+	address, err := mail.ParseAddress(value)
+	if err != nil || address.Address != value {
+		return ""
+	}
+	local, _, ok := strings.Cut(value, "@")
+	if !ok || local == "" || strings.ContainsAny(value, "<>\r\n") {
+		return ""
+	}
+	return local
+}
+
+func usernamePrefixFromEmail(value string) string {
+	return sanitizeExternalUsernamePrefix(emailLocalPart(value))
+}
+
+func sanitizeExternalUsernamePrefix(value string) string {
+	var prefix strings.Builder
+	for _, r := range strings.ToLower(value) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			prefix.WriteRune(r)
+		}
+	}
+	result := prefix.String()
+	if result == "" {
+		result = "user"
+	}
+	if result[0] < 'a' || result[0] > 'z' {
+		result = "u" + result
+	}
+	if len(result) > 25 {
+		result = result[:25]
+	}
+	return result
+}
+
+func generatedExternalUsername(prefix string) (string, error) {
+	prefix = sanitizeExternalUsernamePrefix(prefix)
+	suffix := make([]byte, 6)
+	limit := big.NewInt(int64(len(externalUsernameAlphabet)))
+	for index := range suffix {
+		value, err := rand.Int(rand.Reader, limit)
+		if err != nil {
+			return "", err
+		}
+		suffix[index] = externalUsernameAlphabet[value.Int64()]
+	}
+	return prefix + "_" + string(suffix), nil
+}
+
+func usernamePrefixFromSuggestion(value string) string {
+	separator := strings.LastIndexByte(value, '_')
+	if separator <= 0 {
+		return "user"
+	}
+	return sanitizeExternalUsernamePrefix(value[:separator])
+}
+
+func externalDisplayName(name, email string) string {
+	if displayName, err := ValidateDisplayName(name); err == nil {
+		return displayName
+	}
+	local := emailLocalPart(email)
+	runes := []rune(local)
+	if len(runes) > 80 {
+		local = string(runes[:80])
+	}
+	if displayName, err := ValidateDisplayName(local); err == nil {
+		return displayName
+	}
+	return "吾水阁用户"
 }
 
 func validOIDCRandom(s string, minimum int) bool {
