@@ -225,6 +225,10 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) {
 		badJSON(w, r, err)
 		return
 	}
+	if strings.TrimSpace(input.Name) == "" {
+		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid_api_key_name", "API Key 名称不能为空")
+		return
+	}
 	if !validAPIKeyModelScope(input.ModelScope, input.Models) {
 		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid_model_allowlist", "限制模式至少选择一个模型，不额外限制模式不能包含模型")
 		return

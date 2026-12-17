@@ -1817,7 +1817,45 @@ func billingIntegrationPrincipal(t *testing.T, ctx context.Context, repository *
 func legacyBillingPrincipal(t *testing.T, ctx context.Context, repository *Store, suffix string) (User, APIKey) {
 	t.Helper()
 	user := legacyIntegrationUser(t, ctx, repository, "bill-"+suffix, UserRoleMember)
-	return billingPrincipalWithUser(t, ctx, repository, user, suffix)
+	digest := sha256.Sum256([]byte(suffix))
+	keySuffix := fmt.Sprintf("%x", digest[:8])
+	keyID, err := newUUID()
+	if err != nil {
+		t.Fatalf("new legacy API key UUID: %v", err)
+	}
+	deviceID, err := newUUID()
+	if err != nil {
+		t.Fatalf("new legacy device UUID: %v", err)
+	}
+	publicID := "legacykey" + keySuffix
+	keyPrefix := "cgk_legacy_" + keySuffix
+	keyHash := sha256.Sum256([]byte("legacy-key-" + suffix))
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	if _, err := repository.db.ExecContext(ctx,
+		`INSERT INTO devices(id,user_id,name) VALUES($1,$2,$3)`,
+		deviceID, user.ID, "Legacy billing device",
+	); err != nil {
+		t.Fatalf("insert legacy API key device: %v", err)
+	}
+	if _, err := repository.db.ExecContext(ctx, `
+		INSERT INTO api_key_history(id,user_id,device_id,key_prefix,created_at)
+		VALUES($1,$2,$3,$4,$5)`, keyID, user.ID, deviceID, keyPrefix, now,
+	); err != nil {
+		t.Fatalf("insert legacy API key history: %v", err)
+	}
+	if _, err := repository.db.ExecContext(ctx, `
+		INSERT INTO api_keys(id,public_id,key_prefix,key_hash,user_id,device_id,name,created_at,expires_at)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+		keyID, publicID, keyPrefix, keyHash[:], user.ID, deviceID,
+		"Legacy billing key", now, now.Add(90*24*time.Hour),
+	); err != nil {
+		t.Fatalf("insert legacy API key: %v", err)
+	}
+	key, err := repository.GetAPIKey(ctx, user.ID, keyID)
+	if err != nil {
+		t.Fatalf("get legacy API key: %v", err)
+	}
+	return user, key
 }
 
 func billingPrincipalWithUser(t *testing.T, ctx context.Context, repository *Store, user User, suffix string) (User, APIKey) {
@@ -1944,7 +1982,7 @@ func billingIntegrationComplete(
 	actualModel string,
 ) {
 	t.Helper()
-	if _, err := repository.BeginUsageRequest(ctx, BeginUsageRequestParams{
+	if err := billingIntegrationBeginUsageRequest(t, ctx, repository, BeginUsageRequestParams{
 		RequestID: requestID, UserID: user.ID, APIKeyID: key.ID,
 		Model: "billing-priced-model", Endpoint: "responses", RequestedAt: requestedAt,
 	}); err != nil {
@@ -1957,6 +1995,82 @@ func billingIntegrationComplete(
 	}); err != nil {
 		t.Fatalf("CompleteUsageRequest(%s): %v", requestID, err)
 	}
+}
+
+// Migration integration tests create historical rows against schema snapshots
+// from before migration 0076 removed the device dimension. Seed those rows in
+// the matching legacy shape while keeping current-schema tests on the store API.
+func billingIntegrationBeginUsageRequest(
+	t *testing.T,
+	ctx context.Context,
+	repository *Store,
+	params BeginUsageRequestParams,
+) error {
+	t.Helper()
+	var hasDeviceColumn bool
+	if err := repository.db.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM information_schema.columns
+		WHERE table_schema = current_schema() AND table_name = 'usage_requests' AND column_name = 'device_id'
+	)`).Scan(&hasDeviceColumn); err != nil {
+		return err
+	}
+	if !hasDeviceColumn {
+		_, err := repository.BeginUsageRequest(ctx, params)
+		return err
+	}
+	params, err := repository.normalizeBeginUsageRequest(params)
+	if err != nil {
+		return err
+	}
+	var deviceID, keyPrefix string
+	if err := repository.db.QueryRowContext(ctx, `SELECT device_id::text, key_prefix
+		FROM api_key_history WHERE id = $1 AND user_id = $2`, params.APIKeyID, params.UserID).Scan(&deviceID, &keyPrefix); err != nil {
+		return err
+	}
+	_, err = repository.db.ExecContext(ctx, `INSERT INTO usage_requests
+		(request_id, user_id, device_id, api_key_id, key_prefix, project_id,
+		 model, requested_model, requested_service_tier, pricing_rule_version,
+		 endpoint, requested_at, request_bytes)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE(NULLIF($8, ''), $7), $9, $10, $11, $12, $13)`,
+		params.RequestID, params.UserID, deviceID, params.APIKeyID, keyPrefix,
+		valueOrNil(params.ProjectID), params.Model, params.RequestedModel,
+		valueOrNil(params.RequestedServiceTier), params.PricingRuleVersion,
+		params.Endpoint, params.RequestedAt, params.RequestBytes)
+	return err
+}
+
+// billingIntegrationAdmit prepares historical admission state in migration
+// tests whose schema still requires usage_requests.device_id. These tests
+// exercise migration preservation, not AdmitRequest transaction atomicity.
+func billingIntegrationAdmit(t *testing.T, ctx context.Context, repository *Store, params AdmitRequestParams) error {
+	t.Helper()
+	var hasDeviceColumn bool
+	if err := repository.db.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM information_schema.columns
+		WHERE table_schema = current_schema() AND table_name = 'usage_requests' AND column_name = 'device_id'
+	)`).Scan(&hasDeviceColumn); err != nil {
+		return err
+	}
+	if !hasDeviceColumn {
+		_, err := repository.AdmitRequest(ctx, params)
+		return err
+	}
+	if params.RequireModelAccess {
+		if err := repository.RequireModelAccess(ctx, params.Usage.UserID, params.Usage.Model); err != nil {
+			return err
+		}
+	}
+	if params.Billing != nil {
+		billing := *params.Billing
+		billing.Now = params.Quota.Now
+		if _, err := repository.ReserveBilling(ctx, billing); err != nil {
+			return err
+		}
+	}
+	if _, err := repository.ReserveQuota(ctx, params.Quota); err != nil {
+		return err
+	}
+	return billingIntegrationBeginUsageRequest(t, ctx, repository, params.Usage)
 }
 
 func billingIntegrationAssertAllocations(

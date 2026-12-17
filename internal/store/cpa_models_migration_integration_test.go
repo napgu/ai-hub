@@ -172,7 +172,7 @@ func TestCPAV8ModelMigrationPostgresIntegration(t *testing.T) {
 		PricingSnapshot: billingIntegrationV2Snapshot(t, retiredModel, rule),
 		CacheWriteMode:  config.CacheWriteIncludedInInput, RequestedServiceTier: "default", Now: now,
 	}
-	if _, err := s.AdmitRequest(ctx, params); err != nil {
+	if err := billingIntegrationAdmit(t, ctx, s, params); err != nil {
 		t.Fatal(err)
 	}
 	readProtected := func() string {

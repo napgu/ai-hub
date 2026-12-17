@@ -122,7 +122,7 @@ func TestCPAV848ModelMigrationPostgresIntegration(t *testing.T) {
 	params.Billing.PricingModel, params.Billing.PricingCatalogAsOf = retired, "2026-10-17"
 	params.Billing.CacheWriteMode, params.Billing.BillingMode = rule.CacheWriteMode, BillingModeOpenAIAPIEquivalent
 	params.Billing.PricingSnapshot = billingIntegrationV2Snapshot(t, retired, rule)
-	if _, err := s.AdmitRequest(ctx, params); err != nil {
+	if err := billingIntegrationAdmit(t, ctx, s, params); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.CompleteUsageRequest(ctx, CompleteUsageRequestParams{
@@ -139,9 +139,9 @@ func TestCPAV848ModelMigrationPostgresIntegration(t *testing.T) {
 		// and the cash overdraft and entitlement purchase metadata in 0064.
 		// Compare the fields present on both sides of the cutover.
 		rows, err := s.db.QueryContext(ctx, `SELECT key, value::text FROM jsonb_each(jsonb_build_object(
-			'key',(SELECT to_jsonb(k) FROM api_keys k WHERE id=$1),
+			'key',(SELECT to_jsonb(k) - 'device_id' FROM api_keys k WHERE id=$1),
 			'account',(SELECT to_jsonb(a) - 'self_use_enabled' FROM billing_accounts a WHERE user_id=$2),
-			'usage',(SELECT to_jsonb(u) FROM usage_requests u WHERE request_id=$3),
+			'usage',(SELECT to_jsonb(u) - 'device_id' FROM usage_requests u WHERE request_id=$3),
 			'reservation',(SELECT to_jsonb(r) - 'channel_snapshot' - 'cash_overdraft_allowed' FROM billing_reservations r WHERE request_id=$3),
 			'ledger',(SELECT jsonb_agg(to_jsonb(l) ORDER BY l.id) FROM billing_ledger_entries l),
 			'subscriptions',(SELECT jsonb_agg(to_jsonb(b) - 'source_plan_id' - 'third_party_acknowledged_at' ORDER BY b.id) FROM billing_subscriptions b),

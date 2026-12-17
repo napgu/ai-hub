@@ -129,7 +129,7 @@ func TestGeminiOfficialModelsMigrationPostgresIntegration(t *testing.T) {
 			PricingSnapshot: snapshot, CacheWriteMode: config.CacheWriteIncludedInInput,
 			RequestedServiceTier: "default", Now: now,
 		}
-		if _, err := s.AdmitRequest(ctx, params); err != nil {
+		if err := billingIntegrationAdmit(t, ctx, s, params); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.CompleteUsageRequest(ctx, CompleteUsageRequestParams{

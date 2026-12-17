@@ -433,13 +433,13 @@ func (s *Store) DeleteAPIKey(ctx context.Context, userID, keyID string) (APIKeyH
 }
 
 func (s *Store) RecordAPIKeyUse(ctx context.Context, keyID string, at time.Time) error {
-	result, err := s.db.ExecContext(ctx,
+	_, err := s.db.ExecContext(ctx,
 		`UPDATE api_keys SET last_used_at = $2 WHERE id = $1`, keyID, at,
 	)
 	if err != nil {
 		return mapDBError("record API key use", err)
 	}
-	return requireAffected("record API key use", result)
+	return nil
 }
 
 func valueOrNilTime(value time.Time) any {
