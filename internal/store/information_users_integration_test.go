@@ -124,7 +124,8 @@ func TestInformationUserDeletionPostgresIntegration(t *testing.T) {
 		if _, err := s.DeleteInformationUsers(ctx, params); err != nil {
 			t.Fatalf("idempotent replay: %v", err)
 		}
-		other, _ := makeUser("other")		params.UserIDs = []string{other.ID}
+		other, _ := makeUser("other")
+		params.UserIDs = []string{other.ID}
 		if _, err := s.DeleteInformationUsers(ctx, params); !errors.Is(err, ErrConflict) {
 			t.Fatalf("replay mismatch: %v", err)
 		}

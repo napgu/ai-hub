@@ -44,10 +44,9 @@ func TestBrowserHandoffPostgresHTTPIntegration(t *testing.T) {
 			case "deleted key":
 				f.send(t, "DELETE", "/admin/api-keys/"+keyID, map[string]any{}, f.cookie, 200)
 			case "disabled account":
-				err = f.s.store.DisableUser(ctx, f.owner.ID, time.Now())
-			}
-			if err != nil {
-				t.Fatal(err)
+				if err := f.s.store.DisableUser(ctx, f.owner.ID, time.Now()); err != nil {
+					t.Fatal(err)
+				}
 			}
 			wrong := exchangeBrowserHandoffForTest(f.s, code, "https://other.example")
 			if wrong.Code != 403 {
