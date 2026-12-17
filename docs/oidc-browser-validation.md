@@ -3,7 +3,8 @@
 本记录包含首次绑定以及本次首次开通和 SSO 再验证的浏览器回归。
 接口采用合成响应；下述通过结果不代表已经完成真实账号中心联调。
 
-2026-10-04，Chromium `154.0.8037.97`。脚本
+2026-12-17 复测使用 Chromium `158.0.8127.107`，更新了本次界面的桌面和手机截图。
+脚本
 `internal/server/testdata/oidc_browser.cjs` 使用真实浏览器、临时本地 HTTPS 服务，
 以及 `gateway.localhost` / `accounts.localhost` 两个不同站点，加载仓库中的实际
 回调 HTML/JS、管理台 HTML/JS 和样式。认证响应、账号、密码与令牌均为合成数据；
@@ -29,8 +30,8 @@
 - `pagehide` 后迟到的完成响应不能恢复预览；BFCache 恢复提示重新开始；退出后
   迟到的绑定发起响应不能跳到账号中心。已绑定登录完成后返回概览。
 - 关闭开关隐藏统一登录按钮。浏览器 JavaScript 和本地测试服务均无未处理错误。
-- 首次登录必须明确选择：取消不建号；绑定先消费开通流程，再通过固定
-  `/?link=water5` 引导本地登录及重新授权；创建双击只发送一次流程 ID。
+- 未绑定身份授权后直接显示新账号表单，用户名预填邮箱前缀和随机后缀，显示名称
+  预填昵称。首次授权页没有绑定已有账号的入口；取消不建号，绑定从“账号管理”发起。
 - 纯 SSO 账号的密码和 Passkey 可选，唯一登录方式的解绑按钮禁用并给出说明。
   再验证可以使用吾水阁账号，同标签页返回原计费页面后重新读取服务端状态，
   提示重新操作，不自动提交购买或密码变更。
@@ -52,7 +53,7 @@ PLAYWRIGHT_MODULE=/path/to/playwright \
 重复登录提示均不发起自动登录；等待配置期间完成本地登录也会取消自动跳转。
 这些检查使用模拟用户与服务，真实 Supabase 换码及线上部署仍需另行验收。
 
-本次运行使用仓库外 `/tmp/gateway-oidc-browser/node_modules/playwright` 和
+本次 2026-12-17 运行使用仓库外 Playwright 模块和
 `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome`，未修改系统依赖。
 Node 单元回归 `testdata/oidc_ui_test.cjs` 同时由 Go 测试执行，覆盖单次消费、
 精确流程取消、安全返回路径、取消后不重放操作及原页面恢复后的取消。
@@ -63,7 +64,9 @@ Node 单元回归 `testdata/oidc_ui_test.cjs` 同时由 Go 测试执行，覆盖
 | 未绑定账号安全 | [1440 px](screenshots/oidc/security-1440.png) | [390 px](screenshots/oidc/security-390.png) |
 | 绑定确认 | [1440 px](screenshots/oidc/confirmation-1440.png) | [390 px](screenshots/oidc/confirmation-390.png) |
 | 已绑定账号安全 | [1440 px](screenshots/oidc/linked-1440.png) | [390 px](screenshots/oidc/linked-390.png) |
-| 首次开通选择 | [1440 px](screenshots/oidc/registration-1440.png) | [390 px](screenshots/oidc/registration-390.png) |
+| 首次开通表单 | [1440 px](screenshots/oidc/registration-1440.png) | [390 px](screenshots/oidc/registration-390.png) |
+| 授权回调（浅色） | [1440 px](screenshots/oidc/callback-light-1440.png) | [390 px](screenshots/oidc/callback-light-390.png) |
+| 授权回调（深色） | [1440 px](screenshots/oidc/callback-dark-1440.png) | [390 px](screenshots/oidc/callback-dark-390.png) |
 | 纯 SSO 账号安全 | [1440 px](screenshots/oidc/sso-only-1440.png) | [390 px](screenshots/oidc/sso-only-390.png) |
 | 吾水阁账号再验证 | [1440 px](screenshots/oidc/reauth-1440.png) | [390 px](screenshots/oidc/reauth-390.png) |
 
@@ -74,10 +77,10 @@ Node 单元回归 `testdata/oidc_ui_test.cjs` 同时由 Go 测试执行，覆盖
 
 真实账号中心验收还应在桌面和手机各复核以下流程：
 
-- 未绑定账号授权后显示两个明确选项；选择前不建号，取消不建号，创建成功后
-  进入控制台，后续登录直接进入原账号。重复点击只提交一次流程 ID。
-- “绑定已有账号”取消本次开通后进入固定 `/?link=water5`，密码或 Passkey
-  登录后引导重新验证、重新授权和绑定确认；不跨登录保存首次授权凭据。
+- 未绑定账号授权后直接显示新账号开通表单。用户名预填邮箱前缀和 6 位随机后缀，
+  可修改或清空；显示名称预填吾水阁昵称，昵称为空时使用邮箱前缀。重复提交只发送一次流程 ID。
+- 取消开通不创建账号。已有百川阁账号先用密码或 Passkey 登录，再从“账号管理”
+  发起吾水阁绑定并完成确认；绑定页面不跨登录保存首次授权凭据。
 - 纯 SSO 用户不被要求添加密码或 Passkey，可创建和查看 API Key、使用浏览器
   客户端并完成正常计费操作；窗口从交换完成时起算，创建账号按钮不延长期限。
 - 五分钟后可用“使用吾水阁账号验证”在同标签页完成认证，回到原功能页面，

@@ -24,7 +24,10 @@ type oidcHTTPFixture struct {
 }
 
 func newOIDCHTTPFixture(t *testing.T) oidcHTTPFixture {
-	f := oidcHTTPFixture{invitationHTTPFixture: newInvitationHTTPFixture(t), provider: &testOIDCProvider{external: identity.OIDCIdentity{Issuer: "https://auth.example/auth/v1", Subject: "oidc-subject", MaskedEmail: "a***@example.test"}}}
+	f := oidcHTTPFixture{invitationHTTPFixture: newInvitationHTTPFixture(t), provider: &testOIDCProvider{external: identity.OIDCIdentity{
+		Issuer: "https://auth.example/auth/v1", Subject: "oidc-subject", MaskedEmail: "a***@example.test",
+		DisplayName: "Alice Example", SuggestedUsername: "alice_ab12cd",
+	}}}
 	f.s.config.OIDCEnabled = true
 	f.s.oidc = f.provider
 	return f

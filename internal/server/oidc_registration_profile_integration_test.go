@@ -27,7 +27,7 @@ func TestOIDCHTTPPostgresRegistrationProfileRetry(t *testing.T) {
 	original := f.s.oidcFlows.entries[sha256.Sum256([]byte(flowID))]
 	f.s.oidcFlows.mu.Unlock()
 	for index, input := range []map[string]string{
-		{}, {"username": "new-member"}, {"display_name": "会员"},
+		{}, {"username": "new-member"},
 		{"username": "ab", "display_name": "会员"},
 		{"username": "1member", "display_name": "会员"},
 		{"username": "member.name", "display_name": "会员"},

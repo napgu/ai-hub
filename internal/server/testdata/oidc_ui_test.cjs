@@ -5,6 +5,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 const callback = fs.readFileSync(path.join(__dirname, "../assets/oidc-callback.js"), "utf8");
+const callbackHTML = fs.readFileSync(path.join(__dirname, "../assets/oidc-callback.html"), "utf8");
 const source = fs.readFileSync(path.join(__dirname, "../assets/app.js"), "utf8");
 const application = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const deferred = () => {let resolve; const promise = new Promise((value) => {resolve = value;}); return {promise, resolve};};
@@ -22,12 +23,13 @@ class Element {
   querySelector() {return new Element();}
   querySelectorAll() {return this.options || [];}
   focus() {}
-  reportValidity() {return Boolean(this.elements.username?.value && this.elements.display_name?.value);}
+  reportValidity() {return Boolean(this.elements.display_name?.value);}
 }
 function setup(script, handler, query = "?state=original-state&code=secret-code") {
   const nodes = new Map(), calls = [], navigation = [], storage = new Map(), listeners = {};
   const node = (id) => {if (!nodes.has(id)) nodes.set(id, new Element()); return nodes.get(id);};
   node("oidc-register-form").elements = {username: new Element(), display_name: new Element()};
+  node("oidc-register-form").hidden = false;
   const context = vm.createContext({URL, URLSearchParams, Object, setTimeout, clearTimeout,
     document: {getElementById: node, querySelectorAll: () => []},
     history: {replaceState() {}}, location: {href: "https://gateway.test/", search: query, hash: "#billing", replace: (url) => navigation.push(url), assign: (url) => navigation.push(url)},
@@ -43,7 +45,8 @@ function setup(script, handler, query = "?state=original-state&code=secret-code"
   run(script);
   return {node, run, context, calls, navigation, storage, listeners};
 }
-const registration = {result: "registration_required", flow_id: "registration-flow", masked_email: "s***@example.test", expires_at: "2099-01-01T00:00:00Z"};
+const registration = {result: "registration_required", flow_id: "registration-flow", masked_email: "s***@example.test",
+  suggested_username: "sample_a1b2c3", suggested_display_name: "Sample User", expires_at: "2099-01-01T00:00:00Z"};
 const groupLogin = () => ({result: "login", group_invitation: {group_name: "设计组", status: "active", requires_approval: true,
   user: {username: "lin", display_name: "林同学"}, flow_id: "group-only-flow", expires_at: new Date(Date.now() + 60000).toISOString()}});
 
@@ -102,43 +105,51 @@ test("invalid, expired or wrong-session handoffs require reopening the group inv
   assert.match(ui.node("oidc-message").textContent, /重新打开原群组邀请链接/);
 });
 function fillRegistration(ui, username = "member", displayName = "中文用户") {
-  ui.run("oidcOpenRegistration()");
   ui.node("oidc-register-form").elements.username.value = username;
   ui.node("oidc-register-form").elements.display_name.value = displayName;
 }
 
-test("first login waits for an explicit choice and creates only once with its flow ID", async () => {
+test("first login opens the new-account form directly with suggested profile values", async () => {
   const pending = deferred();
   const ui = setup(callback, (pathname) => pathname === "/auth/oidc/complete" ? registration : pending.promise);
   await settle();
   assert.equal(ui.node("oidc-registration").hidden, false);
+  assert.equal(ui.node("oidc-register-form").hidden, false);
+  assert.equal(ui.node("oidc-register-form").elements.username.value, registration.suggested_username);
+  assert.equal(ui.node("oidc-register-form").elements.display_name.value, registration.suggested_display_name);
+  assert.doesNotMatch(callbackHTML, /id="oidc-register-link"/);
   assert.equal(ui.calls.length, 1);
-  ui.run("oidcOpenRegistration()");
-  await ui.run('oidcRegister("create")');
-  assert.equal(ui.calls.length, 1, "empty profile must not create an account");
-  fillRegistration(ui);
   const first = ui.run('oidcRegister("create")');
   await ui.run('oidcRegister("create")');
-  assert.deepEqual(ui.calls.at(-1).body, {flow_id: "registration-flow", username: "member", display_name: "中文用户"});
+  assert.deepEqual(ui.calls.at(-1).body, {flow_id: "registration-flow", username: "sample_a1b2c3", display_name: "Sample User"});
   assert.equal(ui.calls.length, 2);
   pending.resolve({result: "login"}); await first;
   assert.deepEqual(ui.navigation, ["/#overview"]);
 });
 
-test("binding choice cancels opening and continues through the fixed local login marker", async () => {
+test("username may be left blank and callback directs existing users to account management", async () => {
   const ui = setup(callback, (pathname) => pathname === "/auth/oidc/complete" ? registration : {ok: true});
-  await settle(); await ui.run('oidcRegister("link")');
-  assert.equal(ui.calls.at(-1).pathname, "/auth/oidc/cancel");
-  assert.deepEqual(ui.calls.at(-1).body, {flow_id: "original-state"});
-  assert.deepEqual(ui.navigation, ["/?link=water5"]);
-  assert.equal(ui.storage.size, 0);
+  await settle();
+  fillRegistration(ui, "", "保留显示名");
+  await ui.run('oidcRegister("create")');
+  assert.deepEqual(ui.calls.at(-1).body, {flow_id: "registration-flow", username: "", display_name: "保留显示名"});
+
+  const cancel = setup(callback, (pathname) => pathname === "/auth/oidc/complete" ? registration : {ok: true});
+  await settle(); await cancel.node("oidc-register-cancel").listeners.click();
+  assert.equal(cancel.calls.at(-1).pathname, "/auth/oidc/cancel");
+  assert.match(cancel.node("oidc-message").textContent, /账号管理绑定吾水阁账号/);
+  assert.match(callbackHTML, /账号管理绑定吾水阁账号/);
+  assert.doesNotMatch(callbackHTML, /绑定已有账号/);
+  assert.match(fs.readFileSync(path.join(__dirname, "../assets/index.html"), "utf8"), /identity-link-begin/);
 });
 
-test("explicit cancellation leaves no account and never retries a consumed choice", async () => {
+test("explicit cancellation leaves no account and never retries a consumed flow", async () => {
   const ui = setup(callback, (pathname) => pathname === "/auth/oidc/complete" ? registration : {ok: true});
-  await settle(); await ui.run('oidcRegister("cancel")'); await ui.run('oidcRegister("create")');
+  await settle(); await ui.node("oidc-register-cancel").listeners.click();
+  ui.node("oidc-register-form").listeners.submit({preventDefault() {}});
+  assert.equal(ui.calls.at(-1).pathname, "/auth/oidc/cancel");
   assert.equal(ui.calls.length, 2);
-  assert.match(ui.node("oidc-message").textContent, /未创建本站账号/);
+  assert.match(ui.node("oidc-message").textContent, /未创建百川阁账号/);
   assert.equal(ui.navigation.length, 0);
 });
 
