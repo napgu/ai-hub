@@ -265,7 +265,7 @@ func globalUsageIntegrationKey(
 		PublicID:  "globalkey" + suffix,
 		KeyPrefix: "cgk_gu_" + suffix,
 		KeyHash:   hash[:], SecretCiphertext: []byte{1},
-		UserID: user.ID, Name:      "global-usage-" + suffix,
+		UserID: user.ID, Name: "global-usage-" + suffix,
 		CreatedAt: now, ExpiresAt: now.Add(90 * 24 * time.Hour),
 	})
 	if err != nil {

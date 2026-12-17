@@ -232,7 +232,7 @@ func usageSummaryKey(
 	key, err := repository.CreateAPIKey(ctx, CreateAPIKeyParams{
 		PublicID: "usagekey" + suffix, KeyPrefix: "cgk_us_" + suffix,
 		KeyHash: digest[:], SecretCiphertext: []byte{1}, UserID: userID,
-		Name: "usage key " + suffix,
+		Name:      "usage key " + suffix,
 		CreatedAt: createdAt, ExpiresAt: createdAt.Add(24 * time.Hour),
 	})
 	if err != nil {

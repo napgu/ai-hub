@@ -626,7 +626,7 @@ func newAdminStateResponse(
 			ID: user.ID, Username: user.Username, DisplayName: user.DisplayName, Role: user.Role,
 		},
 		Projects: make([]adminProject, 0, len(projects)),
-		APIKeys: make([]adminAPIKey, 0, len(keys)), Passkeys: make([]adminPasskey, 0, len(credentials)),
+		APIKeys:  make([]adminAPIKey, 0, len(keys)), Passkeys: make([]adminPasskey, 0, len(credentials)),
 		LoginMethods:     methods,
 		RecentlyVerified: recent, RecentVerificationExpiresAt: verificationExpires,
 		RecentVerificationRequired: user.RequiresRecentVerification(),
@@ -642,7 +642,7 @@ func newAdminStateResponse(
 		response.APIKeys = append(response.APIKeys, adminAPIKey{
 			ID: value.ID, Name: value.Name, KeyPrefix: value.KeyPrefix,
 			DefaultProjectID: value.DefaultProjectID,
-			Status: value.Status, SecretAvailable: value.SecretAvailable,
+			Status:           value.Status, SecretAvailable: value.SecretAvailable,
 			ModelAllowlist: models, CreatedAt: value.CreatedAt,
 			ExpiresAt: apiKeyExpiryJSON(value.ExpiresAt), LastUsedAt: value.LastUsedAt,
 			HasSuccessfulRequest: value.HasSuccessfulRequest,

@@ -161,7 +161,7 @@ func (s *Server) usageFilter(r *http.Request) (store.UsageFilter, error) {
 	}
 	filter := store.UsageFilter{
 		From: &from, Until: &until, UserID: userID,
-		APIKeyID: query.Get("api_key_id"),
+		APIKeyID:  query.Get("api_key_id"),
 		ProjectID: query.Get("project_id"), Model: query.Get("model"), State: query.Get("state"),
 		Limit: 500,
 	}

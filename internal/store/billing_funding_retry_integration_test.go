@@ -149,7 +149,7 @@ func TestMultiSubscriptionMigrationPreservesV2FundingPostgresIntegration(t *test
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	s.now = func() time.Time { return now }
-	user, key := legacyBillingPrincipal(t, ctx, s, "v2-inflight")	// Seed the legacy schema directly: current group writers require model
+	user, key := legacyBillingPrincipal(t, ctx, s, "v2-inflight") // Seed the legacy schema directly: current group writers require model
 	// scopes, which did not exist before this migration.
 	groupID, err := newUUID()
 	if err != nil {
