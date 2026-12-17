@@ -190,10 +190,6 @@ func (s *Server) requireAPIKey(next http.Handler) http.Handler {
 			httpx.WriteError(w, r, http.StatusForbidden, "authentication_error", "user_disabled", "账号已被禁用")
 			return
 		}
-		if key.DeviceStatus != store.StatusActive {
-			httpx.WriteError(w, r, http.StatusForbidden, "authentication_error", "device_disabled", "设备已被禁用")
-			return
-		}
 		ctx := context.WithValue(r.Context(), apiKeyContextKey, key)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
@@ -230,7 +226,7 @@ func (s *Server) verifyBearerKey(w http.ResponseWriter, r *http.Request) (store.
 		httpx.WriteError(w, r, http.StatusForbidden, "authentication_error", "key_disabled", "API Key 已被禁用")
 		return store.APIKey{}, false
 	}
-	if key.Status != store.StatusActive || !key.ExpiresAt.After(now) {
+	if key.Status != store.StatusActive || (!key.ExpiresAt.IsZero() && !key.ExpiresAt.After(now)) {
 		s.rejectAPIKey(w, r, "inactive_or_expired_key")
 		return store.APIKey{}, false
 	}

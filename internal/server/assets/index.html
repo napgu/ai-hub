@@ -241,7 +241,7 @@
             <button type="button" id="nav-workspace" class="nav-group-title quiet" aria-controls="links-workspace" aria-expanded="true">工作台</button>
             <div class="nav-links" id="links-workspace">
               <a href="#overview" data-view="overview"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>概览</a>
-              <a href="#resources" data-view="resources"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>设备与 API Keys</a>
+              <a href="#resources" data-view="resources"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>API Keys 与项目</a>
               <a href="#guide" data-view="guide"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5Q7 2 3 4v15q5-2 9 1 4-3 9-1V4q-4-2-9 1Zm0 0v15"/></svg>使用指导</a>
             </div>
           </div>
@@ -345,7 +345,7 @@
             <article id="overview-onboarding" class="panel overview-onboarding hidden" aria-labelledby="onboarding-heading">
               <div class="panel-heading">
                 <h2 id="onboarding-heading">首次接入</h2>
-                <span id="onboarding-progress" class="badge" aria-live="polite">0 / 3</span>
+                <span id="onboarding-progress" class="badge" aria-live="polite">0 / 2</span>
               </div>
               <ol id="onboarding" class="checklist"></ol>
               <div class="setup-clients" role="group" aria-label="按客户端查看配置步骤">
@@ -384,22 +384,17 @@
               </div>
             </section>
             <div id="onboarding-complete" class="panel overview-onboarding is-complete overview-complete hidden"><span>接入已完成</span><a href="#guide" class="subtle-link">查看使用指导</a></div>
-            <details class="overview-resources"><summary>设备与凭证 · <span id="metric-active-keys">—</span> 个活跃 API Keys</summary><div id="resource-summary" class="summary-list" aria-live="polite" aria-busy="true">正在加载资源…</div><a href="#resources" class="subtle-link">管理设备与 API Keys</a></details>
+            <details class="overview-resources"><summary>凭证 · <span id="metric-active-keys">—</span> 个活跃 API Keys</summary><div id="resource-summary" class="summary-list" aria-live="polite" aria-busy="true">正在加载资源…</div><a href="#resources" class="subtle-link">管理 API Keys 与项目</a></details>
           </section>
 
           <section class="view hidden" data-section="resources" aria-labelledby="resources-title">
             <div class="section-head">
-              <div><p class="eyebrow">BOUNDARIES</p><h2 id="resources-title">设备与 API Keys</h2><p>把凭证绑定到明确的设备和工作范围，并在下方管理 API Keys。</p></div>
+              <div><p class="eyebrow">BOUNDARIES</p><h2 id="resources-title">API Keys 与项目</h2><p>管理 API Keys 和可选的默认项目。</p></div>
               <div class="button-group">
-                <button type="button" data-open="device-dialog">新增设备</button>
                 <button type="button" class="secondary" data-open="project-dialog">新增项目</button>
               </div>
             </div>
             <div class="grid">
-              <article class="panel">
-                <div class="panel-heading"><h3>设备</h3><span id="device-count" class="badge">0</span></div>
-                <div id="devices" class="list loading" aria-live="polite" aria-busy="true">正在加载设备…</div>
-              </article>
               <article class="panel">
                 <div class="panel-heading"><h3>项目</h3><span id="project-count" class="badge">0</span></div>
                 <div id="projects" class="list loading" aria-live="polite" aria-busy="true">正在加载项目…</div>
@@ -407,7 +402,7 @@
             </div>
             <div id="resources-keys" class="resources-keys" role="group" aria-labelledby="keys-title">
               <div class="section-head subsection-head">
-                <div><h3 id="keys-title">API Keys</h3><p>每个 Key 绑定一台设备。请妥善保管密钥。</p></div>
+                <div><h3 id="keys-title">API Keys</h3><p>请妥善保管密钥，并为不同用途创建独立 Key。</p></div>
                 <button id="new-key" type="button" data-open="key-dialog">创建 API Key</button>
               </div>
               <p id="key-guidance" class="callout hidden" role="status"></p>
@@ -474,10 +469,10 @@
                 <details id="guide-prepare-details" class="guide-prepare-details collapsible">
                   <summary>准备步骤：<span id="guide-node-label">安装 Node.js、</span>创建 API Key<span id="guide-prepare-meta" class="collapsible-meta"></span></summary>
                   <p id="guide-node-install">安装 <a href="https://nodejs.org/en/download" target="_blank" rel="noopener noreferrer">Node.js LTS</a>（包含 npm）。安装后重新打开终端，运行 <code>node --version</code> 和 <code>npm --version</code> 确认安装成功。</p>
-                  <p>为当前设备创建 API Key，并确认账号与 Key 已获得要使用的模型权限。新建 Key 可在控制台再次查看。项目为选填项，用于标记请求归属。</p>
+                  <p>创建 API Key，并确认账号与 Key 已获得要使用的模型权限。新建 Key 可在控制台再次查看。项目为选填项，用于标记请求归属。</p>
                   <div id="guide-resource-status" class="guide-resource-status" aria-live="polite"></div>
                   <div class="button-group guide-actions">
-                    <a class="button secondary" href="#resources">管理设备与项目</a>
+                    <a class="button secondary" href="#resources">管理 API Keys 与项目</a>
                     <a class="button" href="#keys">创建 API Key</a>
                   </div>
                   <p class="guide-note" data-guide-mode="quick">在终端按提示输入 Gateway API Key。配置器自动备份并更新用户配置，命令中不含 Key。</p>
@@ -544,7 +539,7 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
                       </li>
                       <li class="hidden" id="guide-opencode-fields">
                         <h4>配置 Gateway</h4>
-                        <p><span data-guide-mode="quick">当前系统没有自动配置脚本，可直接使用下方示例。</span>在 <a href="#keys">API Keys</a> 创建或查看当前设备的 Key，将它保存为用户环境变量 <code>GATEWAY_API_KEY</code>。</p>
+                        <p><span data-guide-mode="quick">当前系统没有自动配置脚本，可直接使用下方示例。</span>在 <a href="#keys">API Keys</a> 创建或查看要用于此客户端的 Key，将它保存为用户环境变量 <code>GATEWAY_API_KEY</code>。</p>
                         <p data-guide-os="windows">在 Windows 的“编辑帐户的环境变量”中新增用户变量，重新打开应用使其生效。默认配置文件为 <code>%USERPROFILE%\.config\opencode\opencode.jsonc</code>。</p>
                         <p class="hidden" data-guide-os="macos linux">在启动 OpenCode 的终端中加载该变量，按示例配置 <code>~/.config/opencode/opencode.jsonc</code>。</p>
                         <p class="guide-note hidden" data-guide-mode="manual">先备份已有的 <code>opencode.jsonc</code> 或 <code>opencode.json</code>。已设置 <code>OPENCODE_CONFIG</code> 时编辑它指定的文件。保留环境变量引用，不要把真实 Key 写入示例或命令行。</p>
@@ -831,7 +826,7 @@ cli_auth_credentials_store = "file"</code></pre>
                         <p class="hidden" data-guide-os="macos linux">用编辑器在权限为 <code>0600</code> 的独立凭据文件中设置并导出以下变量，确保 Bash 或 Zsh 启动时加载该文件。</p>
                         <dl class="guide-fields">
                           <div><dt>GOOGLE_GEMINI_BASE_URL</dt><dd><code id="guide-agy-base-url">正在生成…</code><button type="button" class="secondary copy-button" data-copy-target="guide-agy-base-url">复制地址</button></dd></div>
-                          <div><dt>GEMINI_API_KEY</dt><dd>当前设备的 <a href="#keys">Gateway Key</a></dd></div>
+                          <div><dt>GEMINI_API_KEY</dt><dd>当前客户端的 <a href="#keys">Gateway Key</a></dd></div>
                         </dl>
                       </li>
                       <li>
@@ -1315,7 +1310,7 @@ cli_auth_credentials_store = "file"</code></pre>
               </article>
               <div class="usage-details-toggle">
                 <button id="usage-details-toggle" type="button" class="secondary" aria-expanded="false" aria-controls="usage-details">展开请求明细</button>
-                <small>按时间、设备、Key、项目、模型与状态筛选，最多显示和导出 500 条。</small>
+                <small>按时间、Key、项目、模型与状态筛选，最多显示和导出 500 条。</small>
               </div>
               <div id="usage-details" class="usage-details hidden">
               <details class="usage-missing">
@@ -1329,9 +1324,6 @@ cli_auth_credentials_store = "file"</code></pre>
                 </label>
                 <label>至
                   <input name="until" type="date">
-                </label>
-                <label>设备
-                  <select name="device_id"><option value="">全部设备</option></select>
                 </label>
                 <label>API Key
                   <select name="api_key_id"><option value="">全部 Keys</option></select>
@@ -1376,8 +1368,8 @@ cli_auth_credentials_store = "file"</code></pre>
               <div class="table-wrap panel">
                 <table class="responsive-record-table usage-record-table">
                   <caption>汇总卡基于完整筛选区间，下表最多显示 500 条。费用明细中的“—”表示暂无结算记录。<span class="owner-only hidden">上游账号与 CSV 显示最终使用或最后尝试的账号；历史缺失显示“未归因”。</span></caption>
-                  <thead><tr><th>时间</th><th class="record-secondary">设备</th><th class="record-secondary">Key</th><th class="record-secondary">项目</th><th>模型</th><th>状态</th><th class="record-secondary">HTTP</th><th class="record-secondary">Token</th><th class="record-secondary owner-only hidden">上游账号</th><th class="record-details-cell">详情</th></tr></thead>
-                  <tbody id="usage-rows"><tr><td colspan="8" class="table-message">展开后加载请求明细。</td></tr></tbody>
+                  <thead><tr><th>时间</th><th class="record-secondary">Key</th><th class="record-secondary">项目</th><th>模型</th><th>状态</th><th class="record-secondary">HTTP</th><th class="record-secondary">Token</th><th class="record-secondary owner-only hidden">上游账号</th><th class="record-details-cell">详情</th></tr></thead>
+                  <tbody id="usage-rows"><tr><td colspan="7" class="table-message">展开后加载请求明细。</td></tr></tbody>
                 </table>
               </div>
               </div>
@@ -2357,13 +2349,12 @@ cli_auth_credentials_store = "file"</code></pre>
         <label>API Key<select id="browser-handoff-key" aria-describedby="browser-handoff-key-detail"></select></label>
         <p id="browser-handoff-key-detail" class="muted"></p>
       </div>
-      <p id="browser-handoff-empty" class="muted hidden">没有可用的 API Key。仅可使用未过期、能取回完整值且关联设备正常的密钥。</p>
+      <p id="browser-handoff-empty" class="muted hidden">没有可用的 API Key。仅可使用未过期且能取回完整值的密钥。</p>
       <button id="browser-handoff-new" type="button" class="text-button">创建新的 API Key</button>
       <div id="browser-handoff-create" class="hidden">
         <label>密钥名称<input id="browser-handoff-name" maxlength="80" value="网页工作台" autocomplete="off"></label>
-        <label>有效天数<input id="browser-handoff-days" type="number" min="1" max="365" value="90" inputmode="numeric"></label>
-        <label>关联设备<select id="browser-handoff-device"></select></label>
-        <p id="browser-handoff-device-help" class="muted"></p>
+        <label>有效天数<input id="browser-handoff-days" type="number" min="0" max="365" value="0" inputmode="numeric"></label>
+        <small class="muted">0 表示无限期，最多可设置 365 天。</small>
         <p class="muted">新密钥继承账户当前的模型权限。</p>
       </div>
       <label class="check-label"><input id="browser-handoff-remember" type="checkbox"><span>在这台设备记住密钥</span></label>
@@ -2385,17 +2376,6 @@ cli_auth_credentials_store = "file"</code></pre>
         <button id="opencode-download-retry" type="button" class="secondary hidden">重新加载模型</button>
         <button id="opencode-download-confirm" type="submit" disabled>确认下载</button>
       </div>
-    </form>
-  </dialog>
-
-  <dialog id="device-dialog" aria-labelledby="device-dialog-title">
-    <form id="device-form">
-      <div class="dialog-heading"><p class="eyebrow">RESOURCE</p><h2 id="device-dialog-title">新增设备</h2><p>API Key 必须绑定到一台设备。</p></div>
-      <label>设备名称
-        <input name="name" required maxlength="80" autocomplete="off" placeholder="例如：MacBook Pro">
-      </label>
-      <p class="form-message hidden" role="alert"></p>
-      <div class="actions"><button type="button" class="secondary" data-close>取消</button><button type="submit">添加设备</button></div>
     </form>
   </dialog>
 
@@ -2543,21 +2523,31 @@ cli_auth_credentials_store = "file"</code></pre>
     <form id="key-form">
       <div class="dialog-heading"><p class="eyebrow">CREDENTIAL</p><h2 id="key-dialog-title">创建 API Key</h2><p>开启敏感操作二次验证后，创建时会按需验证身份。</p></div>
       <label>名称
-        <input name="name" required maxlength="80" autocomplete="off" placeholder="工作电脑默认 Key">
-      </label>
-      <label>设备
-        <select name="device_id" id="key-device" required></select>
+        <input name="name" required maxlength="80" autocomplete="off" placeholder="Codex CLI">
       </label>
       <label>默认项目
         <select name="default_project_id" id="key-project"><option value="">未分配</option></select>
       </label>
       <label>有效天数
-        <input name="expires_days" type="number" min="1" max="365" value="90">
+        <input name="expires_days" type="number" min="0" max="365" value="0">
       </label>
+      <small class="muted">0 表示无限期，最多可设置 365 天。</small>
       <label>模型范围<select name="model_scope" id="key-model-scope"><option value="unrestricted">不额外限制模型</option><option value="restricted">仅允许所选模型</option></select></label>
       <div id="key-model-picker" class="hidden" aria-label="API Key 模型范围"></div>
       <p class="form-message hidden" role="alert"></p>
       <div class="actions"><button type="button" class="secondary" data-close>取消</button><button type="submit">创建 Key</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="key-expiry-dialog" aria-labelledby="key-expiry-title">
+    <form id="key-expiry-form">
+      <div class="dialog-heading"><p class="eyebrow">CREDENTIAL</p><h2 id="key-expiry-title">修改 API Key 有效期</h2><p id="key-expiry-name"></p></div>
+      <label>从现在起有效天数
+        <input name="expires_days" type="number" min="0" max="365" required>
+      </label>
+      <small class="muted">0 表示无限期，最多可设置 365 天。修改已过期的启用 Key 后会立即恢复使用。</small>
+      <p class="form-message hidden" role="alert"></p>
+      <div class="actions"><button type="button" class="secondary" data-close>取消</button><button type="submit">保存有效期</button></div>
     </form>
   </dialog>
 

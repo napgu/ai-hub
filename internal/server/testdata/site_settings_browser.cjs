@@ -52,7 +52,7 @@ function syntheticCode(seed, cell = 8) {
 
 const owner = {id: "synthetic-owner", username: "miao", display_name: "水源喵", role: "owner", status: "active"};
 const member = {id: "synthetic-member", username: "lin", display_name: "林同学", role: "member", status: "active"};
-const session = (user) => ({user, recently_verified: true, login_methods: {password: true}, devices: [], projects: [], api_keys: [], passkeys: []});
+const session = (user) => ({user, recently_verified: true, login_methods: {password: true}, projects: [], api_keys: [], passkeys: []});
 const gateway = {enabled: true, revision: 1, updated_at: "2026-11-03T08:00:00Z"};
 const site = {revision: 1, updated_at: "2026-11-03T08:00:00Z", images: {}, settings: {
   community_enabled: false, community_title: "", community_qq_group: "", community_join_url: "", community_note: "",

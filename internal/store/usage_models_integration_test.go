@@ -18,10 +18,8 @@ func TestSummarizeUsageByModelPostgresIntegration(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	user := usageSummaryUser(t, ctx, repository, "models-a-"+suffix)
 	other := usageSummaryUser(t, ctx, repository, "models-b-"+suffix)
-	device := usageSummaryDevice(t, ctx, repository, user.ID, "ma-"+suffix)
-	otherDevice := usageSummaryDevice(t, ctx, repository, other.ID, "mb-"+suffix)
-	key := usageSummaryKey(t, ctx, repository, user.ID, device.ID, "ma-"+suffix, now)
-	otherKey := usageSummaryKey(t, ctx, repository, other.ID, otherDevice.ID, "mb-"+suffix, now)
+	key := usageSummaryKey(t, ctx, repository, user.ID, "ma-"+suffix, now)
+	otherKey := usageSummaryKey(t, ctx, repository, other.ID, "mb-"+suffix, now)
 	cheap, costly, idle := "models-cheap-"+suffix, "models-costly-"+suffix, "models-idle-"+suffix
 
 	type fixture struct {
@@ -56,9 +54,9 @@ func TestSummarizeUsageByModelPostgresIntegration(t *testing.T) {
 		}
 		if _, err := repository.db.ExecContext(ctx, `
 			INSERT INTO usage_requests
-				(request_id,user_id,device_id,api_key_id,key_prefix,model,endpoint,state,http_status,
+				(request_id,user_id,api_key_id,key_prefix,model,endpoint,state,http_status,
 				 requested_at,completed_at,input_tokens,cached_input_tokens,output_tokens,reasoning_tokens)
-			VALUES ($1,$2,(SELECT device_id FROM api_keys WHERE id=$3),$3,$4,$5,'responses',$6,$7,$8,$9,$10,$11,$12,0)`,
+			VALUES ($1,$2,$3,$4,$5,'responses',$6,$7,$8,$9,$10,$11,$12,0)`,
 			requestID, value.user.ID, value.key.ID, value.key.KeyPrefix, value.model, value.state, status,
 			value.requested, completedAt, value.input, value.cached, value.output); err != nil {
 			t.Fatalf("insert usage fixture %d: %v", index, err)

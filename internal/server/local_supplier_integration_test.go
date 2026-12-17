@@ -47,10 +47,6 @@ func TestLocalSupplierGatewayIntegration(t *testing.T) {
 	}
 	makeKey := func(userID, name string) (string, string) {
 		t.Helper()
-		device, err := s.store.CreateDevice(ctx, store.CreateDeviceParams{UserID: userID, Name: name})
-		if err != nil {
-			t.Fatal(err)
-		}
 		key, err := security.GenerateAPIKey()
 		if err != nil {
 			t.Fatal(err)
@@ -63,7 +59,7 @@ func TestLocalSupplierGatewayIntegration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		saved, err := s.store.CreateAPIKey(ctx, store.CreateAPIKeyParams{UserID: userID, DeviceID: device.ID, Name: name,
+		saved, err := s.store.CreateAPIKey(ctx, store.CreateAPIKeyParams{UserID: userID, Name: name,
 			PublicID: key.PublicID, KeyPrefix: key.Prefix, KeyHash: hash[:], SecretCiphertext: cipher, ExpiresAt: time.Now().Add(time.Hour)})
 		if err != nil {
 			t.Fatal(err)

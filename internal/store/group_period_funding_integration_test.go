@@ -17,7 +17,7 @@ func TestGroupExpiryFundingPostgresIntegration(t *testing.T) {
 	billingIntegrationModelScopes(t, ctx, s, "billing-priced-model")
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	s.now = func() time.Time { return now }
-	user, device, key := billingIntegrationPrincipal(t, ctx, s, "group-expiry-funding")
+	user, key := billingIntegrationPrincipal(t, ctx, s, "group-expiry-funding")
 	billingIntegrationFundingAccount(t, ctx, s)
 	write := func() BillingWriteParams { return billingIntegrationWrite(t, user.ID, "group expiry funding", now) }
 	g, err := s.PutGroup(ctx, PutGroupParams{BillingWriteParams: write(), Name: "Single cycle", LimitUSD: "10", Period: "day"})
@@ -30,13 +30,13 @@ func TestGroupExpiryFundingPostgresIntegration(t *testing.T) {
 	// Accept before expiry but finish afterwards. Settlement must continue to
 	// use the admission-time period even though new requests cannot use it.
 	lateID := "group-expiry-late"
-	admitted, err := s.AdmitRequest(ctx, billingIntegrationAdmission(user, device, key, lateID, now))
+	admitted, err := s.AdmitRequest(ctx, billingIntegrationAdmission(user, key, lateID, now))
 	if err != nil || admitted.Billing == nil || admitted.Billing.GroupPeriodID == nil || *admitted.Billing.GroupPeriodID != g.PeriodID {
 		t.Fatalf("before expiry admission = %+v, %v", admitted, err)
 	}
 	now = g.PeriodEndsAt
 	rejectedID := "group-expiry-rejected"
-	_, err = s.AdmitRequest(ctx, billingIntegrationAdmission(user, device, key, rejectedID, now))
+	_, err = s.AdmitRequest(ctx, billingIntegrationAdmission(user, key, rejectedID, now))
 	var insufficient *InsufficientFundsError
 	if !errors.As(err, &insufficient) || insufficient.RetryAfter != 0 {
 		t.Fatalf("expired only funding must reject without renewal hint: %v", err)
@@ -63,7 +63,7 @@ func TestGroupExpiryFundingPostgresIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	personalID := "group-expiry-personal"
-	personal, err := s.AdmitRequest(ctx, billingIntegrationAdmission(user, device, key, personalID, now))
+	personal, err := s.AdmitRequest(ctx, billingIntegrationAdmission(user, key, personalID, now))
 	if err != nil || personal.Billing == nil || personal.Billing.GroupPeriodID != nil || personal.Billing.CashLotCutoff == nil {
 		t.Fatalf("expired group must fall back to cash: %+v, %v", personal, err)
 	}
@@ -90,7 +90,7 @@ func TestGroupExpiryFundingPostgresIntegration(t *testing.T) {
 		t.Fatalf("extension = %+v, %v", extended, err)
 	}
 	resumedID := "group-expiry-resumed"
-	resumed, err := s.AdmitRequest(ctx, billingIntegrationAdmission(user, device, key, resumedID, now))
+	resumed, err := s.AdmitRequest(ctx, billingIntegrationAdmission(user, key, resumedID, now))
 	if err != nil || resumed.Billing == nil || resumed.Billing.GroupPeriodID == nil || *resumed.Billing.GroupPeriodID != extended.PeriodID {
 		t.Fatalf("extension must resume group funding: %+v, %v", resumed, err)
 	}
@@ -135,7 +135,7 @@ func TestGroupPeriodRetryAfterPostgresIntegration(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			now = base
-			user, device, key := billingIntegrationPrincipal(t, ctx, s, fmt.Sprintf("group-retry-%d", i))
+			user, key := billingIntegrationPrincipal(t, ctx, s, fmt.Sprintf("group-retry-%d", i))
 			write := func() BillingWriteParams { return billingIntegrationWrite(t, user.ID, "group renewal retry", now) }
 			start := base.Add(tc.startsAfter)
 			g, err := s.PutGroup(ctx, PutGroupParams{BillingWriteParams: write(), Name: tc.name, LimitUSD: tc.limit, Period: "day",
@@ -156,7 +156,7 @@ func TestGroupPeriodRetryAfterPostgresIntegration(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			_, err = s.AdmitRequest(ctx, billingIntegrationAdmission(user, device, key, fmt.Sprintf("retry-%d", i), now))
+			_, err = s.AdmitRequest(ctx, billingIntegrationAdmission(user, key, fmt.Sprintf("retry-%d", i), now))
 			var insufficient *InsufficientFundsError
 			if !errors.As(err, &insufficient) || insufficient.RetryAfter != tc.want {
 				t.Fatalf("retry error=%v, detail=%+v, want=%v", err, insufficient, tc.want)

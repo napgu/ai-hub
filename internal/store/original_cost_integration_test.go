@@ -118,7 +118,7 @@ func TestOriginalCostMixedFundingAndAllocationPostgresIntegration(t *testing.T) 
 	// $3 at 3x leaves $9 to fund. The remaining $2 of the subscription
 	// covers $1, and the other $8 comes from cash.
 	pricing := modelPriceAcceptanceCatalog(model, config.PricingSchemaV2, "3")
-	token := modelPriceAcceptanceAdmission(t, f.user, f.device, f.key, model, "original-cost-tokens-paid", pricing, f.now)
+	token := modelPriceAcceptanceAdmission(t, f.user, f.key, model, "original-cost-tokens-paid", pricing, f.now)
 	settleOriginalCostRequest(t, f, token, CompleteUsageRequestParams{
 		State: "completed", HTTPStatus: 200, UpstreamAccountID: tokenID, InputTokens: 1_000_000, ActualServiceTier: "standard",
 	}, "3")
@@ -157,7 +157,7 @@ func TestOriginalCostSelfUsePostgresIntegration(t *testing.T) {
 		VALUES ($1,'codex','available',$2)`, own, f.user.ID); err != nil {
 		t.Fatal(err)
 	}
-	p := billingIntegrationAdmission(f.user, f.device, f.key, "original-cost-self-use", f.now)
+	p := billingIntegrationAdmission(f.user, f.key, "original-cost-self-use", f.now)
 	if _, err := f.s.SetModelMultiplier(f.ctx, SetModelMultiplierParams{
 		BillingWriteParams: billingIntegrationWrite(t, f.actor.ID, "self-use multiplier", f.now),
 		Model:              p.Usage.Model, Multiplier: "0.5",
@@ -203,7 +203,7 @@ func TestOriginalCostCacheWriteTTLPostgresIntegration(t *testing.T) {
 	// Both requests have 400 regular input, 100 cached, 500 written and
 	// 80 output tokens. Unknown TTL uses the higher rate for all 500 writes.
 	for _, id := range []string{"observed", "unknown"} {
-		p := modelPriceAcceptanceAdmission(t, f.user, f.device, f.key, model, "original-cost-ttl-"+id, pricing, f.now)
+		p := modelPriceAcceptanceAdmission(t, f.user, f.key, model, "original-cost-ttl-"+id, pricing, f.now)
 		p.Usage.Endpoint, p.Billing.BillingMode = "messages", BillingModeAnthropicAPIEquivalent
 		c := CompleteUsageRequestParams{State: "completed", HTTPStatus: 200, ActualServiceTier: "standard",
 			InputTokens: 1000, CachedInputTokens: 100, CacheWriteTokens: 500, CacheWriteTokensPresent: true, OutputTokens: 80}

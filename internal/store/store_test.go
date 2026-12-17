@@ -24,7 +24,7 @@ func TestEmbeddedMigrationsCoverRequiredSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EmbeddedMigrations: %v", err)
 	}
-	const wantMigrations = 76
+	const wantMigrations = 77
 	if len(migrations) != wantMigrations {
 		t.Fatalf("migration count = %d, want %d", len(migrations), wantMigrations)
 	}
@@ -34,7 +34,7 @@ func TestEmbeddedMigrationsCoverRequiredSchema(t *testing.T) {
 	}
 	for _, table := range []string{
 		"users", "invitations", "invitation_applications", "webauthn_credentials", "recovery_codes",
-		"sessions", "external_identities", "devices", "projects", "api_keys", "api_key_history", "usage_requests",
+		"sessions", "external_identities", "projects", "api_keys", "api_key_history", "usage_requests",
 		"usage_daily", "audit_events", "alerts", "quota_locks",
 		"usage_monthly", "upstream_accounts", "model_identifications", "model_suppliers",
 		"quota_counters", "quota_rate_windows", "quota_reservations",
@@ -329,7 +329,7 @@ func TestCreateAPIKeyRequiresEncryptedSecret(t *testing.T) {
 	storeWithoutDB := New(nil)
 	if _, err := storeWithoutDB.CreateAPIKey(context.Background(), CreateAPIKeyParams{
 		PublicID: "public-id", KeyPrefix: "cgk_v1_public-id_", KeyHash: make([]byte, 32),
-		UserID: "user-id", DeviceID: "device-id", Name: "missing ciphertext",
+		UserID: "user-id", Name: "missing ciphertext",
 	}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("CreateAPIKey without ciphertext error = %v, want ErrInvalid", err)
 	}
@@ -340,21 +340,20 @@ func TestUsageFilterWhereQualifiesSharedColumns(t *testing.T) {
 	from := time.Now().UTC().Add(-time.Hour)
 	until := from.Add(time.Hour)
 	where, args := usageFilterWhere(UsageFilter{
-		From: &from, Until: &until, UserID: "user", DeviceID: "device",
-		APIKeyID: "key", ProjectID: "project", Model: "model", State: "completed",
+		From: &from, Until: &until, UserID: "user", APIKeyID: "key", ProjectID: "project", Model: "model", State: "completed",
 		HTTPStatus: 200, StatusClass: 2,
 	}, "u")
 	joined := strings.Join(where, " AND ")
 	for _, column := range []string{
-		"u.requested_at", "u.user_id", "u.device_id", "u.api_key_id",
+		"u.requested_at", "u.user_id", "u.api_key_id",
 		"u.project_id", "u.model", "u.state", "u.http_status",
 	} {
 		if !strings.Contains(joined, column) {
 			t.Errorf("qualified usage filter is missing %q: %s", column, joined)
 		}
 	}
-	if len(args) != 10 {
-		t.Fatalf("usage filter argument count = %d, want 10", len(args))
+	if len(args) != 9 {
+		t.Fatalf("usage filter argument count = %d, want 9", len(args))
 	}
 }
 
@@ -403,8 +402,7 @@ func TestAdmitRequestRejectsBillingBypassBeforeTransaction(t *testing.T) {
 			Now: now, Day: now,
 		},
 		Usage: BeginUsageRequestParams{
-			RequestID: "0123456789abcdef", UserID: "user", DeviceID: "device",
-			APIKeyID: "key", Model: "gpt-test", Endpoint: "models", RequestedAt: now,
+			RequestID: "0123456789abcdef", UserID: "user", APIKeyID: "key", Model: "gpt-test", Endpoint: "models", RequestedAt: now,
 		},
 	}
 	billing := BillingReservationParams{

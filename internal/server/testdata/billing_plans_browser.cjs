@@ -10,7 +10,7 @@ const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const owner = {id: "synthetic-owner", username: "lin", display_name: "林同学", role: "owner", status: "active"};
 const other = {id: "synthetic-other", username: "chen", display_name: "陈同学", role: "member", status: "active"};
-const session = {user: owner, recently_verified: true, login_methods: {password: true}, devices: [{id: "device", name: "测试设备", status: "active"}], projects: [], api_keys: [], passkeys: []};
+const session = {user: owner, recently_verified: true, login_methods: {password: true}, projects: [], api_keys: [], passkeys: []};
 const models = [{id: "gpt-example", group: "GPT"}, {id: "gpt-extra", group: "GPT"}, {id: "gemini-example", group: "Gemini"}, {id: "claude-example", group: "Claude"}];
 const channel = {id: "default", name: "默认渠道", is_default: true, revision: 1, families: {
   gpt: {enabled: true, multiplier: "1"}, gemini: {enabled: true, multiplier: "1"}, claude: {enabled: true, multiplier: "1"},

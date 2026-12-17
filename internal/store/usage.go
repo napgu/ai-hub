@@ -12,7 +12,7 @@ import (
 	"github.com/wsw/codex-gateway/internal/feature"
 )
 
-const usageRequestColumns = `id, request_id, conversation_hash, user_id, device_id, api_key_id, key_prefix,
+const usageRequestColumns = `id, request_id, conversation_hash, user_id, api_key_id, key_prefix,
 	project_id, model, requested_model, requested_service_tier, actual_service_tier,
 	endpoint, state, http_status, error_code, requested_at,
 	first_token_at, completed_at, ttft_ms, duration_ms, input_tokens,
@@ -31,7 +31,7 @@ func scanUsageRow(row rowScanner, withCosts bool) (UsageRequest, error) {
 	var conversationHash sql.NullString
 	var features []byte
 	fields := []any{
-		&request.ID, &request.RequestID, &conversationHash, &request.UserID, &request.DeviceID,
+		&request.ID, &request.RequestID, &conversationHash, &request.UserID,
 		&request.APIKeyID, &request.KeyPrefix, &request.ProjectID, &request.Model,
 		&request.RequestedModel, &request.RequestedServiceTier, &request.ActualServiceTier,
 		&request.Endpoint, &request.State, &request.HTTPStatus, &request.ErrorCode,
@@ -62,7 +62,6 @@ func scanUsageRow(row rowScanner, withCosts bool) (UsageRequest, error) {
 type BeginUsageRequestParams struct {
 	RequestID string
 	UserID    string
-	DeviceID  string
 	APIKeyID  string
 	ProjectID string
 	Model     string
@@ -99,7 +98,7 @@ func (s *Store) normalizeBeginUsageRequest(params BeginUsageRequestParams) (Begi
 	if params.PricingRuleVersion == 0 {
 		params.PricingRuleVersion = 1
 	}
-	if params.RequestID == "" || params.UserID == "" || params.DeviceID == "" ||
+	if params.RequestID == "" || params.UserID == "" ||
 		params.APIKeyID == "" || params.Model == "" || params.RequestBytes < 0 ||
 		(params.PricingRuleVersion != 1 && params.PricingRuleVersion != 2) ||
 		len(params.RequestedServiceTier) > 32 || len(params.RequestedModel) > 128 {
@@ -114,14 +113,14 @@ func (s *Store) normalizeBeginUsageRequest(params BeginUsageRequestParams) (Begi
 func beginUsageRequestTx(ctx context.Context, queryer queryRower, params BeginUsageRequestParams) (UsageRequest, error) {
 	request, err := scanUsageRequest(queryer.QueryRowContext(ctx, `
 		INSERT INTO usage_requests
-			(request_id, user_id, device_id, api_key_id, key_prefix, project_id,
+			(request_id, user_id, api_key_id, key_prefix, project_id,
 			 model, requested_model, requested_service_tier, pricing_rule_version,
 			 endpoint, requested_at, request_bytes)
-		SELECT $1, $2, $3, k.id, k.key_prefix, $5, $6, COALESCE(NULLIF($12, ''), $6), $7, $8, $9, $10, $11
+		SELECT $1, $2, k.id, k.key_prefix, $4, $5, COALESCE(NULLIF($11, ''), $5), $6, $7, $8, $9, $10
 		FROM api_key_history k
-		WHERE k.id = $4 AND k.user_id = $2 AND k.device_id = $3
+		WHERE k.id = $3 AND k.user_id = $2
 		RETURNING `+usageRequestColumns,
-		params.RequestID, params.UserID, params.DeviceID, params.APIKeyID,
+		params.RequestID, params.UserID, params.APIKeyID,
 		valueOrNil(params.ProjectID), params.Model, valueOrNil(params.RequestedServiceTier),
 		params.PricingRuleVersion, params.Endpoint, params.RequestedAt, params.RequestBytes,
 		params.RequestedModel,
@@ -329,7 +328,6 @@ type UsageFilter struct {
 	From        *time.Time
 	Until       *time.Time
 	UserID      string
-	DeviceID    string
 	APIKeyID    string
 	ProjectID   string
 	Model       string
@@ -361,9 +359,6 @@ func usageFilterWhere(filter UsageFilter, alias string) ([]string, []any) {
 	}
 	if filter.UserID != "" {
 		add(column("user_id")+" = $%d", filter.UserID)
-	}
-	if filter.DeviceID != "" {
-		add(column("device_id")+" = $%d", filter.DeviceID)
 	}
 	if filter.APIKeyID != "" {
 		add(column("api_key_id")+" = $%d", filter.APIKeyID)
@@ -698,14 +693,14 @@ func (s *Store) AggregateUsageDay(ctx context.Context, day time.Time, timezone s
 		}
 		_, err := tx.ExecContext(ctx, `
 			INSERT INTO usage_daily (
-				usage_day, user_id, device_id, api_key_id, project_id, upstream_account_id,
+				usage_day, user_id, api_key_id, project_id, upstream_account_id,
 				model, endpoint,
 				status_class, error_code, request_count, error_count, input_tokens,
 				cached_input_tokens, cache_write_tokens, cache_write_5m_tokens, cache_write_1h_tokens, output_tokens, reasoning_tokens, request_bytes,
 				response_bytes, ttft_count, ttft_sum_ms, p95_ttft_ms,
 				duration_count, duration_sum_ms, p95_duration_ms, updated_at
 			)
-			SELECT $1::date, user_id, device_id, api_key_id, project_id,
+			SELECT $1::date, user_id, api_key_id, project_id,
 				upstream_account_id, model, endpoint,
 				COALESCE(http_status / 100, 0)::smallint, error_code,
 				count(*)::bigint,
@@ -723,7 +718,7 @@ func (s *Store) AggregateUsageDay(ctx context.Context, day time.Time, timezone s
 			FROM usage_requests
 			WHERE state <> 'in_progress' AND completed_at IS NOT NULL
 			  AND (requested_at AT TIME ZONE $2)::date = $1::date
-			GROUP BY user_id, device_id, api_key_id, project_id, upstream_account_id,
+			GROUP BY user_id, api_key_id, project_id, upstream_account_id,
 				model, endpoint,
 				COALESCE(http_status / 100, 0)::smallint, error_code`, dayText, timezone,
 		)
@@ -731,7 +726,7 @@ func (s *Store) AggregateUsageDay(ctx context.Context, day time.Time, timezone s
 	})
 }
 
-const dailyUsageColumns = `usage_day, user_id, device_id, api_key_id, project_id,
+const dailyUsageColumns = `usage_day, user_id, api_key_id, project_id,
 	upstream_account_id, model, endpoint, status_class, error_code, request_count, error_count,
 	input_tokens, cached_input_tokens, cache_write_tokens, cache_write_5m_tokens, cache_write_1h_tokens, output_tokens, reasoning_tokens,
 	request_bytes, response_bytes, ttft_count, ttft_sum_ms::bigint, p95_ttft_ms,
@@ -740,7 +735,7 @@ const dailyUsageColumns = `usage_day, user_id, device_id, api_key_id, project_id
 func scanDailyUsage(row rowScanner) (DailyUsage, error) {
 	var usage DailyUsage
 	err := row.Scan(
-		&usage.Day, &usage.UserID, &usage.DeviceID, &usage.APIKeyID, &usage.ProjectID,
+		&usage.Day, &usage.UserID, &usage.APIKeyID, &usage.ProjectID,
 		&usage.UpstreamAccountID, &usage.Model, &usage.Endpoint, &usage.StatusClass, &usage.ErrorCode,
 		&usage.RequestCount, &usage.ErrorCount, &usage.InputTokens,
 		&usage.CachedInputTokens, &usage.CacheWriteTokens, &usage.CacheWrite5mTokens, &usage.CacheWrite1hTokens,
@@ -760,7 +755,7 @@ func (s *Store) ListDailyUsage(ctx context.Context, from, until time.Time, userI
 		query += ` AND user_id = $3`
 		args = append(args, userID)
 	}
-	query += ` ORDER BY usage_day DESC, user_id, device_id, api_key_id`
+	query += ` ORDER BY usage_day DESC, user_id, api_key_id`
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, mapDBError("list daily usage", err)
@@ -816,13 +811,13 @@ func (s *Store) AggregateUsageMonth(ctx context.Context, month time.Time, timezo
 		}
 		_, err := tx.ExecContext(ctx, `
 			INSERT INTO usage_monthly (
-				usage_month, user_id, device_id, api_key_id, project_id, upstream_account_id,
+				usage_month, user_id, api_key_id, project_id, upstream_account_id,
 				model, endpoint,
 				status_class, error_code, request_count, error_count, input_tokens,
 				cached_input_tokens, cache_write_tokens, cache_write_5m_tokens, cache_write_1h_tokens, output_tokens, reasoning_tokens, request_bytes,
 				response_bytes, p95_ttft_ms, p95_duration_ms, updated_at
 			)
-			SELECT $1::date, user_id, device_id, api_key_id, project_id,
+			SELECT $1::date, user_id, api_key_id, project_id,
 				upstream_account_id, model, endpoint,
 				COALESCE(http_status / 100, 0)::smallint, error_code,
 				count(*)::bigint,
@@ -838,7 +833,7 @@ func (s *Store) AggregateUsageMonth(ctx context.Context, month time.Time, timezo
 			FROM usage_requests
 			WHERE state <> 'in_progress' AND completed_at IS NOT NULL
 			  AND date_trunc('month', requested_at AT TIME ZONE $2)::date = $1::date
-			GROUP BY user_id, device_id, api_key_id, project_id, upstream_account_id,
+			GROUP BY user_id, api_key_id, project_id, upstream_account_id,
 				model, endpoint,
 				COALESCE(http_status / 100, 0)::smallint, error_code`, monthText, timezone,
 		)
@@ -846,7 +841,7 @@ func (s *Store) AggregateUsageMonth(ctx context.Context, month time.Time, timezo
 	})
 }
 
-const monthlyUsageColumns = `usage_month, user_id, device_id, api_key_id, project_id,
+const monthlyUsageColumns = `usage_month, user_id, api_key_id, project_id,
 	upstream_account_id, model, endpoint, status_class, error_code, request_count, error_count,
 	input_tokens, cached_input_tokens, cache_write_tokens, cache_write_5m_tokens, cache_write_1h_tokens, output_tokens, reasoning_tokens,
 	request_bytes, response_bytes, p95_ttft_ms, p95_duration_ms, updated_at`
@@ -854,7 +849,7 @@ const monthlyUsageColumns = `usage_month, user_id, device_id, api_key_id, projec
 func scanMonthlyUsage(row rowScanner) (MonthlyUsage, error) {
 	var usage MonthlyUsage
 	err := row.Scan(
-		&usage.Month, &usage.UserID, &usage.DeviceID, &usage.APIKeyID, &usage.ProjectID,
+		&usage.Month, &usage.UserID, &usage.APIKeyID, &usage.ProjectID,
 		&usage.UpstreamAccountID, &usage.Model, &usage.Endpoint, &usage.StatusClass, &usage.ErrorCode,
 		&usage.RequestCount, &usage.ErrorCount, &usage.InputTokens,
 		&usage.CachedInputTokens, &usage.CacheWriteTokens, &usage.CacheWrite5mTokens, &usage.CacheWrite1hTokens,
@@ -873,7 +868,7 @@ func (s *Store) ListMonthlyUsage(ctx context.Context, from, until time.Time, use
 		query += ` AND user_id = $3`
 		args = append(args, userID)
 	}
-	query += ` ORDER BY usage_month DESC, user_id, device_id, api_key_id`
+	query += ` ORDER BY usage_month DESC, user_id, api_key_id`
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, mapDBError("list monthly usage", err)

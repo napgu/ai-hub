@@ -44,9 +44,8 @@ const catalog = ["claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5", "gp
     });
     await page.goto(origin + "/#keys");
     await page.evaluate(value => {bindUI(); initializeDateFilters(); renderState(value); return loadModelRoutes();}, {
-      user: {id: "member", role: "member", display_name: "成员"}, recently_verified: true,
-      devices: [{id: "device-1", name: "MacBook", status: "active"}], projects: [],
-      api_keys: [{id: "key-1", name: "Codex CLI", key_prefix: "cgk_v1_demo", status: "active", device_id: "device-1", model_allowlist: [], secret_available: true, created_at: "2026-11-01T08:00:00Z", expires_at: "2027-11-01T08:00:00Z"}],
+      user: {id: "member", role: "member", display_name: "成员"}, recently_verified: true, projects: [],
+      api_keys: [{id: "key-1", name: "Codex CLI", key_prefix: "cgk_v1_demo", status: "active", model_allowlist: [], secret_available: true, created_at: "2026-11-01T08:00:00Z", expires_at: "2027-11-01T08:00:00Z"}],
       passkeys: [],
     });
     const card = page.locator(".model-routes");

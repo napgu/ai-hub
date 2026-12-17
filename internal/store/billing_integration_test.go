@@ -80,7 +80,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("recharge snapshot idempotency and negative adjustment", func(t *testing.T) {
-		user, _, _ := billingIntegrationPrincipal(t, ctx, repository, "cash-"+suffix)
+		user, _ := billingIntegrationPrincipal(t, ctx, repository, "cash-"+suffix)
 
 		rateWrite := billingIntegrationWrite(t, owner.ID, "set integration rate", now)
 		settings, err := repository.SetRechargeRate(ctx, SetRechargeRateParams{
@@ -189,7 +189,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("subscription update reopens immediately and delete disables", func(t *testing.T) {
-		user, device, key := billingIntegrationPrincipal(t, ctx, repository, "subscription-"+suffix)
+		user, key := billingIntegrationPrincipal(t, ctx, repository, "subscription-"+suffix)
 		firstAt := now.Add(10 * time.Second)
 		first, err := repository.PutSubscription(ctx, PutSubscriptionParams{Name: "Test subscription", ModelIDs: billingIntegrationSubscriptionModels(t, ctx, repository),
 			BillingWriteParams: billingIntegrationWrite(t, owner.ID, "start day plan", firstAt),
@@ -255,7 +255,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 		if deleted.Enabled || deleted.ID != second.ID || deleted.RemainingUSD != "0.000000000000" {
 			t.Fatalf("deleted subscription remains enabled: %+v", deleted)
 		}
-		billingIntegrationComplete(t, ctx, repository, user, device, key,
+		billingIntegrationComplete(t, ctx, repository, user, key,
 			boundRequestID, boundAt, 1_000_000, "")
 		settled, err := repository.SettleBilling(ctx, boundRequestID, deleteAt.Add(time.Second))
 		if err != nil {
@@ -415,7 +415,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("one finite period expires at its original boundary and bound work settles", func(t *testing.T) {
-		user, device, key := billingIntegrationPrincipal(t, ctx, repository, "finite-one-"+suffix)
+		user, key := billingIntegrationPrincipal(t, ctx, repository, "finite-one-"+suffix)
 		base := now.Add(10 * 24 * time.Hour)
 		created, err := repository.PutSubscription(ctx, PutSubscriptionParams{Name: "Test subscription", ModelIDs: billingIntegrationSubscriptionModels(t, ctx, repository),
 			BillingWriteParams: billingIntegrationWrite(t, owner.ID, "one finite day", base),
@@ -473,7 +473,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 		}
 
 		requestedAt := base.Add(24*time.Hour - time.Second)
-		billingIntegrationComplete(t, ctx, repository, user, device, key,
+		billingIntegrationComplete(t, ctx, repository, user, key,
 			boundRequestID, requestedAt, 1_000_000, "")
 		settled, err := repository.SettleBilling(ctx, boundRequestID, wantExpiry.Add(time.Second))
 		if err != nil {
@@ -485,7 +485,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("failed admission rolls back quota and converges finite expiry", func(t *testing.T) {
-		user, device, key := billingIntegrationPrincipal(t, ctx, repository, "finite-admission-"+suffix)
+		user, key := billingIntegrationPrincipal(t, ctx, repository, "finite-admission-"+suffix)
 		base := now.Add(15 * 24 * time.Hour)
 		if _, err := repository.PutSubscription(ctx, PutSubscriptionParams{Name: "Test subscription", ModelIDs: billingIntegrationSubscriptionModels(t, ctx, repository),
 			BillingWriteParams: billingIntegrationWrite(t, owner.ID, "one finite admission day", base),
@@ -497,7 +497,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 		expiresAt := base.Add(24 * time.Hour)
 		requestID := billingIntegrationRequestID(suffix, "finite-admission-expired", 1)
 		_, err := repository.AdmitRequest(ctx,
-			billingIntegrationAdmission(user, device, key, requestID, expiresAt))
+			billingIntegrationAdmission(user, key, requestID, expiresAt))
 		var insufficient *InsufficientFundsError
 		if !errors.As(err, &insufficient) {
 			t.Fatalf("AdmitRequest(at expiry) error = %v, want InsufficientFundsError", err)
@@ -529,7 +529,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("finite periods renew exactly to their configured limit", func(t *testing.T) {
-		user, _, key := billingIntegrationPrincipal(t, ctx, repository, "finite-three-"+suffix)
+		user, key := billingIntegrationPrincipal(t, ctx, repository, "finite-three-"+suffix)
 		base := now.Add(20 * 24 * time.Hour)
 		if _, err := repository.PutSubscription(ctx, PutSubscriptionParams{Name: "Test subscription", ModelIDs: billingIntegrationSubscriptionModels(t, ctx, repository),
 			BillingWriteParams: billingIntegrationWrite(t, owner.ID, "three finite days", base),
@@ -580,7 +580,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("idle periods advance the sequence without changing final expiry", func(t *testing.T) {
-		user, _, key := billingIntegrationPrincipal(t, ctx, repository, "finite-idle-"+suffix)
+		user, key := billingIntegrationPrincipal(t, ctx, repository, "finite-idle-"+suffix)
 		base := now.Add(30 * 24 * time.Hour)
 		if _, err := repository.PutSubscription(ctx, PutSubscriptionParams{Name: "Test subscription", ModelIDs: billingIntegrationSubscriptionModels(t, ctx, repository),
 			BillingWriteParams: billingIntegrationWrite(t, owner.ID, "five finite days", base),
@@ -619,7 +619,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("zero period count remains unlimited across idle periods", func(t *testing.T) {
-		user, _, key := billingIntegrationPrincipal(t, ctx, repository, "unlimited-"+suffix)
+		user, key := billingIntegrationPrincipal(t, ctx, repository, "unlimited-"+suffix)
 		base := now.Add(40 * 24 * time.Hour)
 		created, err := repository.PutSubscription(ctx, PutSubscriptionParams{Name: "Test subscription", ModelIDs: billingIntegrationSubscriptionModels(t, ctx, repository),
 			BillingWriteParams: billingIntegrationWrite(t, owner.ID, "unlimited day", base),
@@ -657,7 +657,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("concurrent boundaries do not duplicate renewal or cross the limit", func(t *testing.T) {
-		user, _, key := billingIntegrationPrincipal(t, ctx, repository, "finite-concurrent-"+suffix)
+		user, key := billingIntegrationPrincipal(t, ctx, repository, "finite-concurrent-"+suffix)
 		base := now.Add(50 * 24 * time.Hour)
 		if _, err := repository.PutSubscription(ctx, PutSubscriptionParams{Name: "Test subscription", ModelIDs: billingIntegrationSubscriptionModels(t, ctx, repository),
 			BillingWriteParams: billingIntegrationWrite(t, owner.ID, "two concurrent days", base),
@@ -754,7 +754,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("settlement drains longest periods then cash and is idempotent", func(t *testing.T) {
-		user, device, key := billingIntegrationPrincipal(t, ctx, repository, "split-"+suffix)
+		user, key := billingIntegrationPrincipal(t, ctx, repository, "split-"+suffix)
 		base := now.Add(24 * time.Hour)
 		billingIntegrationSetRate(t, ctx, repository, owner.ID, "2", base)
 		billingIntegrationRecharge(t, ctx, repository, owner.ID, user.ID, "5", base.Add(time.Second))
@@ -768,7 +768,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 			}
 		}
 		requestID := billingIntegrationRequestID(suffix, "split", 1)
-		billingIntegrationReserveAndComplete(t, ctx, repository, user, device, key,
+		billingIntegrationReserveAndComplete(t, ctx, repository, user, key,
 			requestID, base.Add(10*time.Second), 1_000_000, "8", "upstream-different-model")
 		settled, err := repository.SettleBilling(ctx, requestID, base.Add(12*time.Second))
 		if err != nil {
@@ -812,7 +812,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("platform subscription overage can charge an initially empty balance", func(t *testing.T) {
-		user, device, key := billingIntegrationPrincipal(t, ctx, repository, "uncovered-"+suffix)
+		user, key := billingIntegrationPrincipal(t, ctx, repository, "uncovered-"+suffix)
 		base := now.Add(48 * time.Hour)
 		if _, err := repository.PutSubscription(ctx, PutSubscriptionParams{Name: "Test subscription", ModelIDs: billingIntegrationSubscriptionModels(t, ctx, repository),
 			BillingWriteParams: billingIntegrationWrite(t, owner.ID, "small day plan", base),
@@ -821,7 +821,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 			t.Fatalf("PutSubscription: %v", err)
 		}
 		requestID := billingIntegrationRequestID(suffix, "uncovered", 1)
-		billingIntegrationReserveAndComplete(t, ctx, repository, user, device, key,
+		billingIntegrationReserveAndComplete(t, ctx, repository, user, key,
 			requestID, base.Add(time.Second), 1_000_000, "2", "")
 		settled, err := repository.SettleBilling(ctx, requestID, base.Add(3*time.Second))
 		if err != nil {
@@ -848,7 +848,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("later recharge offsets overdraft without an admission-bound allocation", func(t *testing.T) {
-		user, device, key := billingIntegrationPrincipal(t, ctx, repository, "cutoff-"+suffix)
+		user, key := billingIntegrationPrincipal(t, ctx, repository, "cutoff-"+suffix)
 		base := now.Add(72 * time.Hour)
 		billingIntegrationSetRate(t, ctx, repository, owner.ID, "2", base)
 		billingIntegrationRecharge(t, ctx, repository, owner.ID, user.ID, "0.5", base.Add(time.Second))
@@ -865,7 +865,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 			t.Fatalf("cash cutoff = %v, want first lot", reservation.CashLotCutoff)
 		}
 		billingIntegrationRecharge(t, ctx, repository, owner.ID, user.ID, "5", base.Add(3*time.Second))
-		billingIntegrationComplete(t, ctx, repository, user, device, key,
+		billingIntegrationComplete(t, ctx, repository, user, key,
 			requestID, base.Add(2*time.Second), 1_000_000, "")
 		settled, err := repository.SettleBilling(ctx, requestID, base.Add(5*time.Second))
 		if err != nil {
@@ -899,7 +899,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("concurrent settlements preserve both charges and the outstanding debt", func(t *testing.T) {
-		user, device, key := billingIntegrationPrincipal(t, ctx, repository, "concurrent-"+suffix)
+		user, key := billingIntegrationPrincipal(t, ctx, repository, "concurrent-"+suffix)
 		base := now.Add(96 * time.Hour)
 		billingIntegrationSetRate(t, ctx, repository, owner.ID, "2", base)
 		billingIntegrationRecharge(t, ctx, repository, owner.ID, user.ID, "1.5", base.Add(time.Second))
@@ -908,7 +908,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 			billingIntegrationRequestID(suffix, "concurrent", 2),
 		}
 		for index, requestID := range requestIDs {
-			billingIntegrationReserveAndComplete(t, ctx, repository, user, device, key,
+			billingIntegrationReserveAndComplete(t, ctx, repository, user, key,
 				requestID, base.Add(time.Duration(index+2)*time.Second), 1_000_000, "2", "")
 		}
 		start := make(chan struct{})
@@ -951,10 +951,10 @@ func TestBillingPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("joint admission rollback settlement retry and stale release", func(t *testing.T) {
-		user, device, key := billingIntegrationPrincipal(t, ctx, repository, "atomic-"+suffix)
+		user, key := billingIntegrationPrincipal(t, ctx, repository, "atomic-"+suffix)
 		past := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Microsecond)
 		zeroRequestID := billingIntegrationRequestID(suffix, "atomic-zero", 1)
-		zeroAdmission := billingIntegrationAdmission(user, device, key, zeroRequestID, past)
+		zeroAdmission := billingIntegrationAdmission(user, key, zeroRequestID, past)
 		if _, err := repository.AdmitRequest(ctx, zeroAdmission); err == nil {
 			t.Fatal("zero-balance admission unexpectedly succeeded")
 		} else {
@@ -987,7 +987,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 		terminalRequestID := billingIntegrationRequestID(suffix, "atomic-terminal", 1)
 		terminalAt := past.Add(3 * time.Second)
 		if _, err := repository.AdmitRequest(ctx,
-			billingIntegrationAdmission(user, device, key, terminalRequestID, terminalAt)); err != nil {
+			billingIntegrationAdmission(user, key, terminalRequestID, terminalAt)); err != nil {
 			t.Fatalf("AdmitRequest(terminal): %v", err)
 		}
 		terminalCompletion := CompleteUsageRequestParams{
@@ -1005,7 +1005,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 		staleRequestID := billingIntegrationRequestID(suffix, "atomic-stale", 1)
 		staleAt := past.Add(5 * time.Second)
 		if _, err := repository.AdmitRequest(ctx,
-			billingIntegrationAdmission(user, device, key, staleRequestID, staleAt)); err != nil {
+			billingIntegrationAdmission(user, key, staleRequestID, staleAt)); err != nil {
 			t.Fatalf("AdmitRequest(stale): %v", err)
 		}
 		released, err := repository.ReleaseStaleQuotaReservations(ctx,
@@ -1055,7 +1055,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("v2 internal zero admits without funds and settles concurrently", func(t *testing.T) {
-		user, device, key := billingIntegrationPrincipal(t, ctx, repository, "iz-"+suffix)
+		user, key := billingIntegrationPrincipal(t, ctx, repository, "iz-"+suffix)
 		base := now.Add(120 * time.Hour)
 		model := "codex-auto-review"
 		upstreamAccountID := upstreamIntegrationAccountID("billing-upstream-" + suffix)
@@ -1070,7 +1070,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 			},
 		})
 		requestID := billingIntegrationRequestID(suffix, "internal-zero", 1)
-		params := billingIntegrationAdmission(user, device, key, requestID, base)
+		params := billingIntegrationAdmission(user, key, requestID, base)
 		params.Usage.Model = model
 		params.Usage.RequestedServiceTier = "default"
 		params.Usage.PricingRuleVersion = config.PricingSchemaV2
@@ -1160,7 +1160,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("v2 fallback persists applied prices through usage retention", func(t *testing.T) {
-		user, device, key := billingIntegrationPrincipal(t, ctx, repository, "v2-fallback-"+suffix)
+		user, key := billingIntegrationPrincipal(t, ctx, repository, "v2-fallback-"+suffix)
 		base := now.Add(144 * time.Hour)
 		if err := repository.SyncModelAccessCatalog(ctx, []string{"gpt-v2-priced", "billing-priced-model"}); err != nil {
 			t.Fatal(err)
@@ -1192,7 +1192,7 @@ func TestBillingPostgresIntegration(t *testing.T) {
 			},
 		})
 		requestID := billingIntegrationRequestID(suffix, "v2-fallback", 1)
-		params := billingIntegrationAdmission(user, device, key, requestID, base.Add(time.Second))
+		params := billingIntegrationAdmission(user, key, requestID, base.Add(time.Second))
 		params.Usage.Model = model
 		params.Usage.RequestedServiceTier = "flex"
 		params.Usage.PricingRuleVersion = config.PricingSchemaV2
@@ -1808,24 +1808,62 @@ func billingIntegrationAccountMigration(t *testing.T, ctx context.Context, repos
 	}
 }
 
-func billingIntegrationPrincipal(t *testing.T, ctx context.Context, repository *Store, suffix string) (User, Device, APIKey) {
+func billingIntegrationPrincipal(t *testing.T, ctx context.Context, repository *Store, suffix string) (User, APIKey) {
 	t.Helper()
 	user := globalUsageIntegrationUser(t, ctx, repository, "bill-"+suffix, UserRoleMember)
 	return billingPrincipalWithUser(t, ctx, repository, user, suffix)
 }
 
-func legacyBillingPrincipal(t *testing.T, ctx context.Context, repository *Store, suffix string) (User, Device, APIKey) {
+func legacyBillingPrincipal(t *testing.T, ctx context.Context, repository *Store, suffix string) (User, APIKey) {
 	t.Helper()
 	user := legacyIntegrationUser(t, ctx, repository, "bill-"+suffix, UserRoleMember)
-	return billingPrincipalWithUser(t, ctx, repository, user, suffix)
+	digest := sha256.Sum256([]byte(suffix))
+	keySuffix := fmt.Sprintf("%x", digest[:8])
+	keyID, err := newUUID()
+	if err != nil {
+		t.Fatalf("new legacy API key UUID: %v", err)
+	}
+	deviceID, err := newUUID()
+	if err != nil {
+		t.Fatalf("new legacy device UUID: %v", err)
+	}
+	publicID := "legacykey" + keySuffix
+	keyPrefix := "cgk_legacy_" + keySuffix
+	keyHash := sha256.Sum256([]byte("legacy-key-" + suffix))
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	if _, err := repository.db.ExecContext(ctx,
+		`INSERT INTO devices(id,user_id,name) VALUES($1,$2,$3)`,
+		deviceID, user.ID, "Legacy billing device",
+	); err != nil {
+		t.Fatalf("insert legacy API key device: %v", err)
+	}
+	if _, err := repository.db.ExecContext(ctx, `
+		INSERT INTO api_key_history(id,user_id,device_id,key_prefix,created_at)
+		VALUES($1,$2,$3,$4,$5)`, keyID, user.ID, deviceID, keyPrefix, now,
+	); err != nil {
+		t.Fatalf("insert legacy API key history: %v", err)
+	}
+	if _, err := repository.db.ExecContext(ctx, `
+		INSERT INTO api_keys(id,public_id,key_prefix,key_hash,user_id,device_id,name,created_at,expires_at)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+		keyID, publicID, keyPrefix, keyHash[:], user.ID, deviceID,
+		"Legacy billing key", now, now.Add(90*24*time.Hour),
+	); err != nil {
+		t.Fatalf("insert legacy API key: %v", err)
+	}
+	key, err := repository.GetAPIKey(ctx, user.ID, keyID)
+	if err != nil {
+		t.Fatalf("get legacy API key: %v", err)
+	}
+	return user, key
 }
 
-func billingPrincipalWithUser(t *testing.T, ctx context.Context, repository *Store, user User, suffix string) (User, Device, APIKey) {
+func billingPrincipalWithUser(t *testing.T, ctx context.Context, repository *Store, user User, suffix string) (User, APIKey) {
 	t.Helper()
 	digest := sha256.Sum256([]byte(suffix))
 	keySuffix := fmt.Sprintf("%x", digest[:8])
-	device, key := globalUsageIntegrationKey(t, ctx, repository, user, keySuffix)
-	return user, device, key
+	key := globalUsageIntegrationKey(t, ctx, repository, user, keySuffix)
+	return user, key
 }
 
 func billingIntegrationWrite(t *testing.T, actorID, reason string, at time.Time) BillingWriteParams {
@@ -1864,7 +1902,7 @@ func billingIntegrationRequestID(suffix, scenario string, sequence int) string {
 	return fmt.Sprintf("billing-%s-%s-%02d", suffix, scenario, sequence)
 }
 
-func billingIntegrationAdmission(user User, device Device, key APIKey, requestID string, at time.Time) AdmitRequestParams {
+func billingIntegrationAdmission(user User, key APIKey, requestID string, at time.Time) AdmitRequestParams {
 	return AdmitRequestParams{
 		Quota: ReserveQuotaParams{
 			RequestID: requestID, UserID: user.ID, APIKeyID: key.ID,
@@ -1876,8 +1914,7 @@ func billingIntegrationAdmission(user User, device Device, key APIKey, requestID
 			},
 		},
 		Usage: BeginUsageRequestParams{
-			RequestID: requestID, UserID: user.ID, DeviceID: device.ID,
-			APIKeyID: key.ID, Model: "billing-priced-model", Endpoint: "responses",
+			RequestID: requestID, UserID: user.ID, APIKeyID: key.ID, Model: "billing-priced-model", Endpoint: "responses",
 			RequestedAt: at,
 		},
 		Billing: &BillingReservationParams{
@@ -1914,7 +1951,6 @@ func billingIntegrationReserveAndComplete(
 	ctx context.Context,
 	repository *Store,
 	user User,
-	device Device,
 	key APIKey,
 	requestID string,
 	at time.Time,
@@ -1930,7 +1966,7 @@ func billingIntegrationReserveAndComplete(
 	if err != nil {
 		t.Fatalf("ReserveBilling(%s): %v", requestID, err)
 	}
-	billingIntegrationComplete(t, ctx, repository, user, device, key, requestID, at, inputTokens, actualModel)
+	billingIntegrationComplete(t, ctx, repository, user, key, requestID, at, inputTokens, actualModel)
 	return reservation
 }
 
@@ -1939,7 +1975,6 @@ func billingIntegrationComplete(
 	ctx context.Context,
 	repository *Store,
 	user User,
-	device Device,
 	key APIKey,
 	requestID string,
 	requestedAt time.Time,
@@ -1947,8 +1982,8 @@ func billingIntegrationComplete(
 	actualModel string,
 ) {
 	t.Helper()
-	if _, err := repository.BeginUsageRequest(ctx, BeginUsageRequestParams{
-		RequestID: requestID, UserID: user.ID, DeviceID: device.ID, APIKeyID: key.ID,
+	if err := billingIntegrationBeginUsageRequest(t, ctx, repository, BeginUsageRequestParams{
+		RequestID: requestID, UserID: user.ID, APIKeyID: key.ID,
 		Model: "billing-priced-model", Endpoint: "responses", RequestedAt: requestedAt,
 	}); err != nil {
 		t.Fatalf("BeginUsageRequest(%s): %v", requestID, err)
@@ -1960,6 +1995,82 @@ func billingIntegrationComplete(
 	}); err != nil {
 		t.Fatalf("CompleteUsageRequest(%s): %v", requestID, err)
 	}
+}
+
+// Migration integration tests create historical rows against schema snapshots
+// from before migration 0076 removed the device dimension. Seed those rows in
+// the matching legacy shape while keeping current-schema tests on the store API.
+func billingIntegrationBeginUsageRequest(
+	t *testing.T,
+	ctx context.Context,
+	repository *Store,
+	params BeginUsageRequestParams,
+) error {
+	t.Helper()
+	var hasDeviceColumn bool
+	if err := repository.db.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM information_schema.columns
+		WHERE table_schema = current_schema() AND table_name = 'usage_requests' AND column_name = 'device_id'
+	)`).Scan(&hasDeviceColumn); err != nil {
+		return err
+	}
+	if !hasDeviceColumn {
+		_, err := repository.BeginUsageRequest(ctx, params)
+		return err
+	}
+	params, err := repository.normalizeBeginUsageRequest(params)
+	if err != nil {
+		return err
+	}
+	var deviceID, keyPrefix string
+	if err := repository.db.QueryRowContext(ctx, `SELECT device_id::text, key_prefix
+		FROM api_key_history WHERE id = $1 AND user_id = $2`, params.APIKeyID, params.UserID).Scan(&deviceID, &keyPrefix); err != nil {
+		return err
+	}
+	_, err = repository.db.ExecContext(ctx, `INSERT INTO usage_requests
+		(request_id, user_id, device_id, api_key_id, key_prefix, project_id,
+		 model, requested_model, requested_service_tier, pricing_rule_version,
+		 endpoint, requested_at, request_bytes)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE(NULLIF($8, ''), $7), $9, $10, $11, $12, $13)`,
+		params.RequestID, params.UserID, deviceID, params.APIKeyID, keyPrefix,
+		valueOrNil(params.ProjectID), params.Model, params.RequestedModel,
+		valueOrNil(params.RequestedServiceTier), params.PricingRuleVersion,
+		params.Endpoint, params.RequestedAt, params.RequestBytes)
+	return err
+}
+
+// billingIntegrationAdmit prepares historical admission state in migration
+// tests whose schema still requires usage_requests.device_id. These tests
+// exercise migration preservation, not AdmitRequest transaction atomicity.
+func billingIntegrationAdmit(t *testing.T, ctx context.Context, repository *Store, params AdmitRequestParams) error {
+	t.Helper()
+	var hasDeviceColumn bool
+	if err := repository.db.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM information_schema.columns
+		WHERE table_schema = current_schema() AND table_name = 'usage_requests' AND column_name = 'device_id'
+	)`).Scan(&hasDeviceColumn); err != nil {
+		return err
+	}
+	if !hasDeviceColumn {
+		_, err := repository.AdmitRequest(ctx, params)
+		return err
+	}
+	if params.RequireModelAccess {
+		if err := repository.RequireModelAccess(ctx, params.Usage.UserID, params.Usage.Model); err != nil {
+			return err
+		}
+	}
+	if params.Billing != nil {
+		billing := *params.Billing
+		billing.Now = params.Quota.Now
+		if _, err := repository.ReserveBilling(ctx, billing); err != nil {
+			return err
+		}
+	}
+	if _, err := repository.ReserveQuota(ctx, params.Quota); err != nil {
+		return err
+	}
+	return billingIntegrationBeginUsageRequest(t, ctx, repository, params.Usage)
 }
 
 func billingIntegrationAssertAllocations(

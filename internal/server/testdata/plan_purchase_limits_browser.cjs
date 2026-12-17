@@ -45,8 +45,7 @@ async function open(browser, user, viewport, memberRules = false) {
   const page = await browser.newPage({viewport, locale: "zh-CN", timezoneId: "Asia/Shanghai"});
   const errors = [], writes = [];
   let plans = basePlans();
-  const session = {user, recently_verified: true, recent_verification_required: user.role === "owner", login_methods: {password: true},
-    devices: [], projects: [], api_keys: [], passkeys: []};
+  const session = {user, recently_verified: true, recent_verification_required: user.role === "owner", login_methods: {password: true}, projects: [], api_keys: [], passkeys: []};
   if (memberRules) session.marketplace = {enabled: true};
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("dialog", (dialog) => dialog.accept());

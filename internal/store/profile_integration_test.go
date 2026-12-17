@@ -20,7 +20,7 @@ func TestProfileAtomicUpdateAndOwnershipPostgresIntegration(t *testing.T) {
 	s := informationIntegrationStore(t, ctx)
 	at := time.Now().UTC().Truncate(time.Microsecond)
 	s.now = func() time.Time { return at }
-	user, device, key := billingIntegrationPrincipal(t, ctx, s, "profile-original")
+	user, key := billingIntegrationPrincipal(t, ctx, s, "profile-original")
 	session := externalIdentityTestLocalSession(t, ctx, s, user.ID, at)
 	if err := s.SetPassword(ctx, user.ID, session.ID, strings.Repeat("x", 80), at); err != nil {
 		t.Fatal(err)
@@ -93,7 +93,7 @@ func TestProfileAtomicUpdateAndOwnershipPostgresIntegration(t *testing.T) {
 	if current, err := s.GetWebAuthnCredential(ctx, credential.CredentialID); err != nil || current.UserID != user.ID {
 		t.Fatalf("passkey ownership: %+v, %v", current, err)
 	}
-	if current, err := s.LookupAPIKey(ctx, key.PublicID); err != nil || current.UserID != user.ID || current.DeviceID != device.ID {
+	if current, err := s.LookupAPIKey(ctx, key.PublicID); err != nil || current.UserID != user.ID {
 		t.Fatalf("API key ownership: %+v, %v", current, err)
 	}
 	if current, err := s.GetExternalIdentity(ctx, user.ID); err != nil || current.ID != binding.ID {

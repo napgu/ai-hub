@@ -11,7 +11,7 @@ const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const owner = {id: "owner", username: "lin", display_name: "林同学", role: "owner", status: "active"};
 const member = {id: "member", username: "chen", display_name: "陈同学", role: "member", status: "active"};
-const session = {user: owner, recently_verified: true, devices: [], projects: [], api_keys: [], passkeys: []};
+const session = {user: owner, recently_verified: true, projects: [], api_keys: [], passkeys: []};
 
 async function main() {
   fs.mkdirSync(screenshots, {recursive: true});

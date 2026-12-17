@@ -515,8 +515,8 @@ OAuth 卷不属于备份。灾备恢复、卷损坏或 refresh token 失效后�
 只在 SSH 终端中运行，并把完整链接直接交给 Owner；链接中的令牌必须位于
 URL fragment，不能作为 query string。
 
-Owner 完成 Passkey 注册后，邀请、恢复、API Key 创建、查看、启停、删除和其他
-敏感操作都在 HTTPS 管理界面完成。
+Owner 完成 Passkey 注册后，邀请、恢复、API Key 创建、查看、启停、删除、修改有效期
+和其他敏感操作都在 HTTPS 管理界面完成。
 **新账号和升级后的已有账号均默认关闭二次验证，包括 Owner。** 建议 Owner 注册或升级后立即
 在“账号管理”开启[敏感操作二次验证](profile.md#敏感操作二次验证)，避免持有有效会话的人
 无需再次验证即可管理平台。此设置按账号保存，适用于所有设备。开启后，敏感操作和关闭开关
@@ -998,10 +998,10 @@ ORDER BY last_occurred_at DESC LIMIT 50;
 
 ## 7. 客户端接入
 
-客户端配置见 [client-config.md](client-config.md)。每台设备使用独立 Key，
+客户端配置见 [client-config.md](client-config.md)。每个客户端或用途使用独立 Key，
 通过 Codex CLI 的安全输入流程配置。停用测试应确认只有目标 Key 立即收到
 `403 key_disabled`，重新启用后恢复；永久删除后列表中不再出现且新认证立即失败，
-其他设备以及既有用量和账务历史不受影响。
+其他 Key 以及既有用量和账务历史不受影响。
 
 ## 8. 加密备份和恢复演练
 
@@ -1842,9 +1842,11 @@ SSO 验证窗口及同标签页再验证。可选 `OIDC_AUTHORIZATION_URL` 只�
    开启后，检查验证过期时能否触发再次验证。
    错误 Origin 与跨站请求必须被拒绝，Cookie 保持 `Secure`、`HttpOnly`、
    `SameSite=Strict`。
-5. 创建新 API Key，确认普通管理状态不含明文或密文、近期二次验证后可重复查看，
-   停用立即返回 `403 key_disabled`、重新启用恢复、永久删除后列表和新认证均不可见；
-   升级环境还应确认迁移前 Key 显示为不可查看。关闭查看弹窗和退出登录后页面不得
+5. 创建新 API Key，确认默认无限期有效（`expires_days: 0`），普通管理状态不含明文或密文，
+   近期二次验证后可重复查看及修改有效期。将期限改为 0 后应显示无限期；已过期的启用 Key
+   改为未来期限后应恢复认证，已停用 Key 仍需显式启用。停用立即返回 `403 key_disabled`，
+   重新启用恢复，永久删除后列表和新认证均不可见。升级环境还应确认迁移前 Key 显示为不可查看。
+   关闭查看弹窗和退出登录后页面不得
    保留 Key 明文。
 6. 以 Owner 检查全员使用统计，核对目录和汇率日期、原价及实际扣款两项合计。
    `actual_cost_usd = charged_usd + uncovered_usd + self_use_usd`，`estimated_usd` 与

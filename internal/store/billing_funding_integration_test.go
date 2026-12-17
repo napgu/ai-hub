@@ -18,7 +18,7 @@ func TestOrderedMultiSubscriptionFundingPostgresIntegration(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	s.now = func() time.Time { return now }
 	billingIntegrationModelScopes(t, ctx, s, "billing-priced-model", "other-model")
-	user, device, key := billingIntegrationPrincipal(t, ctx, s, "ordered-funding")
+	user, key := billingIntegrationPrincipal(t, ctx, s, "ordered-funding")
 	write := func(reason string) BillingWriteParams { return billingIntegrationWrite(t, user.ID, reason, now) }
 	create := func(name, tier, allowance string, priority, days int, models []string) BillingSubscriptionState {
 		value, err := s.PutSubscription(ctx, PutSubscriptionParams{BillingWriteParams: write(name),
@@ -50,7 +50,7 @@ func TestOrderedMultiSubscriptionFundingPostgresIntegration(t *testing.T) {
 	if _, err := s.SetBillingCashPreferences(ctx, SetBillingCashPreferencesParams{BillingWriteParams: write("cash priority"), UserID: user.ID, Priority: 20, ChargeEnabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	r := billingIntegrationReserveAndComplete(t, ctx, s, user, device, key, "multi-ordered-request", now, 8_000_000, "1", "billing-priced-model")
+	r := billingIntegrationReserveAndComplete(t, ctx, s, user, key, "multi-ordered-request", now, 8_000_000, "1", "billing-priced-model")
 	lastIDs := []string{lastA.ID, lastB.ID}
 	sort.Strings(lastIDs)
 	wantIDs := []string{first.ID, weekLarge.ID, weekSmall.ID, day.ID, "", lastIDs[0], lastIDs[1]}

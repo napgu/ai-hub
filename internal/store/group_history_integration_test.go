@@ -18,7 +18,7 @@ func TestGroupMemberUsageSurvivesHistoryCleanupPostgresIntegration(t *testing.T)
 	s.now = func() time.Time { return now }
 	old := now.Add(-100 * 24 * time.Hour)
 	actor := globalUsageIntegrationUser(t, ctx, s, "group-cleanup-actor", UserRoleMember)
-	user, device, key := billingIntegrationPrincipal(t, ctx, s, "group-cleanup-member")
+	user, key := billingIntegrationPrincipal(t, ctx, s, "group-cleanup-member")
 	billingIntegrationFundingAccount(t, ctx, s)
 	cap := "10"
 	group, err := s.PutGroup(ctx, PutGroupParams{
@@ -36,7 +36,7 @@ func TestGroupMemberUsageSurvivesHistoryCleanupPostgresIntegration(t *testing.T)
 		t.Fatal(err)
 	}
 	requestID := "group-cleanup-historical-payment"
-	billingIntegrationReserveAndComplete(t, ctx, s, user, device, key, requestID,
+	billingIntegrationReserveAndComplete(t, ctx, s, user, key, requestID,
 		old.Add(time.Hour), 5_000_000, "1", "billing-priced-model")
 	if _, err := s.SettleBilling(ctx, requestID, old.Add(2*time.Hour)); err != nil {
 		t.Fatal(err)
@@ -86,7 +86,7 @@ func TestGroupMemberUsageSurvivesHistoryCleanupPostgresIntegration(t *testing.T)
 	}
 	assertUsage("5")
 	newRequest := "group-cleanup-cap-still-enforced"
-	billingIntegrationReserveAndComplete(t, ctx, s, user, device, key, newRequest, now,
+	billingIntegrationReserveAndComplete(t, ctx, s, user, key, newRequest, now,
 		10_000_000, "1", "billing-priced-model")
 	settled, err := s.SettleBilling(ctx, newRequest, now.Add(time.Second))
 	if err != nil || settled.GroupChargedUSD == nil || settled.PersonalChargedUSD == nil || settled.UncoveredUSD == nil ||

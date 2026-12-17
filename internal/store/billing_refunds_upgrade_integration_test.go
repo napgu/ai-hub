@@ -58,9 +58,9 @@ func TestBillingRefundMigrationBackfillsHistoricalSalesPostgresIntegration(t *te
 	billingIntegrationModelScopes(t, ctx, s, "billing-priced-model")
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	s.now = func() time.Time { return now }
-	buyer, device, key := legacyBillingPrincipal(t, ctx, s, "refund-upgrade-buyer")
+	buyer, key := legacyBillingPrincipal(t, ctx, s, "refund-upgrade-buyer")
 	actor := legacyIntegrationUser(t, ctx, s, "refund-upgrade-actor", UserRoleMember)
-	f := &billingPlanFixture{s: s, ctx: ctx, user: buyer, device: device, key: key, actor: actor, now: now}
+	f := &billingPlanFixture{s: s, ctx: ctx, user: buyer, key: key, actor: actor, now: now}
 	f.fund(t, "30")
 	plan := f.plan(t, BillingTierDay, 1)
 

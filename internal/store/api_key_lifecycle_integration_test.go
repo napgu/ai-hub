@@ -19,7 +19,6 @@ func TestListAPIKeysSuccessfulRequest(t *testing.T) {
 	s := informationIntegrationStore(t, ctx)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	user := usageSummaryUser(t, ctx, s, "onboarding")
-	device := usageSummaryDevice(t, ctx, s, user.ID, "test")
 	want := make(map[string]bool)
 	for _, tc := range []struct {
 		name, endpoint, state string
@@ -37,11 +36,11 @@ func TestListAPIKeysSuccessfulRequest(t *testing.T) {
 		{"catalog", "models", "completed", 200, "", false},
 		{"tokens", "messages.count_tokens", "completed", 200, "", false},
 	} {
-		key := usageSummaryKey(t, ctx, s, user.ID, device.ID, tc.name, now)
+		key := usageSummaryKey(t, ctx, s, user.ID, tc.name, now)
 		want[key.ID] = tc.success
 		requestID := "onboarding-request-" + tc.name
 		if _, err := s.BeginUsageRequest(ctx, BeginUsageRequestParams{
-			RequestID: requestID, UserID: user.ID, DeviceID: device.ID, APIKeyID: key.ID,
+			RequestID: requestID, UserID: user.ID, APIKeyID: key.ID,
 			Model: "example", Endpoint: tc.endpoint, RequestedAt: now,
 		}); err != nil {
 			t.Fatal(err)
@@ -55,7 +54,7 @@ func TestListAPIKeysSuccessfulRequest(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.RecordAPIKeyUse(ctx, key.ID, device.ID, now.Add(time.Second)); err != nil {
+		if err := s.RecordAPIKeyUse(ctx, key.ID, now.Add(time.Second)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -107,12 +106,6 @@ func TestAPIKeyLifecyclePostgresIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
-	device, err := repository.CreateDevice(ctx, CreateDeviceParams{
-		UserID: user.ID, Name: "key-life-" + suffix,
-	})
-	if err != nil {
-		t.Fatalf("CreateDevice: %v", err)
-	}
 	project, err := repository.CreateProject(ctx, CreateProjectParams{
 		UserID: user.ID, Slug: "key-life-" + suffix, Name: "API Key Lifecycle",
 	})
@@ -126,7 +119,7 @@ func TestAPIKeyLifecyclePostgresIntegration(t *testing.T) {
 	if _, err := repository.CreateAPIKey(ctx, CreateAPIKeyParams{
 		ID: failedID, PublicID: "failedkey" + suffix, KeyPrefix: "cgk_fail_" + suffix,
 		KeyHash: failedHash[:], SecretCiphertext: []byte{1}, UserID: user.ID,
-		DeviceID: device.ID, DefaultProjectID: missingProjectID, Name: "must roll back",
+		DefaultProjectID: missingProjectID, Name: "must roll back",
 		CreatedAt: now, ExpiresAt: now.Add(24 * time.Hour),
 	}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("CreateAPIKey with missing project error = %v, want ErrInvalid", err)
@@ -146,7 +139,7 @@ func TestAPIKeyLifecyclePostgresIntegration(t *testing.T) {
 	key, err := repository.CreateAPIKey(ctx, CreateAPIKeyParams{
 		PublicID: "lifecycle" + suffix, KeyPrefix: "cgk_lc_" + suffix,
 		KeyHash: digest[:], SecretCiphertext: ciphertext,
-		UserID: user.ID, DeviceID: device.ID, DefaultProjectID: project.ID,
+		UserID: user.ID, DefaultProjectID: project.ID,
 		Name: "lifecycle key", CreatedAt: now, ExpiresAt: now.Add(24 * time.Hour),
 	})
 	if err != nil {
@@ -194,15 +187,15 @@ func TestAPIKeyLifecyclePostgresIntegration(t *testing.T) {
 	legacyHash := sha256.Sum256([]byte("legacy-" + suffix))
 	legacyPrefix := "cgk_old_" + suffix
 	if _, err := repository.db.ExecContext(ctx, `
-		INSERT INTO api_key_history (id,user_id,device_id,key_prefix,created_at)
-		VALUES ($1,$2,$3,$4,$5)`, legacyID, user.ID, device.ID, legacyPrefix, now); err != nil {
+		INSERT INTO api_key_history (id,user_id,key_prefix,created_at)
+		VALUES ($1,$2,$3,$4)`, legacyID, user.ID, legacyPrefix, now); err != nil {
 		t.Fatalf("insert legacy API key history: %v", err)
 	}
 	if _, err := repository.db.ExecContext(ctx, `
 		INSERT INTO api_keys
-			(id,public_id,key_prefix,key_hash,user_id,device_id,name,created_at,expires_at)
-		VALUES ($1,$2,$3,$4,$5,$6,'legacy key',$7,$8)`, legacyID,
-		"legacykey"+suffix, legacyPrefix, legacyHash[:], user.ID, device.ID,
+			(id,public_id,key_prefix,key_hash,user_id,name,created_at,expires_at)
+		VALUES ($1,$2,$3,$4,$5,'legacy key',$6,$7)`, legacyID,
+		"legacykey"+suffix, legacyPrefix, legacyHash[:], user.ID,
 		now, now.Add(24*time.Hour)); err != nil {
 		t.Fatalf("insert legacy API key: %v", err)
 	}
@@ -242,8 +235,7 @@ func TestAPIKeyLifecyclePostgresIntegration(t *testing.T) {
 			},
 		},
 		Usage: BeginUsageRequestParams{
-			RequestID: requestID, UserID: user.ID, DeviceID: device.ID,
-			APIKeyID: key.ID, ProjectID: project.ID, Model: "lifecycle-model",
+			RequestID: requestID, UserID: user.ID, APIKeyID: key.ID, ProjectID: project.ID, Model: "lifecycle-model",
 			Endpoint: "responses", RequestedAt: requestedAt,
 		},
 		Billing: &BillingReservationParams{
@@ -260,8 +252,7 @@ func TestAPIKeyLifecyclePostgresIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DeleteAPIKey: %v", err)
 	}
-	if deleted.ID != key.ID || deleted.UserID != user.ID ||
-		deleted.DeviceID != device.ID || deleted.KeyPrefix != key.KeyPrefix {
+	if deleted.ID != key.ID || deleted.UserID != user.ID || deleted.KeyPrefix != key.KeyPrefix {
 		t.Fatalf("deleted API key history = %+v", deleted)
 	}
 	if _, err := repository.DeleteAPIKey(ctx, user.ID, key.ID); !errors.Is(err, ErrNotFound) {
@@ -291,7 +282,7 @@ func TestAPIKeyLifecyclePostgresIntegration(t *testing.T) {
 		t.Fatalf("SettleRequest after key deletion: %v", err)
 	}
 	lastUsedAt := completedAt.Add(time.Second)
-	if err := repository.RecordAPIKeyUse(ctx, key.ID, device.ID, lastUsedAt); err != nil {
+	if err := repository.RecordAPIKeyUse(ctx, key.ID, lastUsedAt); err != nil {
 		t.Fatalf("RecordAPIKeyUse after key deletion: %v", err)
 	}
 	if err := repository.AggregateUsageDay(ctx, requestedAt, "UTC"); err != nil {
@@ -303,8 +294,7 @@ func TestAPIKeyLifecyclePostgresIntegration(t *testing.T) {
 
 	from, until := requestedAt.Add(-time.Second), completedAt.Add(time.Second)
 	summary, err := repository.SummarizeUsageRequests(ctx, UsageFilter{
-		From: &from, Until: &until, UserID: user.ID, DeviceID: device.ID,
-		APIKeyID: key.ID, ProjectID: project.ID, Model: "lifecycle-model",
+		From: &from, Until: &until, UserID: user.ID, APIKeyID: key.ID, ProjectID: project.ID, Model: "lifecycle-model",
 		State: "completed", HTTPStatus: 200,
 	})
 	if err != nil {
@@ -317,7 +307,6 @@ func TestAPIKeyLifecyclePostgresIntegration(t *testing.T) {
 
 	var activeCount, historyCount, dailyCount, monthlyCount, ledgerCount, auditCount int
 	var quotaState, billingState, historyPrefix string
-	var deviceLastSeen time.Time
 	if err := repository.db.QueryRowContext(ctx, `SELECT
 		(SELECT count(*) FROM api_keys WHERE id=$1),
 		(SELECT count(*) FROM api_key_history WHERE id=$1),
@@ -328,21 +317,19 @@ func TestAPIKeyLifecyclePostgresIntegration(t *testing.T) {
 		(SELECT count(*) FROM audit_events WHERE actor_api_key_id=$1),
 		(SELECT state FROM quota_reservations WHERE request_id=$2),
 		(SELECT state FROM billing_reservations WHERE request_id=$2),
-		(SELECT key_prefix FROM api_key_history WHERE id=$1),
-		(SELECT last_seen_at FROM devices WHERE id=$3)`,
-		key.ID, requestID, device.ID,
+		(SELECT key_prefix FROM api_key_history WHERE id=$1)`,
+		key.ID, requestID,
 	).Scan(
 		&activeCount, &historyCount, &dailyCount, &monthlyCount, &ledgerCount,
-		&auditCount, &quotaState, &billingState, &historyPrefix, &deviceLastSeen,
+		&auditCount, &quotaState, &billingState, &historyPrefix,
 	); err != nil {
 		t.Fatalf("read retained API key accounting: %v", err)
 	}
 	if activeCount != 0 || historyCount != 1 || dailyCount != 1 || monthlyCount != 1 ||
 		ledgerCount != 1 || auditCount != 1 || quotaState != "settled" ||
-		billingState != "settled" || historyPrefix != key.KeyPrefix ||
-		!deviceLastSeen.Equal(lastUsedAt) {
-		t.Fatalf("retained API key accounting = active/history %d/%d daily/monthly %d/%d ledger/audit %d/%d quota/billing %s/%s prefix %q last_seen %v",
+		billingState != "settled" || historyPrefix != key.KeyPrefix {
+		t.Fatalf("retained API key accounting = active/history %d/%d daily/monthly %d/%d ledger/audit %d/%d quota/billing %s/%s prefix %q",
 			activeCount, historyCount, dailyCount, monthlyCount, ledgerCount, auditCount,
-			quotaState, billingState, historyPrefix, deviceLastSeen)
+			quotaState, billingState, historyPrefix)
 	}
 }

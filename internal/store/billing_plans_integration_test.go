@@ -17,7 +17,6 @@ type billingPlanFixture struct {
 	s           *Store
 	ctx         context.Context
 	actor, user User
-	device      Device
 	key         APIKey
 	now         time.Time
 }
@@ -31,8 +30,8 @@ func newBillingPlanFixture(t *testing.T) *billingPlanFixture {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	s.now = func() time.Time { return now }
 	actor := globalUsageIntegrationUser(t, ctx, s, "plan-actor", UserRoleMember)
-	user, device, key := billingIntegrationPrincipal(t, ctx, s, "plan-user")
-	return &billingPlanFixture{s: s, ctx: ctx, actor: actor, user: user, device: device, key: key, now: now}
+	user, key := billingIntegrationPrincipal(t, ctx, s, "plan-user")
+	return &billingPlanFixture{s: s, ctx: ctx, actor: actor, user: user, key: key, now: now}
 }
 
 func (f *billingPlanFixture) fund(t *testing.T, amount string) {
@@ -247,7 +246,7 @@ func TestBillingPlanPurchaseAndRenewalPostgresIntegration(t *testing.T) {
 		t.Fatalf("purchase did not reopen exact plan rights: %+v", first)
 	}
 	requestID := "plan-consume-before-renewal"
-	billingIntegrationReserveAndComplete(t, f.ctx, f.s, f.user, f.device, f.key, requestID, f.now, 3_000_000, "1", "billing-priced-model")
+	billingIntegrationReserveAndComplete(t, f.ctx, f.s, f.user, f.key, requestID, f.now, 3_000_000, "1", "billing-priced-model")
 	if _, err := f.s.SettleBilling(f.ctx, requestID, f.now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -585,7 +584,7 @@ func TestBillingPlanFIFOAndInflightPostgresIntegration(t *testing.T) {
 	if len(lots) != 2 || !equalAllocationDecimal(lots[0], "0") || !equalAllocationDecimal(lots[1], "9") {
 		t.Fatalf("purchase did not drain FIFO cash: %v", lots)
 	}
-	billingIntegrationComplete(t, f.ctx, f.s, f.user, f.device, f.key, requestID, f.now, 2_000_000, "billing-priced-model")
+	billingIntegrationComplete(t, f.ctx, f.s, f.user, f.key, requestID, f.now, 2_000_000, "billing-priced-model")
 	if _, err := f.s.SettleBilling(f.ctx, requestID, f.now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}

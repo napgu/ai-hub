@@ -49,7 +49,7 @@ func TestUpstreamAllocationIgnoresChannelPricePostgresIntegration(t *testing.T) 
 			t.Fatal(err)
 		}
 		requestID := "allocation-channel-" + ids[i]
-		if _, err := f.s.AdmitRequest(f.ctx, billingIntegrationAdmission(f.user, f.device, f.key, requestID, f.now)); err != nil {
+		if _, err := f.s.AdmitRequest(f.ctx, billingIntegrationAdmission(f.user, f.key, requestID, f.now)); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := f.s.CompleteUsageRequest(f.ctx, CompleteUsageRequestParams{
@@ -205,12 +205,11 @@ func TestUpstreamAllocationPostgresIntegration(t *testing.T) {
 			t.Fatalf("ledger fixture %d: %v", index, err)
 		}
 	}
-	device := usageSummaryDevice(t, ctx, repository, actor.ID, "allocation-"+suffix)
-	key := usageSummaryKey(t, ctx, repository, actor.ID, device.ID, suffix, at.Add(-time.Hour))
+	key := usageSummaryKey(t, ctx, repository, actor.ID, suffix, at.Add(-time.Hour))
 	for _, state := range []string{"in_progress", "completed"} {
 		requestID := "allocation-unsettled-" + state + "-" + suffix
 		if _, err := repository.BeginUsageRequest(ctx, BeginUsageRequestParams{
-			RequestID: requestID, UserID: actor.ID, DeviceID: device.ID, APIKeyID: key.ID,
+			RequestID: requestID, UserID: actor.ID, APIKeyID: key.ID,
 			Model: "allocation-model-a", Endpoint: "responses", RequestedAt: at.Add(-time.Minute),
 		}); err != nil {
 			t.Fatal(err)

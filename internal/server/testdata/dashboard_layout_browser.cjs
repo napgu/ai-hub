@@ -12,10 +12,9 @@ const origin = "http://127.0.0.1:8765";
 const owner = {id: "owner", username: "owner", display_name: "团队管理员", role: "owner", status: "active"};
 const member = {id: "member", username: "lin", display_name: "林同学", role: "member", status: "active"};
 const initial = (user) => ({user, recently_verified: true, login_methods: {password: true}, passkeys: [], projects: [],
-  devices: [{id: "device", name: "开发工作站", status: "active"}],
-  api_keys: [{id: "key", device_id: "device", name: "工作凭证", key_prefix: "gw_test", status: "active", has_successful_request: true, last_used_at: "2026-09-29T08:00:00Z"}]});
+  api_keys: [{id: "key", name: "工作凭证", key_prefix: "gw_test", status: "active", has_successful_request: true, last_used_at: "2026-09-29T08:00:00Z"}]});
 const request = {requested_at: "2026-09-29T08:15:00Z", completed_at: "2026-09-29T08:16:00Z", request_id: "request-1", user_id: "member", username: "lin", display_name: "林同学",
-  model: "gpt-6-astra", state: "completed", http_status: 200, device_id: "device", api_key_id: "key", input_tokens: 4200, output_tokens: 760,
+  model: "gpt-6-astra", state: "completed", http_status: 200, api_key_id: "key", input_tokens: 4200, output_tokens: 760,
   upstream_account_id: "codex-1", upstream_masked_email: "de***@example.test", conversation_hash: "conv-abcdefghijklmnopqrstuv"};
 const requests = Array.from({length: 7}, (_, i) => ({...request, request_id: `request-${i}`, model: i === 1 ? "gemini-3.1-pro-high" : request.model, state: i === 2 ? "failed" : "completed", http_status: i === 2 ? 429 : 200}));
 const usage = {summary: {requests: 248, tokens: 987650, error_rate: 0.024, charged_usd: "4.00235000", cache_rate: 0.62}, requests};

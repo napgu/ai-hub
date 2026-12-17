@@ -10,7 +10,7 @@ const source = fs.readFileSync(path.join(assets, 'app.js'), 'utf8');
 const app = source.slice(0, source.lastIndexOf('\nstart().catch('));
 const origin = 'http://127.0.0.1:8765';
 const initial = {user: {id: 'owner', username: 'owner', display_name: '团队管理员', role: 'owner', status: 'active'}, recently_verified: true,
-  login_methods: {password: true}, devices: [], projects: [], api_keys: [], passkeys: []};
+  login_methods: {password: true}, projects: [], api_keys: [], passkeys: []};
 const accounts = [{id: 'claude-alpha', display_name: '研发团队 Claude', email_masked: 'cl***@example.test', allocation_weight: 3, concurrent_limit: 2,
   status: 'available', cliproxy_status: 'active', gateway_manual_status: 'enabled', gateway_quota_status: 'available', can_manage: true,
   plan: '', rolling_cost_usd: '21.4532', rolling_cost_share: '1', target_share: '1', request_count: 198, input_tokens: 912800,

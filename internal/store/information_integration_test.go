@@ -44,11 +44,11 @@ func TestInformationMonthlyDeletionAccountingPostgresIntegration(t *testing.T) {
 	cutoff, _ := InformationCutoff(now, 2)
 	oldMonth := time.Date(cutoff.Year(), cutoff.Month()-1, 1, 0, 0, 0, 0, time.UTC)
 	actor := globalUsageIntegrationUser(t, ctx, s, "information-month-actor", UserRoleMember)
-	user, device, key := billingIntegrationPrincipal(t, ctx, s, "information-month-accounting")
-	billingIntegrationComplete(t, ctx, s, user, device, key, "information-expired-month-complete", oldMonth.Add(time.Hour), 20, "month-model")
+	user, key := billingIntegrationPrincipal(t, ctx, s, "information-month-accounting")
+	billingIntegrationComplete(t, ctx, s, user, key, "information-expired-month-complete", oldMonth.Add(time.Hour), 20, "month-model")
 	runningID := "information-expired-month-running"
 	if _, err := s.BeginUsageRequest(ctx, BeginUsageRequestParams{RequestID: runningID, UserID: user.ID,
-		DeviceID: device.ID, APIKeyID: key.ID, Model: "month-model", Endpoint: "responses", RequestedAt: oldMonth.Add(time.Hour)}); err != nil {
+		APIKeyID: key.ID, Model: "month-model", Endpoint: "responses", RequestedAt: oldMonth.Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.AggregateUsageDay(ctx, oldMonth, "UTC"); err != nil {
@@ -114,18 +114,18 @@ func TestInformationLateCompletionAfterDetailRetentionPostgresIntegration(t *tes
 	now := time.Now().UTC().Truncate(time.Second)
 	s.now = func() time.Time { return now }
 	day := time.Date(now.Year(), now.Month()-5, 16, 0, 0, 0, 0, time.UTC)
-	user, device, key := billingIntegrationPrincipal(t, ctx, s, "information-old-late-completion")
+	user, key := billingIntegrationPrincipal(t, ctx, s, "information-old-late-completion")
 	for i := 0; i < 10; i++ {
-		billingIntegrationComplete(t, ctx, s, user, device, key, fmt.Sprintf("information-pruned-detail-%02d", i), day, 10, "late-model")
+		billingIntegrationComplete(t, ctx, s, user, key, fmt.Sprintf("information-pruned-detail-%02d", i), day, 10, "late-model")
 	}
 	requestID := "information-protected-late-detail"
 	if _, err := s.BeginUsageRequest(ctx, BeginUsageRequestParams{RequestID: requestID, UserID: user.ID,
-		DeviceID: device.ID, APIKeyID: key.ID, Model: "late-model", Endpoint: "responses", RequestedAt: day}); err != nil {
+		APIKeyID: key.ID, Model: "late-model", Endpoint: "responses", RequestedAt: day}); err != nil {
 		t.Fatal(err)
 	}
 	newDimensionID := "information-protected-new-dimension"
 	if _, err := s.BeginUsageRequest(ctx, BeginUsageRequestParams{RequestID: newDimensionID, UserID: user.ID,
-		DeviceID: device.ID, APIKeyID: key.ID, Model: "new-late-model", Endpoint: "responses", RequestedAt: day}); err != nil {
+		APIKeyID: key.ID, Model: "new-late-model", Endpoint: "responses", RequestedAt: day}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.AggregateUsageDay(ctx, day, "UTC"); err != nil {
@@ -195,9 +195,9 @@ func TestInformationSubscriptionAndGroupPostgresIntegration(t *testing.T) {
 	cutoff, _ := InformationCutoff(now, 5)
 	old := cutoff.AddDate(0, 0, -5)
 	actor := globalUsageIntegrationUser(t, ctx, s, "information-sub-actor", UserRoleMember)
-	active, device, key := billingIntegrationPrincipal(t, ctx, s, "information-sub-active")
+	active, key := billingIntegrationPrincipal(t, ctx, s, "information-sub-active")
 	billingIntegrationFundingAccount(t, ctx, s)
-	ended, _, _ := billingIntegrationPrincipal(t, ctx, s, "information-sub-ended")
+	ended, _ := billingIntegrationPrincipal(t, ctx, s, "information-sub-ended")
 	sub, err := s.PutSubscription(ctx, PutSubscriptionParams{Name: "Test subscription", ModelIDs: billingIntegrationSubscriptionModels(t, ctx, s),
 		BillingWriteParams: billingIntegrationWrite(t, actor.ID, "active monthly subscription", old),
 		UserID:             active.ID, Tier: BillingTierMonth, AllowanceUSD: "10", PeriodCount: 1,
@@ -219,7 +219,7 @@ func TestInformationSubscriptionAndGroupPostgresIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	requestID := "information-subscription-charge"
-	billingIntegrationReserveAndComplete(t, ctx, s, active, device, key, requestID, old.Add(time.Hour), 1_000_000, "1", "billing-priced-model")
+	billingIntegrationReserveAndComplete(t, ctx, s, active, key, requestID, old.Add(time.Hour), 1_000_000, "1", "billing-priced-model")
 	if _, err := s.SettleBilling(ctx, requestID, old.Add(2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
@@ -281,18 +281,18 @@ func TestInformationLateAggregationAndSettlementPostgresIntegration(t *testing.T
 	s.now = func() time.Time { return now }
 	cutoff, _ := InformationCutoff(now, 2)
 	actor := globalUsageIntegrationUser(t, ctx, s, "information-race-actor", UserRoleMember)
-	user, device, key := billingIntegrationPrincipal(t, ctx, s, "information-race")
-	billingIntegrationComplete(t, ctx, s, user, device, key, "information-summary-first", cutoff, 10, "first-model")
+	user, key := billingIntegrationPrincipal(t, ctx, s, "information-race")
+	billingIntegrationComplete(t, ctx, s, user, key, "information-summary-first", cutoff, 10, "first-model")
 	if err := s.AggregateUsageDay(ctx, cutoff, "UTC"); err != nil {
 		t.Fatal(err)
 	}
-	billingIntegrationComplete(t, ctx, s, user, device, key, "information-summary-late-same", cutoff.Add(time.Hour), 20, "first-model")
-	billingIntegrationComplete(t, ctx, s, user, device, key, "information-summary-late-other", cutoff.Add(time.Hour), 40, "second-model")
+	billingIntegrationComplete(t, ctx, s, user, key, "information-summary-late-same", cutoff.Add(time.Hour), 20, "first-model")
+	billingIntegrationComplete(t, ctx, s, user, key, "information-summary-late-other", cutoff.Add(time.Hour), 40, "second-model")
 	old := cutoff.Add(-48 * time.Hour)
 	billingIntegrationSetRate(t, ctx, s, actor.ID, "1", old)
 	billingIntegrationRecharge(t, ctx, s, actor.ID, user.ID, "5", old)
 	id := "information-concurrent-settle"
-	billingIntegrationReserveAndComplete(t, ctx, s, user, device, key, id, old.Add(time.Hour), 1_000_000, "1", "billing-priced-model")
+	billingIntegrationReserveAndComplete(t, ctx, s, user, key, id, old.Add(time.Hour), 1_000_000, "1", "billing-priced-model")
 	operationID, _ := newUUID()
 	if _, err := s.CreateInformationCleanupJob(ctx, InformationCleanupParams{OperationID: operationID, ActorUserID: actor.ID, RetentionDays: 2, Cutoff: cutoff}); err != nil {
 		t.Fatal(err)
@@ -356,8 +356,8 @@ func TestInformationCleanupPostgresIntegration(t *testing.T) {
 	retentionDays := int(now.UTC().Truncate(24*time.Hour).Sub(cutoff) / (24 * time.Hour))
 	old := cutoff.Add(-48 * time.Hour)
 	actor := globalUsageIntegrationUser(t, ctx, s, "information-actor", UserRoleMember)
-	user, device, key := billingIntegrationPrincipal(t, ctx, s, "information-history")
-	active, activeDevice, activeKey := billingIntegrationPrincipal(t, ctx, s, "information-active")
+	user, key := billingIntegrationPrincipal(t, ctx, s, "information-history")
+	active, activeKey := billingIntegrationPrincipal(t, ctx, s, "information-active")
 	billingIntegrationSetRate(t, ctx, s, actor.ID, "1", old)
 	write := billingIntegrationWrite(t, actor.ID, "old recharge", old)
 	params := RechargeUserParams{BillingWriteParams: write, UserID: user.ID, CNYAmount: "1"}
@@ -366,7 +366,7 @@ func TestInformationCleanupPostgresIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	requestID := "information-old-request-0001"
-	billingIntegrationReserveAndComplete(t, ctx, s, user, device, key, requestID, old.Add(time.Minute), 1_000_000, "1", "billing-priced-model")
+	billingIntegrationReserveAndComplete(t, ctx, s, user, key, requestID, old.Add(time.Minute), 1_000_000, "1", "billing-priced-model")
 	if _, err := s.SettleBilling(ctx, requestID, old.Add(2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
@@ -377,8 +377,7 @@ func TestInformationCleanupPostgresIntegration(t *testing.T) {
 		Model: "billing-priced-model", InputUSDPerMillion: "1", CachedInputUSDPerMillion: "0", OutputUSDPerMillion: "0", Now: old}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.BeginUsageRequest(ctx, BeginUsageRequestParams{RequestID: activeID, UserID: active.ID, DeviceID: activeDevice.ID,
-		APIKeyID: activeKey.ID, Model: "billing-priced-model", Endpoint: "responses", RequestedAt: old}); err != nil {
+	if _, err := s.BeginUsageRequest(ctx, BeginUsageRequestParams{RequestID: activeID, UserID: active.ID, APIKeyID: activeKey.ID, Model: "billing-priced-model", Endpoint: "responses", RequestedAt: old}); err != nil {
 		t.Fatal(err)
 	}
 	// A delayed settlement keeps the original request timestamp in its
@@ -393,7 +392,7 @@ func TestInformationCleanupPostgresIntegration(t *testing.T) {
 	// The exact cutoff is retained; its daily summary must survive even when
 	// ordinary request retention has removed its raw detail.
 	boundaryID := "information-boundary-request"
-	billingIntegrationComplete(t, ctx, s, user, device, key, boundaryID, cutoff, 321, "billing-priced-model")
+	billingIntegrationComplete(t, ctx, s, user, key, boundaryID, cutoff, 321, "billing-priced-model")
 	for _, day := range []time.Time{old, cutoff} {
 		if err := s.AggregateUsageDay(ctx, day, "UTC"); err != nil {
 			t.Fatal(err)

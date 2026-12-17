@@ -11,8 +11,7 @@ const origin = "http://127.0.0.1:8765";
 const csp = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'";
 const member = {id: "member", username: "lin", display_name: "林同学", role: "member", status: "active"};
 const state = {user: member, recently_verified: true, login_methods: {password: true}, passkeys: [], projects: [],
-  devices: [{id: "device", name: "开发工作站", status: "active"}],
-  api_keys: [{id: "key", device_id: "device", name: "工作凭证", key_prefix: "gw_synthetic", status: "active"}]};
+  api_keys: [{id: "key", name: "工作凭证", key_prefix: "gw_synthetic", status: "active"}]};
 const billing = {user: member, cash_balance_usd: "12.345678", source_disabled: {day: false, week: false, month: false, cash: false},
   subscriptions: [{id: "subscription-month", name: "标准月额度", tier: "month", enabled: true, quota_usd: "200",
     remaining_usd: "165.25", period_count: 1, current_period_number: 1, period_started_at: "2026-12-01T00:00:00+08:00",
@@ -25,8 +24,7 @@ const requests = [
 ];
 const usage = {summary: {requests: 128, tokens: 987650, error_rate: 0.0156, charged_usd: "4.00235", cache_rate: 0.62},
   requests: requests.map(([at, model, status], index) => ({requested_at: at, completed_at: at, request_id: `request-${index + 1}`,
-    user_id: member.id, model, state: status === 200 ? "completed" : "failed", http_status: status,
-    device_id: "device", api_key_id: "key", input_tokens: 4200, output_tokens: 760}))};
+    user_id: member.id, model, state: status === 200 ? "completed" : "failed", http_status: status, api_key_id: "key", input_tokens: 4200, output_tokens: 760}))};
 
 async function fixture(browser, options = {}) {
   const context = await browser.newContext({viewport: {width: 1440, height: 1080}, locale: "zh-CN", timezoneId: "Asia/Shanghai", colorScheme: "light", ...options});

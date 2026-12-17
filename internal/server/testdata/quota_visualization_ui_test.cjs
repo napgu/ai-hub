@@ -196,7 +196,7 @@ const usageModels = (extra = {}) => ({
 
 function usageForm(ui) {
   const form = ui.node("usage-filter");
-  form.elements = {user_id: new Element("input"), from: new Element("input"), until: new Element("input"), device_id: new Element("select"),
+  form.elements = {user_id: new Element("input"), from: new Element("input"), until: new Element("input"),
     api_key_id: new Element("select"), project_id: new Element("select"), model: new Element("input"), state: new Element("select"), status: new Element("input")};
   return form;
 }

@@ -18,7 +18,7 @@ func TestAnthropicTTLSettlementAndRetentionPostgresIntegration(t *testing.T) {
 	s := informationIntegrationStore(t, ctx)
 	billingIntegrationModelScopes(t, ctx, s, "claude-test", "billing-priced-model")
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	user, device, key := billingIntegrationPrincipal(t, ctx, s, "anthropic-ttl")
+	user, key := billingIntegrationPrincipal(t, ctx, s, "anthropic-ttl")
 	if _, err := s.AdjustUserBalance(ctx, AdjustUserBalanceParams{BillingWriteParams: billingIntegrationWrite(t, user.ID, "Fund Claude TTL billing", now), UserID: user.ID, USDAmount: "10"}); err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestAnthropicTTLSettlementAndRetentionPostgresIntegration(t *testing.T) {
 		{"claude-unobserved-request", false, "0.008145000000", config.FallbackMissingCacheWriteTTL},
 	} {
 		at := now.Add(time.Duration(index) * time.Second)
-		params := modelPriceAcceptanceAdmission(t, user, device, key, "claude-test", tc.id, pricing, at)
+		params := modelPriceAcceptanceAdmission(t, user, key, "claude-test", tc.id, pricing, at)
 		params.Usage.Endpoint = "messages"
 		params.Billing.BillingMode = BillingModeAnthropicAPIEquivalent
 		if _, err := s.AdmitRequest(ctx, params); err != nil {
@@ -169,9 +169,9 @@ func TestAnthropicCountTokensDoesNotChargePostgresIntegration(t *testing.T) {
 	s := informationIntegrationStore(t, ctx)
 	billingIntegrationModelScopes(t, ctx, s, "claude-test", "billing-priced-model")
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	user, device, key := billingIntegrationPrincipal(t, ctx, s, "claude-count")
+	user, key := billingIntegrationPrincipal(t, ctx, s, "claude-count")
 	const requestID = "claude-count-no-charge"
-	params := billingIntegrationAdmission(user, device, key, requestID, now)
+	params := billingIntegrationAdmission(user, key, requestID, now)
 	params.Usage.Endpoint, params.Usage.Model = "messages.count_tokens", "claude-test"
 	params.Billing = nil
 	params.Quota.ReservedTokens = 0
@@ -208,7 +208,7 @@ func TestScopedCompletionDiscardsForeignAttributionAndSettlesPostgresIntegration
 	s := informationIntegrationStore(t, ctx)
 	billingIntegrationModelScopes(t, ctx, s, "claude-test", "billing-priced-model")
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	user, device, key := billingIntegrationPrincipal(t, ctx, s, "foreign-attribution")
+	user, key := billingIntegrationPrincipal(t, ctx, s, "foreign-attribution")
 	if _, err := s.AdjustUserBalance(ctx, AdjustUserBalanceParams{BillingWriteParams: billingIntegrationWrite(t, user.ID, "Fund trace isolation", now), UserID: user.ID, USDAmount: "10"}); err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestScopedCompletionDiscardsForeignAttributionAndSettlesPostgresIntegration
 	}
 	for _, provider := range []string{UpstreamProviderAnthropic, UpstreamProviderAntigravity} {
 		requestID := "scoped-attribution-" + provider
-		params := billingIntegrationAdmission(user, device, key, requestID, now)
+		params := billingIntegrationAdmission(user, key, requestID, now)
 		params.Billing.InputUSDPerMillion, params.Billing.CachedInputUSDPerMillion, params.Billing.OutputUSDPerMillion = "1", "0", "0"
 		if _, err := s.AdmitRequest(ctx, params); err != nil {
 			t.Fatal(err)

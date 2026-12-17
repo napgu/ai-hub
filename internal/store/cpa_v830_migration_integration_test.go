@@ -109,7 +109,7 @@ func TestCPAV830ModelMigrationPostgresIntegration(t *testing.T) {
 	if err := s.SyncModelAccessCatalog(ctx, append(slices.Clone(removed), unchanged)); err != nil {
 		t.Fatal(err)
 	}
-	user, device, key := legacyBillingPrincipal(t, ctx, s, "cpa-v830")
+	user, key := legacyBillingPrincipal(t, ctx, s, "cpa-v830")
 	disabled := legacyIntegrationUser(t, ctx, s, "cpa-v830-disabled", UserRoleMember)
 	if err := s.DisableUser(ctx, disabled.ID, time.Now().UTC()); err != nil {
 		t.Fatal(err)
@@ -168,7 +168,7 @@ func TestCPAV830ModelMigrationPostgresIntegration(t *testing.T) {
 	}
 	rule := builtIn.Models["gemini-3.8-flash-high"]
 	billingIntegrationFundingLayerSchema(t, ctx, s)
-	params := billingIntegrationAdmission(user, device, key, requestID, now)
+	params := billingIntegrationAdmission(user, key, requestID, now)
 	params.Usage.Model = removed[0]
 	params.Usage.PricingRuleVersion = config.PricingSchemaV2
 	params.Usage.RequestedServiceTier = "default"
@@ -179,7 +179,7 @@ func TestCPAV830ModelMigrationPostgresIntegration(t *testing.T) {
 		PricingSnapshot: billingIntegrationV2Snapshot(t, removed[0], rule),
 		CacheWriteMode:  config.CacheWriteIncludedInInput, RequestedServiceTier: "default", Now: now,
 	}
-	if _, err := s.AdmitRequest(ctx, params); err != nil {
+	if err := billingIntegrationAdmit(t, ctx, s, params); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.CompleteUsageRequest(ctx, CompleteUsageRequestParams{

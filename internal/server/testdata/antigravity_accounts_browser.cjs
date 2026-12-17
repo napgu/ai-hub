@@ -11,7 +11,7 @@ const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const origin = "http://127.0.0.1:8765";
 const initialState = {user: {id: "owner", username: "owner", display_name: "团队管理员", role: "owner", status: "active"},
-  recently_verified: true, login_methods: {password: true}, devices: [], projects: [], api_keys: [], passkeys: []};
+  recently_verified: true, login_methods: {password: true}, projects: [], api_keys: [], passkeys: []};
 const accounts = [
   {id: "agy-alpha", display_name: "team-alpha", email_masked: "al***@example.test", allocation_weight: 5, concurrent_limit: 3,
     rolling_cost_usd: "12.345678", rolling_cost_share: "0.25", target_share: "0.2", request_count: 128, input_tokens: 384000,

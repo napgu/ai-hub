@@ -149,7 +149,7 @@ func TestBillingPlanRenewalNaturalRolloverPostgresIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	requestID := "plan-rollover-first-period-charge"
-	billingIntegrationReserveAndComplete(t, f.ctx, f.s, f.user, f.device, f.key, requestID, f.now, 4_000_000, "1", "billing-priced-model")
+	billingIntegrationReserveAndComplete(t, f.ctx, f.s, f.user, f.key, requestID, f.now, 4_000_000, "1", "billing-priced-model")
 	if _, err := f.s.SettleBilling(f.ctx, requestID, f.now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +176,7 @@ func TestBillingPlanRenewalNaturalRolloverPostgresIntegration(t *testing.T) {
 		t.Fatalf("renewal changed period snapshots: remaining=%s counts=%d/%d", oldRemaining, oldCount, currentSnapshotCount)
 	}
 	requestID = "plan-rollover-second-period-charge"
-	billingIntegrationReserveAndComplete(t, f.ctx, f.s, f.user, f.device, f.key, requestID, renew.At, 2_000_000, "1", "billing-priced-model")
+	billingIntegrationReserveAndComplete(t, f.ctx, f.s, f.user, f.key, requestID, renew.At, 2_000_000, "1", "billing-priced-model")
 	if _, err := f.s.SettleBilling(f.ctx, requestID, renew.At.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}

@@ -234,7 +234,6 @@ func (s *Server) routes() {
 	s.browserPOST("/auth/reauth/begin", s.requireSession(http.HandlerFunc(s.beginReauthentication)))
 	s.browserPOST("/auth/reauth/finish", s.requireSession(http.HandlerFunc(s.finishReauthentication)))
 	s.browserPOST("/auth/password/reauth", s.requireSession(s.limitPasswordReauth(http.HandlerFunc(s.passwordReauthenticate))))
-	s.browserPOST("/admin/devices", s.requireSession(http.HandlerFunc(s.createDevice)))
 	s.browserPOST("/admin/projects", s.requireSession(http.HandlerFunc(s.createProject)))
 	s.browserPOST("/admin/api-keys", s.requireRecentVerification(http.HandlerFunc(s.createAPIKey)))
 	s.browserPOST("/admin/api-keys/{id}/reveal", s.requireRecentVerification(http.HandlerFunc(s.revealAPIKey)))
@@ -249,6 +248,7 @@ func (s *Server) routes() {
 	s.browserPOST("/admin/invitations/{id}/revoke", s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.revokeInvitation))))
 
 	s.mux.Handle("PUT /admin/api-keys/{id}/status", s.browserOrigin(s.requireRecentVerification(http.HandlerFunc(s.setAPIKeyStatus))))
+	s.mux.Handle("PUT /admin/api-keys/{id}/expiry", s.browserOrigin(s.requireRecentVerification(http.HandlerFunc(s.setAPIKeyExpiry))))
 	s.mux.Handle("DELETE /admin/api-keys/{id}", s.browserOrigin(s.requireRecentVerification(http.HandlerFunc(s.deleteAPIKey))))
 	s.mux.Handle("PUT /admin/password", s.browserOrigin(s.requireRecentVerification(http.HandlerFunc(s.putPassword))))
 	s.mux.Handle("PATCH /admin/profile", s.browserOrigin(s.requireSession(http.HandlerFunc(s.patchProfile))))

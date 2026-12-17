@@ -249,7 +249,7 @@ func (c geminiAdmissionTestConn) QueryContext(ctx context.Context, query string,
 	}
 	rows, err := c.responsesWebSocketTestConn.QueryContext(ctx, query, args)
 	if err == nil && c.fixture.keyAllowlist != "" && strings.Contains(query, "FROM api_keys k") {
-		rows.(*responsesWebSocketTestRows).values[0][9] = []byte(c.fixture.keyAllowlist)
+		rows.(*responsesWebSocketTestRows).values[0][8] = []byte(c.fixture.keyAllowlist)
 	}
 	return rows, err
 }

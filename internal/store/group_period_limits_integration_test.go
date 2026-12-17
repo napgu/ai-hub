@@ -253,7 +253,7 @@ func TestGroupPeriodLimitsPostgresIntegration(t *testing.T) {
 		if final.PeriodID != unlimited.PeriodID || final.CurrentPeriodNumber != 1 || groupHasNextPeriod(&final.GroupSummary) || groupPeriodActive(&final.GroupSummary, now) {
 			t.Fatalf("boundary renewal must retain the expired snapshot: %+v", final)
 		}
-		user, _, key := billingIntegrationPrincipal(t, ctx, s, fmt.Sprintf("group-calendar-boundary-%d", base.UnixNano()))
+		user, key := billingIntegrationPrincipal(t, ctx, s, fmt.Sprintf("group-calendar-boundary-%d", base.UnixNano()))
 		if _, err := s.SetGroupMembers(ctx, SetGroupMembersParams{BillingWriteParams: write(), GroupID: final.ID, UserIDs: []string{user.ID}, Action: "add"}); err != nil {
 			t.Fatal(err)
 		}

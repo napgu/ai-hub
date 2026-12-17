@@ -33,7 +33,7 @@ func TestModelPriceOverrideMatrixSettlementPostgresIntegration(t *testing.T) {
 			defer cancel()
 			s := informationIntegrationStore(t, ctx)
 			now := time.Now().UTC().Truncate(time.Microsecond)
-			user, device, key := billingIntegrationPrincipal(t, ctx, s, "price-matrix")
+			user, key := billingIntegrationPrincipal(t, ctx, s, "price-matrix")
 			if _, err := s.AdjustUserBalance(ctx, AdjustUserBalanceParams{BillingWriteParams: billingIntegrationWrite(t, user.ID, "Fund price matrix", now), UserID: user.ID, USDAmount: "10"}); err != nil {
 				t.Fatal(err)
 			}
@@ -85,7 +85,7 @@ func TestModelPriceOverrideMatrixSettlementPostgresIntegration(t *testing.T) {
 				t.Run(fmt.Sprintf("%s-%s-%d", expectedTier, row.context, index), func(t *testing.T) {
 					requestID := fmt.Sprintf("price-matrix-request-%d", index)
 					at := now.Add(time.Duration(index) * time.Second)
-					params := modelPriceAcceptanceAdmission(t, user, device, key, model, requestID, pricing, at)
+					params := modelPriceAcceptanceAdmission(t, user, key, model, requestID, pricing, at)
 					params.Usage.RequestedServiceTier, params.Billing.RequestedServiceTier = row.actualTier, row.actualTier
 					admitted, err := s.AdmitRequest(ctx, params)
 					if err != nil {

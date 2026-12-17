@@ -16,7 +16,7 @@ const users = [
 const permissions = new Map(models.flatMap((model) => users.map((user) => [`${model}/${user.user_id}`, model !== "gpt-beta"])));
 const defaults = new Map(models.map((model) => [model, model !== "gpt-beta"]));
 const initialState = {user: {id: "user-1", username: "alice", display_name: "Alice", role: "owner", status: "active"}, recently_verified: true,
-  login_methods: {password: true}, devices: [], projects: [], api_keys: [], passkeys: []};
+  login_methods: {password: true}, projects: [], api_keys: [], passkeys: []};
 
 async function main() {
   const browser = await chromium.launch({headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});

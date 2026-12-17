@@ -345,7 +345,6 @@ func (s *Store) DeleteInformationUsers(ctx context.Context, params DeleteInforma
 			`DELETE FROM quota_locks WHERE (scope_type='user' AND scope_id IN (SELECT value FROM jsonb_array_elements_text($1::jsonb))) OR (scope_type='key' AND scope_id IN (SELECT id::text FROM api_key_history WHERE user_id IN (SELECT value::uuid FROM jsonb_array_elements_text($1::jsonb))))`,
 			`DELETE FROM api_keys WHERE user_id IN (SELECT value::uuid FROM jsonb_array_elements_text($1::jsonb))`,
 			`DELETE FROM api_key_history WHERE user_id IN (SELECT value::uuid FROM jsonb_array_elements_text($1::jsonb))`,
-			`DELETE FROM devices WHERE user_id IN (SELECT value::uuid FROM jsonb_array_elements_text($1::jsonb))`,
 			`DELETE FROM projects WHERE user_id IN (SELECT value::uuid FROM jsonb_array_elements_text($1::jsonb))`,
 			`DELETE FROM billing_accounts WHERE user_id IN (SELECT value::uuid FROM jsonb_array_elements_text($1::jsonb))`,
 			`DELETE FROM users WHERE id IN (SELECT value::uuid FROM jsonb_array_elements_text($1::jsonb))`,

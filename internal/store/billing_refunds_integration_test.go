@@ -157,7 +157,7 @@ func TestBillingRefundKeepsUsedCurrentPeriodPostgresIntegration(t *testing.T) {
 	at := f.now.Add(time.Hour)
 	beforeRequest := f.refundQuote(t, sub.ID, at)
 	requestID := "refund-in-flight-request"
-	billingIntegrationReserveAndComplete(t, f.ctx, f.s, f.user, f.device, f.key, requestID, at, 1_000_000, "1", "billing-priced-model")
+	billingIntegrationReserveAndComplete(t, f.ctx, f.s, f.user, f.key, requestID, at, 1_000_000, "1", "billing-priced-model")
 	if _, err := f.s.QuoteBillingSubscriptionRefund(f.ctx, f.user.ID, sub.ID, at); !errors.Is(err, ErrBillingRefundPendingUsage) {
 		t.Fatalf("refund allowed while usage unsettled = %v", err)
 	}

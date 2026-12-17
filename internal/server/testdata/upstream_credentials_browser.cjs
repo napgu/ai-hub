@@ -100,7 +100,7 @@ async function open(browser, viewport, {verified = true} = {}) {
   await page.goto(`${origin}/#upstream-accounts`);
   await page.evaluate((value) => { window.open = () => null; bindUI(); initializeDateFilters(); renderState(value); },
     {user: {id: "owner", username: "owner", display_name: "团队管理员", role: "owner", status: "active"}, recently_verified: verified,
-      recent_verification_required: true, login_methods: {password: true}, devices: [], projects: [], api_keys: [], passkeys: []});
+      recent_verification_required: true, login_methods: {password: true}, projects: [], api_keys: [], passkeys: []});
   await page.locator(".upstream-account-card", {hasText: "主力 Plus"}).waitFor();
   return {page, errors, writes, world};
 }

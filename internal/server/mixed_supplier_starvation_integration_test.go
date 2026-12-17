@@ -83,10 +83,6 @@ func runMixedSupplierOrdering(t *testing.T, path string, officialCount, status i
 	if err := s.store.SyncModelAccessCatalog(ctx, s.config.UsagePricing.ManageableModelNames()); err != nil {
 		t.Fatal(err)
 	}
-	device, err := s.store.CreateDevice(ctx, store.CreateDeviceParams{UserID: member.ID, Name: "caller"})
-	if err != nil {
-		t.Fatal(err)
-	}
 	key, err := security.GenerateAPIKey()
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +95,7 @@ func runMixedSupplierOrdering(t *testing.T, path string, officialCount, status i
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.store.CreateAPIKey(ctx, store.CreateAPIKeyParams{UserID: member.ID, DeviceID: device.ID, Name: "caller",
+	if _, err := s.store.CreateAPIKey(ctx, store.CreateAPIKeyParams{UserID: member.ID, Name: "caller",
 		PublicID: key.PublicID, KeyPrefix: key.Prefix, KeyHash: hash[:], SecretCiphertext: keyCipher, ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}

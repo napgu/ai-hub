@@ -20,7 +20,7 @@ const hour = 60 * 60 * 1000;
 const at = (offset) => new Date(now + offset).toISOString();
 const owner = {id: "owner", username: "owner", display_name: "团队管理员", role: "owner", status: "active"};
 const member = {id: "alice", username: "alice", display_name: "Alice", role: "member", status: "active"};
-const initial = (user) => ({user, recently_verified: true, login_methods: {password: true}, devices: [], projects: [], api_keys: [], passkeys: []});
+const initial = (user) => ({user, recently_verified: true, login_methods: {password: true}, projects: [], api_keys: [], passkeys: []});
 
 const group = {id: "research", name: "研究组", period: "month", custom_days: 0, limit_usd: "100.000000000000", used_usd: "62.400000000000",
   remaining_usd: "37.600000000000", member_limit_usd: "40.000000000000", member_count: 4, period_count: 0, current_period_number: 2, expires_at: null,
@@ -72,7 +72,7 @@ const usageModels = {from: at(-24 * hour), until: at(1000), generated_at: at(100
 const usageRequests = Array.from({length: 4}, (_, index) => ({request_id: `req-${index}`, requested_at: at(-index * 17 * 60 * 1000),
   model: ["gpt-5.6", "claude-sonnet-5", "gpt-5.6-mini", "gemini-3-pro"][index], state: "completed", http_status: 200,
   original_cost_usd: usageModels.models[index].original_cost_usd, charged_usd: usageModels.models[index].charged_usd,
-  input_tokens: 1200 * (index + 1), output_tokens: 300, device_id: "", api_key_id: "", key_prefix: "cgk_v1_demo"}));
+  input_tokens: 1200 * (index + 1), output_tokens: 300, api_key_id: "", key_prefix: "cgk_v1_demo"}));
 
 const periodRefs = [{id: "period-2", starts_at: group.period_starts_at, ends_at: group.period_ends_at},
   {id: "period-1", starts_at: "2026-10-01T00:00:00Z", ends_at: "2026-11-01T00:00:00Z"}];

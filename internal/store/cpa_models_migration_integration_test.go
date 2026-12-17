@@ -122,7 +122,7 @@ func TestCPAV8ModelMigrationPostgresIntegration(t *testing.T) {
 	if err := s.SyncModelAccessCatalog(ctx, models); err != nil {
 		t.Fatal(err)
 	}
-	user, device, key := legacyBillingPrincipal(t, ctx, s, "cpa-migration")
+	user, key := legacyBillingPrincipal(t, ctx, s, "cpa-migration")
 	disabled := legacyIntegrationUser(t, ctx, s, "cpa-migration-disabled", UserRoleMember)
 	if err := s.DisableUser(ctx, disabled.ID, time.Now().UTC()); err != nil {
 		t.Fatal(err)
@@ -152,7 +152,7 @@ func TestCPAV8ModelMigrationPostgresIntegration(t *testing.T) {
 	}
 	requestID := "cpa-migration-historical-reservation"
 	billingIntegrationFundingLayerSchema(t, ctx, s)
-	params := billingIntegrationAdmission(user, device, key, requestID, now)
+	params := billingIntegrationAdmission(user, key, requestID, now)
 	params.Usage.Model = retiredModel
 	params.Usage.PricingRuleVersion = config.PricingSchemaV2
 	params.Usage.RequestedServiceTier = "default"
@@ -172,7 +172,7 @@ func TestCPAV8ModelMigrationPostgresIntegration(t *testing.T) {
 		PricingSnapshot: billingIntegrationV2Snapshot(t, retiredModel, rule),
 		CacheWriteMode:  config.CacheWriteIncludedInInput, RequestedServiceTier: "default", Now: now,
 	}
-	if _, err := s.AdmitRequest(ctx, params); err != nil {
+	if err := billingIntegrationAdmit(t, ctx, s, params); err != nil {
 		t.Fatal(err)
 	}
 	readProtected := func() string {

@@ -42,7 +42,7 @@ func TestGroupRemoveAllPostgresIntegration(t *testing.T) {
 
 	t.Run("preserves accounts usage other groups and in-flight funding", func(t *testing.T) {
 		group, other := create("Clear with history"), create("Unaffected group")
-		user, device, key := billingIntegrationPrincipal(t, ctx, s, "remove-all-history")
+		user, key := billingIntegrationPrincipal(t, ctx, s, "remove-all-history")
 		billingIntegrationFundingAccount(t, ctx, s)
 		outsider := globalUsageIntegrationUser(t, ctx, s, "remove-all-outsider", UserRoleMember)
 		add(group, user.ID)
@@ -50,11 +50,11 @@ func TestGroupRemoveAllPostgresIntegration(t *testing.T) {
 		if _, err := s.AdjustUserBalance(ctx, AdjustUserBalanceParams{BillingWriteParams: write(), UserID: user.ID, USDAmount: "5"}); err != nil {
 			t.Fatal(err)
 		}
-		billingIntegrationReserveAndComplete(t, ctx, s, user, device, key, "remove-all-paid-history", now, 2_000_000, "1", "billing-priced-model")
+		billingIntegrationReserveAndComplete(t, ctx, s, user, key, "remove-all-paid-history", now, 2_000_000, "1", "billing-priced-model")
 		if _, err := s.SettleBilling(ctx, "remove-all-paid-history", now); err != nil {
 			t.Fatal(err)
 		}
-		billingIntegrationReserveAndComplete(t, ctx, s, user, device, key, "remove-all-in-flight", now, 3_000_000, "1", "billing-priced-model")
+		billingIntegrationReserveAndComplete(t, ctx, s, user, key, "remove-all-in-flight", now, 3_000_000, "1", "billing-priced-model")
 		params := clear(group)
 		result, err := s.SetGroupMembers(ctx, params)
 		if err != nil || result.MemberCount != 0 || result.Members == nil || len(result.Members) != 0 ||

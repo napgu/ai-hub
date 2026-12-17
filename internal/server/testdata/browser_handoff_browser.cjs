@@ -11,8 +11,7 @@ const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const origin = "http://127.0.0.1:8765";
 const initial = () => ({user: {id: "member", username: "lin", display_name: "林同学", role: "member", status: "active"},
   browser_client_enabled: true, recently_verified: true, login_methods: {password: true}, passkeys: [], projects: [],
-  devices: [{id: "device", name: "开发工作站", status: "active", created_at: "2026-09-01"}],
-  api_keys: [{id: "key", device_id: "device", name: "网页开发密钥", key_prefix: "gw_synthetic", status: "active", secret_available: true, expires_at: "2099-01-01"}]});
+  api_keys: [{id: "key", name: "网页开发密钥", key_prefix: "gw_synthetic", status: "active", secret_available: true, expires_at: "2099-01-01"}]});
 async function main() {
   const browser = await chromium.launch({headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});
   try {
@@ -31,16 +30,12 @@ async function main() {
         if (url.pathname === "/static/theme.js") return send(fs.readFileSync(path.join(assets, "theme.js"), "utf8"), 200, "application/javascript");
         if (url.pathname === "/static/favicon.svg") return send(fs.readFileSync(path.join(assets, "favicon.svg"), "utf8"), 200, "image/svg+xml");
         if (url.pathname === "/admin/state") return send(state);
-        if (url.pathname === "/admin/devices") {
-          const body = route.request().postDataJSON();
-          const device = {id: "created-device", name: body.name, status: "active", created_at: new Date().toISOString()}; state.devices.push(device); return send(device, 201);
-        }
         if (url.pathname === "/admin/api-keys") {
           creates++;
           const body = route.request().postDataJSON();
-          assert.equal(body.name, "网页工作台"); assert.equal(body.expires_days, 90); assert.deepEqual(body.models, []);
-          state.api_keys.push({id: "created-key", device_id: body.device_id, name: body.name, key_prefix: "gw_created", status: "active", secret_available: true, expires_at: "2099-01-01"});
-          return send({id: "created-key", api_key: "synthetic_secret", prefix: "gw_created", expires_at: "2099-01-01"}, 201);
+          assert.deepEqual(body, {name: "网页工作台", expires_days: 0, model_scope: "unrestricted", models: []});
+          state.api_keys.push({id: "created-key", name: body.name, key_prefix: "gw_created", status: "active", secret_available: true, expires_at: null});
+          return send({id: "created-key", api_key: "synthetic_secret", prefix: "gw_created", expires_at: null}, 201);
         }
         if (url.pathname === "/admin/browser-handoffs") {
           signs++;
@@ -63,7 +58,7 @@ async function main() {
       await page.waitForFunction(() => browserHandoffDraft?.resourcesReady && !browserHandoffDraft.busy);
       assert.equal(await page.locator("#browser-handoff-dialog").isVisible(), true);
       await page.keyboard.press("Escape");
-      state = {...initial(), devices: [], api_keys: [], recently_verified: false};
+      state = {...initial(), api_keys: [], recently_verified: false};
       await page.evaluate((value) => {renderState(value); location.hash = "overview";}, state);
       await open(); await page.locator("#browser-handoff-submit").click();
       await page.locator("#reauth-dialog").waitFor({state: "visible"});
@@ -74,7 +69,7 @@ async function main() {
       state.recently_verified = true;
       await page.locator("#browser-handoff-refresh").click(); await page.waitForFunction(() => !browserHandoffDraft?.busy);
       assert.equal(await page.locator("#browser-handoff-name").inputValue(), "网页工作台");
-      assert.match(await page.locator("#browser-handoff-device-help").textContent(), /自动创建设备/);
+      assert.equal(await page.locator("#browser-handoff-days").inputValue(), "0");
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `page fits ${width}`);
       assert.equal(await page.locator("#browser-handoff-dialog").evaluate((node) => node.scrollWidth <= node.clientWidth), true, `dialog fits ${width}`);
       if (process.env.SCREENSHOT_DIR) {
@@ -90,7 +85,7 @@ async function main() {
       assert.equal(creates, 1); assert.equal(signs, 2); assert.deepEqual(errors, []);
       await page.close();
     }
-    console.log("Gateway handoff desktop/mobile passed: shared entries, metadata, defaults, reauth cancellation, device/key creation, issuance retry, same-tab navigation, no overflow.");
+    console.log("Gateway handoff desktop/mobile passed: shared entries, metadata, defaults, reauth cancellation, direct key creation, issuance retry, same-tab navigation, no overflow.");
   } finally { await browser.close(); }
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; });

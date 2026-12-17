@@ -88,7 +88,7 @@ func writeUsageCSV(w http.ResponseWriter, requests []store.UsageRequest, owner b
 	w.Header().Set("Cache-Control", "no-store")
 	writer := csv.NewWriter(w)
 	header := []string{
-		"request_id", "user_id", "device_id", "key_prefix", "project_id", "requested_model", "model",
+		"request_id", "user_id", "key_prefix", "project_id", "requested_model", "model",
 		"requested_service_tier", "actual_service_tier", "pricing_service_tier", "context_class",
 		"pricing_rule_version", "pricing_fallback_reason", "endpoint",
 		"state", "http_status", "error_code", "requested_at", "ttft_ms", "duration_ms",
@@ -103,7 +103,7 @@ func writeUsageCSV(w http.ResponseWriter, requests []store.UsageRequest, owner b
 	_ = writer.Write(header)
 	for _, request := range requests {
 		row := []string{
-			request.RequestID, request.UserID, request.DeviceID, request.KeyPrefix, stringPointer(request.ProjectID),
+			request.RequestID, request.UserID, request.KeyPrefix, stringPointer(request.ProjectID),
 			stringPointer(request.RequestedModel), request.Model,
 			stringPointer(request.RequestedServiceTier), stringPointer(request.ActualServiceTier),
 			stringPointer(request.PricingServiceTier), stringPointer(request.ContextClass),
@@ -133,6 +133,9 @@ func writeUsageCSV(w http.ResponseWriter, requests []store.UsageRequest, owner b
 
 func (s *Server) usageFilter(r *http.Request) (store.UsageFilter, error) {
 	query := r.URL.Query()
+	if query.Has("device_id") {
+		return store.UsageFilter{}, errors.New("device filtering is no longer supported")
+	}
 	until := time.Now().UTC().Add(time.Second)
 	from := until.Add(-7 * 24 * time.Hour)
 	var err error
@@ -158,7 +161,7 @@ func (s *Server) usageFilter(r *http.Request) (store.UsageFilter, error) {
 	}
 	filter := store.UsageFilter{
 		From: &from, Until: &until, UserID: userID,
-		DeviceID: query.Get("device_id"), APIKeyID: query.Get("api_key_id"),
+		APIKeyID:  query.Get("api_key_id"),
 		ProjectID: query.Get("project_id"), Model: query.Get("model"), State: query.Get("state"),
 		Limit: 500,
 	}

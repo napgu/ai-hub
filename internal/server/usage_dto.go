@@ -16,7 +16,6 @@ type usageRequestDTO struct {
 	ID                      int64
 	RequestID               string
 	UserID                  string
-	DeviceID                string
 	APIKeyID                string
 	KeyPrefix               string
 	ProjectID               *string
@@ -77,7 +76,6 @@ func personalUsageDTO(row store.UsageRequest) usageRequestDTO {
 		ID:                      row.ID,
 		RequestID:               row.RequestID,
 		UserID:                  row.UserID,
-		DeviceID:                row.DeviceID,
 		APIKeyID:                row.APIKeyID,
 		KeyPrefix:               row.KeyPrefix,
 		ProjectID:               row.ProjectID,

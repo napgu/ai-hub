@@ -11,7 +11,7 @@ const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../..
 const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const initialState = {user: {id: "owner", username: "owner", display_name: "团队管理员", role: "owner", status: "active"},
-  recently_verified: true, login_methods: {password: true}, devices: [], projects: [], api_keys: [], passkeys: []};
+  recently_verified: true, login_methods: {password: true}, projects: [], api_keys: [], passkeys: []};
 const cutoff = "2026-06-24T00:00:00Z";
 const report = {retention_days: 90, cutoff,
   delete_counts: {usage_requests: 12408, billing_ledger_entries: 12317, billing_operations: 82, billing_charge_allocations: 12408, usage_daily: 450, audit_events: 82, marketplace_sales: 6},

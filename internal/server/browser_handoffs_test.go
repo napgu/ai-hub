@@ -147,9 +147,6 @@ func TestBrowserHandoffRejectsInvalidReferencesAtIssueAndExchange(t *testing.T) 
 		"key ownership":      func(r *browserHandoffTestRepository) { r.key.UserID = "other" },
 		"key missing":        func(r *browserHandoffTestRepository) { r.key.ID = "other" },
 		"secret unavailable": func(r *browserHandoffTestRepository) { r.key.SecretAvailable = false },
-		"device disabled":    func(r *browserHandoffTestRepository) { r.device.Status = store.StatusDisabled },
-		"device ownership":   func(r *browserHandoffTestRepository) { r.device.UserID = "other" },
-		"device mismatch":    func(r *browserHandoffTestRepository) { r.device.ID = "other" },
 		"secret ownership":   func(r *browserHandoffTestRepository) { r.secret.UserID = "other" },
 		"secret ID":          func(r *browserHandoffTestRepository) { r.secret.ID = "other" },
 		"secret prefix":      func(r *browserHandoffTestRepository) { r.secret.KeyPrefix = "other" },
@@ -305,7 +302,6 @@ type browserHandoffTestRepository struct {
 	session store.Session
 	user    store.User
 	key     store.APIKey
-	device  store.Device
 	secret  store.APIKeySecret
 	err     error
 }
@@ -315,9 +311,6 @@ func (r *browserHandoffTestRepository) GetActiveSessionByID(context.Context, str
 }
 func (r *browserHandoffTestRepository) GetUser(context.Context, string) (store.User, error) {
 	return r.user, r.err
-}
-func (r *browserHandoffTestRepository) GetDevice(context.Context, string, string) (store.Device, error) {
-	return r.device, r.err
 }
 func (r *browserHandoffTestRepository) GetAPIKey(context.Context, string, string) (store.APIKey, error) {
 	return r.key, r.err
@@ -342,7 +335,6 @@ func newBrowserHandoffTestServer(t *testing.T) (*Server, *browserHandoffTestRepo
 	}
 	userID := "00000000-0000-4000-8000-000000000001"
 	keyID := "00000000-0000-4000-8000-000000000002"
-	deviceID := "00000000-0000-4000-8000-000000000003"
 	ciphertext, err := security.EncryptAPIKeySecret(encryption, userID, generated.PublicID, generated.Token)
 	if err != nil {
 		t.Fatal(err)
@@ -350,8 +342,7 @@ func newBrowserHandoffTestServer(t *testing.T) (*Server, *browserHandoffTestRepo
 	repo := &browserHandoffTestRepository{
 		user:    store.User{ID: userID, Status: store.StatusActive},
 		session: store.Session{ID: "00000000-0000-4000-8000-000000000004", UserID: userID, IdleExpiresAt: now.Add(time.Hour), AbsoluteExpiresAt: now.Add(time.Hour), RecentlyVerifiedAt: &verified},
-		key:     store.APIKey{ID: keyID, UserID: userID, DeviceID: deviceID, PublicID: generated.PublicID, KeyPrefix: generated.Prefix, KeyHash: digest[:], Status: store.StatusActive, ExpiresAt: now.Add(time.Hour), SecretAvailable: true},
-		device:  store.Device{ID: deviceID, UserID: userID, Status: store.StatusActive},
+		key:     store.APIKey{ID: keyID, UserID: userID, PublicID: generated.PublicID, KeyPrefix: generated.Prefix, KeyHash: digest[:], Status: store.StatusActive, ExpiresAt: now.Add(time.Hour), SecretAvailable: true},
 		secret:  store.APIKeySecret{ID: keyID, UserID: userID, PublicID: generated.PublicID, KeyPrefix: generated.Prefix, KeyHash: digest[:], SecretCiphertext: ciphertext},
 	}
 	browserURL, _ := url.Parse("https://ai.example.test/workbench")

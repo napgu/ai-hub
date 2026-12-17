@@ -209,7 +209,7 @@ func TestModelPriceStructureConflictAdmissionPostgresIntegration(t *testing.T) {
 			defer cancel()
 			s := informationIntegrationStore(t, ctx)
 			now := time.Now().UTC().Truncate(time.Microsecond)
-			user, device, key := billingIntegrationPrincipal(t, ctx, s, "shape-conflict")
+			user, key := billingIntegrationPrincipal(t, ctx, s, "shape-conflict")
 			if _, err := s.AdjustUserBalance(ctx, AdjustUserBalanceParams{BillingWriteParams: billingIntegrationWrite(t, user.ID, "fund conflict regression", now), UserID: user.ID, USDAmount: "10"}); err != nil {
 				t.Fatal(err)
 			}
@@ -225,7 +225,7 @@ func TestModelPriceStructureConflictAdmissionPostgresIntegration(t *testing.T) {
 			changed.Models[model] = rule
 			assertConflict := func(request string, pricing config.UsagePricing) {
 				t.Helper()
-				params := modelPriceAcceptanceAdmission(t, user, device, key, model, request, pricing, now)
+				params := modelPriceAcceptanceAdmission(t, user, key, model, request, pricing, now)
 				if _, err := s.AdmitRequest(ctx, params); !errors.Is(err, ErrConflict) {
 					t.Fatalf("changed %s did not block admission: %v", name, err)
 				}
@@ -260,7 +260,7 @@ func TestModelPriceStructureConflictAdmissionPostgresIntegration(t *testing.T) {
 			}
 			assertAdmission := func(request string, pricing config.UsagePricing, want string) {
 				t.Helper()
-				admitted, err := s.AdmitRequest(ctx, modelPriceAcceptanceAdmission(t, user, device, key, model, request, pricing, now))
+				admitted, err := s.AdmitRequest(ctx, modelPriceAcceptanceAdmission(t, user, key, model, request, pricing, now))
 				if err != nil || admitted.Billing == nil {
 					t.Fatalf("admission after resolving structure: %+v %v", admitted, err)
 				}

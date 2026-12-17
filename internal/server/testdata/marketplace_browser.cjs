@@ -104,7 +104,7 @@ async function dashboard(browser, viewport, user, hash, handler) {
   });
   await page.goto(`${origin}/#${hash}`);
   await page.evaluate(value => {window.open = () => null; bindUI(); initializeDateFilters(); renderState(value);},
-    {user, recently_verified: true, marketplace: marketplaceFor(user), devices: [], projects: [], api_keys: [], passkeys: []});
+    {user, recently_verified: true, marketplace: marketplaceFor(user), projects: [], api_keys: [], passkeys: []});
   return {page, errors};
 }
 

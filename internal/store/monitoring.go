@@ -10,7 +10,7 @@ import (
 
 // MonitoringRequest is the intentionally small, owner-facing view of a
 // request used by the request monitor.  Unlike UsageRequest it does not carry
-// API-key, device, token, or pricing metadata: the monitor only needs enough
+// API-key, token, or pricing metadata: the monitor only needs enough
 // information to identify a request and its current outcome.
 //
 // UpstreamAccountID is nullable for requests that have not received an

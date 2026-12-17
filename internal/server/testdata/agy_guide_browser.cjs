@@ -13,8 +13,7 @@ const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const origin = "https://gateway.example.test";
 const initialState = {
   user: {id: "member", username: "lin", display_name: "林同学", role: "member", status: "active"},
-  recently_verified: true, login_methods: {password: true},
-  devices: [{id: "device", name: "工作电脑", status: "active"}], projects: [],
+  recently_verified: true, login_methods: {password: true}, projects: [],
   api_keys: [{id: "key", name: "Gemini", key_prefix: "cgk_v1_example", status: "active", model_allowlist: ["gemini-3.8-flash-high"]}],
   passkeys: [],
 };

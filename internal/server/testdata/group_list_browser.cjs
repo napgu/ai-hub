@@ -13,7 +13,7 @@ const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const origin = "http://127.0.0.1:8765";
 const initialState = {user: {id: "owner", username: "owner", display_name: "团队管理员", role: "owner", status: "active"},
-  recently_verified: true, login_methods: {password: true}, devices: [], projects: [], api_keys: [], passkeys: []};
+  recently_verified: true, login_methods: {password: true}, projects: [], api_keys: [], passkeys: []};
 const base = {period: "month", custom_days: 0, limit_usd: "100.000000000000", used_usd: "20.000000000000", remaining_usd: "80.000000000000",
   member_limit_usd: null, member_count: 0, period_count: 0, current_period_number: 1, expires_at: null, model_ids: ["gpt-5.6"],
   starts_at: "2026-09-01T08:00:00Z", period_starts_at: "2026-09-01T08:00:00Z", period_ends_at: "2026-10-02T08:00:00Z"};

@@ -17,8 +17,8 @@
 
 账号恢复可选择新增 Passkey 或设置新密码。恢复会撤销旧会话、轮换恢复码，但保留未被选择替换的现有登录方式；API Key 不会自动停用或删除。
 
-面向单台公网 VPS、单个订阅者自有设备的 Codex Responses 网关。它在本地
-Codex CLI 与内部 Codex 兼容层之间增加设备级 API Key、项目归属、持久化限额、
+面向单台公网 VPS、单个订阅者自有客户端的 Codex Responses 网关。它在本地
+Codex CLI 与内部 Codex 兼容层之间增加 API Key、项目归属、持久化限额、
 纯元数据统计、Passkey 身份管理和安全审计。
 
 > [!WARNING]
@@ -33,7 +33,7 @@ Codex 的文件读取、命令执行和代码修改仍发生在客户端本地�
 
 ```text
 本地 Codex CLI
-      │ HTTPS + 每设备 API Key
+      │ HTTPS + API Key
       ▼
 Cloudflare Edge
       │ Cloudflare Tunnel；服务器无 80/443 入站
@@ -94,16 +94,17 @@ sidecar，不进入数据库或备份。
 - 可发现 Passkey 登录、多 Passkey、WebAuthn RP/Origin 校验及 challenge 防重放。
 - Owner 和成员可在“账号管理”开启[敏感操作二次验证](docs/profile.md#敏感操作二次验证)。
   **新账号和升级后的已有账号均默认关闭，包括 Owner。** 建议 Owner 升级后立即开启。
-  开启后，创建或查看 API Key、管理邀请、修改用户名等敏感操作及关闭开关都要求当前会话在 5 分钟内验证过身份。
+  开启后，创建、查看或修改 API Key 有效期、管理邀请、修改用户名等敏感操作及关闭开关
+  都要求当前会话在 5 分钟内验证过身份。
 - 每批生成 10 个一次性恢复码；Owner 可签发恢复邀请。
 - Owner 与普通会员可在“账号管理”修改[个人资料](docs/profile.md)。改名后旧名立即释放。SSO 新账号开通时自选用户名和显示名称。
 - 服务端随机会话，12 小时空闲和 7 天绝对过期；Cookie 使用 `Secure`、
   `HttpOnly`、`SameSite=Strict`。
-- 设备 Key 格式为 `cgk_v1_<public-id>_<256-bit-secret>`；数据库保存用于认证的
+- API Key 格式为 `cgk_v1_<public-id>_<256-bit-secret>`；数据库保存用于认证的
   peppered HMAC-SHA256，新创建 Key 还以独立密钥进行版本化 AES-256-GCM 加密，
   因而可再次查看。迁移前 Key 没有密文，仍可使用但无法查看原值。
-- 每个 Key 必须绑定用户和设备，可设置默认项目、到期时间、模型白名单和独立
-  限额；默认 90 天，最长 365 天。
+- 每个 Key 绑定用户，可设置模型白名单和独立限额，也可选择默认项目；项目可以
+  未分配。Key 默认无限期有效（`expires_days: 0`），之后可修改有效期；有限期限最长 365 天。
 
 ### 代理接口
 
@@ -196,7 +197,7 @@ lease，客户端断开会取消上游请求并释放租约，异常退出的遗
 `validate-compose.sh` 会检查。
 
 Token 总量按 input + output 结算；cached input、cache write 和 reasoning 是细分
-指标，不重复计入总量。管理界面可按时间、用户、设备、Key、项目、模型和状态
+指标，不重复计入总量。管理界面可按时间、用户、Key、项目、模型和状态
 过滤，展示请求数、Token、原价、实际扣款、缓存率、缓存写入量、错误率、p95 TTFT/耗时，
 并导出 CSV；实际扣款来自筛选区间内已结算的 `usage_charge` ledger。“使用统计”页
 默认显示最近 24 小时各模型的原价、实际扣款、请求数与 Token（按扣款占比的彩色线形图
@@ -214,7 +215,7 @@ CSV 使用最近一次成功查询的条件，在下载时重新读取，期间�
 **Codex 联网搜索按成功的 HTTP 请求计价，默认 0 USD/次。** Owner 可在“模型定价 → Alpha Search 联网搜索”
 填写单价和操作原因。单价允许为 0，最多 12 位小数，保存后只对新请求生效。一次请求含多个搜索操作
 也只计一次，失败和取消不收取搜索费。搜索不按 Token 计价，不乘模型倍率。付费时沿用目标模型的
-资金来源、账号池、自用规则和订阅渠道倍率。免费时无需正余额，仍校验设备 Key、模型和账号权限，
+资金来源、账号池、自用规则和订阅渠道倍率。免费时无需正余额，仍校验 API Key、模型和账号权限，
 并计入 RPM、每日请求数和并发。使用明细单独标记为 `alpha.search`。
 
 启用 `SUPPLIERS_ENABLED=true` 后，已配置相应模型的 [Codex API Key 供应商](docs/model-suppliers.md)
@@ -493,7 +494,7 @@ Ultrafast、税费或基础设施成本。Gemini 使用对应 API 家族的 Stan
 ### 已实现
 
 - Go Gateway、PostgreSQL schema 与嵌入式校验迁移。
-- 中文管理界面、Passkey 邀请/登录/恢复、多设备/项目/API Key 与 Owner 模型权限管理。
+- 中文管理界面、Passkey 邀请/登录/恢复、项目/API Key 与 Owner 模型权限管理。
 - Responses、compact、models 固定代理，普通响应和 SSE usage/TTFT 解析。
 - PostgreSQL 原子 RPM、并发、每日请求配额及长流 lease 续期。
 - usage 日/月聚合、精确筛选、CSV、审计、配额及上游告警。
@@ -748,7 +749,7 @@ Codex Team、Plus 和 Pro 目录中的 `gpt-6.3-astra` 继续支持 Standard 和
 
 命令只在 SSH 终端显示一次 24 小时有效的初始化链接；令牌位于 URL fragment，
 不会作为 query string 进入代理日志。Owner 注册 Passkey 并离线保存恢复码后，
-即可在管理界面创建设备、项目和 API Key。
+即可在管理界面创建项目和 API Key。
 
 完整上线、设备登录、备份、恢复与升级流程见
 [部署与运维手册](docs/operations.md)。
@@ -769,17 +770,17 @@ Gateway；登录后的生成冒烟会等待 Gateway 就绪。回调或数据库�
 
 ## 客户端配置
 
-新用户可直接从概览添加设备、创建 API Key，并选择所用客户端的配置指南。
+新用户可直接从概览创建 API Key，并选择所用客户端的配置指南。
 发送测试消息后刷新概览。若最近有失败记录，点击“查看调用记录”可定位到对应
 Key 的近 7 天记录。进入新页面时从顶部开始，浏览器后退或前进会恢复原阅读位置。
 
-接入完成要求有未过期、已启用且绑定活跃设备的 Key，并能在该 Key 的请求明细或
+接入完成要求有未过期且已启用的 Key，并能在该 Key 的请求明细或
 日汇总中查到成功调用。仅计入无错误的 HTTP 2xx 已完成请求（含降级成功），
-列出模型、统计令牌和独立搜索不计入。停用设备、Key 过期或清除全部相关记录后，可能再次
+列出模型、统计令牌和独立搜索不计入。停用 Key、Key 过期或清除全部相关记录后，可能再次
 显示接入引导。
 
-“设备与 API Keys”直接展示 Key 的状态和到期时间，展开详情可查看设备、默认项目、
-模型范围和最后使用时间。管理界面“使用指导”默认展示 OpenCode 快速配置，可切换
+“API Keys”直接展示 Key 的状态和到期时间，展开详情可查看默认项目、模型范围和
+最后使用时间。管理界面“使用指导”默认展示 OpenCode 快速配置，可切换
 手动配置，并按浏览器平台选择 Windows、macOS 或 Linux。
 切换客户端和刷新数据时会保留本页的系统选择。Windows 下提供桌面端官方下载与配置脚本。
 选择 Plan 规划和 Build 写代码的模型后下载脚本，在 Windows PowerShell 运行并输入
@@ -793,7 +794,7 @@ macOS、Linux 的安装、配置和启动步骤。Codex 有 CLI、桌面端和 I
 Win+R，输入 `cmd` 打开命令提示符。Codex 使用 `npm install -g @openai/codex`，Claude
 Code 和 agy 使用页面列出的官方 Windows CMD 或 macOS / Linux 安装命令。
 
-每台设备创建独立 API Key，需要区分项目时设置 Key 的默认项目。复制所选客户端的
+为每个客户端或用途创建独立 API Key，需要区分项目时设置 Key 的默认项目。复制所选客户端的
 一键配置命令，在终端提示后输入 Key。命令使用当前部署地址，通过 Node.js 处理中文
 路径与 UTF-8，修改配置前备份并保留无关设置。Key 不进入复制命令、命令历史或网页存储。
 

@@ -6,8 +6,7 @@ const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const assets = path.join(__dirname, "../assets");
 const session = {
-  user: {id: "member", username: "member", display_name: "测试成员", role: "member"},
-  devices: [{id: "device", name: "工作电脑", status: "active"}], recently_verified: true,
+  user: {id: "member", username: "member", display_name: "测试成员", role: "member"}, recently_verified: true,
 };
 const models = [
   {group: "GPT", id: "gpt-6.2-astra"}, {group: "GPT", id: "gpt-6.2-sol"},

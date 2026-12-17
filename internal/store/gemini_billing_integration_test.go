@@ -75,7 +75,7 @@ func TestGeminiBillingPostgresIntegration(t *testing.T) {
 			if err := repository.SyncModelAccessCatalog(ctx, []string{model}); err != nil {
 				t.Fatal(err)
 			}
-			user, device, key := billingIntegrationPrincipal(t, ctx, repository, "gemini-"+tc.name+"-"+suffix)
+			user, key := billingIntegrationPrincipal(t, ctx, repository, "gemini-"+tc.name+"-"+suffix)
 			if _, err := repository.SetUserModelAccess(ctx, SetUserModelAccessParams{
 				ModelAccessWriteParams: ModelAccessWriteParams{ActorUserID: actor.ID, Reason: "authorize Gemini billing regression", At: time.Now().UTC()},
 				Model:                  model, Enabled: true, Scope: ModelAccessScopeSelected, UserIDs: []string{user.ID},
@@ -89,7 +89,7 @@ func TestGeminiBillingPostgresIntegration(t *testing.T) {
 				t.Fatal(err)
 			}
 			requestID := billingIntegrationRequestID(suffix, "gemini-"+tc.name, 1)
-			params := billingIntegrationAdmission(user, device, key, requestID, now.Add(time.Second))
+			params := billingIntegrationAdmission(user, key, requestID, now.Add(time.Second))
 			params.Usage.Model = model
 			params.Usage.Endpoint = tc.endpoint
 			params.Usage.RequestedServiceTier = "default"

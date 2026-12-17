@@ -12,7 +12,7 @@ const origin = "http://127.0.0.1:8765";
 const owner = {id: "owner", username: "owner", display_name: "团队管理员", role: "owner", status: "active"};
 const member = {id: "member", username: "water5_0123456789abcdef0123456789abcdef", display_name: "吾水阁用户", role: "member", status: "active"};
 const snapshot = (user, recent = false) => ({user: {...user}, recently_verified: recent, recent_verification_required: false,
-  login_methods: {password: true, passkey: false, oidc: false}, passkeys: [], devices: [], projects: [], api_keys: [],
+  login_methods: {password: true, passkey: false, oidc: false}, passkeys: [], projects: [], api_keys: [],
   external_identity: {enabled: true, linked: false}});
 const waitUntil = async (test) => {
   const deadline = Date.now() + 10000;

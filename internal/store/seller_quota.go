@@ -36,11 +36,8 @@ func saveSellerQuotaSettingTx(ctx context.Context, tx *sql.Tx, seller string, pl
 			return mapDBError("check seller quota identity", err)
 		}
 		if !exists {
-			_, err := tx.ExecContext(ctx, `WITH device AS (
-				INSERT INTO devices(user_id,name) VALUES ($1,'套餐回环 · ' || left(gen_random_uuid()::text,8))
-				RETURNING id,user_id)
-				INSERT INTO api_key_history(id,user_id,device_id,key_prefix,created_at)
-				SELECT gen_random_uuid(),user_id,id,'plan-quota',now() FROM device`, seller)
+			_, err := tx.ExecContext(ctx, `INSERT INTO api_key_history(id,user_id,key_prefix,created_at)
+				VALUES (gen_random_uuid(),$1,'plan-quota',now())`, seller)
 			if err != nil {
 				return mapDBError("create seller quota identity", err)
 			}
@@ -63,16 +60,15 @@ func saveSellerQuotaSettingTx(ctx context.Context, tx *sql.Tx, seller string, pl
 // settings changed since admission. HTTP headers never select this identity.
 func (s *Store) SellerQuotaKey(ctx context.Context, buyer, subscription, account string) (APIKey, error) {
 	var key APIKey
-	err := s.db.QueryRowContext(ctx, `SELECT h.id,h.key_prefix,h.user_id,h.device_id,u.status,d.status
+	err := s.db.QueryRowContext(ctx, `SELECT h.id,h.key_prefix,h.user_id,u.status
 		FROM billing_subscriptions sub JOIN billing_plans p ON p.id=sub.source_plan_id
 		JOIN users u ON u.id=p.seller_user_id
 		JOIN upstream_accounts a ON a.owner_user_id=u.id AND a.provider=$4 AND a.credential_kind='plan_quota'
 		JOIN api_key_history h ON h.user_id=u.id AND h.key_prefix='plan-quota'
-		JOIN devices d ON d.id=h.device_id AND d.user_id=h.user_id
 		WHERE sub.user_id=$1 AND sub.id=$2 AND a.id=$3 AND p.use_own_quota AND sub.enabled AND sub.charge_enabled
 		  AND sub.third_party_acknowledged_at IS NOT NULL AND (sub.expires_at IS NULL OR sub.expires_at>now())
 		  AND a.credential_removed_at IS NULL AND NOT a.admin_suspended AND `+marketplaceTenantSQL,
-		buyer, subscription, account, s.upstreamProviderName()).Scan(&key.ID, &key.KeyPrefix, &key.UserID, &key.DeviceID, &key.UserStatus, &key.DeviceStatus)
+		buyer, subscription, account, s.upstreamProviderName()).Scan(&key.ID, &key.KeyPrefix, &key.UserID, &key.UserStatus)
 	if errors.Is(err, sql.ErrNoRows) {
 		return APIKey{}, ErrNotFound
 	}
@@ -89,7 +85,6 @@ func (s *Store) SellerQuotaModels(ctx context.Context, buyer string) ([]string, 
         JOIN user_model_access access ON access.user_id=u.id AND access.enabled
         JOIN model_access_defaults catalog ON catalog.model=access.model AND catalog.catalog_active
         JOIN api_key_history h ON h.user_id=u.id AND h.key_prefix='plan-quota'
-        JOIN devices d ON d.id=h.device_id AND d.status='active'
         WHERE sub.user_id=$1 AND sub.enabled AND sub.charge_enabled AND sub.third_party_acknowledged_at IS NOT NULL
         AND (sub.expires_at IS NULL OR sub.expires_at>now()) AND `+marketplaceTenantSQL, buyer)
 	if err != nil {

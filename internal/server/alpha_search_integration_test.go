@@ -50,12 +50,8 @@ func newAlphaSearchHTTPFixture(t *testing.T) alphaSearchHTTPFixture {
 	if err := repo.SyncModelAccessCatalog(ctx, pricing.ManageableModelNames()); err != nil {
 		t.Fatal(err)
 	}
-	device, err := repo.CreateDevice(ctx, store.CreateDeviceParams{UserID: f.owner.ID, Name: "Codex"})
-	if err != nil {
-		t.Fatal(err)
-	}
 	key, err := repo.CreateAPIKey(ctx, store.CreateAPIKeyParams{
-		UserID: f.owner.ID, DeviceID: device.ID, Name: "Codex", ModelAllowlist: []string{searchTestModel},
+		UserID: f.owner.ID, Name: "Codex", ModelAllowlist: []string{searchTestModel},
 		PublicID: h.database.publicID, KeyPrefix: h.database.keyPrefix, KeyHash: h.database.keyHash,
 		SecretCiphertext: h.database.secretCiphertext, ExpiresAt: time.Now().Add(time.Hour),
 	})

@@ -11,7 +11,7 @@
 ## 范围和安全目标
 
 受保护资产包括 ChatGPT Plus/Pro OAuth/refresh token、Antigravity Keyring 中的
-订阅登录状态、设备 API Key、独立 API Key 加密密钥、Passkey 公钥与 challenge、
+订阅登录状态、API Key、独立 API Key 加密密钥、Passkey 公钥与 challenge、
 恢复码、会话、数据库凭证、配额数据和
 安全审计。提示词、源代码和
 模型回复属于高敏感瞬时数据：可以在转发内存或受限 tmpfs 中短暂存在，但不得
@@ -19,7 +19,7 @@
 “API Token 等价成本”也属于受限管理元数据，Member 只能查看自己的
 请求明细，只有 Owner 能查看全员汇总。
 
-部署假设平台账号（Owner 的上游账号）和所有受邀设备都由同一订阅者控制。若让其他真实用户
+部署假设平台账号（Owner 的上游账号）和所有受邀客户端都由同一订阅者控制。若让其他真实用户
 共用 Plus/Pro 凭证，本威胁模型和订阅边界不再成立，必须改为每人独立上游凭证或官方 Platform API。
 商城开关打开后，成员带来的账号不再满足这个假设，见下一节。
 

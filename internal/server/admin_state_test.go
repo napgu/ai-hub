@@ -18,18 +18,13 @@ func TestAdminStateDTOFieldWhitelist(t *testing.T) {
 			ID: "user-id", Username: "member", DisplayName: "Member", Role: store.UserRoleMember,
 			WebAuthnUserID: []byte("sensitive-user-handle"), Status: store.StatusActive,
 		},
-		[]store.Device{{
-			ID: "device-id", UserID: "sensitive-user-id", Name: "Laptop", Status: store.StatusActive,
-			CreatedAt: now,
-		}},
 		[]store.Project{{
 			ID: projectID, UserID: "sensitive-user-id", Slug: "demo", Name: "Demo",
 			Status: store.StatusActive, CreatedAt: now,
 		}},
 		[]store.APIKey{{
 			ID: "key-id", PublicID: "sensitive-public-id", KeyPrefix: "cgk_v1_demo",
-			KeyHash: []byte("sensitive-key-hash"), UserID: "sensitive-user-id", DeviceID: "device-id",
-			DefaultProjectID: &projectID, Name: "CLI", Status: store.StatusActive,
+			KeyHash: []byte("sensitive-key-hash"), UserID: "sensitive-user-id", DefaultProjectID: &projectID, Name: "CLI", Status: store.StatusActive,
 			ModelAllowlist: nil, CreatedAt: now, ExpiresAt: now.Add(24 * time.Hour), LastUsedAt: &lastUsed,
 			SecretAvailable: true, HasSuccessfulRequest: true,
 		}},
@@ -63,7 +58,7 @@ func TestAdminStateDTOFieldWhitelist(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertJSONKeys(t, document,
-		"api_keys", "browser_client_enabled", "devices", "external_identity", "login_methods", "marketplace", "passkeys", "projects", "promotions", "recent_verification_expires_at", "recent_verification_required", "recently_verified", "user",
+		"api_keys", "browser_client_enabled", "external_identity", "login_methods", "marketplace", "passkeys", "projects", "promotions", "recent_verification_expires_at", "recent_verification_required", "recently_verified", "user",
 	)
 	// The default is off for both roles.
 	if document["recent_verification_required"] != false {
@@ -72,7 +67,7 @@ func TestAdminStateDTOFieldWhitelist(t *testing.T) {
 	for _, role := range []string{store.UserRoleOwner, store.UserRoleMember} {
 		for _, enabled := range []bool{false, true} {
 			user := store.User{Role: role, RecentVerificationEnabled: enabled}
-			result := newAdminStateResponse(user, nil, nil, nil, nil, store.LoginMethods{}, false, nil)
+			result := newAdminStateResponse(user, nil, nil, nil, store.LoginMethods{}, false, nil)
 			if result.RecentVerificationRequired != enabled {
 				t.Fatalf("role=%s verification=%v, want %v", role, result.RecentVerificationRequired, enabled)
 			}
@@ -82,10 +77,9 @@ func TestAdminStateDTOFieldWhitelist(t *testing.T) {
 	assertJSONKeys(t, document["promotions"].(map[string]any))
 	assertJSONKeys(t, document["login_methods"].(map[string]any), "passkey", "password", "oidc")
 	assertJSONKeys(t, document["user"].(map[string]any), "display_name", "id", "role", "username")
-	assertJSONKeys(t, document["devices"].([]any)[0].(map[string]any), "created_at", "id", "last_seen_at", "name", "status")
 	assertJSONKeys(t, document["projects"].([]any)[0].(map[string]any), "created_at", "id", "name", "slug", "status")
 	assertJSONKeys(t, document["api_keys"].([]any)[0].(map[string]any),
-		"created_at", "default_project_id", "device_id", "expires_at", "has_successful_request", "id", "key_prefix", "last_used_at", "model_allowlist", "name", "secret_available", "status",
+		"created_at", "default_project_id", "expires_at", "has_successful_request", "id", "key_prefix", "last_used_at", "model_allowlist", "name", "secret_available", "status",
 	)
 	assertJSONKeys(t, document["passkeys"].([]any)[0].(map[string]any),
 		"backup_eligible", "backup_state", "created_at", "id", "last_used_at", "nickname",
@@ -102,19 +96,18 @@ func TestAdminStateDTOFieldWhitelist(t *testing.T) {
 }
 
 func TestAdminStateDTOUsesArraysAndNullAssociations(t *testing.T) {
-	response := newAdminStateResponse(store.User{}, nil, nil, nil, nil, store.LoginMethods{}, false, nil)
+	response := newAdminStateResponse(store.User{}, nil, nil, nil, store.LoginMethods{}, false, nil)
 	raw, err := json.Marshal(response)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := string(raw); !strings.Contains(got, `"devices":[]`) ||
-		!strings.Contains(got, `"projects":[]`) || !strings.Contains(got, `"api_keys":[]`) ||
+	if got := string(raw); !strings.Contains(got, `"projects":[]`) || !strings.Contains(got, `"api_keys":[]`) ||
 		!strings.Contains(got, `"passkeys":[]`) || !strings.Contains(got, `"recent_verification_expires_at":null`) {
 		t.Fatalf("empty admin state does not preserve arrays/null: %s", got)
 	}
 
 	response = newAdminStateResponse(
-		store.User{}, nil, nil,
+		store.User{}, nil,
 		[]store.APIKey{{ModelAllowlist: []string{}}}, nil, store.LoginMethods{}, false, nil,
 	)
 	raw, err = json.Marshal(response)

@@ -5,7 +5,7 @@ const all = (selector, root = document) => Array.from(root.querySelectorAll(sele
 const brandName = "百川阁";
 const sectionTitles = {
   overview: "概览",
-  resources: "设备与 API Keys",
+  resources: "API Keys 与项目",
   guide: "使用指导",
   billing: "额度与订阅",
   plans: "套餐",
@@ -32,7 +32,7 @@ const sectionTitles = {
   "my-plans": "我的套餐",
   market: "商城管理",
 };
-// API Keys now live at the bottom of the devices page; old #keys links land there.
+// API Keys have a separate anchor on the resources page; old #keys links land there.
 const sectionAliases = {keys: {section: "resources", anchor: "resources-keys"}};
 const ownerOnlySections = new Set(["upstream-accounts"]);
 ownerOnlySections.add("egress-servers");
@@ -278,6 +278,7 @@ let monitoringSnapshot = null;
 let browserHandoffDraft = null;
 let browserHandoffCreationPending = null;
 let browserHandoffUncertain = null;
+let keyExpiryEditing = null;
 let reauthResolve = null;
 let reauthReject = null;
 let reauthPromise = null;
@@ -1068,7 +1069,7 @@ function inputDate(date) {
 
 function statusLabel(status) {
   return ({
-    active: "活跃", expired: "已过期", inactive_device: "设备未启用", available: "可用", disabled: "已停用", unavailable: "不可用", archived: "已归档", revoked: "已撤销",
+    active: "活跃", expired: "已过期", available: "可用", disabled: "已停用", unavailable: "不可用", archived: "已归档", revoked: "已撤销",
     completed: "已完成", degraded: "被降智", failed: "失败", cancelled: "已取消", in_progress: "进行中",
     open: "开放", acknowledged: "已确认", resolved: "已解决", stale: "可能已过时",
   })[status] || status || "未知";
@@ -1708,7 +1709,7 @@ function handleUnauthorized() {
   byId("upstream-allocation-period").textContent = "近 24 小时原价独立于历史统计筛选。原价占比以所有已归因账号的原价合计为分母。";
   byId("upstream-account-list").setAttribute("aria-busy", "false");
   byId("upstream-account-list").replaceChildren(emptyState("登录后加载上游账号。"));
-  for (const id of ["devices", "projects", "keys", "passkeys"]) {
+  for (const id of ["projects", "keys", "passkeys"]) {
     byId(id).replaceChildren(element("div", {className: "empty", text: "登录后加载。"}));
   }
   resetModelRoutes("登录后加载。");
@@ -2263,7 +2264,6 @@ function openDialog(id) {
 }
 
 function renderResourceSummary() {
-  const devices = state?.devices || [];
   const projects = state?.projects || [];
   const keys = state?.api_keys || [];
   const readyKeys = usableAPIKeys().length;
@@ -2272,7 +2272,6 @@ function renderResourceSummary() {
   container.classList.remove("loading");
   container.setAttribute("aria-busy", "false");
   container.replaceChildren(
-    summaryItem("活跃设备", `${devices.filter((item) => item.status === "active").length} / ${devices.length}`),
     summaryItem("活跃项目", `${projects.filter((item) => item.status === "active").length} / ${projects.length}`),
     summaryItem("活跃 API Keys", `${readyKeys} / ${keys.length}`),
     summaryItem("Passkeys", formatInteger(passkeys.length)),
@@ -2285,16 +2284,14 @@ function keyExpired(key) {
 }
 
 function usableAPIKeys() {
-  const devices = new Set((state?.devices || []).filter((device) => device.status === "active").map((device) => device.id));
   return (state?.api_keys || []).filter((key) =>
-    key.status === "active" && devices.has(key.device_id) && !keyExpired(key));
+    key.status === "active" && !keyExpired(key));
 }
 
 function onboardingStatus(requests = overviewSnapshots.usage?.requests) {
-  if (!state?.devices?.some((device) => device.status === "active")) return {step: 0};
   const keys = usableAPIKeys();
-  if (!keys.length) return {step: 1};
-  if (keys.some((key) => key.has_successful_request === true)) return {step: 3};
+  if (!keys.length) return {step: 0};
+  if (keys.some((key) => key.has_successful_request === true)) return {step: 2};
 
   // A first call can arrive after the state snapshot. Only inspect this user's usable keys.
   const ids = new Set(keys.map((key) => key.id));
@@ -2309,17 +2306,16 @@ function onboardingStatus(requests = overviewSnapshots.usage?.requests) {
     const result = field(request, "state", "State");
     const http = Number(field(request, "http_status", "HTTPStatus"));
     const error = field(request, "error_code", "ErrorCode");
-    if (["completed", "degraded"].includes(result) && http >= 200 && http < 300 && !error) return {step: 3};
+    if (["completed", "degraded"].includes(result) && http >= 200 && http < 300 && !error) return {step: 2};
     if (!failedKey && (result === "failed" || http >= 400 || error)) failedKey = key;
   }
-  return {step: 2, failedKey, attempted};
+  return {step: 1, failedKey, attempted};
 }
 
 function renderOnboarding(requests) {
   const {step, failedKey, attempted} = onboardingStatus(requests);
   const steps = [
-    {title: "添加设备", headline: "先添加一台设备", hint: "为设备取个好记的名字，方便管理它的 API Key。", action: "添加设备"},
-    {title: "创建 API Key", headline: "为设备创建凭证", hint: "创建后，将 API Key 复制到你要使用的客户端。", action: "创建 API Key"},
+    {title: "创建 API Key", headline: "创建 API Key", hint: "按需设置有效期与项目。创建后，将 Key 复制到要使用的客户端。", action: "创建 API Key"},
     {title: "配置客户端并成功调用", headline: failedKey ? "检查调用失败的原因" : "发出第一条消息",
       hint: failedKey ? "最近的调用未成功，请查看错误详情。" :
         attempted ? "已尝试接入，尚未检测到成功调用。" : "按下方指南配置客户端，发送消息后刷新概览。",
@@ -2563,8 +2559,7 @@ async function openOverviewUsage(model = "", keyID = "") {
 function bindOverview() {
   byId("overview-start").addEventListener("click", (event) => {
     const {step} = onboardingStatus();
-    if (step === 0) return openDialog("device-dialog");
-    if (step === 1) return openDialog("key-dialog");
+    if (step === 0) return openDialog("key-dialog");
     const failedKey = event.currentTarget.dataset.failedKey;
     if (failedKey) return runButton(event.currentTarget, () => openOverviewUsage("", failedKey), "加载中…");
     location.hash = "guide";
@@ -2573,7 +2568,7 @@ function bindOverview() {
     showGuideProvider(button.dataset.setupClient);
     location.hash = "guide";
   }));
-  // Refresh device and key status too, including changes from another tab.
+  // Refresh key status too, including changes from another tab.
   // Rendering the new state already starts a single round of overview reads.
   byId("overview-refresh").addEventListener("click", (event) => runButton(event.currentTarget, async () => {
     const current = modelSelectionIdentityCurrent();
@@ -2583,7 +2578,7 @@ function bindOverview() {
       if (!current() || error.code === "stale_request") return;
       setConnection("同步失败", "error");
       if (location.hash === "#overview") await loadOverview();
-      if (current()) throw new Error(`设备与 API Key 状态未更新：${friendlyError(error)}`);
+      if (current()) throw new Error(`API Key 状态未更新：${friendlyError(error)}`);
     }
   }, "刷新中…"));
   all("[data-overview-billing-refresh]").forEach((button) => button.addEventListener("click", () => runButton(button, loadOverviewBilling, "刷新中…")));
@@ -2602,26 +2597,6 @@ function bindOverview() {
     syncGlobalRange();
     await loadGlobalUsage(globalQueryFromForm());
   }, "加载中…"));
-}
-
-function renderDevices() {
-  const devices = state.devices;
-  const container = byId("devices");
-  container.classList.remove("loading");
-  container.setAttribute("aria-busy", "false");
-  byId("device-count").textContent = formatInteger(devices.length);
-  if (!devices.length) {
-    container.replaceChildren(emptyState("还没有设备。先添加设备，才能创建 API Key。", "新增设备", () => openDialog("device-dialog")));
-    return;
-  }
-  container.replaceChildren(...devices.map((device) => {
-    const title = element("div", {className: "list-title"}, element("strong", {text: device.name}), statusBadge(device.status));
-    const detail = element("div", {className: "list-detail"},
-      element("span", {text: `最后使用：${formatDateTime(device.last_seen_at)}`}),
-      element("span", {text: `创建：${formatDateTime(device.created_at, "—")}`}),
-    );
-    return element("div", {className: "list-row"}, title, detail);
-  }));
 }
 
 function renderProjects() {
@@ -2646,25 +2621,22 @@ function renderProjects() {
 
 function renderAPIKeys() {
   const keys = state.api_keys;
-  const devices = new Map(state.devices.map((item) => [item.id, item.name]));
   const projects = new Map(state.projects.map((item) => [item.id, item.slug]));
   const container = byId("keys");
   container.classList.remove("loading");
   container.setAttribute("aria-busy", "false");
   if (!keys.length) {
-    const hasDevice = state.devices.some((item) => item.status === "active");
     container.replaceChildren(emptyState(
-      hasDevice ? "还没有 API Key。新 Key 可在控制台再次查看。" : "还没有 API Key，且当前没有活跃设备。",
-      hasDevice ? "创建 API Key" : "先建设备",
-      () => openDialog(hasDevice ? "key-dialog" : "device-dialog"),
+      "还没有 API Key。新 Key 可在控制台再次查看。",
+      "创建 API Key",
+      () => openDialog("key-dialog"),
     ));
     return;
   }
-  const usable = new Set(usableAPIKeys());
   const expanded = new Set(all("details[open][data-key-details]", container).map((item) => item.dataset.keyDetails));
   container.replaceChildren(...keys.map((key) => {
     const expired = keyExpired(key);
-    const badge = expired ? "expired" : key.status === "active" && !usable.has(key) ? "inactive_device" : key.status;
+    const badge = expired ? "expired" : key.status;
     const title = element("div", {className: "list-title"},
       element("strong", {text: key.name}), statusBadge(badge), element("code", {text: key.key_prefix}),
     );
@@ -2682,21 +2654,22 @@ function renderAPIKeys() {
     status.addEventListener("click", () => runButton(status, () => changeKeyStatus(key, nextStatus), nextStatus === "active" ? "启用中…" : "停用中…"));
     const remove = element("button", {type: "button", className: "danger", text: "删除"});
     remove.addEventListener("click", () => runButton(remove, () => deleteKey(key), "删除中…"));
-    actions.append(status);
+    const expiry = element("button", {type: "button", className: "secondary", text: "修改有效期"});
+    expiry.addEventListener("click", () => editKeyExpiry(key));
+    actions.append(status, expiry);
     const main = element("div", {className: "key-main"}, title,
-      element("span", {text: `到期：${formatDateTime(key.expires_at, "—")}`}));
-    if (expired) main.append(element("small", {text: "请创建新 Key 并更新客户端配置。"}));
+      element("span", {text: `到期：${formatDateTime(key.expires_at, "永久有效")}`}));
+    if (expired) main.append(element("small", {text: key.status === "active" ? "修改有效期可恢复此 Key。" : "修改有效期不会启用已停用的 Key。"}));
     if (!key.secret_available) main.append(element("small", {text: "历史 Key 无法查看完整值。"}));
     const allowlist = Array.isArray(key.model_allowlist) && key.model_allowlist.length ? key.model_allowlist.join(", ") : "不额外限制模型";
     const detail = element("div", {className: "list-detail"},
-      element("span", {text: `设备：${devices.get(key.device_id) || key.device_id}`}),
       element("span", {text: `默认项目：${key.default_project_id ? (projects.get(key.default_project_id) || key.default_project_id) : "未分配"}`}),
       element("span", {text: `模型：${allowlist}`}),
       element("span", {text: `最后使用：${formatDateTime(key.last_used_at)}`}),
       element("span", {text: `创建：${formatDateTime(key.created_at, "—")}`}),
     );
     const more = element("details", {className: "key-details", dataset: {keyDetails: key.id}},
-      element("summary", {text: "设备、项目与模型范围", attributes: {"aria-label": `查看 ${key.name} 的设备、项目与模型范围及删除操作`}}),
+      element("summary", {text: "项目与模型范围", attributes: {"aria-label": `查看 ${key.name} 的项目与模型范围及删除操作`}}),
       detail, remove);
     more.open = expanded.has(key.id);
     return element("div", {className: "list-row key-card", attributes: {role: "group", "aria-label": key.name}}, main, actions, more);
@@ -2736,48 +2709,23 @@ function renderLoginMethods() {
 }
 
 function renderSelects() {
-  const activeDevices = state.devices.filter((item) => item.status === "active");
   const activeProjects = state.projects.filter((item) => item.status === "active");
-  const keyDevice = byId("key-device");
-  keyDevice.replaceChildren(...activeDevices.map((item) => option(item.id, item.name)));
   const keyProject = byId("key-project");
   fillSelect(keyProject, "未分配", activeProjects, (item) => `${item.name} (${item.slug})`);
 
   const usageForm = byId("usage-filter");
-  fillSelect(usageForm.elements.device_id, "全部设备", state.devices, (item) => item.name);
   fillSelect(usageForm.elements.api_key_id, "全部 Keys", state.api_keys, (item) => `${item.name} · ${item.key_prefix}`);
   fillSelect(usageForm.elements.project_id, "全部项目", state.projects, (item) => `${item.name} (${item.slug})`);
   updateCSVLink();
 
-  const canCreateKey = activeDevices.length > 0;
-  byId("new-key").disabled = !canCreateKey;
-  if (canCreateKey) {
-    byId("new-key").removeAttribute("aria-describedby");
-    hide("key-guidance");
-  } else {
-    byId("new-key").setAttribute("aria-describedby", "key-guidance");
-    byId("key-guidance").textContent = "创建 API Key 前，请先在上方“设备”中添加一台活跃设备。";
-    show("key-guidance");
-  }
+  byId("new-key").disabled = false;
+  hide("key-guidance");
 
   renderGuide();
 }
 
 function browserHandoffKeys() {
   return usableAPIKeys().filter((key) => key.secret_available === true);
-}
-
-function browserHandoffDevices() {
-  return (state?.devices || []).filter((item) => item.status === "active").slice().sort((a, b) =>
-    (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0) || a.id.localeCompare(b.id));
-}
-
-function browserHandoffDeviceName() {
-  const names = new Set((state?.devices || []).map((device) => device.name));
-  const base = "网页工作台设备";
-  let name = base;
-  for (let index = 2; names.has(name); index++) name = `${base} ${index}`;
-  return name;
 }
 
 function browserHandoffCurrent(draft) {
@@ -2800,9 +2748,8 @@ function renderBrowserHandoff() {
   all("[data-browser-handoff-status]").forEach((node) => node.classList.toggle("hidden", enabled));
   const draft = browserHandoffDraft;
   if (!draft) return;
-  const keys = browserHandoffKeys(), devices = browserHandoffDevices();
+  const keys = browserHandoffKeys();
   if (!keys.some((key) => key.id === draft.keyID)) draft.keyID = keys[0]?.id || "";
-  if (!devices.some((device) => device.id === draft.deviceID)) draft.deviceID = devices[0]?.id || "";
   const keySelect = byId("browser-handoff-key");
   keySelect.replaceChildren(...keys.map((key) => option(key.id, `${key.name} · ${key.key_prefix} · 到期 ${formatDateTime(key.expires_at, "长期有效")}`)));
   keySelect.value = draft.keyID;
@@ -2811,12 +2758,8 @@ function renderBrowserHandoff() {
   byId("browser-handoff-existing").classList.toggle("hidden", draft.create || !keys.length);
   byId("browser-handoff-empty").classList.toggle("hidden", keys.length > 0);
   byId("browser-handoff-create").classList.toggle("hidden", !draft.create);
-  const deviceSelect = byId("browser-handoff-device");
-  deviceSelect.replaceChildren(...(devices.length ? devices.map((device) => option(device.id, device.name)) : [option("", `自动创建“${browserHandoffDeviceName()}”`)]));
-  deviceSelect.value = draft.deviceID;
-  byId("browser-handoff-device-help").textContent = devices.length ? "默认使用最近创建的有效设备，也可切换。" : "确认后将自动创建设备，再创建密钥。";
   const busy = draft.busy || Boolean(browserHandoffCreationPending);
-  for (const id of ["browser-handoff-key", "browser-handoff-device", "browser-handoff-remember"]) byId(id).disabled = busy;
+  for (const id of ["browser-handoff-key", "browser-handoff-remember"]) byId(id).disabled = busy;
   for (const id of ["browser-handoff-name", "browser-handoff-days"]) {
     byId(id).disabled = busy || !draft.create;
     byId(id).required = draft.create;
@@ -2867,7 +2810,7 @@ async function openBrowserHandoff() {
   form.reset();
   setLocalMessage(form);
   const draft = {actorID: state.user.id, generation: identityGeneration, initial: true, resourcesReady: false,
-    keyID: "", deviceID: "", remember: false, create: false, busy: false};
+    keyID: "", remember: false, create: false, busy: false};
   browserHandoffDraft = draft;
   byId("browser-handoff-dialog").showModal();
   try { await refreshBrowserHandoff(draft); }
@@ -2908,21 +2851,16 @@ async function createBrowserHandoffResource(draft, kind, body) {
     }, current);
     if (!result.id) throw Object.assign(new Error("创建响应缺少资源 ID。"), {uncertain: true});
     requireCurrentRequest(identityCurrent);
-    if (kind === "devices") {
-      if (!state.devices.some((item) => item.id === result.id)) state.devices.push(result);
-      draft.deviceID = result.id;
-    } else {
-      const key = {id: result.id, name: body.name, device_id: body.device_id, key_prefix: result.prefix,
-        expires_at: result.expires_at, status: "active", secret_available: true, model_allowlist: []};
-      if (!state.api_keys.some((item) => item.id === result.id)) state.api_keys.push(key);
-      draft.keyID = result.id;
-      draft.create = false;
-      if (browserHandoffDraft && browserHandoffDraft !== draft) {
-        browserHandoffDraft.keyID = result.id;
-        browserHandoffDraft.create = false;
-      }
+    const key = {id: result.id, name: body.name, key_prefix: result.prefix,
+      expires_at: result.expires_at, status: "active", secret_available: true, model_allowlist: []};
+    if (!state.api_keys.some((item) => item.id === result.id)) state.api_keys.push(key);
+    draft.keyID = result.id;
+    draft.create = false;
+    if (browserHandoffDraft && browserHandoffDraft !== draft) {
+      browserHandoffDraft.keyID = result.id;
+      browserHandoffDraft.create = false;
     }
-    renderDevices(); renderAPIKeys(); renderSelects(); renderResourceSummary(); renderOnboarding();
+    renderAPIKeys(); renderSelects(); renderResourceSummary(); renderOnboarding();
     requireCurrentRequest(current);
     return result.id;
   } catch (error) {
@@ -2946,8 +2884,8 @@ async function submitBrowserHandoff(event) {
   const creating = draft.create;
   const name = byId("browser-handoff-name").value.trim();
   const days = Number(byId("browser-handoff-days").value);
-  if (creating && (!name || !Number.isInteger(days) || days < 1 || days > 365)) {
-    setLocalMessage(form, "请填写密钥名称，并将有效期设为 1 到 365 天。"); return;
+  if (creating && (!name || !Number.isInteger(days) || days < 0 || days > 365)) {
+    setLocalMessage(form, "请填写密钥名称，并将有效期设为 0 到 365 天。0 表示无限期。"); return;
   }
   if (creating && browserHandoffUncertain) return;
   draft.busy = true;
@@ -2955,13 +2893,10 @@ async function submitBrowserHandoff(event) {
   renderBrowserHandoff();
   try {
     if (creating) {
-      // Verify before creating either resource, so cancelling verification leaves
-      // the account untouched even when there are no devices yet.
+      // Verify before creating the key so cancelling leaves the account untouched.
       await sensitiveAction(async () => {}, current);
       requireCurrentRequest(current);
-      if (!draft.deviceID) await createBrowserHandoffResource(draft, "devices", {name: browserHandoffDeviceName()});
-      requireCurrentRequest(current);
-      await createBrowserHandoffResource(draft, "api-keys", {name, device_id: draft.deviceID, expires_days: days, model_scope: "unrestricted", models: []});
+      await createBrowserHandoffResource(draft, "api-keys", {name, expires_days: days, model_scope: "unrestricted", models: []});
     }
     requireCurrentRequest(current);
     if (!browserHandoffKeys().some((key) => key.id === draft.keyID)) throw new Error("该密钥已不可用，请刷新资源后重新选择。");
@@ -2993,9 +2928,6 @@ function bindBrowserHandoff() {
   byId("browser-handoff-key").addEventListener("change", (event) => {
     if (!browserHandoffDraft || browserHandoffDraft.busy) return;
     browserHandoffDraft.keyID = event.target.value; renderBrowserHandoff();
-  });
-  byId("browser-handoff-device").addEventListener("change", (event) => {
-    if (browserHandoffDraft && !browserHandoffDraft.busy) browserHandoffDraft.deviceID = event.target.value;
   });
   byId("browser-handoff-remember").addEventListener("change", (event) => {
     if (!browserHandoffDraft || browserHandoffDraft.busy) return;
@@ -3128,19 +3060,17 @@ function renderGuide() {
   byId("guide-claude-configure-code").textContent = clientSetupCommand("claude");
 
   if (!state) return;
-  const activeDevices = state.devices.filter((item) => item.status === "active").length;
   const activeProjects = state.projects.filter((item) => item.status === "active").length;
   const activeKeys = usableAPIKeys().length;
-  const ready = activeDevices > 0 && activeKeys > 0;
+  const ready = activeKeys > 0;
   const badge = byId("guide-resource-badge");
   badge.textContent = ready ? "可以开始配置" : "需要准备资源";
   badge.dataset.status = ready ? "active" : "in_progress";
-  // Setup steps start open only while a device or key is still missing.
+  // Setup steps start open only while a usable API Key is missing.
   const steps = byId("guide-prepare-details");
   if (steps && steps.dataset.userToggled !== "true") steps.open = !ready;
-  byId("guide-prepare-meta").textContent = ready ? "已就绪，可跳过" : "还缺设备或 API Key";
+  byId("guide-prepare-meta").textContent = ready ? "已就绪，可跳过" : "还缺 API Key";
   byId("guide-resource-status").replaceChildren(
-    summaryItem("活跃设备", formatInteger(activeDevices)),
     summaryItem("活跃项目（可选）", formatInteger(activeProjects)),
     summaryItem("活跃 API Keys", formatInteger(activeKeys)),
   );
@@ -3378,7 +3308,6 @@ function renderState(value) {
   const previousUser = state?.user;
   state = {
     ...value,
-    devices: Array.isArray(value.devices) ? value.devices : [],
     projects: Array.isArray(value.projects) ? value.projects : [],
     api_keys: Array.isArray(value.api_keys) ? value.api_keys : [],
     passkeys: Array.isArray(value.passkeys) ? value.passkeys : [],
@@ -3436,7 +3365,6 @@ function renderState(value) {
   hide("auth");
   hide("login-view");
   show("dashboard");
-  renderDevices();
   renderProjects();
   renderAPIKeys();
   renderPasskeys();
@@ -3495,18 +3423,48 @@ async function createKey(event) {
   const result = await sensitiveAction(() => api("/admin/api-keys", {method: "POST", body: JSON.stringify(data)}, current), current);
   if (!current()) return;
   form.reset();
-  form.elements.expires_days.value = "90";
+  form.elements.expires_days.value = "0";
   byId("key-model-picker").modelPicker = null;
   syncKeyModelScope();
   form.closest("dialog")?.close();
   showSecret(
     "保存 API Key",
     result.api_key || "",
-    `API Key ${result.prefix || ""} 已加密保存。请复制到目标设备；之后可在控制台再次查看。`,
+    `API Key ${result.prefix || ""} 已加密保存。请复制到目标客户端；之后可在控制台再次查看。`,
     null,
     true,
   );
   result.api_key = "";
+  await refreshAfterMutation();
+}
+
+function editKeyExpiry(key) {
+  keyExpiryEditing = key;
+  byId("key-expiry-name").textContent = `${key.name} · ${key.key_prefix}`;
+  const remaining = key.expires_at ? Math.ceil((Date.parse(key.expires_at) - Date.now()) / (24 * 60 * 60 * 1000)) : 0;
+  byId("key-expiry-form").elements.expires_days.value = key.expires_at ? String(Math.max(1, Math.min(365, remaining))) : "0";
+  openDialog("key-expiry-dialog");
+}
+
+async function updateAPIKeyExpiry(event) {
+  event.preventDefault();
+  const key = keyExpiryEditing;
+  if (!key) throw new Error("请选择要修改的 API Key。");
+  const current = modelSelectionIdentityCurrent();
+  const days = Number(byId("key-expiry-form").elements.expires_days.value);
+  if (!Number.isInteger(days) || days < 0 || days > 365) {
+    setLocalMessage(byId("key-expiry-form"), "有效天数必须为 0 到 365，0 表示无限期。");
+    return;
+  }
+  const result = await sensitiveAction(() => api(`/admin/api-keys/${encodeURIComponent(key.id)}/expiry`, {
+    method: "PUT", body: JSON.stringify({expires_days: days}),
+  }, current), current);
+  if (!current()) return;
+  key.expires_at = result.expires_at ?? null;
+  keyExpiryEditing = null;
+  byId("key-expiry-dialog").close();
+  renderAPIKeyMutation();
+  notice(`API Key 有效期已更新为${days === 0 ? "无限期" : `${days} 天`}。`, "ok");
   await refreshAfterMutation();
 }
 
@@ -9758,14 +9716,13 @@ function changedModelAccessSelection() {
 
 function usageNameMaps() {
   return {
-    devices: new Map((state?.devices || []).map((item) => [item.id, item.name])),
     keys: new Map((state?.api_keys || []).map((item) => [item.id, `${item.name} · ${item.key_prefix}`])),
     projects: new Map((state?.projects || []).map((item) => [item.id, item.slug])),
   };
 }
 
 function usageColumnCount() {
-  return state?.user?.role === "owner" ? 9 : 8;
+  return state?.user?.role === "owner" ? 8 : 7;
 }
 
 // Request rows name an account as its card does: alias, then CPA name, then
@@ -9968,7 +9925,6 @@ function renderPersonalUsage(result, otherUser = false) {
   }
   const names = usageNameMaps();
   const rows = requests.map((request) => {
-    const deviceID = field(request, "device_id", "DeviceID") || "";
     const keyID = field(request, "api_key_id", "APIKeyID") || "";
     const keyPrefix = field(request, "key_prefix", "KeyPrefix") || "—";
     const projectID = field(request, "project_id", "ProjectID");
@@ -9980,7 +9936,6 @@ function renderPersonalUsage(result, otherUser = false) {
     const tr = element("tr", {className: failure ? "usage-failed-row" : ""});
     tr.append(
       element("td", {text: formatDateTime(field(request, "requested_at", "RequestedAt"), "—")}),
-      element("td", {text: names.devices.get(deviceID) || deviceID || "—"}),
       element("td", {text: names.keys.get(keyID) || keyPrefix}),
       element("td", {text: projectID ? (names.projects.get(projectID) || projectID) : "未分配"}),
       element("td", {},
@@ -10005,7 +9960,7 @@ function renderPersonalUsage(result, otherUser = false) {
           element("small", {text: `实际扣款 ${formatUSD(request.charged_usd)}`}))),
     );
     if (state?.user?.role === "owner") tr.append(requestUpstreamCell(request));
-    return responsiveRecordRow(tr, [0, 4, 5], ["时间", "设备", "Key", "项目", "模型", "状态", "HTTP", "Token", "上游账号"]);
+    return responsiveRecordRow(tr, [0, 3, 4], ["时间", "Key", "项目", "模型", "状态", "HTTP", "Token", "上游账号"]);
   });
   tbody.replaceChildren(...rows);
 }
@@ -10143,7 +10098,7 @@ function clearUsageResults() {
 
 function resetUsageIdentity() {
   const form = byId("usage-filter");
-  for (const name of ["user_id", "model", "state", "status", "device_id", "api_key_id", "project_id"]) {
+  for (const name of ["user_id", "model", "state", "status", "api_key_id", "project_id"]) {
     const input = form.elements?.[name];
     if (input) { input.value = ""; input.disabled = false; }
   }
@@ -10246,7 +10201,7 @@ function setPersonalScope(user = null) {
     setQuotaFreshness("usage-models-time", null);
   }
   form.elements.user_id.value = isOtherUser ? user.id : "";
-  for (const name of ["device_id", "api_key_id", "project_id"]) {
+  for (const name of ["api_key_id", "project_id"]) {
     form.elements[name].value = "";
     form.elements[name].disabled = isOtherUser;
   }
@@ -18081,9 +18036,13 @@ function bindUI() {
     }
     location.assign("/");
   }, "正在退出…");
-  bindAsync("device-form", "submit", (event) => submitResource(event, "/admin/devices", "设备已添加。"), "添加中…");
   bindAsync("project-form", "submit", (event) => submitResource(event, "/admin/projects", "项目已添加。"), "添加中…");
   bindAsync("key-form", "submit", createKey, "创建中…", modelSelectionIdentityCurrent);
+  bindAsync("key-expiry-form", "submit", updateAPIKeyExpiry, "保存中…", modelSelectionIdentityCurrent);
+  byId("key-expiry-dialog").addEventListener("close", () => {
+    keyExpiryEditing = null;
+    byId("key-expiry-form").reset();
+  });
   byId("key-model-scope").addEventListener("change", syncKeyModelScope);
   bindAsync("passkey-form", "submit", addPasskey, "等待 Passkey…");
   bindAsync("password-form", "submit", setPassword, "保存中…");

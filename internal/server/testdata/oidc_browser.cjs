@@ -14,7 +14,7 @@ const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
 const application = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const cookie = (name, value) => `${name}=${value}; Path=/; Secure; HttpOnly; SameSite=Strict`;
 const initial = () => ({user: {id: "synthetic-user", username: "lin", display_name: "林同学", role: "member", status: "active"},
-  recent_verification_required: true, recently_verified: false, login_methods: {password: true}, passkeys: [], devices: [], projects: [], api_keys: [],
+  recent_verification_required: true, recently_verified: false, login_methods: {password: true}, passkeys: [], projects: [], api_keys: [],
   external_identity: {enabled: true, linked: false, masked_email: "", linked_at: null}});
 const csp = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'";
 const tick = () => new Promise((resolve) => setTimeout(resolve, 10));

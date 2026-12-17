@@ -19,18 +19,14 @@ import (
 )
 
 func TestBrowserHandoffPostgresHTTPIntegration(t *testing.T) {
-	for _, change := range []string{"success", "logout", "disabled key", "deleted key", "disabled device", "disabled account"} {
+	for _, change := range []string{"success", "logout", "disabled key", "deleted key", "disabled account"} {
 		t.Run(change, func(t *testing.T) {
 			f := newInvitationHTTPFixture(t)
 			f.s.config.KeyPepper = []byte(strings.Repeat("k", 32))
 			f.s.config.APIKeyEncryptionKey = []byte(strings.Repeat("e", 32))
 			f.s.config.BrowserClientURL, _ = url.Parse("https://ai.example.test")
 			ctx := context.Background()
-			device, err := f.s.store.CreateDevice(ctx, store.CreateDeviceParams{UserID: f.owner.ID, Name: "网页工作台设备"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			keyResponse := invitationResponse(t, f.send(t, "POST", "/admin/api-keys", map[string]any{"name": "网页工作台", "device_id": device.ID, "expires_days": 90, "models": []string{}}, f.cookie, 201))
+			keyResponse := invitationResponse(t, f.send(t, "POST", "/admin/api-keys", map[string]any{"name": "网页工作台", "expires_days": 90, "models": []string{}}, f.cookie, 201))
 			keyID := keyResponse["id"].(string)
 			state := invitationResponse(t, f.send(t, "GET", "/admin/state", nil, f.cookie, 200))
 			if state["browser_client_enabled"] != true {
@@ -47,13 +43,10 @@ func TestBrowserHandoffPostgresHTTPIntegration(t *testing.T) {
 				f.send(t, "PUT", "/admin/api-keys/"+keyID+"/status", map[string]any{"status": "disabled"}, f.cookie, 200)
 			case "deleted key":
 				f.send(t, "DELETE", "/admin/api-keys/"+keyID, map[string]any{}, f.cookie, 200)
-			case "disabled device":
-				err = f.s.store.DisableDevice(ctx, f.owner.ID, device.ID, time.Now())
 			case "disabled account":
-				err = f.s.store.DisableUser(ctx, f.owner.ID, time.Now())
-			}
-			if err != nil {
-				t.Fatal(err)
+				if err := f.s.store.DisableUser(ctx, f.owner.ID, time.Now()); err != nil {
+					t.Fatal(err)
+				}
 			}
 			wrong := exchangeBrowserHandoffForTest(f.s, code, "https://other.example")
 			if wrong.Code != 403 {
@@ -134,10 +127,6 @@ func TestBrowserHandoffOwnershipAndRecentAuthPostgresIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	device, err := f.s.store.CreateDevice(ctx, store.CreateDeviceParams{UserID: other.ID, Name: "Other device"})
-	if err != nil {
-		t.Fatal(err)
-	}
 	generated, err := security.GenerateAPIKey()
 	if err != nil {
 		t.Fatal(err)
@@ -150,7 +139,7 @@ func TestBrowserHandoffOwnershipAndRecentAuthPostgresIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, err := f.s.store.CreateAPIKey(ctx, store.CreateAPIKeyParams{UserID: other.ID, DeviceID: device.ID, PublicID: generated.PublicID, KeyPrefix: generated.Prefix, KeyHash: digest[:], SecretCiphertext: encrypted, Name: "Other key", ExpiresAt: time.Now().Add(time.Hour)})
+	key, err := f.s.store.CreateAPIKey(ctx, store.CreateAPIKeyParams{UserID: other.ID, PublicID: generated.PublicID, KeyPrefix: generated.Prefix, KeyHash: digest[:], SecretCiphertext: encrypted, Name: "Other key", ExpiresAt: time.Now().Add(time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}

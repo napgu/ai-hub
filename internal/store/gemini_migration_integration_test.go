@@ -82,7 +82,7 @@ func TestGeminiOfficialModelsMigrationPostgresIntegration(t *testing.T) {
 	if err := s.SyncModelAccessCatalog(ctx, append([]string{oldModel}, models...)); err != nil {
 		t.Fatal(err)
 	}
-	user, device, key := legacyBillingPrincipal(t, ctx, s, "gemini-migration")
+	user, key := legacyBillingPrincipal(t, ctx, s, "gemini-migration")
 	disabled := legacyIntegrationUser(t, ctx, s, "gemini-migration-disabled", UserRoleMember)
 	if err := s.DisableUser(ctx, disabled.ID, time.Now().UTC()); err != nil {
 		t.Fatal(err)
@@ -118,7 +118,7 @@ func TestGeminiOfficialModelsMigrationPostgresIntegration(t *testing.T) {
 	billingIntegrationFundingLayerSchema(t, ctx, s)
 	requestIDs := []string{"gemini-before-migration-settled", "gemini-before-migration-inflight"}
 	for index, requestID := range requestIDs {
-		params := billingIntegrationAdmission(user, device, key, requestID, now)
+		params := billingIntegrationAdmission(user, key, requestID, now)
 		params.Usage.Model = oldModel
 		params.Usage.RequestedServiceTier = "default"
 		params.Usage.PricingRuleVersion = config.PricingSchemaV2
@@ -129,7 +129,7 @@ func TestGeminiOfficialModelsMigrationPostgresIntegration(t *testing.T) {
 			PricingSnapshot: snapshot, CacheWriteMode: config.CacheWriteIncludedInInput,
 			RequestedServiceTier: "default", Now: now,
 		}
-		if _, err := s.AdmitRequest(ctx, params); err != nil {
+		if err := billingIntegrationAdmit(t, ctx, s, params); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.CompleteUsageRequest(ctx, CompleteUsageRequestParams{

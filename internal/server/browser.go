@@ -194,22 +194,6 @@ func (s *Server) finishAddPasskey(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "credential_id": credential.ID})
 }
 
-func (s *Server) createDevice(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		Name string `json:"name"`
-	}
-	if err := decodeJSON(w, r, &input, 32<<10); err != nil {
-		badJSON(w, r, err)
-		return
-	}
-	device, err := s.store.CreateDevice(r.Context(), store.CreateDeviceParams{UserID: userFrom(r.Context()).ID, Name: input.Name})
-	if err != nil {
-		s.storeWriteError(w, r, "create device", err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, device)
-}
-
 func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Slug string `json:"slug"`
@@ -232,7 +216,6 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
 func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Name             string   `json:"name"`
-		DeviceID         string   `json:"device_id"`
 		DefaultProjectID string   `json:"default_project_id"`
 		ExpiresDays      int      `json:"expires_days"`
 		Models           []string `json:"models"`
@@ -240,6 +223,10 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := decodeJSON(w, r, &input, 64<<10); err != nil {
 		badJSON(w, r, err)
+		return
+	}
+	if strings.TrimSpace(input.Name) == "" {
+		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid_api_key_name", "API Key 名称不能为空")
 		return
 	}
 	if !validAPIKeyModelScope(input.ModelScope, input.Models) {
@@ -260,11 +247,6 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	device, err := s.store.GetDevice(r.Context(), user.ID, input.DeviceID)
-	if err != nil || device.Status != store.StatusActive {
-		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid_device", "设备无效")
-		return
-	}
 	if input.DefaultProjectID != "" {
 		project, err := s.store.GetProject(r.Context(), user.ID, input.DefaultProjectID)
 		if err != nil || project.Status != store.StatusActive {
@@ -278,11 +260,8 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if input.ExpiresDays == 0 {
-		input.ExpiresDays = 90
-	}
-	if input.ExpiresDays < 1 || input.ExpiresDays > 365 {
-		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid_expiry", "有效期必须为 1 到 365 天")
+	if input.ExpiresDays < 0 || input.ExpiresDays > 365 {
+		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid_expiry", "有效期必须为 0 到 365 天，0 表示无限期")
 		return
 	}
 	generated, err := security.GenerateAPIKey()
@@ -303,12 +282,16 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UTC()
+	var expiresAt time.Time
+	if input.ExpiresDays > 0 {
+		expiresAt = now.Add(time.Duration(input.ExpiresDays) * 24 * time.Hour)
+	}
 	key, err := s.store.CreateAPIKey(r.Context(), store.CreateAPIKeyParams{
 		PublicID: generated.PublicID, KeyPrefix: generated.Prefix, KeyHash: digest[:],
 		SecretCiphertext: ciphertext,
-		UserID:           user.ID, DeviceID: device.ID, DefaultProjectID: input.DefaultProjectID,
+		UserID:           user.ID, DefaultProjectID: input.DefaultProjectID,
 		Name: strings.TrimSpace(input.Name), ModelAllowlist: input.Models,
-		CreatedAt: now, ExpiresAt: now.Add(time.Duration(input.ExpiresDays) * 24 * time.Hour),
+		CreatedAt: now, ExpiresAt: expiresAt,
 	})
 	if err != nil {
 		s.storeWriteError(w, r, "create API key", err)
@@ -321,7 +304,7 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) {
 	})
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"id": key.ID, "api_key": generated.Token, "prefix": generated.Prefix,
-		"expires_at": key.ExpiresAt, "warning": "请安全保存 API Key，之后可在控制台再次查看。",
+		"expires_at": apiKeyExpiryJSON(key.ExpiresAt), "warning": "请安全保存 API Key，之后可在控制台再次查看。",
 	})
 }
 
@@ -377,6 +360,44 @@ func (s *Server) setAPIKeyStatus(w http.ResponseWriter, r *http.Request) {
 		s.audit(r, user.ID, sessionFrom(r.Context()).ID, eventType, true, "api_key", key.ID, map[string]any{"prefix": key.KeyPrefix})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": key.Status})
+}
+
+func (s *Server) setAPIKeyExpiry(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		ExpiresDays int `json:"expires_days"`
+	}
+	if err := decodeJSON(w, r, &input, 32<<10); err != nil {
+		badJSON(w, r, err)
+		return
+	}
+	if input.ExpiresDays < 0 || input.ExpiresDays > 365 {
+		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid_expiry", "有效期必须为 0 到 365 天，0 表示无限期")
+		return
+	}
+	user := userFrom(r.Context())
+	now := time.Now().UTC()
+	var expiresAt time.Time
+	if input.ExpiresDays > 0 {
+		expiresAt = now.Add(time.Duration(input.ExpiresDays) * 24 * time.Hour)
+	}
+	key, changed, err := s.store.SetAPIKeyExpiry(r.Context(), user.ID, r.PathValue("id"), expiresAt, now)
+	if err != nil {
+		s.storeWriteError(w, r, "set API key expiry", err)
+		return
+	}
+	if changed {
+		s.audit(r, user.ID, sessionFrom(r.Context()).ID, "api_key.expiry_changed", true, "api_key", key.ID,
+			map[string]any{"expires_at": apiKeyExpiryJSON(key.ExpiresAt)})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "expires_at": apiKeyExpiryJSON(key.ExpiresAt)})
+}
+
+func apiKeyExpiryJSON(expiresAt time.Time) *time.Time {
+	if expiresAt.IsZero() {
+		return nil
+	}
+	value := expiresAt
+	return &value
 }
 
 func (s *Server) deleteAPIKey(w http.ResponseWriter, r *http.Request) {
@@ -491,11 +512,6 @@ func invitationLink(publicURL, token, kind string) string {
 
 func (s *Server) adminState(w http.ResponseWriter, r *http.Request) {
 	user := userFrom(r.Context())
-	devices, err := s.store.ListDevices(r.Context(), user.ID)
-	if err != nil {
-		internalError(s, w, r, "list devices", err)
-		return
-	}
 	projects, err := s.store.ListProjects(r.Context(), user.ID)
 	if err != nil {
 		internalError(s, w, r, "list projects", err)
@@ -525,7 +541,7 @@ func (s *Server) adminState(w http.ResponseWriter, r *http.Request) {
 		verificationExpires = &value
 	}
 	response := newAdminStateResponse(
-		user, devices, projects, keys, credentials, methods, recent, verificationExpires,
+		user, projects, keys, credentials, methods, recent, verificationExpires,
 	)
 	link, err := s.store.GetExternalIdentity(r.Context(), user.ID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -552,7 +568,6 @@ type adminStateResponse struct {
 	Marketplace                 adminMarketplaceState `json:"marketplace"`
 	Promotions                  adminPromotionsState  `json:"promotions"`
 	User                        adminUser             `json:"user"`
-	Devices                     []adminDevice         `json:"devices"`
 	Projects                    []adminProject        `json:"projects"`
 	APIKeys                     []adminAPIKey         `json:"api_keys"`
 	Passkeys                    []adminPasskey        `json:"passkeys"`
@@ -570,14 +585,6 @@ type adminUser struct {
 	Role        string `json:"role"`
 }
 
-type adminDevice struct {
-	ID         string     `json:"id"`
-	Name       string     `json:"name"`
-	Status     string     `json:"status"`
-	CreatedAt  time.Time  `json:"created_at"`
-	LastSeenAt *time.Time `json:"last_seen_at"`
-}
-
 type adminProject struct {
 	ID        string    `json:"id"`
 	Slug      string    `json:"slug"`
@@ -590,13 +597,12 @@ type adminAPIKey struct {
 	ID                   string     `json:"id"`
 	Name                 string     `json:"name"`
 	KeyPrefix            string     `json:"key_prefix"`
-	DeviceID             string     `json:"device_id"`
 	DefaultProjectID     *string    `json:"default_project_id"`
 	Status               string     `json:"status"`
 	SecretAvailable      bool       `json:"secret_available"`
 	ModelAllowlist       []string   `json:"model_allowlist"`
 	CreatedAt            time.Time  `json:"created_at"`
-	ExpiresAt            time.Time  `json:"expires_at"`
+	ExpiresAt            *time.Time `json:"expires_at"`
 	LastUsedAt           *time.Time `json:"last_used_at"`
 	HasSuccessfulRequest bool       `json:"has_successful_request"`
 }
@@ -612,7 +618,6 @@ type adminPasskey struct {
 
 func newAdminStateResponse(
 	user store.User,
-	devices []store.Device,
 	projects []store.Project,
 	keys []store.APIKey,
 	credentials []store.WebAuthnCredential,
@@ -624,17 +629,11 @@ func newAdminStateResponse(
 		User: adminUser{
 			ID: user.ID, Username: user.Username, DisplayName: user.DisplayName, Role: user.Role,
 		},
-		Devices: make([]adminDevice, 0, len(devices)), Projects: make([]adminProject, 0, len(projects)),
-		APIKeys: make([]adminAPIKey, 0, len(keys)), Passkeys: make([]adminPasskey, 0, len(credentials)),
+		Projects: make([]adminProject, 0, len(projects)),
+		APIKeys:  make([]adminAPIKey, 0, len(keys)), Passkeys: make([]adminPasskey, 0, len(credentials)),
 		LoginMethods:     methods,
 		RecentlyVerified: recent, RecentVerificationExpiresAt: verificationExpires,
 		RecentVerificationRequired: user.RequiresRecentVerification(),
-	}
-	for _, value := range devices {
-		response.Devices = append(response.Devices, adminDevice{
-			ID: value.ID, Name: value.Name, Status: value.Status,
-			CreatedAt: value.CreatedAt, LastSeenAt: value.LastSeenAt,
-		})
 	}
 	for _, value := range projects {
 		response.Projects = append(response.Projects, adminProject{
@@ -646,10 +645,10 @@ func newAdminStateResponse(
 		models := append([]string{}, value.ModelAllowlist...)
 		response.APIKeys = append(response.APIKeys, adminAPIKey{
 			ID: value.ID, Name: value.Name, KeyPrefix: value.KeyPrefix,
-			DeviceID: value.DeviceID, DefaultProjectID: value.DefaultProjectID,
-			Status: value.Status, SecretAvailable: value.SecretAvailable,
+			DefaultProjectID: value.DefaultProjectID,
+			Status:           value.Status, SecretAvailable: value.SecretAvailable,
 			ModelAllowlist: models, CreatedAt: value.CreatedAt,
-			ExpiresAt: value.ExpiresAt, LastUsedAt: value.LastUsedAt,
+			ExpiresAt: apiKeyExpiryJSON(value.ExpiresAt), LastUsedAt: value.LastUsedAt,
 			HasSuccessfulRequest: value.HasSuccessfulRequest,
 		})
 	}

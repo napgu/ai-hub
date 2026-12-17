@@ -34,16 +34,13 @@ func TestUsageSummaryChargedUSDPostgresIntegration(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	userA := usageSummaryUser(t, ctx, repository, "usage-a-"+suffix)
 	userB := usageSummaryUser(t, ctx, repository, "usage-b-"+suffix)
-	deviceA1 := usageSummaryDevice(t, ctx, repository, userA.ID, "a1-"+suffix)
-	deviceA2 := usageSummaryDevice(t, ctx, repository, userA.ID, "a2-"+suffix)
-	deviceB := usageSummaryDevice(t, ctx, repository, userB.ID, "b-"+suffix)
 	projectA1 := usageSummaryProject(t, ctx, repository, userA.ID, "a1-"+suffix)
 	projectA2 := usageSummaryProject(t, ctx, repository, userA.ID, "a2-"+suffix)
 	projectB := usageSummaryProject(t, ctx, repository, userB.ID, "b-"+suffix)
-	keyA1 := usageSummaryKey(t, ctx, repository, userA.ID, deviceA1.ID, "a1-"+suffix, now)
-	keyA2 := usageSummaryKey(t, ctx, repository, userA.ID, deviceA1.ID, "a2-"+suffix, now)
-	keyA3 := usageSummaryKey(t, ctx, repository, userA.ID, deviceA2.ID, "a3-"+suffix, now)
-	keyB := usageSummaryKey(t, ctx, repository, userB.ID, deviceB.ID, "b-"+suffix, now)
+	keyA1 := usageSummaryKey(t, ctx, repository, userA.ID, "a1-"+suffix, now)
+	keyA2 := usageSummaryKey(t, ctx, repository, userA.ID, "a2-"+suffix, now)
+	keyA3 := usageSummaryKey(t, ctx, repository, userA.ID, "a3-"+suffix, now)
+	keyB := usageSummaryKey(t, ctx, repository, userB.ID, "b-"+suffix, now)
 	modelPrimary := "summary-model-" + suffix
 	modelOther := "summary-other-" + suffix
 	modelPending := "pending-model-" + suffix
@@ -52,7 +49,6 @@ func TestUsageSummaryChargedUSDPostgresIntegration(t *testing.T) {
 	type fixture struct {
 		name       string
 		user       User
-		device     Device
 		key        APIKey
 		project    Project
 		model      string
@@ -65,43 +61,43 @@ func TestUsageSummaryChargedUSDPostgresIntegration(t *testing.T) {
 		charged    string
 	}
 	fixtures := []fixture{
-		{name: "base", user: userA, device: deviceA1, key: keyA1, project: projectA1,
+		{name: "base", user: userA, key: keyA1, project: projectA1,
 			model: modelPrimary, endpoint: "responses", state: "completed", httpStatus: 200,
 			requested: now, input: 100, output: 25, charged: "1.000000000001"},
-		{name: "old", user: userA, device: deviceA1, key: keyA1, project: projectA1,
+		{name: "old", user: userA, key: keyA1, project: projectA1,
 			model: modelPrimary, endpoint: "responses", state: "completed", httpStatus: 200,
 			requested: now.Add(-2 * time.Hour), input: 20, output: 2, charged: "2"},
-		{name: "device", user: userA, device: deviceA2, key: keyA3, project: projectA1,
+		{name: "key-three", user: userA, key: keyA3, project: projectA1,
 			model: modelPrimary, endpoint: "responses", state: "completed", httpStatus: 200,
 			requested: now, input: 30, output: 3, charged: "3"},
-		{name: "key", user: userA, device: deviceA1, key: keyA2, project: projectA1,
+		{name: "key", user: userA, key: keyA2, project: projectA1,
 			model: modelPrimary, endpoint: "responses", state: "completed", httpStatus: 200,
 			requested: now, input: 40, output: 4, charged: "4"},
-		{name: "project", user: userA, device: deviceA1, key: keyA1, project: projectA2,
+		{name: "project", user: userA, key: keyA1, project: projectA2,
 			model: modelPrimary, endpoint: "responses", state: "completed", httpStatus: 200,
 			requested: now, input: 50, output: 5, charged: "5"},
-		{name: "model", user: userA, device: deviceA1, key: keyA1, project: projectA1,
+		{name: "model", user: userA, key: keyA1, project: projectA1,
 			model: modelOther, endpoint: "responses", state: "completed", httpStatus: 200,
 			requested: now, input: 60, output: 6, charged: "6"},
-		{name: "state", user: userA, device: deviceA1, key: keyA1, project: projectA1,
+		{name: "state", user: userA, key: keyA1, project: projectA1,
 			model: modelPrimary, endpoint: "responses", state: "failed", httpStatus: 500,
 			requested: now, input: 70, output: 7, charged: "7"},
-		{name: "status", user: userA, device: deviceA1, key: keyA1, project: projectA1,
+		{name: "status", user: userA, key: keyA1, project: projectA1,
 			model: modelPrimary, endpoint: "responses", state: "completed", httpStatus: 201,
 			requested: now, input: 80, output: 8, charged: "8"},
-		{name: "class", user: userA, device: deviceA1, key: keyA1, project: projectA1,
+		{name: "class", user: userA, key: keyA1, project: projectA1,
 			model: modelPrimary, endpoint: "responses", state: "completed", httpStatus: 404,
 			requested: now, input: 90, output: 9, charged: "9"},
-		{name: "degraded", user: userA, device: deviceA1, key: keyA1, project: projectA1,
+		{name: "degraded", user: userA, key: keyA1, project: projectA1,
 			model: modelPrimary, endpoint: "responses", state: "degraded", httpStatus: 200,
 			requested: now, input: 95, output: 9, charged: "11"},
-		{name: "user", user: userB, device: deviceB, key: keyB, project: projectB,
+		{name: "user", user: userB, key: keyB, project: projectB,
 			model: modelPrimary, endpoint: "responses", state: "completed", httpStatus: 200,
 			requested: now, input: 100, output: 10, charged: "10"},
-		{name: "unsettled", user: userA, device: deviceA1, key: keyA1, project: projectA1,
+		{name: "unsettled", user: userA, key: keyA1, project: projectA1,
 			model: modelPending, endpoint: "responses", state: "in_progress",
 			requested: now, input: 110, output: 11},
-		{name: "models", user: userA, device: deviceA1, key: keyA1, project: projectA1,
+		{name: "models", user: userA, key: keyA1, project: projectA1,
 			model: modelCatalog, endpoint: "models", state: "completed", httpStatus: 200,
 			requested: now, input: 0, output: 0},
 	}
@@ -117,11 +113,11 @@ func TestUsageSummaryChargedUSDPostgresIntegration(t *testing.T) {
 		}
 		if _, err := repository.db.ExecContext(ctx, `
 			INSERT INTO usage_requests
-				(request_id,user_id,device_id,api_key_id,key_prefix,project_id,model,
+				(request_id,user_id,api_key_id,key_prefix,project_id,model,
 				 endpoint,state,http_status,requested_at,completed_at,input_tokens,
 				 cached_input_tokens,output_tokens,reasoning_tokens)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,0,$14,0)`,
-			requestID, value.user.ID, value.device.ID, value.key.ID, value.key.KeyPrefix,
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,0,$13,0)`,
+			requestID, value.user.ID, value.key.ID, value.key.KeyPrefix,
 			value.project.ID, value.model, value.endpoint, value.state, httpStatus,
 			value.requested, completedAt, value.input, value.output,
 		); err != nil {
@@ -153,7 +149,7 @@ func TestUsageSummaryChargedUSDPostgresIntegration(t *testing.T) {
 	}{
 		{name: "time", filter: UsageFilter{From: &from, Until: &until, UserID: userA.ID}, wantCount: 11, wantCharge: "54.000000000001"},
 		{name: "user", filter: UsageFilter{UserID: userA.ID}, wantCount: 12, wantCharge: "56.000000000001"},
-		{name: "device", filter: UsageFilter{DeviceID: deviceA2.ID}, wantCount: 1, wantCharge: "3.000000000000"},
+		{name: "key-three", filter: UsageFilter{APIKeyID: keyA3.ID}, wantCount: 1, wantCharge: "3.000000000000"},
 		{name: "key", filter: UsageFilter{APIKeyID: keyA2.ID}, wantCount: 1, wantCharge: "4.000000000000"},
 		{name: "project", filter: UsageFilter{ProjectID: projectA2.ID}, wantCount: 1, wantCharge: "5.000000000000"},
 		{name: "model", filter: UsageFilter{Model: modelOther}, wantCount: 1, wantCharge: "6.000000000000"},
@@ -164,8 +160,7 @@ func TestUsageSummaryChargedUSDPostgresIntegration(t *testing.T) {
 		{name: "unsettled", filter: UsageFilter{UserID: userA.ID, Model: modelPending, State: "in_progress"}, wantCount: 1, wantCharge: "0"},
 		{name: "models zero", filter: UsageFilter{UserID: userA.ID, Model: modelCatalog}, wantCount: 1, wantCharge: "0"},
 		{name: "combined", filter: UsageFilter{
-			From: &from, Until: &until, UserID: userA.ID, DeviceID: deviceA1.ID,
-			APIKeyID: keyA1.ID, ProjectID: projectA1.ID, Model: modelPrimary,
+			From: &from, Until: &until, UserID: userA.ID, APIKeyID: keyA1.ID, ProjectID: projectA1.ID, Model: modelPrimary,
 			State: "completed", HTTPStatus: 200,
 		}, wantCount: 1, wantCharge: "1.000000000001"},
 	}
@@ -214,15 +209,6 @@ func usageSummaryUser(t *testing.T, ctx context.Context, repository *Store, user
 	return user
 }
 
-func usageSummaryDevice(t *testing.T, ctx context.Context, repository *Store, userID, name string) Device {
-	t.Helper()
-	device, err := repository.CreateDevice(ctx, CreateDeviceParams{UserID: userID, Name: name})
-	if err != nil {
-		t.Fatalf("CreateDevice(%s): %v", name, err)
-	}
-	return device
-}
-
 func usageSummaryProject(t *testing.T, ctx context.Context, repository *Store, userID, suffix string) Project {
 	t.Helper()
 	project, err := repository.CreateProject(ctx, CreateProjectParams{
@@ -238,7 +224,7 @@ func usageSummaryKey(
 	t *testing.T,
 	ctx context.Context,
 	repository *Store,
-	userID, deviceID, suffix string,
+	userID, suffix string,
 	createdAt time.Time,
 ) APIKey {
 	t.Helper()
@@ -246,7 +232,7 @@ func usageSummaryKey(
 	key, err := repository.CreateAPIKey(ctx, CreateAPIKeyParams{
 		PublicID: "usagekey" + suffix, KeyPrefix: "cgk_us_" + suffix,
 		KeyHash: digest[:], SecretCiphertext: []byte{1}, UserID: userID,
-		DeviceID: deviceID, Name: "usage key " + suffix,
+		Name:      "usage key " + suffix,
 		CreatedAt: createdAt, ExpiresAt: createdAt.Add(24 * time.Hour),
 	})
 	if err != nil {

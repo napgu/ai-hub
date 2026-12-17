@@ -19,7 +19,7 @@ func settleUnboundSubscriptionPeriod(t *testing.T, f *billingPlanFixture, reques
 	}); err != nil {
 		t.Fatalf("ReserveBilling(%s): %v", requestID, err)
 	}
-	billingIntegrationComplete(t, f.ctx, f.s, f.user, f.device, f.key, requestID, at, inputTokens, "billing-priced-model")
+	billingIntegrationComplete(t, f.ctx, f.s, f.user, f.key, requestID, at, inputTokens, "billing-priced-model")
 	settled, err := f.s.SettleBilling(f.ctx, requestID, at.Add(2*time.Second))
 	if err != nil {
 		t.Fatalf("SettleBilling(%s): %v", requestID, err)

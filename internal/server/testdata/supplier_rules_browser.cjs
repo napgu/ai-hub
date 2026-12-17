@@ -62,7 +62,7 @@ async function checkRules(browser, role, viewport) {
     bindUI();
     initializeDateFilters();
     renderState({user: {id: role, username: role, role, status: "active"}, recently_verified: true,
-      marketplace: {enabled: true}, devices: [], projects: [], api_keys: [], passkeys: []});
+      marketplace: {enabled: true}, projects: [], api_keys: [], passkeys: []});
   }, role);
   const card = page.locator(`[data-account-id="${premium.id}"]`).first();
   const dialog = page.locator("#supplier-rule-dialog");

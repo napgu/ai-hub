@@ -88,7 +88,7 @@ func TestBillingFundingRetryUsesFutureModelEntitlementsPostgresIntegration(t *te
 		if err != nil || len(reserved.OrderedFundingSources) != 1 || reserved.OrderedFundingSources[0].SubscriptionID != appended.Subscription.ID {
 			t.Fatalf("new segment admission: %+v %v", reserved, err)
 		}
-		billingIntegrationComplete(t, f.ctx, f.s, f.user, f.device, f.key, requestID, requestedAt, 10_000_000, "future-model")
+		billingIntegrationComplete(t, f.ctx, f.s, f.user, f.key, requestID, requestedAt, 10_000_000, "future-model")
 		settled, err := f.s.SettleBilling(f.ctx, requestID, requestedAt.Add(time.Second))
 		if err != nil || *settled.ChargedUSD != "10.000000000000" {
 			t.Fatalf("consume current period: %+v %v", settled, err)
@@ -149,8 +149,7 @@ func TestMultiSubscriptionMigrationPreservesV2FundingPostgresIntegration(t *test
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	s.now = func() time.Time { return now }
-	user, device, key := legacyBillingPrincipal(t, ctx, s, "v2-inflight")
-	// Seed the legacy schema directly: current group writers require model
+	user, key := legacyBillingPrincipal(t, ctx, s, "v2-inflight") // Seed the legacy schema directly: current group writers require model
 	// scopes, which did not exist before this migration.
 	groupID, err := newUUID()
 	if err != nil {
@@ -208,7 +207,7 @@ func TestMultiSubscriptionMigrationPreservesV2FundingPostgresIntegration(t *test
 	requestID := "v2-inflight-before-multi-subscription"
 	billingIntegrationHelperMigration(t, ctx, s, "0072_usage_feature_routing.sql")
 	billingIntegrationHelperMigration(t, ctx, s, "0074_original_cost.sql")
-	if _, err := s.BeginUsageRequest(ctx, BeginUsageRequestParams{RequestID: requestID, UserID: user.ID, DeviceID: device.ID, APIKeyID: key.ID, Model: "billing-priced-model", Endpoint: "responses", RequestedAt: now}); err != nil {
+	if err := billingIntegrationBeginUsageRequest(t, ctx, s, BeginUsageRequestParams{RequestID: requestID, UserID: user.ID, APIKeyID: key.ID, Model: "billing-priced-model", Endpoint: "responses", RequestedAt: now}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO billing_reservations(request_id,user_id,api_key_id,requested_model,input_usd_per_million,cached_input_usd_per_million,output_usd_per_million,day_period_id,week_period_id,cash_lot_cutoff,group_id,group_period_id,funding_rule_version,created_at) VALUES($1,$2,$3,'billing-priced-model',1,0,0,$4,$5,1,$6,$7,2,$8)`, requestID, user.ID, key.ID, subscriptions[0].periodID, subscriptions[1].periodID, group.ID, group.PeriodID, now); err != nil {
