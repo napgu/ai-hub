@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/router-for-me/CLIProxyAPI",
-  "tag": "v8.1.27",
-  "commit": "466d4c96b57575601b078317a09e5ee12a142f54",
+  "tag": "v8.1.31",
+  "commit": "4bcc50d0f164888104a1b64a79bb95dd3a459965",
   "residual_patch": "residual/cliproxy-plugin-only-selector.patch",
   "residual_patch_sha256": "8f3381084e4e10557aebcc089e171bfb833e88a041f6c1972774dfc4b2ec7b1a",
   "plugin": {
@@ -16,7 +16,7 @@
     "golang.org/x/crypto": "v0.58.0",
     "golang.org/x/net": "v0.64.0"
   },
-  "model_catalog_sha256": "2ff611b57775f1d6798da54593da4c8ef249ef1bd31fdae5f0aef88c8ccd0b63",
-  "image": "codex-gateway-compat:v8.1.27-466d4c96-8f3381084e4e1055-plugin",
+  "model_catalog_sha256": "f5063c9841ee0d8f90d1dfb8b46a413f35c20c07ad738b24a3372b72b66a901d",
+  "image": "codex-gateway-compat:v8.1.31-4bcc50d0-8f3381084e4e1055-plugin",
   "automatic_updates": false
 }

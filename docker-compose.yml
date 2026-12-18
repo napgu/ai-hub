@@ -203,15 +203,15 @@ services:
     <<: *common-security
     # Unmodified CPA, the residual plugin-only selector and the Gateway
     # plugin; see deploy/codex-compat/plugin.lock.json.
-    image: codex-gateway-compat:v8.1.27-466d4c96-8f3381084e4e1055-plugin
+    image: codex-gateway-compat:v8.1.31-4bcc50d0-8f3381084e4e1055-plugin
     build:
       context: .
       dockerfile: deploy/codex-compat/plugin.Dockerfile
       args:
         GOLANG_IMAGE: ${CLIPROXY_GOLANG_IMAGE:?Run ./scripts/lock-images.sh first}
         RUNTIME_IMAGE: ${CLIPROXY_RUNTIME_IMAGE:?Run ./scripts/lock-images.sh first}
-        CLIPROXY_VERSION: v8.1.27
-        CLIPROXY_COMMIT: 466d4c96b57575601b078317a09e5ee12a142f54
+        CLIPROXY_VERSION: v8.1.31
+        CLIPROXY_COMMIT: 4bcc50d0f164888104a1b64a79bb95dd3a459965
         CLIPROXY_RESIDUAL_PATCH_SHA256: 8f3381084e4e10557aebcc089e171bfb833e88a041f6c1972774dfc4b2ec7b1a
     read_only: true
     user: "10001:${GATEWAY_SECRET_GID:-1000}"
