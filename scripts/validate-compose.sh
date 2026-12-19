@@ -275,7 +275,7 @@ EGRESS_MODE=$egress_mode OIDC_ENABLED=$oidc_enabled OIDC_AUTH_HOST=$oidc_host CO
 
 gateway_domain=$(jq -r '.services.caddy.environment.GATEWAY_DOMAIN // ""' "$tmp")
 case "$gateway_domain" in
-    ''|codex.example.com|replace-*)
+    ''|*.example.com|*.xxx.xx|replace-*)
         fail 'GATEWAY_DOMAIN must be the real Cloudflare-managed hostname'
         ;;
 esac

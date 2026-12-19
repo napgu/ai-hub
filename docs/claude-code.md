@@ -30,10 +30,10 @@ Claude 账号在“上游账号 → Claude 账号”页新增或重新授权：O
 
 无关设置保留，已有文件在修改前创建 `.bak-*` 私密备份，凭据文件权限为 `0600`。Key 由终端输入，不拼入命令参数或显示在结果中。配置器发现 `ANTHROPIC_API_KEY`、Claude OAuth token、云供应商开关、`apiKeyHelper`、冲突的继承认证变量或模型覆盖变量时停止写入，并列出变量名称。排除冲突后重新运行。项目级、组织管理配置与启动参数仍可能覆盖用户配置，需按 [官方设置优先级](https://code.claude.com/docs/en/settings) 检查。
 
-已下载配置器的用户也可运行：
+已下载配置器的用户也可运行以下命令，请将 `ai.xxx.xx` 替换为本站域名。
 
 ```sh
-node configure-client.cjs claude https://gateway.example
+node configure-client.cjs claude https://ai.xxx.xx
 ```
 
 若终端输入被管道接管且目录有多个模型，第三个参数必须指定目录中的精确模型 ID；Key 仍仅从标准输入读取。

@@ -123,9 +123,14 @@ sidecar，不进入数据库或备份。
 
 Responses 支持普通 JSON 和 SSE。Gateway 会丢弃客户端的 `Authorization`、
 Cookie、转发头及 hop-by-hop headers，使用内部固定 Bearer Token 调用 sidecar。
-不开放 WebSocket、Chat Completions 或任意 URL 反向代理。默认不启用 CORS；
-独立网页直连可按[浏览器 CORS 配置](docs/browser-cors.md)在 Caddy 中仅允许指定
-来源访问模型接口。Codex 首次尝试 Responses WebSocket 时，认证后的 `GET /v1/responses` 会返回一次
+不开放 WebSocket、Chat Completions 或任意 URL 反向代理。默认不启用 CORS。
+
+本文档用 `ai.xxx.xx` 表示本站（管理台和 API 网关），用 `ai-browser.xxx.xx` 表示
+[网页工作台](docs/browser-cors.md)。部署时请将两个占位域名分别换成实际域名。
+启用一键接入后，由 Gateway 为工作台来源处理连接码兑换、模型列表和 Responses
+接口的 CORS，Caddy 无需添加响应头。
+
+Codex 首次尝试 Responses WebSocket 时，认证后的 `GET /v1/responses` 会返回一次
 `426 responses_websocket_unsupported`，让客户端立即改用 HTTPS/SSE；该协商请求
 不进入上游转发、配额、计费、并发租约或 usage 统计。
 
@@ -581,7 +586,7 @@ revision 的本地镜像以供无数据库迁移时快速回退。
 ```sh
 cp deploy/env.example .env
 chmod 0600 .env
-# 编辑 .env：设置真实域名和当前 revision（价格已内置，无需配置）
+# 编辑 .env：将 GATEWAY_DOMAIN 设为本站域名，设置当前 revision（价格已内置，无需配置）
 # 把 GATEWAY_SECRET_GID 设置为专用部署用户的主组：id -g
 ```
 
@@ -803,7 +808,7 @@ Code 和 agy 使用页面列出的官方 Windows CMD 或 macOS / Linux 安装命
 一键配置命令，在终端提示后输入 Key。命令使用当前部署地址，通过 Node.js 处理中文
 路径与 UTF-8，修改配置前备份并保留无关设置。Key 不进入复制命令、命令历史或网页存储。
 
-Codex 尊重 `CODEX_HOME`，设置内置 `openai` provider、`<站点 origin>/v1`，并通过
+Codex 尊重 `CODEX_HOME`，设置内置 `openai` provider、本站 API 地址（如 `https://ai.xxx.xx/v1`），并通过
 `codex login --with-api-key` 保存持久凭据。agy 合并用户级 `settings.json` 的
 `modelProvider: "gemini"`，保存站点 origin 和 Key；Windows 使用用户环境变量，
 macOS / Linux 使用权限为 `0600` 的独立凭据文件，并配置 Bash / Zsh 自动加载。

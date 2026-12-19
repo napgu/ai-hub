@@ -310,12 +310,12 @@ done
 Codex 生成必须经 Gateway 的真实用户鉴权、模型权限和计费准入。
 在 A 使用用户明确提供的私有 API Key 文件；它须只含一行 Gateway 用户 Key，
 权限为 `0600` 或 `0400`。不要用 Sidecar 内部 Key，也不要把 Key 写入命令、
-项目 `.env` 或日志。下面只填写文件路径、本站 HTTPS origin 和该用户获准使用的
+项目 `.env` 或日志。将 `ai.xxx.xx` 换成本站域名，填写文件路径和该用户获准使用的
 可用模型名（先用 Codex 模型，再换成一个 Antigravity 模型如 `gemini-3.8-flash-high`
 重复一次，以覆盖 Google 出口）；主机需要 `curl`、`jq` 和 Linux `/dev/shm`：
 
 ```bash
-GATEWAY_URL='https://填写本站域名'
+GATEWAY_URL='https://ai.xxx.xx'
 GATEWAY_API_KEY_FILE='/填写用户指定的私有Key文件绝对路径'
 CODEX_CHECK_MODEL='填写该用户已获准使用且上游可用的模型'
 ```

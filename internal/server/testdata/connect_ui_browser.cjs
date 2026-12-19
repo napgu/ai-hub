@@ -17,7 +17,7 @@ async function main() {
     const key = {id: "old-key", name: "写作助手", status: "active", created_at: "2026-01-01T02:00:00Z", expires_at: null};
     const callback = "https://writer.example.com/done";
     const challenge = "A".repeat(43);
-    const open = (id, name, automatic = true) => page.goto("https://gateway.example.com/connect/authorize?" +
+    const open = (id, name, automatic = true) => page.goto("https://ai.xxx.xx/connect/authorize?" +
       new URLSearchParams({id, name, ...automatic && {state: "request", code_challenge: challenge, redirect_uri: callback}}));
     page.on("pageerror", (error) => errors.push(error.message));
     await page.route("**/*", async (route) => {

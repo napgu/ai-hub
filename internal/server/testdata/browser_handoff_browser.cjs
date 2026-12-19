@@ -8,7 +8,7 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const assets = path.join(__dirname, "../assets");
 const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
-const origin = "http://127.0.0.1:8765";
+const origin = "https://ai.xxx.xx";
 const initial = () => ({user: {id: "member", username: "lin", display_name: "林同学", role: "member", status: "active"},
   browser_client_enabled: true, recently_verified: true, login_methods: {password: true}, passkeys: [], projects: [],
   api_keys: [{id: "key", name: "网页开发密钥", key_prefix: "gw_synthetic", status: "active", secret_available: true, expires_at: "2099-01-01"}]});
@@ -23,7 +23,7 @@ async function main() {
       await page.route("**/*", async (route) => {
         const url = new URL(route.request().url());
         const send = (value, status = 200, contentType = "application/json") => route.fulfill({status, contentType, body: typeof value === "string" ? value : JSON.stringify(value)});
-        if (url.origin === "https://ai.water555.com") return send("<h1>工作台</h1>", 200, "text/html");
+        if (url.origin === "https://ai-browser.xxx.xx") return send("<h1>工作台</h1>", 200, "text/html");
         if (url.pathname === "/") return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
         if (url.pathname === "/static/app.js") return send(app, 200, "application/javascript");
         if (url.pathname === "/static/style.css") return send(fs.readFileSync(path.join(assets, "style.css"), "utf8"), 200, "text/css");
@@ -41,7 +41,7 @@ async function main() {
           signs++;
           const body = route.request().postDataJSON(); assert.equal(body.remember_key, false);
           if (handoffFailures-- > 0) return send({error: {message: "模拟接入失败"}}, 503);
-          return send({launch_url: "https://ai.water555.com/#handoff_version=1&code=synthetic", expires_at: "2099-01-01"}, 201);
+          return send({launch_url: "https://ai-browser.xxx.xx/#handoff_version=1&code=synthetic", expires_at: "2099-01-01"}, 201);
         }
         if (url.pathname === "/admin/billing/me") return send({cash_balance_usd: "0", subscriptions: {}});
         if (url.pathname === "/admin/usage") return send({summary: {requests: 0, tokens: 0, error_rate: 0}, requests: []});
@@ -81,7 +81,7 @@ async function main() {
       assert.equal(creates, 1); assert.equal(signs, 1);
       assert.match(await page.locator("#browser-handoff-form .form-message").textContent(), /模拟接入失败/);
       assert.match(await page.locator("#browser-handoff-key-detail").textContent(), /gw_created/);
-      await page.locator("#browser-handoff-submit").click(); await page.waitForURL("https://ai.water555.com/**");
+      await page.locator("#browser-handoff-submit").click(); await page.waitForURL("https://ai-browser.xxx.xx/**");
       assert.equal(creates, 1); assert.equal(signs, 2); assert.deepEqual(errors, []);
       await page.close();
     }

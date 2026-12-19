@@ -1859,8 +1859,16 @@ function renderIdentityLink() {
 }
 
 async function loadOIDCConfig() {
+  const center = byId("account-center-link");
+  hide(center);
+  center?.removeAttribute("href");
   try {
     const result = await api("/auth/oidc/config");
+    const home = siteLink(result.account_center_url);
+    if (center && result.enabled === true && home) {
+      center.href = home;
+      show(center);
+    }
     const oidcUnavailable = result.enabled !== true || oidcLinkRequested;
     byId("oidc-login")?.classList.toggle("hidden", oidcUnavailable);
     byId("oidc-registration-guidance")?.classList.toggle("hidden", oidcUnavailable);

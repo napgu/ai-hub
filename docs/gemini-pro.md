@@ -110,10 +110,10 @@ Gemini 原生响应将答案输出映射为 `candidatesTokenCount`，思考量�
 选择已获授权且有可用账号的精确 ID。以下示例使用 `gemini-3.1-pro-high`，可替换为
 目录中的任一已授权模型。
 
-在 Bash 中运行；Key 在提示后输入，避免写入命令历史或 curl 进程参数：
+将 `ai.xxx.xx` 换成本站域名后在 Bash 中运行。Key 在提示后输入，避免写入命令历史或 curl 进程参数：
 
 ```bash
-export GATEWAY_BASE_URL='https://gateway.example.com'
+export GATEWAY_BASE_URL='https://ai.xxx.xx'
 read -r -s -p 'Gateway API Key: ' GATEWAY_API_KEY
 printf '\n'
 printf 'header = "Authorization: Bearer %s"\n' "$GATEWAY_API_KEY" |

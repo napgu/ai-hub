@@ -10,7 +10,7 @@ const assets = path.join(__dirname, "../assets");
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../../docs/screenshots");
 const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
-const origin = "https://gateway.example.test";
+const origin = "https://ai.xxx.xx";
 const initialState = {
   user: {id: "member", username: "lin", display_name: "林同学", role: "member", status: "active"},
   recently_verified: true, login_methods: {password: true}, projects: [],
