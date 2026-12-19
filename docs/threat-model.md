@@ -348,6 +348,8 @@ sidecar 运行未修改的 CLIProxyAPI，Gateway 的账号分配、身份隔离�
 
 ## 残余风险
 
+- [Connect](connect.md) 的应用 ID 与名称均为公开参数。首版没有校验申请方对该 ID 的所有权，官方名单仅标注 ID。用户若确认冒用同一 ID 的请求，会将原 Key 交给对方。自动回调的 PKCE 仅保护领取过程。手动交接时，持有领取码即可在一小时内领取一次。Key 默认永久有效，不另设模型或消费限制。误授权后应立即撤销，该应用所有设备和未领取的码会一并失效。
+
 - ChatGPT Pro 登录不是官方通用服务端 API，CLIProxyAPI 可能因上游协议改变而
   失效。控制是固定兼容版本、契约测试、人工冒烟和明确 503，而非静默回退。
 - Antigravity 经 CPA 原生的 Google OAuth 与 Cloud Code 路径提供；Google 出口域名基线仍须

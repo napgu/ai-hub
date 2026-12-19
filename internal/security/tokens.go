@@ -35,6 +35,7 @@ const (
 	InvitationToken TokenKind = iota + 1
 	SessionToken
 	RecoveryToken
+	ConnectToken
 )
 
 func (k TokenKind) prefix() (string, bool) {
@@ -45,6 +46,8 @@ func (k TokenKind) prefix() (string, bool) {
 		return "cgs_v1_", true
 	case RecoveryToken:
 		return "cgr_v1_", true
+	case ConnectToken:
+		return "cgc_v1_", true
 	default:
 		return "", false
 	}
@@ -58,6 +61,8 @@ func (k TokenKind) domain() (string, bool) {
 		return "codex-gateway/session-token/v1", true
 	case RecoveryToken:
 		return "codex-gateway/recovery-token/v1", true
+	case ConnectToken:
+		return "codex-gateway/connect-token/v1", true
 	default:
 		return "", false
 	}
@@ -95,8 +100,7 @@ func PepperTokenDigest(pepper []byte, digest TokenDigest) (TokenDigest, error) {
 func (t GeneratedToken) String() string   { return RedactedValue }
 func (t GeneratedToken) GoString() string { return RedactedValue }
 
-// GenerateOpaqueToken creates a 256-bit invitation, session, or account
-// recovery token using crypto/rand.Reader.
+// GenerateOpaqueToken creates a purpose-bound 256-bit token using crypto/rand.Reader.
 func GenerateOpaqueToken(kind TokenKind) (GeneratedToken, error) {
 	return GenerateOpaqueTokenFrom(kind, rand.Reader)
 }

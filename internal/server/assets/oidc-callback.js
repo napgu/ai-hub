@@ -85,11 +85,27 @@ function clearOIDCGroup() {
   document.getElementById("oidc-group-account").textContent = "";
 }
 
+// Only return to the gateway review screen. The application receives nothing
+// until the user reviews and explicitly confirms the request again.
+let connectReturn = "";
+async function takeConnectReturn(flow) {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem("cg_connect_return") || "null");
+    sessionStorage.removeItem("cg_connect_return");
+    if (!flow || !saved?.params) return "";
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(flow))));
+    if (JSON.stringify(digest) === JSON.stringify(saved.digest)) {
+      return "/connect/authorize?" + new URLSearchParams(saved.params);
+    }
+  } catch (_) { /* Fall back to the dashboard. */ }
+  return "";
+}
+
 function finishLogin(result) {
   oidcFinished = true;
   oidcCancellationID = "";
   if (!oidcGroupLogin && !Object.hasOwn(result, "group_invitation")) {
-    location.replace("/#overview");
+    location.replace(connectReturn || "/#overview");
     return;
   }
   // Stay in this document. Only the clean join path may enter history.
@@ -209,6 +225,8 @@ oidcRegisterForm.addEventListener("submit", (event) => { event.preventDefault();
   if (["state", "code", "error"].some((key) => oidcParameters.getAll(key).length > 1)) throw new Error("授权参数无效，请重新开始。");
   const input = {state: oidcParameters.get("state") || "", code: oidcParameters.get("code") || "", error: oidcParameters.get("error") || ""};
   for (const key of [...oidcParameters.keys()]) oidcParameters.delete(key);
+  connectReturn = await takeConnectReturn(input.state);
+  if (!oidcPageActive) return;
   const result = await oidcPost("/auth/oidc/complete", input);
   input.code = input.state = input.error = "";
   const status = result.status || result.result;
@@ -221,7 +239,7 @@ oidcRegisterForm.addEventListener("submit", (event) => { event.preventDefault();
       // Only fixed same-site destinations: a dashboard section.
       if (/^[a-z][a-z-]{0,40}$/.test(saved?.section || "")) target = `/?verified=water5#${saved.section}`;
     } catch (_) { /* Return to account security if storage is unavailable. */ }
-    location.replace(target);
+    location.replace(connectReturn || target);
     return;
   }
   try { sessionStorage.removeItem("cg_oidc_reauth_return"); } catch (_) { /* No authorization data is stored. */ }

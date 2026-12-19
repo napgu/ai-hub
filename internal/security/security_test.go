@@ -110,13 +110,16 @@ func TestGenerateAPIKeyReaderFailures(t *testing.T) {
 }
 
 func TestOpaqueTokensArePurposeBoundAndURLSafe(t *testing.T) {
-	kinds := []TokenKind{InvitationToken, SessionToken, RecoveryToken}
+	kinds := []TokenKind{InvitationToken, SessionToken, RecoveryToken, ConnectToken}
 	generated := make([]GeneratedToken, len(kinds))
 	for i, kind := range kinds {
 		var err error
 		generated[i], err = GenerateOpaqueTokenFrom(kind, bytes.NewReader(deterministicEntropy(OpaqueTokenBytes)))
 		if err != nil {
 			t.Fatal(err)
+		}
+		if RedactText(generated[i].Token) != RedactedValue {
+			t.Fatalf("token kind %d not redacted", kind)
 		}
 		if strings.ContainsAny(generated[i].Token, "+/=%#&?") {
 			t.Fatalf("token is unsafe in a URL fragment: %q", generated[i].Token)

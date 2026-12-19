@@ -83,14 +83,18 @@ func TestDashboardAssetsRemainDependencyFreeAndCSPCompatible(t *testing.T) {
 	if externalAsset.MatchString(html) {
 		t.Fatal("dashboard HTML loads an external asset")
 	}
-	// The only permitted browser storage write is a known feature name for
-	// returning from same-tab SSO verification. Keep the blanket prohibition
-	// below for every other storage use, especially credentials and mutations.
+	// Allow only a dashboard section or the public Connect request to return
+	// from same-tab SSO. Never persist credentials or pending confirmations.
 	navigationOnlyStorage := `sessionStorage.setItem(oidcReturnKey, JSON.stringify({section: Object.hasOwn(sectionTitles, section) ? section : "security"}));`
 	if strings.Count(javascript, navigationOnlyStorage) != 1 || !strings.Contains(javascript, `const oidcReturnKey = "cg_oidc_reauth_return";`) {
 		t.Fatal("OIDC return storage must contain only an allowlisted feature name")
 	}
 	javascript = strings.Replace(javascript, navigationOnlyStorage, "", 1)
+	connectNavigation := `sessionStorage.setItem("cg_connect_return", JSON.stringify({digest, params: connectParameters()}));`
+	if strings.Count(javascript, connectNavigation) != 1 {
+		t.Fatal("Connect return storage must contain only public request parameters and a flow digest")
+	}
+	javascript = strings.Replace(javascript, connectNavigation, "", 1)
 	for _, forbidden := range []string{
 		"localStorage", "sessionStorage", "innerHTML", "insertAdjacentHTML", "eval(", "new Function",
 	} {

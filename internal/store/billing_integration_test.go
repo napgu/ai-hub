@@ -1843,17 +1843,17 @@ func legacyBillingPrincipal(t *testing.T, ctx context.Context, repository *Store
 	); err != nil {
 		t.Fatalf("insert legacy API key history: %v", err)
 	}
-	if _, err := repository.db.ExecContext(ctx, `
-		INSERT INTO api_keys(id,public_id,key_prefix,key_hash,user_id,device_id,name,created_at,expires_at)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+	// Read the fixture from the legacy schema itself. The current GetAPIKey
+	// query includes app_id, which was only added in migration 0077.
+	var key APIKey
+	if err := repository.db.QueryRowContext(ctx, `
+        INSERT INTO api_keys(id,public_id,key_prefix,key_hash,user_id,device_id,name,created_at,expires_at)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+        RETURNING id,public_id,key_prefix,key_hash,user_id,name,status,created_at,expires_at`,
 		keyID, publicID, keyPrefix, keyHash[:], user.ID, deviceID,
 		"Legacy billing key", now, now.Add(90*24*time.Hour),
-	); err != nil {
+	).Scan(&key.ID, &key.PublicID, &key.KeyPrefix, &key.KeyHash, &key.UserID, &key.Name, &key.Status, &key.CreatedAt, &key.ExpiresAt); err != nil {
 		t.Fatalf("insert legacy API key: %v", err)
-	}
-	key, err := repository.GetAPIKey(ctx, user.ID, keyID)
-	if err != nil {
-		t.Fatalf("get legacy API key: %v", err)
 	}
 	return user, key
 }

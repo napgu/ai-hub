@@ -192,6 +192,7 @@ Current migrations:
 - `internal/store/migrations/0074_original_cost.sql` records the original price on new usage ledger entries. The reporting function reads historical prices from snapshots without rewriting ledger rows. Account allocation uses this same price before model and channel multipliers.
 - `internal/store/migrations/0075_billing_plan_display_order.sql` adds a shared display order for platform and marketplace plans. Existing plans keep their creation order, and new plans receive an order after existing plans.
 - `internal/store/migrations/0076_remove_device_dimension_and_allow_permanent_api_keys.sql` removes managed devices and their stored attribution from API keys and historical usage. API keys can have no expiry, represented by a null `expires_at`.
+- `internal/store/migrations/0077_app_authorizations.sql` adds a unique per-user application ID for authorized API keys. The new `one_time_codes` table stores purpose-bound digests and resource references. Removing an app key also removes its codes.
 
 Run migrations through `store.Migrate`; do not execute copied, out-of-band SQL.
 The runner verifies the SHA-256 checksum of every migration that has already

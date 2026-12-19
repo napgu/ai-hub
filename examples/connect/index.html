@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>百川阁接入示例</title>
+<style>
+  body { margin: 0; min-height: 100svh; display: grid; place-items: center; background: #f4f2ec; color: #173a34; font: 16px/1.65 system-ui,sans-serif }
+  main { max-width: 24rem; margin: 1rem; padding: 2rem; border: 1px solid #d4dcd2; border-radius: 16px; background: #fffefa }
+  h1 { font: 600 1.8rem serif; margin: .6rem 0 }
+  small { color: #566d67 }
+  button { background: #18594c; color: white; border: 0; border-radius: 8px; cursor: pointer; width: 100%; font: inherit; padding: .65rem; margin-top: 1rem }
+  button:disabled { opacity: .6; cursor: wait }
+</style>
+<main>
+  <small>第三方应用 · 本地示例</small>
+  <h1>连接百川阁</h1>
+  <p>确认应用来自官方渠道后再授权。本示例只检查模型列表，不发起推理请求，也不保存 API Key。</p>
+  <small>测试结束后，可在百川阁的 API Keys 页面撤销授权。</small>
+  <button type="button" disabled>一键连接百川阁</button>
+  <p role="status" aria-live="polite"></p>
+</main>
+<script src="/page.js"></script>
+</html>
