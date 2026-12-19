@@ -149,26 +149,26 @@ Fast 长上下文因此用 `5 / 0.5 / 30` 兜底，管理台会单独统计，�
 
 ## 新服务器初始化
 
-所有命令都在服务器的仓库根目录，以专用部署用户执行。
+所有命令都在服务器的仓库根目录，以专用部署用户执行。运行前请把 `gateway_host` 的
+占位值 `ai.xxx.xx` 换成 Cloudflare 中已配置的本站域名。
 
 ```sh
 cp deploy/env.gpt-5.6.example .env
 chmod 0600 .env
 
-gateway_host='codex.example.com'
+gateway_host='ai.xxx.xx'
 gateway_revision=$(git rev-parse HEAD)
 gateway_gid=$(id -g)
 
 sed -i \
-  -e "s/replace-with-real-cloudflare-hostname/${gateway_host}/" \
+  -e "s/^GATEWAY_DOMAIN=.*/GATEWAY_DOMAIN=${gateway_host}/" \
   -e "s/replace-with-full-git-sha/${gateway_revision}/g" \
   -e "s/replace-with-deployment-user-gid/${gateway_gid}/" \
   .env
 ```
 
-把 `gateway_host` 改成 Cloudflare 中已配置的真实主机名。然后打开 `.env`，把
-`usd_cny_rate` 和 `fx_as_of` 改成你在部署当天审阅并决定冻结的汇率及日期；价格
-JSON 必须保持在同一行。
+确认 `.env` 中的 `GATEWAY_DOMAIN` 仅包含本站主机名，不带协议和路径。
+如需调整内置汇率，见[本地价格覆盖](operations.md#本地价格覆盖)。
 
 生成服务 secret：
 
@@ -228,7 +228,7 @@ mv deploy/pricing/override.candidate.json deploy/pricing/override.json
 
 ```toml
 model = "gpt-5.6-sol"
-openai_base_url = "https://codex.example.com/v1"
+openai_base_url = "https://ai.xxx.xx/v1"
 approval_policy = "on-request"
 approvals_reviewer = "auto_review"
 default_permissions = ":workspace"

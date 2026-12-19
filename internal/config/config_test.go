@@ -12,7 +12,7 @@ import (
 )
 
 func TestLoadDefaults(t *testing.T) {
-	t.Setenv("GATEWAY_PUBLIC_URL", "https://codex.example.test")
+	t.Setenv("GATEWAY_PUBLIC_URL", "https://ai.xxx.xx")
 	t.Setenv("DATABASE_URL", "postgres://gateway:test@postgres/gateway")
 	t.Setenv("SIDECAR_URL", "http://codex-compat:8317")
 	t.Setenv("SIDECAR_API_KEY", "internal-only")
@@ -44,7 +44,7 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.RequestSpoolLimit != 4 {
 		t.Fatalf("unexpected request spool limit: %d", cfg.RequestSpoolLimit)
 	}
-	if cfg.RPID != "codex.example.test" {
+	if cfg.RPID != "ai.xxx.xx" {
 		t.Fatalf("unexpected RP ID: %s", cfg.RPID)
 	}
 	if got := string(cfg.APIKeyEncryptionKey); got != strings.Repeat("x", 32) {
@@ -53,7 +53,7 @@ func TestLoadDefaults(t *testing.T) {
 }
 
 func TestRejectsHTTPAndShortSecrets(t *testing.T) {
-	t.Setenv("GATEWAY_PUBLIC_URL", "http://codex.example.test")
+	t.Setenv("GATEWAY_PUBLIC_URL", "http://ai.xxx.xx")
 	t.Setenv("DATABASE_URL", "postgres://example")
 	t.Setenv("SIDECAR_URL", "http://codex-compat:8317")
 	t.Setenv("SIDECAR_API_KEY", "internal-only")
@@ -199,7 +199,7 @@ func TestValidateRequiresExactAPIKeyEncryptionKeyLength(t *testing.T) {
 
 func setValidLoadEnvironment(t *testing.T) {
 	t.Helper()
-	t.Setenv("GATEWAY_PUBLIC_URL", "https://codex.example.test")
+	t.Setenv("GATEWAY_PUBLIC_URL", "https://ai.xxx.xx")
 	t.Setenv("DATABASE_URL", "postgres://gateway:test@postgres/gateway")
 	t.Setenv("DATABASE_URL_FILE", "")
 	t.Setenv("SIDECAR_URL", "http://codex-compat:8317")
@@ -224,7 +224,7 @@ func setValidLoadEnvironment(t *testing.T) {
 
 func validConfigForValidation(t *testing.T) Config {
 	t.Helper()
-	publicURL, err := url.Parse("https://codex.example.test")
+	publicURL, err := url.Parse("https://ai.xxx.xx")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func validConfigForValidation(t *testing.T) Config {
 		CPAManagementToken: "management-only-" + strings.Repeat("m", 27),
 		KeyPepper:          make([]byte, 32), TokenPepper: make([]byte, 32),
 		APIKeyEncryptionKey: make([]byte, 32),
-		RPID:                "codex.example.test", RPOrigins: []string{"https://codex.example.test"},
+		RPID:                "ai.xxx.xx", RPOrigins: []string{"https://ai.xxx.xx"},
 		BodyLimit: defaultBodyLimit, RequestSpoolLimit: DefaultRequestSpoolLimit,
 	}
 }
@@ -286,16 +286,16 @@ func TestBrowserClientURLConfiguration(t *testing.T) {
 		dev, ok bool
 	}{
 		{"", false, true},
-		{"https://ai.water555.com", false, true},
-		{"https://ai.water555.com/workbench/", false, true},
+		{"https://ai-browser.xxx.xx", false, true},
+		{"https://ai-browser.xxx.xx/workbench/", false, true},
 		{"http://127.0.0.1:4174", true, true},
-		{"http://ai.water555.com", false, false},
-		{"ftp://ai.water555.com", true, false},
-		{"https://user:password@ai.water555.com", false, false},
-		{"https://ai.water555.com?next=evil", false, false},
-		{"https://ai.water555.com?", false, false},
-		{"https://ai.water555.com/#code=secret", false, false},
-		{"//ai.water555.com", false, false},
+		{"http://ai-browser.xxx.xx", false, false},
+		{"ftp://ai-browser.xxx.xx", true, false},
+		{"https://user:password@ai-browser.xxx.xx", false, false},
+		{"https://ai-browser.xxx.xx?next=evil", false, false},
+		{"https://ai-browser.xxx.xx?", false, false},
+		{"https://ai-browser.xxx.xx/#code=secret", false, false},
+		{"//ai-browser.xxx.xx", false, false},
 		{"javascript:alert(1)", true, false},
 	} {
 		t.Run(test.url, func(t *testing.T) {

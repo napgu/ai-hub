@@ -4,7 +4,7 @@ import test from "node:test";
 import {createClient} from "./connect.mjs";
 
 const options = {
-  gateway: "https://gateway.example", id: "thirdparty_writer",
+  gateway: "https://ai.xxx.xx", id: "thirdparty_writer",
   name: "写作 & 编辑", redirectURI: "https://app.example/return",
 };
 const client = createClient(options);

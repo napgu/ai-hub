@@ -4,7 +4,7 @@ import {createServer} from "node:http";
 import {createClient} from "./connect.mjs";
 
 if (!process.argv[2]) {
-  console.error("用法：node examples/connect/demo.mjs https://gateway.example.com");
+  console.error("用法：node examples/connect/demo.mjs https://ai.xxx.xx");
   process.exit(1);
 }
 const port = Number(process.argv[3] || 4176);

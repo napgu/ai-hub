@@ -338,6 +338,39 @@ func TestOIDCCallbackGETIsInertAndNoStore(t *testing.T) {
 		t.Fatal("missing same-origin landing script")
 	}
 }
+func TestOIDCConfigAccountCenterUsesOnlyBrowserProxyOrigin(t *testing.T) {
+	const proxy = "https://auth.xxx.xx/oauth/authorize"
+	for _, tc := range []struct {
+		enabled bool
+		proxy   string
+		want    string
+	}{
+		{true, proxy, "https://auth.xxx.xx/"},
+		{true, "", ""},
+		{false, proxy, ""},
+	} {
+		s := &Server{mux: http.NewServeMux()}
+		s.config.OIDCEnabled = tc.enabled
+		s.config.OIDCIssuer = "https://issuer.xxx.xx/auth/v1"
+		s.config.OIDCAuthorizationURL = tc.proxy
+		s.oidcRoutes()
+		w := httptest.NewRecorder()
+		s.mux.ServeHTTP(w, httptest.NewRequest("GET", "/auth/oidc/config", nil))
+		var settings map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &settings); err != nil {
+			t.Fatal(err)
+		}
+		if w.Code != http.StatusOK || settings["enabled"] != tc.enabled {
+			t.Fatalf("unexpected OIDC config: %d %v", w.Code, settings)
+		}
+		if tc.want == "" {
+			assertJSONKeys(t, settings, "enabled")
+		} else if settings["account_center_url"] != tc.want {
+			t.Fatalf("unexpected account center URL: %v", settings)
+		}
+	}
+}
+
 func TestOIDCDisabledAndOriginGuards(t *testing.T) {
 	s := &Server{mux: http.NewServeMux(), attempts: newAttemptLimiter()}
 	s.config.RPOrigins = []string{"https://gateway.example"}

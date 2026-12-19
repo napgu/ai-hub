@@ -59,7 +59,7 @@ function dashboard(navigator) {
       getElementById: node, createElement: () => new Element(), addEventListener() {},
       querySelectorAll: (selector) => elements[selector.replace(/^\[|\]$/g, "")] || [],
     },
-    window: {}, location: {hash: "#guide", origin: "https://gateway.example.test"},
+    window: {}, location: {hash: "#guide", origin: "https://ai.xxx.xx"},
     ...(navigator ? {navigator} : {}),
   });
   const run = (code) => vm.runInContext(code, context);
@@ -192,11 +192,11 @@ test("renderGuide keeps the selection and fills every configure command", () => 
   assert.equal(ui.run("guideProvider"), "agy");
   assert.equal(ui.run("guideOS"), "linux");
   assert.deepEqual(visiblePanels(ui), ["agy"]);
-  assert.equal(ui.node("guide-base-url").textContent, "https://gateway.example.test");
-  assert.equal(ui.node("guide-opencode-base-url").textContent, "https://gateway.example.test/v1");
-  assert.equal(ui.node("guide-codex-base-url").textContent, "https://gateway.example.test/v1");
-  assert.equal(ui.node("guide-claude-base-url").textContent, "https://gateway.example.test");
-  assert.equal(ui.node("guide-agy-base-url").textContent, "https://gateway.example.test");
+  assert.equal(ui.node("guide-base-url").textContent, "https://ai.xxx.xx");
+  assert.equal(ui.node("guide-opencode-base-url").textContent, "https://ai.xxx.xx/v1");
+  assert.equal(ui.node("guide-codex-base-url").textContent, "https://ai.xxx.xx/v1");
+  assert.equal(ui.node("guide-claude-base-url").textContent, "https://ai.xxx.xx");
+  assert.equal(ui.node("guide-agy-base-url").textContent, "https://ai.xxx.xx");
   for (const client of ["codex", "claude", "agy"]) {
     const command = ui.node(`guide-${client}-configure-code`).textContent;
     assert.ok(command.startsWith('node -e "'), client);
@@ -222,7 +222,7 @@ test("OpenCode download replaces the marker with a BOM-prefixed UTF-8 setup scri
   const plan = {id: "gpt-plan", group: "GPT"};
   const build = {id: "claude-写代码'&", group: "Claude"};
   const models = [plan, build, {id: "gemini-extra", group: "Gemini"}];
-  const origin = "https://gateway.example.test";
+  const origin = "https://ai.xxx.xx";
   const script = run(`openCodeSetupScript(...${JSON.stringify([template, origin, plan, build, models])})`);
   assert.equal(script.charCodeAt(0), 0xfeff);
   assert.equal(script.slice(script.indexOf("\n")), "\n# 配置");

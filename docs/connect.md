@@ -9,7 +9,7 @@
 在仓库根目录运行以下命令，将示例地址换成实际的百川阁公网地址（不含 `/v1`）。使用 Node.js 22 或以上版本，无需安装依赖。
 
 ```sh
-node examples/connect/demo.mjs https://gateway.example.com
+node examples/connect/demo.mjs https://ai.xxx.xx
 ```
 
 打开 <http://127.0.0.1:4176/>，点击「一键连接百川阁」并在官网确认。示例用 `thirdparty_connect_demo` 接入，只通过后端请求一次 `GET /v1/models` 并显示数量。它不发起推理请求，也不把 Key 保存到磁盘或发给浏览器。重复连接时，百川阁会提示复用已有 Key。测试结束后可撤销授权并按 Ctrl+C 关闭本地服务。
@@ -22,7 +22,7 @@ node examples/connect/demo.mjs https://gateway.example.com
 import {createClient} from "./connect.mjs";
 
 const client = createClient({
-  gateway: "https://gateway.example.com",
+  gateway: "https://ai.xxx.xx",
   id: "thirdparty_writer",
   name: "我的写作助手",
   redirectURI: "https://writer.example.com/return",

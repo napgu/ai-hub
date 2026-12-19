@@ -1,21 +1,22 @@
 # 网页工作台一键接入与 CORS
 
-网关 `https://codex.water555.com` 的“概览”和“使用指导”提供“一键使用”，
-跳转到 `https://ai.water555.com`，自动配置 Responses 连接并检查模型权限。
-该功能由 Gateway 的 Go 服务提供 CORS，不需要 Caddy 添加响应头。
+本站网关 `https://ai.xxx.xx` 的“概览”和“使用指导”提供“一键使用”，
+跳转到网页工作台 `https://ai-browser.xxx.xx`，自动配置 Responses 连接并检查模型权限。
+下文的域名均为占位符。部署和验证前，请将 `ai.xxx.xx` 换成本站域名，
+将 `ai-browser.xxx.xx` 换成工作台域名。CORS 由 Gateway 的 Go 服务处理，Caddy 无需添加响应头。
 
 ## 发布顺序
 
 1. **先发布工作台**，确认它支持 `#handoff_version=1&code=…`，并在构建时设置
-   `VITE_GATEWAY_URL=https://codex.water555.com`（这也是默认值）。工作台只向这个
+   `VITE_GATEWAY_URL=https://ai.xxx.xx`。工作台只向这个
    可信网关兑换连接码；构建变量修改后需重新构建、发布。
-2. 发布包含接入接口的 Gateway 镜像。先保持 `.env` 中
+2. 发布包含接入接口的 Gateway 镜像。在 `.env` 中设置 `GATEWAY_DOMAIN=ai.xxx.xx`，先保持
    `GATEWAY_BROWSER_CLIENT_URL=` 为空，管理台入口显示尚未启用。
 3. 如果线上曾按旧指南在 Caddy 设置 `@browser_api`、`@ai_api`、
    `@ai_preflight` 及对应 `header`、`respond` 指令，删除这些自定义 CORS
    块；保留原来的 `reverse_proxy gateway:8080` 和 `flush_interval -1`。
    其他代理也不能重复添加 `Access-Control-Allow-Origin`。
-4. 在 `.env` 设置 `GATEWAY_BROWSER_CLIENT_URL=https://ai.water555.com`，
+4. 在 `.env` 设置 `GATEWAY_BROWSER_CLIENT_URL=https://ai-browser.xxx.xx`，
    按正常发布流程重新创建 Gateway 容器，使新环境变量生效。该配置同时启用入口、
    固定跳转目标与该网站 Origin 的 API CORS。不要把工作台域名添加到
    `WEBAUTHN_ORIGINS`；后者仍只用于管理台身份验证。
@@ -86,16 +87,16 @@ CORS 不是身份认证，非浏览器客户端可以伪造 Origin。
 ## 验证
 
 ```sh
-curl -i -X OPTIONS 'https://codex.water555.com/browser-handoffs/exchange' \
-  -H 'Origin: https://ai.water555.com' \
+curl -i -X OPTIONS 'https://ai.xxx.xx/browser-handoffs/exchange' \
+  -H 'Origin: https://ai-browser.xxx.xx' \
   -H 'Access-Control-Request-Method: POST' \
   -H 'Access-Control-Request-Headers: content-type'
-curl -i -X OPTIONS 'https://codex.water555.com/v1/models' \
-  -H 'Origin: https://ai.water555.com' \
+curl -i -X OPTIONS 'https://ai.xxx.xx/v1/models' \
+  -H 'Origin: https://ai-browser.xxx.xx' \
   -H 'Access-Control-Request-Method: GET' \
   -H 'Access-Control-Request-Headers: authorization'
-curl -i -X OPTIONS 'https://codex.water555.com/v1/responses' \
-  -H 'Origin: https://ai.water555.com' \
+curl -i -X OPTIONS 'https://ai.xxx.xx/v1/responses' \
+  -H 'Origin: https://ai-browser.xxx.xx' \
   -H 'Access-Control-Request-Method: POST' \
   -H 'Access-Control-Request-Headers: authorization,content-type'
 ```
@@ -105,8 +106,8 @@ Origin，`Access-Control-Allow-Methods` 等于该接口的方法。兑换接口�
 `Cache-Control: no-store`。用未授权来源重试应返回 403 且没有允许来源头。
 
 ```sh
-curl -i 'https://codex.water555.com/v1/models' \
-  -H 'Origin: https://ai.water555.com'
+curl -i 'https://ai.xxx.xx/v1/models' \
+  -H 'Origin: https://ai-browser.xxx.xx'
 ```
 
 无 Key 请求应返回 401（反复尝试可能限流为 429），仍包含允许来源头。

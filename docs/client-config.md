@@ -20,7 +20,7 @@ Codex、Claude 和 Google Antigravity 各自的快速配置命令在三种系统
 Home 和 End。
 
 复制的一键配置命令会使用当前站点地址，并在终端提示输入 Gateway API Key；Key 不进入
-复制命令、命令历史或网页存储。
+复制命令、命令历史或网页存储。手动配置时，请将下文的 `ai.xxx.xx` 换成本站域名。
 
 ## OpenCode
 
@@ -31,7 +31,7 @@ Home 和 End。
 
 脚本使用 OpenCode V2 的 `agents.plan.model` 和 `agents.build.model`。GPT 和 Gemini
 走 OpenAI Responses，Claude 走 Anthropic Messages，两种供给方的 Base URL 都是
-`<站点 origin>/v1`。目录反映下载时的站点支持范围，各账号和 Key 的实际调用权限
+`https://ai.xxx.xx/v1`。目录反映下载时的站点支持范围，各账号和 Key 的实际调用权限
 以请求结果为准。要更新客户端中的模型列表，请下载并运行新脚本，它会用新目录替换本站
 供应商的模型条目，保留其他供应商和无关设置。
 
@@ -69,7 +69,7 @@ codex --version
 
 ```toml
 model_provider = "openai"
-openai_base_url = "https://codex.example.com/v1"
+openai_base_url = "https://ai.xxx.xx/v1"
 cli_auth_credentials_store = "file"
 ```
 
@@ -215,7 +215,7 @@ Gemini 入口将这两个请求分别解析为 `gemini-3.8-flash-high` 和
 不会伪造工具签名；旧 CLI 会话请新建。
 
 配置器保留用户级 `~/.gemini/antigravity-cli/settings.json` 的其他字段并合并
-`{"modelProvider":"gemini"}`，保存 `GOOGLE_GEMINI_BASE_URL=<站点 origin>`（不加 `/v1`）
+`{"modelProvider":"gemini"}`，保存 `GOOGLE_GEMINI_BASE_URL=https://ai.xxx.xx`（不加 `/v1`）
 和 `GEMINI_API_KEY`。Windows 使用当前用户环境变量；macOS / Linux 使用 0600 凭据文件，
 并幂等更新 Bash / Zsh 加载配置。修改前备份；重开整个终端后生效。
 

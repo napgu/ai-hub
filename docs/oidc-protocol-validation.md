@@ -2,28 +2,29 @@
 
 验证日期：2026-10-03。此次验证只读取账号站仓库中的公开配置和远程公开 discovery/JWKS，不使用管理令牌，不创建客户端、用户或授权，不修改 Supabase 项目。
 
-## 真实项目公开端点
+## 公开端点验证（域名已脱敏）
 
-账号站为 `https://auth.water555.com`，配置的 issuer 为：
+下文以 `https://auth.xxx.xx` 表示账号中心，以 `issuer.xxx.xx` 表示项目的 Auth 主机。
+复核时请替换为实际项目的主机名。验证时使用的 issuer 格式如下。
 
 ```text
-https://hqsbxndtzyspkvoaxvid.supabase.co/auth/v1
+https://issuer.xxx.xx/auth/v1
 ```
 
 读取下列 HTTPS 端点并校验 JSON：
 
 ```sh
 curl --fail --silent --show-error --max-time 15 \
-  'https://hqsbxndtzyspkvoaxvid.supabase.co/auth/v1/.well-known/openid-configuration'
+  'https://issuer.xxx.xx/auth/v1/.well-known/openid-configuration'
 curl --fail --silent --show-error --max-time 15 \
-  'https://hqsbxndtzyspkvoaxvid.supabase.co/auth/v1/.well-known/jwks.json'
+  'https://issuer.xxx.xx/auth/v1/.well-known/jwks.json'
 ```
 
 以上命令是只读公开元数据检查，不含客户端密钥、授权码或用户令牌。生产网关内部的请求仍须经过专用 Squid 代理；开发机直接读取公开端点不能证明容器出口规则已验证。
 
 | 检查 | 2026-10-03 实际结果 | 网关兼容性 |
 | --- | --- | --- |
-| issuer | 与上述配置精确一致 | 固定 issuer，拒绝令牌或发现文档中的其他 issuer |
+| issuer | 与验证时的实际配置精确一致 | 固定 issuer，拒绝令牌或发现文档中的其他 issuer |
 | authorization endpoint | issuer 下 `/oauth/authorize` | 同一 HTTPS 主机和 `/auth/v1/` 路径 |
 | token endpoint | issuer 下 `/oauth/token` | 同一 HTTPS 主机和 `/auth/v1/` 路径 |
 | JWKS URI | issuer 下 `/.well-known/jwks.json` | 同一 HTTPS 主机和 `/auth/v1/` 路径 |

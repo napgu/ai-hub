@@ -8,7 +8,7 @@ const assets = path.join(__dirname, '../assets');
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, '../../../docs/screenshots');
 const source = fs.readFileSync(path.join(assets, 'app.js'), 'utf8');
 const app = source.slice(0, source.lastIndexOf('\nstart().catch('));
-const origin = 'http://127.0.0.1:8765';
+const origin = 'https://ai.xxx.xx';
 const initial = {user: {id: 'owner', username: 'owner', display_name: '团队管理员', role: 'owner', status: 'active'}, recently_verified: true,
   login_methods: {password: true}, projects: [], api_keys: [], passkeys: []};
 const accounts = [{id: 'claude-alpha', display_name: '研发团队 Claude', email_masked: 'cl***@example.test', allocation_weight: 3, concurrent_limit: 2,

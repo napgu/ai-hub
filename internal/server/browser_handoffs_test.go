@@ -24,6 +24,11 @@ import (
 	"github.com/wsw/codex-gateway/internal/store"
 )
 
+const (
+	handoffGatewayOrigin   = "https://ai.xxx.xx"
+	handoffWorkbenchOrigin = "https://ai-browser.xxx.xx"
+)
+
 func TestBrowserHandoffStoreExpiryReplayCapacityAndDigestOnly(t *testing.T) {
 	now := time.Now().UTC()
 	entries := newBrowserHandoffStore(2)
@@ -79,7 +84,7 @@ func TestBrowserHandoffConcurrentExchangeExactlyOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			response := exchangeBrowserHandoffForTest(s, code, "https://ai.example.test")
+			response := exchangeBrowserHandoffForTest(s, code, handoffWorkbenchOrigin)
 			switch response.Code {
 			case http.StatusOK:
 				succeeded.Add(1)
@@ -105,13 +110,13 @@ func TestBrowserHandoffIssueAndExchange(t *testing.T) {
 		t.Fatal("issuance logged code")
 	}
 	// Wrong/missing origins do not consume a usable code, including disabled config.
-	for _, origin := range []string{"", "https://evil.example", "https://ai.example.test/", "null"} {
+	for _, origin := range []string{"", handoffGatewayOrigin, "https://evil.example", handoffWorkbenchOrigin + "/", "null"} {
 		response := exchangeBrowserHandoffForTest(s, code, origin)
 		if response.Code != http.StatusForbidden || response.Header().Get("Access-Control-Allow-Origin") != "" {
 			t.Fatalf("origin %q: %d %v", origin, response.Code, response.Header())
 		}
 	}
-	response := exchangeBrowserHandoffForTest(s, code, "https://ai.example.test")
+	response := exchangeBrowserHandoffForTest(s, code, handoffWorkbenchOrigin)
 	if response.Code != http.StatusOK {
 		t.Fatalf("exchange: %d %s", response.Code, response.Body.String())
 	}
@@ -120,16 +125,16 @@ func TestBrowserHandoffIssueAndExchange(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertJSONKeys(t, body, "base_url", "api_key", "api_key_id", "remember_key", "protocol")
-	if body["base_url"] != "https://gateway.example.test/v1" || body["api_key"] != key || body["api_key_id"] != repo.key.ID || body["remember_key"] != true || body["protocol"] != "responses" {
+	if body["base_url"] != handoffGatewayOrigin+"/v1" || body["api_key"] != key || body["api_key_id"] != repo.key.ID || body["remember_key"] != true || body["protocol"] != "responses" {
 		t.Fatalf("unexpected response: %#v", body)
 	}
-	if response.Header().Get("Cache-Control") != "no-store" || response.Header().Get("Access-Control-Allow-Origin") != "https://ai.example.test" || response.Header().Get("Access-Control-Allow-Credentials") != "" {
+	if response.Header().Get("Cache-Control") != "no-store" || response.Header().Get("Access-Control-Allow-Origin") != handoffWorkbenchOrigin || response.Header().Get("Access-Control-Allow-Credentials") != "" {
 		t.Fatalf("headers: %v", response.Header())
 	}
 	if strings.Contains(logs.String(), code) || strings.Contains(logs.String(), key) {
 		t.Fatal("exchange logs leaked credentials")
 	}
-	if exchangeBrowserHandoffForTest(s, code, "https://ai.example.test").Code != http.StatusGone {
+	if exchangeBrowserHandoffForTest(s, code, handoffWorkbenchOrigin).Code != http.StatusGone {
 		t.Fatal("replay accepted")
 	}
 }
@@ -161,11 +166,11 @@ func TestBrowserHandoffRejectsInvalidReferencesAtIssueAndExchange(t *testing.T) 
 			code := issueBrowserHandoffForTest(t, s, false)
 			originalUser, originalSession := repo.user, repo.session
 			change(repo)
-			response := exchangeBrowserHandoffForTest(s, code, "https://ai.example.test")
+			response := exchangeBrowserHandoffForTest(s, code, handoffWorkbenchOrigin)
 			if response.Code != http.StatusForbidden || strings.Contains(response.Body.String(), plaintext) {
 				t.Fatalf("exchange: %d %s", response.Code, response.Body.String())
 			}
-			if exchangeBrowserHandoffForTest(s, code, "https://ai.example.test").Code != http.StatusGone {
+			if exchangeBrowserHandoffForTest(s, code, handoffWorkbenchOrigin).Code != http.StatusGone {
 				t.Fatal("failed exchange did not consume code")
 			}
 			request := newBrowserHandoffIssueRequest(originalUser, originalSession, repo.key.ID, false)
@@ -214,22 +219,22 @@ func TestBrowserHandoffCORSExactEndpointsMethodsHeadersAndErrors(t *testing.T) {
 		status                                   int
 		cors                                     bool
 	}{
-		{"/browser-handoffs/exchange", "https://ai.example.test", "OPTIONS", "POST", "content-type", 204, true},
-		{"/v1/models", "https://ai.example.test", "OPTIONS", "GET", "authorization", 204, true},
-		{"/v1/responses", "https://ai.example.test", "OPTIONS", "POST", "content-type,authorization", 204, true},
-		{"/v1/models", "https://ai.example.test", "GET", "", "", 401, true},
-		{"/v1/responses", "https://ai.example.test", "POST", "", "", 401, true},
+		{"/browser-handoffs/exchange", handoffWorkbenchOrigin, "OPTIONS", "POST", "content-type", 204, true},
+		{"/v1/models", handoffWorkbenchOrigin, "OPTIONS", "GET", "authorization", 204, true},
+		{"/v1/responses", handoffWorkbenchOrigin, "OPTIONS", "POST", "content-type,authorization", 204, true},
+		{"/v1/models", handoffWorkbenchOrigin, "GET", "", "", 401, true},
+		{"/v1/responses", handoffWorkbenchOrigin, "POST", "", "", 401, true},
 		{"/v1/models", "", "GET", "", "", 401, false},
 		{"/v1/models", "https://evil.example", "OPTIONS", "GET", "authorization", 403, false},
-		{"/v1/models", "https://ai.example.test.evil", "GET", "", "", 403, false},
-		{"/v1/models", "https://ai.example.test", "OPTIONS", "POST", "authorization", 403, true},
-		{"/v1/models", "https://ai.example.test", "OPTIONS", "GET", "cookie", 403, true},
-		{"/browser-handoffs/exchange", "https://ai.example.test", "OPTIONS", "POST", "authorization", 403, true},
-		{"/admin/state", "https://ai.example.test", "GET", "", "", 401, false},
-		{"/admin/browser-handoffs", "https://ai.example.test", "OPTIONS", "POST", "content-type", 401, false},
-		{"/auth/password/login", "https://ai.example.test", "OPTIONS", "POST", "content-type", 401, false},
-		{"/v1/responses/compact", "https://ai.example.test", "OPTIONS", "POST", "authorization", 401, false},
-		{"/v1/models/", "https://ai.example.test", "OPTIONS", "GET", "authorization", 401, false},
+		{"/v1/models", handoffWorkbenchOrigin + ".evil", "GET", "", "", 403, false},
+		{"/v1/models", handoffWorkbenchOrigin, "OPTIONS", "POST", "authorization", 403, true},
+		{"/v1/models", handoffWorkbenchOrigin, "OPTIONS", "GET", "cookie", 403, true},
+		{"/browser-handoffs/exchange", handoffWorkbenchOrigin, "OPTIONS", "POST", "authorization", 403, true},
+		{"/admin/state", handoffWorkbenchOrigin, "GET", "", "", 401, false},
+		{"/admin/browser-handoffs", handoffWorkbenchOrigin, "OPTIONS", "POST", "content-type", 401, false},
+		{"/auth/password/login", handoffWorkbenchOrigin, "OPTIONS", "POST", "content-type", 401, false},
+		{"/v1/responses/compact", handoffWorkbenchOrigin, "OPTIONS", "POST", "authorization", 401, false},
+		{"/v1/models/", handoffWorkbenchOrigin, "OPTIONS", "GET", "authorization", 401, false},
 	} {
 		t.Run(test.method+test.path+test.origin+test.requested+test.headers, func(t *testing.T) {
 			request := httptest.NewRequest(test.method, test.path, nil)
@@ -252,18 +257,18 @@ func TestBrowserHandoffCORSExactEndpointsMethodsHeadersAndErrors(t *testing.T) {
 	// Authentication and panic errors both remain readable to the trusted client.
 	s.mux.HandleFunc("GET /v1/models", func(http.ResponseWriter, *http.Request) { panic("test") })
 	request := httptest.NewRequest("GET", "/v1/models", nil)
-	request.Header.Set("Origin", "https://ai.example.test")
+	request.Header.Set("Origin", handoffWorkbenchOrigin)
 	response := httptest.NewRecorder()
 	s.Handler().ServeHTTP(response, request)
-	if response.Code != 500 || response.Header().Get("Access-Control-Allow-Origin") != "https://ai.example.test" {
+	if response.Code != 500 || response.Header().Get("Access-Control-Allow-Origin") != handoffWorkbenchOrigin {
 		t.Fatal("panic recovery lost CORS")
 	}
 }
 
 func TestBrowserHandoffRoutesRequireSessionAndManagementOrigin(t *testing.T) {
 	harness := newResponsesWebSocketTestHarness(t)
-	for _, origin := range []string{"https://gateway.example.test", "https://ai.example.test"} {
-		harness.server.config.RPOrigins = []string{"https://gateway.example.test"}
+	for _, origin := range []string{handoffGatewayOrigin, handoffWorkbenchOrigin} {
+		harness.server.config.RPOrigins = []string{handoffGatewayOrigin}
 		// routes captured the original RPOrigins; mount freshly for this check.
 		handler := harness.server.browserOrigin(harness.server.requireRecentVerification(http.HandlerFunc(harness.server.createBrowserHandoff)))
 		request := httptest.NewRequest("POST", "/admin/browser-handoffs", strings.NewReader(`{}`))
@@ -271,7 +276,7 @@ func TestBrowserHandoffRoutesRequireSessionAndManagementOrigin(t *testing.T) {
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, request)
 		want := http.StatusUnauthorized
-		if origin != "https://gateway.example.test" {
+		if origin != handoffGatewayOrigin {
 			want = http.StatusForbidden
 		}
 		if response.Code != want {
@@ -283,7 +288,7 @@ func TestBrowserHandoffRoutesRequireSessionAndManagementOrigin(t *testing.T) {
 func TestBrowserHandoffCodeAndKeyRedaction(t *testing.T) {
 	s, _, key := newBrowserHandoffTestServer(t)
 	code := issueBrowserHandoffForTest(t, s, false)
-	for _, raw := range []string{code, key, "embedded_" + code + "_" + key, `{"code":"` + code + `","api_key":"` + key + `"}`, "https://ai.example.test/#handoff_version=1&code=" + code} {
+	for _, raw := range []string{code, key, "embedded_" + code + "_" + key, `{"code":"` + code + `","api_key":"` + key + `"}`, handoffWorkbenchOrigin + "/#handoff_version=1&code=" + code} {
 		redacted := security.RedactText(raw)
 		if strings.Contains(redacted, code) || strings.Contains(redacted, key) {
 			t.Fatal("redaction leaked handoff or API credential")
@@ -345,8 +350,8 @@ func newBrowserHandoffTestServer(t *testing.T) (*Server, *browserHandoffTestRepo
 		key:     store.APIKey{ID: keyID, UserID: userID, PublicID: generated.PublicID, KeyPrefix: generated.Prefix, KeyHash: digest[:], Status: store.StatusActive, ExpiresAt: now.Add(time.Hour), SecretAvailable: true},
 		secret:  store.APIKeySecret{ID: keyID, UserID: userID, PublicID: generated.PublicID, KeyPrefix: generated.Prefix, KeyHash: digest[:], SecretCiphertext: ciphertext},
 	}
-	browserURL, _ := url.Parse("https://ai.example.test/workbench")
-	publicURL, _ := url.Parse("https://gateway.example.test")
+	browserURL, _ := url.Parse(handoffWorkbenchOrigin + "/workbench")
+	publicURL, _ := url.Parse(handoffGatewayOrigin)
 	s := &Server{config: config.Config{PublicURL: publicURL, BrowserClientURL: browserURL, KeyPepper: pepper, APIKeyEncryptionKey: encryption, ReauthMaxAge: 5 * time.Minute}, browserHandoffRepo: repo, logger: slog.New(slog.NewTextHandler(io.Discard, nil)), mux: http.NewServeMux()}
 	s.mux.HandleFunc("POST /browser-handoffs/exchange", s.exchangeBrowserHandoff)
 	return s, repo, generated.Token
@@ -407,7 +412,7 @@ func exchangeBrowserHandoffForTest(s *Server, code, origin string) *httptest.Res
 
 func TestBrowserHandoffOriginUsesBrowserSerialization(t *testing.T) {
 	for _, test := range []struct{ target, origin string }{
-		{"https://AI.example.test:443/workbench", "https://ai.example.test"},
+		{"https://AI-BROWSER.xxx.xx:443/workbench", handoffWorkbenchOrigin},
 		{"http://LOCALHOST:80/workbench", "http://localhost"},
 		{"http://LOCALHOST:4174/workbench", "http://localhost:4174"},
 		{"https://[::1]:443/workbench", "https://[::1]"},

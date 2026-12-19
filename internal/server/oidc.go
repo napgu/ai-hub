@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"net/url"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -300,7 +301,15 @@ func (s *Server) oidcRepository() oidcRepository {
 }
 func (s *Server) oidcRoutes() {
 	s.mux.HandleFunc("GET /auth/oidc/config", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]bool{"enabled": s.config.OIDCEnabled})
+		settings := map[string]any{"enabled": s.config.OIDCEnabled}
+		// Only the configured browser proxy identifies the account site.
+		// The issuer may be a separate service with no public landing page.
+		if s.config.OIDCEnabled && s.config.OIDCAuthorizationURL != "" {
+			if u, err := url.Parse(s.config.OIDCAuthorizationURL); err == nil && u.Scheme == "https" && u.Host != "" {
+				settings["account_center_url"] = "https://" + u.Host + "/"
+			}
+		}
+		writeJSON(w, http.StatusOK, settings)
 	})
 	s.mux.HandleFunc("GET /auth/oidc/callback", s.oidcCallback)
 	s.mux.HandleFunc("GET /static/oidc-callback.js", s.oidcCallbackJavascript)

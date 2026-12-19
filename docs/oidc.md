@@ -14,14 +14,15 @@
 
 ## 账号中心登记
 
+下文用 `ai.xxx.xx` 表示本站，`auth.xxx.xx` 表示账号中心。登记前请替换为各自的实际域名。
 每个环境登记独立的 confidential OAuth 客户端，认证方式使用
 `client_secret_basic`。精确登记回调地址
-`https://<GATEWAY_DOMAIN>/auth/oidc/callback`，申请 `openid email profile`，启用 RS256
+`https://ai.xxx.xx/auth/oidc/callback`，申请 `openid email profile`，启用 RS256
 或 ES256 签名。吾水阁已有授权页面，基础接入无需修改账号站代码。
 登记与签名要求见 [Supabase OAuth Server 官方说明](https://supabase.com/docs/guides/auth/oauth-server/getting-started)。
 
 账号中心的“已授权应用”可链接到
-`https://<GATEWAY_DOMAIN>/?login=water5`。网关先移除一次性登录提示并检查现有
+`https://ai.xxx.xx/?login=water5`。网关先移除一次性登录提示并检查现有
 会话；已有会话直接进入控制台，未登录且 OIDC 已启用时自动通过站内 POST
 发起统一登录。登录提示不包含用户凭据，也不指定 OAuth 回调或跳转目标。
 OIDC 未启用或暂不可用时保留密码与 Passkey 登录入口。
@@ -52,13 +53,13 @@ OIDC 未启用或暂不可用时保留密码与 Passkey 登录入口。
 
 ```dotenv
 OIDC_ENABLED=true
-OIDC_ISSUER=https://PROJECT_REF.supabase.co/auth/v1
+OIDC_ISSUER=https://issuer.xxx.xx/auth/v1
 OIDC_AUTHORIZATION_URL=
 OIDC_CLIENT_ID=replace-with-staging-client-id
-OIDC_AUTH_HOST=PROJECT_REF.supabase.co
+OIDC_AUTH_HOST=issuer.xxx.xx
 ```
 
-替换为真实的小写项目主机名。通过已有的受保护 secret 配置流程，把客户端 secret
+将两处 `issuer.xxx.xx` 换成同一个实际项目的小写 Auth 主机名。通过已有的受保护 secret 配置流程，把客户端 secret
 写入 `deploy/secrets/oidc_client_secret`，要求普通非符号链接文件、权限 `0640`、
 组与 `GATEWAY_SECRET_GID` 一致。不要将 secret 放入 `.env`、命令行参数、日志或
 版本控制；`bootstrap-secrets.sh` 不会替你生成账号中心签发的客户端 secret。
@@ -82,11 +83,13 @@ Codex、Antigravity 的现有来源与目标列表保持独立。OIDC 直接使�
 超时及响应大小；配置允许的发行者与发现端点必须符合这些约束。
 
 账号中心约定通过前端代理授权时，可将 `OIDC_AUTHORIZATION_URL` 配为其精确
-HTTPS 地址（例如 `https://accounts.example.test/oauth/authorize`）。网关附加
+HTTPS 地址（例如 `https://auth.xxx.xx/oauth/authorize`）。网关附加
 `client_id`、精确 callback、state、nonce 和 S256 PKCE 等原授权参数。此选项
 只改变浏览器跳转目标；discovery 的全部端点仍须通过 issuer 校验，后端换码、
 签名验证和 JWKS 仍固定到 issuer，Squid 的 `OIDC_AUTH_HOST` 不应改为前端域名。
-请求参数和浏览器输入不能覆盖该配置。
+请求参数和浏览器输入不能覆盖该配置。启用 OIDC 并配置该入口后，登录页的
+“吾水阁账号中心”链接指向同一来源的首页（本例为 `https://auth.xxx.xx/`）。
+未配置时隐藏此链接，不使用 issuer 作为账号中心首页。
 
 发现文档按需加载并缓存。账号中心不可用不阻止 Gateway 启动、原有登录或已有
 会话使用，只影响新的绑定和统一登录。不要在 Squid、Caddy、Cloudflare 或监控

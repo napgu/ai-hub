@@ -60,8 +60,8 @@ test("existing key launches same tab, remembers only explicit choice, and double
   const first = ui.submit(); await ui.submit();
   assert.equal(ui.calls.filter(c => c.pathname === "/admin/browser-handoffs").length, 1);
   assert.deepEqual(JSON.parse(ui.calls.at(-1).options.body), {api_key_id: "key", remember_key: true});
-  pending.resolve({launch_url: "https://ai.water555.com/#handoff_version=1&code=synthetic"}); await first;
-  assert.deepEqual(ui.navigation, ["https://ai.water555.com/#handoff_version=1&code=synthetic"]);
+  pending.resolve({launch_url: "https://ai-browser.xxx.xx/#handoff_version=1&code=synthetic"}); await first;
+  assert.deepEqual(ui.navigation, ["https://ai-browser.xxx.xx/#handoff_version=1&code=synthetic"]);
 });
 
 test("create defaults to unlimited validity; issuance failure retries the same key ID only", async () => {
@@ -69,7 +69,7 @@ test("create defaults to unlimited validity; issuance failure retries the same k
   const ui = setup(initial({api_keys: []}), (pathname) => {
     if (pathname === "/admin/api-keys") return result;
     if (++issuance === 1) throw Object.assign(new Error("签发失败"), {status: 503});
-    return {launch_url: "https://ai.water555.com/#handoff_version=1&code=retry"};
+    return {launch_url: "https://ai-browser.xxx.xx/#handoff_version=1&code=retry"};
   });
   await ui.run("openBrowserHandoff()"); await ui.submit();
   assert.equal(result.api_key, ""); assert.equal(ui.run("browserHandoffDraft.keyID"), "new-key"); assert.equal(ui.run("browserHandoffDraft.create"), false);
@@ -79,7 +79,7 @@ test("create defaults to unlimited validity; issuance failure retries the same k
 });
 
 test("key creation does not require a device; verification cancellation creates nothing", async () => {
-  const ui = setup(initial({api_keys: []}), (pathname) => pathname === "/admin/api-keys" ? {id: "created-key", prefix: "gw_created", expires_at: null} : {launch_url: "https://ai.water555.com/#code=valid"});
+  const ui = setup(initial({api_keys: []}), (pathname) => pathname === "/admin/api-keys" ? {id: "created-key", prefix: "gw_created", expires_at: null} : {launch_url: "https://ai-browser.xxx.xx/#code=valid"});
   await ui.run("openBrowserHandoff()"); await ui.submit();
   assert.deepEqual(JSON.parse(ui.calls.find(c => c.pathname === "/admin/api-keys").options.body), {name: "网页工作台", expires_days: 0, model_scope: "unrestricted", models: []});
   const cancelled = setup(initial({api_keys: [], recently_verified: false}));
@@ -91,7 +91,7 @@ test("key creation does not require a device; verification cancellation creates 
 test("ambiguous creation refreshes resources and never repeats a write on retry", async () => {
   const ui = setup(initial({api_keys: []}), (pathname) => {
     if (pathname === "/admin/api-keys") { ui.value.api_keys.push({...key, id: "eventually-created"}); throw Object.assign(new Error("offline"), {network: true}); }
-    return {launch_url: "https://ai.water555.com/#code=valid"};
+    return {launch_url: "https://ai-browser.xxx.xx/#code=valid"};
   });
   await ui.run("openBrowserHandoff()"); await ui.submit();
   assert.equal(ui.calls.filter(c => c.pathname === "/admin/state").length, 2);
@@ -130,6 +130,6 @@ test("logout or identity replacement while signing prevents late navigation", as
   for (const mutation of ["loggingOut = true; resetBrowserHandoff()", "identityGeneration++; state.user = {id:'other'}; resetBrowserHandoff()", "byId('browser-handoff-dialog').close()"] ) {
     const pending = deferred(), ui = setup(initial(), () => pending.promise);
     await ui.run("openBrowserHandoff()"); const first = ui.submit(); ui.run(mutation);
-    pending.resolve({launch_url: "https://ai.water555.com/#code=stale"}); await first; assert.equal(ui.navigation.length, 0);
+    pending.resolve({launch_url: "https://ai-browser.xxx.xx/#code=stale"}); await first; assert.equal(ui.navigation.length, 0);
   }
 });

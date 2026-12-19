@@ -73,7 +73,7 @@ async function main() {
       if (url.pathname === "/auth/oidc/callback") return file("oidc-callback.html", "text/html");
       if (url.pathname === "/auth/oidc/config") {
         if (holdConfig) await new Promise((resolve) => {releaseConfig = resolve;});
-        return send({enabled});
+        return send(enabled ? {enabled, account_center_url: center + "/"} : {enabled});
       }
       if (url.pathname === "/auth/oidc/login") return send({authorization_url: `${center}/authorize`});
       if (url.pathname === "/auth/invitations/inspect") return send(groupInvitation);
@@ -274,12 +274,17 @@ async function main() {
 
     await page.evaluate(() => {bindUI(); show("login-view"); return loadOIDCConfig();});
     assert.equal(await page.locator("#oidc-login").isVisible(), true);
+    const accountCenter = page.locator("#account-center-link");
+    assert.equal(await accountCenter.isVisible(), true);
+    assert.equal(await accountCenter.getAttribute("href"), center + "/");
     for (const width of [1440, 390]) {
       await page.setViewportSize({width, height: width < 600 ? 844 : 1000});
       await page.screenshot({path: path.join(screenshots, `login-${width}.png`), fullPage: true});
     }
     enabled = false; await page.evaluate(() => loadOIDCConfig());
     assert.equal(await page.locator("#oidc-login").isVisible(), false);
+    assert.equal(await accountCenter.getAttribute("href"), null);
+    assert.equal(await accountCenter.isVisible(), false);
     enabled = true; completeMode = "login";
     await goCallback(); await page.waitForURL(`${gateway}/#overview`);
 

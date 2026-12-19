@@ -844,14 +844,14 @@ Worker 不使用 KV、D1、R2、Cache API 或 Durable Objects 存储聊天正文
 
 ### 13.1 域名与路由
 
-建议使用两个固定来源：
+建议使用两个固定来源，部署时分别替换下列占位域名。
 
 ```text
-https://chat.example.com       静态资源和 /api/*，由 Worker 承载
-https://gateway.example.com    现有 Gateway 的 Cloudflare Tunnel 入口
+https://ai-browser.xxx.xx    网页工作台静态资源和 /api/*，由 Worker 承载
+https://ai.xxx.xx            本站 Gateway 的 Cloudflare Tunnel 入口
 ```
 
-浏览器只请求 `chat.example.com`，由 Worker 服务器侧访问固定 Gateway，避免依赖
+浏览器只请求 `ai-browser.xxx.xx`，由 Worker 服务器侧访问固定 Gateway，避免依赖
 Gateway 的 CORS。不要将 Worker 套到自己的上游域名上造成递归代理。
 保留 Gateway 现有管理台来源，不在聊天域名下复制其认证 Cookie 或嵌入管理台。
 

@@ -54,7 +54,7 @@ cp deploy/env.example .env
 chmod 0600 .env
 ```
 
-把 `GATEWAY_DOMAIN` 改成真实域名，并按[构建和首次启动](#4-构建和首次启动)
+将 `GATEWAY_DOMAIN=ai.xxx.xx` 中的占位域名换成本站域名，并按[构建和首次启动](#4-构建和首次启动)
 设置不可变版本字段。若 Docker 网段与主机已有网段冲突，应在首次启动前同时
 调整 Compose 中的内部子网与静态地址、Caddy 信任的 cloudflared `/32`、
 `GATEWAY_TRUSTED_PROXY_CIDRS`、Squid 只放行 Sidecar 的来源 `/32`，
@@ -417,8 +417,9 @@ Caddy 的 `172.28.10.2/32`。Caddy 的 HSTS 不声明 `preload`；不要在未�
 
 ### 独立网页直连的 CORS 配置
 
-Gateway 默认不启用工作台接入与 CORS。先发布支持接入的工作台，再配置
-`GATEWAY_BROWSER_CLIENT_URL=https://ai.water555.com` 并重新创建 Gateway 容器。
+Gateway 默认不启用工作台接入与 CORS。发布工作台时，将 `VITE_GATEWAY_URL`
+指向本站（示例为 `https://ai.xxx.xx`）。然后在网关的 `.env` 中设置工作台地址
+（示例为 `GATEWAY_BROWSER_CLIENT_URL=https://ai-browser.xxx.xx`），重新创建 Gateway 容器。
 Go 层为兑换、模型列表与 Responses 接口提供精确来源的 CORS。按
 [网页工作台一键接入与 CORS](browser-cors.md)移除线上旧 Caddy CORS 块，
 避免重复响应头，并验证预检和错误响应。`WEBAUTHN_ORIGINS` 仍只用于管理台身份验证。
@@ -1824,8 +1825,9 @@ Owner 在“模型倍率”旁的“模型定价”页面搜索模型，按服�
 [OIDC 接入与回退](oidc.md)。启用后未绑定用户会直接进入新账号开通表单，取消不会建号；
 已有账号需先登录，再从账号管理绑定吾水阁账号。新账号立即激活、零余额，无须设置
 本地密码或 Passkey；敏感操作可使用五分钟的
-SSO 验证窗口及同标签页再验证。可选 `OIDC_AUTHORIZATION_URL` 只配置浏览器
-代理授权入口，后端 issuer 和专用出口保持不变。启用部署的 Compose 命令应始终携带该 overlay，
+SSO 验证窗口及同标签页再验证。可选 `OIDC_AUTHORIZATION_URL` 配置浏览器
+代理授权入口，登录页的账号中心链接使用该来源的首页。后端 issuer 和专用出口保持不变。
+启用部署的 Compose 命令应始终携带该 overlay，
 校验改用 `./scripts/validate-compose.sh --oidc`。账号中心退出不等于网关退出。
 
 ## 12. 上线验收清单

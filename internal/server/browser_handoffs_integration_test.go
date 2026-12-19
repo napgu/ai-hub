@@ -24,7 +24,7 @@ func TestBrowserHandoffPostgresHTTPIntegration(t *testing.T) {
 			f := newInvitationHTTPFixture(t)
 			f.s.config.KeyPepper = []byte(strings.Repeat("k", 32))
 			f.s.config.APIKeyEncryptionKey = []byte(strings.Repeat("e", 32))
-			f.s.config.BrowserClientURL, _ = url.Parse("https://ai.example.test")
+			f.s.config.BrowserClientURL, _ = url.Parse(handoffWorkbenchOrigin)
 			ctx := context.Background()
 			keyResponse := invitationResponse(t, f.send(t, "POST", "/admin/api-keys", map[string]any{"name": "网页工作台", "expires_days": 90, "models": []string{}}, f.cookie, 201))
 			keyID := keyResponse["id"].(string)
@@ -52,7 +52,7 @@ func TestBrowserHandoffPostgresHTTPIntegration(t *testing.T) {
 			if wrong.Code != 403 {
 				t.Fatal("untrusted Origin accepted")
 			}
-			response := exchangeBrowserHandoffForTest(f.s, code, "https://ai.example.test")
+			response := exchangeBrowserHandoffForTest(f.s, code, handoffWorkbenchOrigin)
 			want := http.StatusForbidden
 			if change == "success" {
 				want = http.StatusOK
@@ -60,7 +60,7 @@ func TestBrowserHandoffPostgresHTTPIntegration(t *testing.T) {
 			if response.Code != want {
 				t.Fatalf("exchange status=%d want=%d body=%s", response.Code, want, response.Body.String())
 			}
-			if response.Header().Get("Cache-Control") != "no-store" || response.Header().Get("Access-Control-Allow-Origin") != "https://ai.example.test" {
+			if response.Header().Get("Cache-Control") != "no-store" || response.Header().Get("Access-Control-Allow-Origin") != handoffWorkbenchOrigin {
 				t.Fatal("exchange lost no-store or CORS")
 			}
 			if change == "success" {
@@ -69,7 +69,7 @@ func TestBrowserHandoffPostgresHTTPIntegration(t *testing.T) {
 					t.Fatal("exchange returned wrong key")
 				}
 			}
-			if exchangeBrowserHandoffForTest(f.s, code, "https://ai.example.test").Code != 410 {
+			if exchangeBrowserHandoffForTest(f.s, code, handoffWorkbenchOrigin).Code != 410 {
 				t.Fatal("replayed code was accepted")
 			}
 		})
@@ -121,7 +121,7 @@ func TestBrowserHandoffOwnershipAndRecentAuthPostgresIntegration(t *testing.T) {
 	f := newInvitationHTTPFixture(t)
 	f.s.config.KeyPepper = []byte(strings.Repeat("k", 32))
 	f.s.config.APIKeyEncryptionKey = []byte(strings.Repeat("e", 32))
-	f.s.config.BrowserClientURL, _ = url.Parse("https://ai.example.test")
+	f.s.config.BrowserClientURL, _ = url.Parse(handoffWorkbenchOrigin)
 	ctx := context.Background()
 	other, err := f.s.store.CreateUser(ctx, store.CreateUserParams{Username: "other-user", DisplayName: "Other"})
 	if err != nil {
@@ -184,7 +184,7 @@ func TestBrowserHandoffOwnershipAndRecentAuthPostgresIntegration(t *testing.T) {
 	// An attacker cannot select a launch URL by sending extra fields.
 	raw, _ := json.Marshal(map[string]any{"api_key_id": key.ID, "launch_url": "https://evil.example"})
 	request := httptest.NewRequest("POST", "/admin/browser-handoffs", strings.NewReader(string(raw)))
-	request.Header.Set("Origin", "https://gateway.example")
+	request.Header.Set("Origin", f.s.config.PublicURL.String())
 	request.Header.Set("Content-Type", "application/json")
 	request.AddCookie(&http.Cookie{Name: sessionCookieName, Value: f.cookie})
 	recorder := httptest.NewRecorder()

@@ -28,7 +28,7 @@ class OIDCEgressTests(unittest.TestCase):
                                  for line in result.stdout.splitlines()))
 
     def test_gateway_has_one_exact_host_and_never_uses_model_relay(self):
-        for host in ("project.supabase.co", "auth.water555.com"):
+        for host in ("project.supabase.co", "auth.xxx.xx"):
             for relay in ("", "10.77.0.2"):
                 with self.subTest(host=host, relay=relay):
                     result = self.render("true", host, relay)
@@ -66,14 +66,14 @@ class OIDCEgressTests(unittest.TestCase):
     def test_explicit_modes_preserve_oidc_direct_route(self):
         for mode in ("direct", "relay", "shadowsocks"):
             with self.subTest(mode=mode):
-                result = self.render("true", "auth.example.com", "10.77.0.2", mode=mode)
+                result = self.render("true", "auth.xxx.xx", "10.77.0.2", mode=mode)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.splitlines(), [
-                    "acl gateway_oidc_upstream dstdomain -n auth.example.com",
+                    "acl gateway_oidc_upstream dstdomain -n auth.xxx.xx",
                     "http_access allow CONNECT TLS_port gateway_oidc_clients gateway_oidc_upstream",
                     "always_direct allow gateway_oidc_clients",
                 ])
-                providers = self.render("true", "auth.example.com", "10.77.0.2", "--render-config", mode)
+                providers = self.render("true", "auth.xxx.xx", "10.77.0.2", "--render-config", mode)
                 self.assertEqual(providers.returncode, 0, providers.stderr)
                 self.assertNotIn("gateway_oidc", providers.stdout)
 

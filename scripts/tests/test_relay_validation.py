@@ -144,6 +144,13 @@ else:
             env={**self.env, **env}, capture_output=True, text=True, timeout=15,
         )
 
+    def test_gateway_domain_requires_replacing_the_example(self):
+        self.gateway["services"]["caddy"]["environment"]["GATEWAY_DOMAIN"] = "ai.xxx.xx"
+        result = self.validate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("GATEWAY_DOMAIN", result.stderr)
+        self.assertEqual(self.run_log.read_text(), "")
+
     def test_valid_fixture_parses_all_a_modes_and_b_without_site_networks(self):
         result = self.validate()
         self.assertEqual(result.returncode, 0, result.stderr)
