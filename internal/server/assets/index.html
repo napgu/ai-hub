@@ -104,7 +104,7 @@
       <section id="login-view" class="panel auth-card hidden">
         <p class="eyebrow">WELCOME BACK</p>
         <h1>欢迎回到百川阁</h1>
-        <p class="auth-intro">登录后，开始今天的创作。</p>
+        <p id="login-intro" class="auth-intro">登录后，开始今天的创作。</p>
         <p id="oidc-registration-guidance" class="auth-registration-notice"><strong>新用户可用吾水阁账号注册并验证邮箱，再直接开通百川阁账号。已有百川阁账号请先登录，再到账号管理绑定吾水阁账号。</strong></p>
         <p id="login-error" class="form-message hidden" role="alert"></p>
         <form id="password-login-form" class="auth-method-form">
@@ -124,6 +124,36 @@
           <p id="oidc-link-guidance" class="muted hidden">请用本站密码或 Passkey 登录已有账号，再到账号管理绑定吾水阁账号。</p>
         </div>
         <p class="auth-card-footer"><a href="/join">已有邀请码</a><span>无法登录？ <a href="/recover">使用恢复码</a></span></p>
+      </section>
+
+      <section id="connect-view" class="panel auth-card hidden" aria-labelledby="connect-title">
+        <p class="eyebrow">百川阁 CONNECT · 应用授权</p>
+        <h1 id="connect-title" tabindex="-1"></h1>
+        <p id="connect-result" role="status"></p>
+        <form id="connect-form" class="hidden" autocomplete="off">
+          <div class="connect-details">
+            <strong id="connect-identity"></strong>
+            <code id="connect-id"></code>
+            <span id="connect-destination"></span>
+          </div>
+          <p id="connect-warning" class="auth-registration-notice"></p>
+          <div>
+            <strong id="connect-user"></strong>
+            <p id="connect-summary"></p>
+            <p id="connect-key" class="muted hidden"></p>
+          </div>
+          <label class="check-label hidden" id="connect-reset-label"><input type="checkbox" id="connect-reset">重置有效期</label>
+          <label id="connect-expiry">从现在起有效天数
+            <input type="number" id="connect-days" min="0" max="365" value="0" required aria-describedby="connect-expiry-help">
+            <small id="connect-expiry-help" class="muted">0 表示永久有效，也可填写 1 至 365 天。</small>
+          </label>
+          <p class="form-message hidden" role="alert"></p>
+          <div class="actions">
+            <button type="button" id="connect-cancel" class="secondary">取消</button>
+            <button type="submit" id="connect-confirm">确认授权</button>
+          </div>
+        </form>
+        <p class="auth-card-footer"><a href="/#keys">管理授权与 API Key</a><span>可随时撤销授权</span></p>
       </section>
 
       <section id="join-view" class="panel auth-card hidden">
@@ -403,7 +433,14 @@
             <div id="resources-keys" class="resources-keys" role="group" aria-labelledby="keys-title">
               <div class="section-head subsection-head">
                 <div><h3 id="keys-title">API Keys</h3><p>请妥善保管密钥，并为不同用途创建独立 Key。</p></div>
-                <button id="new-key" type="button" data-open="key-dialog">创建 API Key</button>
+                <div class="button-group">
+                  <select id="key-filter" aria-label="按创建方式筛选 API Key">
+                    <option value="all">全部</option>
+                    <option value="manual">手动创建</option>
+                    <option value="apps">应用授权</option>
+                  </select>
+                  <button id="new-key" type="button" data-open="key-dialog">创建 API Key</button>
+                </div>
               </div>
               <p id="key-guidance" class="callout hidden" role="status"></p>
               <div id="keys" class="list panel loading" aria-live="polite" aria-busy="true">正在加载 API Keys…</div>

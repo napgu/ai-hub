@@ -771,6 +771,10 @@ Gateway；登录后的生成冒烟会等待 Gateway 就绪。回调或数据库�
 
 ## 客户端配置
 
+支持 [百川阁 Connect](docs/connect.md) 的应用可一键申请专属 API Key。请从应用开发者的官方渠道发起，在百川阁核对应用名称、ID 与返回地址后再确认。首版仅按 ID 标注官方名单，无法验证发起方身份。同一账号再次授权同一应用 ID 会交付原 Key。可在「API Keys」筛选「应用授权」、修改有效期或撤销授权。
+
+第三方应用使用 `thirdparty_` 前缀即可接入。开发者可直接运行[无依赖 Node.js 示例](examples/connect/demo.mjs)，或复用 [JavaScript SDK](examples/connect/connect.mjs)。
+
 新用户可直接从概览创建 API Key，并选择所用客户端的配置指南。
 发送测试消息后刷新概览。若最近有失败记录，点击“查看调用记录”可定位到对应
 Key 的近 7 天记录。进入新页面时从顶部开始，浏览器后退或前进会恢复原阅读位置。

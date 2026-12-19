@@ -131,6 +131,7 @@ type Project struct {
 }
 
 type APIKey struct {
+	AppID             string // Empty for ordinary keys.
 	ID                string
 	PublicID          string
 	KeyPrefix         string

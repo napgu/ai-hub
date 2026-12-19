@@ -137,9 +137,10 @@ func TestCPAV848ModelMigrationPostgresIntegration(t *testing.T) {
 		// The same Migrate call adds self_use_enabled and source_plan_id in
 		// 0053, third_party_acknowledged_at in 0056, channel_snapshot in 0059,
 		// and the cash overdraft and entitlement purchase metadata in 0064.
-		// Compare the fields present on both sides of the cutover.
+		// Compare the fields present on both sides of the cutover. Model the
+		// missing pre-0077 app_id as null: existing keys must stay unassigned.
 		rows, err := s.db.QueryContext(ctx, `SELECT key, value::text FROM jsonb_each(jsonb_build_object(
-			'key',(SELECT to_jsonb(k) - 'device_id' FROM api_keys k WHERE id=$1),
+			'key',(SELECT '{"app_id":null}'::jsonb || (to_jsonb(k) - 'device_id') FROM api_keys k WHERE id=$1),
 			'account',(SELECT to_jsonb(a) - 'self_use_enabled' FROM billing_accounts a WHERE user_id=$2),
 			'usage',(SELECT to_jsonb(u) - 'device_id' FROM usage_requests u WHERE request_id=$3),
 			'reservation',(SELECT to_jsonb(r) - 'channel_snapshot' - 'cash_overdraft_allowed' FROM billing_reservations r WHERE request_id=$3),

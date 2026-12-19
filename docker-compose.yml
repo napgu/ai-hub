@@ -82,6 +82,7 @@ services:
       GATEWAY_LISTEN: ":8080"
       GATEWAY_PUBLIC_URL: https://${GATEWAY_DOMAIN:?Set GATEWAY_DOMAIN in .env}
       GATEWAY_BROWSER_CLIENT_URL: ${GATEWAY_BROWSER_CLIENT_URL:-}
+      GATEWAY_CONNECT_APPS: ${GATEWAY_CONNECT_APPS:-}
       # The optional deploy/oidc.override.yml mounts its dedicated client secret.
       OIDC_ENABLED: "false"
       # Prices are built into the image. deploy/pricing/override.json is an

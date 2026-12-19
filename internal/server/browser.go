@@ -264,48 +264,58 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid_expiry", "有效期必须为 0 到 365 天，0 表示无限期")
 		return
 	}
-	generated, err := security.GenerateAPIKey()
+	params, token, err := s.newAPIKey(user.ID, input.Name, input.ExpiresDays)
 	if err != nil {
-		internalError(s, w, r, "generate API key", err)
+		internalError(s, w, r, "prepare API key", err)
 		return
 	}
-	digest, err := security.HashAPIKey(s.config.KeyPepper, generated.Token)
-	if err != nil {
-		internalError(s, w, r, "hash API key", err)
-		return
-	}
-	ciphertext, err := security.EncryptAPIKeySecret(
-		s.config.APIKeyEncryptionKey, user.ID, generated.PublicID, generated.Token,
-	)
-	if err != nil {
-		internalError(s, w, r, "encrypt API key", err)
-		return
-	}
-	now := time.Now().UTC()
-	var expiresAt time.Time
-	if input.ExpiresDays > 0 {
-		expiresAt = now.Add(time.Duration(input.ExpiresDays) * 24 * time.Hour)
-	}
-	key, err := s.store.CreateAPIKey(r.Context(), store.CreateAPIKeyParams{
-		PublicID: generated.PublicID, KeyPrefix: generated.Prefix, KeyHash: digest[:],
-		SecretCiphertext: ciphertext,
-		UserID:           user.ID, DefaultProjectID: input.DefaultProjectID,
-		Name: strings.TrimSpace(input.Name), ModelAllowlist: input.Models,
-		CreatedAt: now, ExpiresAt: expiresAt,
-	})
+	params.DefaultProjectID, params.ModelAllowlist = input.DefaultProjectID, input.Models
+	key, err := s.store.CreateAPIKey(r.Context(), params)
 	if err != nil {
 		s.storeWriteError(w, r, "create API key", err)
 		return
 	}
-	s.audit(r, user.ID, sessionFrom(r.Context()).ID, "api_key.created", true, "api_key", key.ID, map[string]any{"prefix": key.KeyPrefix})
-	_, _ = s.store.CreateAlert(r.Context(), store.CreateAlertParams{
-		Type: "api_key_created", Severity: "info", UserID: user.ID,
-		Title: "已创建新的 API Key", Details: map[string]any{"prefix": key.KeyPrefix},
-	})
+	s.notifyAPIKeyCreated(r, key)
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"id": key.ID, "api_key": generated.Token, "prefix": generated.Prefix,
+		"id": key.ID, "api_key": token, "prefix": params.KeyPrefix,
 		"expires_at": apiKeyExpiryJSON(key.ExpiresAt), "warning": "请安全保存 API Key，之后可在控制台再次查看。",
 	})
+}
+
+func (s *Server) newAPIKey(userID, name string, days int) (store.CreateAPIKeyParams, string, error) {
+	generated, err := security.GenerateAPIKey()
+	if err != nil {
+		return store.CreateAPIKeyParams{}, "", err
+	}
+	digest, err := security.HashAPIKey(s.config.KeyPepper, generated.Token)
+	if err != nil {
+		return store.CreateAPIKeyParams{}, "", err
+	}
+	ciphertext, err := security.EncryptAPIKeySecret(s.config.APIKeyEncryptionKey, userID, generated.PublicID, generated.Token)
+	if err != nil {
+		return store.CreateAPIKeyParams{}, "", err
+	}
+	now := time.Now().UTC()
+	return store.CreateAPIKeyParams{
+		PublicID: generated.PublicID, KeyPrefix: generated.Prefix, KeyHash: digest[:],
+		SecretCiphertext: ciphertext, UserID: userID, Name: strings.TrimSpace(name),
+		CreatedAt: now, ExpiresAt: apiKeyExpiry(now, days),
+	}, generated.Token, nil
+}
+
+func (s *Server) notifyAPIKeyCreated(r *http.Request, key store.APIKey) {
+	s.audit(r, key.UserID, sessionFrom(r.Context()).ID, "api_key.created", true, "api_key", key.ID, map[string]any{"prefix": key.KeyPrefix})
+	_, _ = s.store.CreateAlert(r.Context(), store.CreateAlertParams{
+		Type: "api_key_created", Severity: "info", UserID: key.UserID,
+		Title: "已创建新的 API Key", Details: map[string]any{"prefix": key.KeyPrefix},
+	})
+}
+
+func apiKeyExpiry(now time.Time, days int) time.Time {
+	if days == 0 {
+		return time.Time{}
+	}
+	return now.Add(time.Duration(days) * 24 * time.Hour)
 }
 
 func (s *Server) revealAPIKey(w http.ResponseWriter, r *http.Request) {
@@ -376,10 +386,7 @@ func (s *Server) setAPIKeyExpiry(w http.ResponseWriter, r *http.Request) {
 	}
 	user := userFrom(r.Context())
 	now := time.Now().UTC()
-	var expiresAt time.Time
-	if input.ExpiresDays > 0 {
-		expiresAt = now.Add(time.Duration(input.ExpiresDays) * 24 * time.Hour)
-	}
+	expiresAt := apiKeyExpiry(now, input.ExpiresDays)
 	key, changed, err := s.store.SetAPIKeyExpiry(r.Context(), user.ID, r.PathValue("id"), expiresAt, now)
 	if err != nil {
 		s.storeWriteError(w, r, "set API key expiry", err)
@@ -548,6 +555,10 @@ func (s *Server) adminState(w http.ResponseWriter, r *http.Request) {
 		internalError(s, w, r, "read external identity", err)
 		return
 	}
+	for i := range response.APIKeys {
+		key := &response.APIKeys[i]
+		_, key.AppOfficial = s.config.ConnectApps[key.AppID]
+	}
 	response.ExternalIdentity = externalIdentityView(s.config.OIDCEnabled, link)
 	response.LoginMethods.OIDC = s.config.OIDCEnabled && link.ID != ""
 	response.BrowserClientEnabled = s.config.BrowserClientURL != nil
@@ -594,6 +605,8 @@ type adminProject struct {
 }
 
 type adminAPIKey struct {
+	AppID                string     `json:"app_id,omitempty"`
+	AppOfficial          bool       `json:"app_official,omitempty"`
 	ID                   string     `json:"id"`
 	Name                 string     `json:"name"`
 	KeyPrefix            string     `json:"key_prefix"`
@@ -644,7 +657,7 @@ func newAdminStateResponse(
 	for _, value := range keys {
 		models := append([]string{}, value.ModelAllowlist...)
 		response.APIKeys = append(response.APIKeys, adminAPIKey{
-			ID: value.ID, Name: value.Name, KeyPrefix: value.KeyPrefix,
+			ID: value.ID, Name: value.Name, KeyPrefix: value.KeyPrefix, AppID: value.AppID,
 			DefaultProjectID: value.DefaultProjectID,
 			Status:           value.Status, SecretAvailable: value.SecretAvailable,
 			ModelAllowlist: models, CreatedAt: value.CreatedAt,

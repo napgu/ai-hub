@@ -1618,6 +1618,8 @@ function downloadTextFile(filename, contents, type) {
 }
 
 function handleUnauthorized() {
+  connectDraft = null;
+  hide("connect-view");
   resetUserUpstreamAccess();
   hide("identity-link-panel");
   if (byId("identity-link-status")) byId("identity-link-status").textContent = "";
@@ -1866,6 +1868,148 @@ async function loadOIDCConfig() {
   } catch (_) { hide("oidc-login"); hide("oidc-registration-guidance"); return false; }
 }
 
+let connectDraft = null;
+
+// Keep only the public authorization request, never a credential or a pending
+// confirmation. A completed identity-provider round trip returns to review.
+function connectParameters() {
+  const input = new URLSearchParams(location.search);
+  const params = {};
+  for (const field of ["id", "name", "redirect_uri", "state", "code_challenge"]) {
+    if (input.getAll(field).length > 1) throw new Error("授权参数重复，请从应用重新发起授权。");
+    params[field] = input.get(field) || "";
+  }
+  return params;
+}
+
+async function rememberConnectReturn(authorizationURL) {
+  if (location.pathname !== "/connect/authorize") return;
+  const flow = new URL(authorizationURL).searchParams.get("state");
+  if (!flow) return;
+  const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(flow))));
+  try {
+    sessionStorage.setItem("cg_connect_return", JSON.stringify({digest, params: connectParameters()}));
+  } catch (_) { /* If storage is unavailable, reopen the app after sign-in. */ }
+}
+
+function connectCallback({redirect_uri, state, code_challenge}) {
+  if (code_challenge && !/^[A-Za-z0-9_-]{43}$/.test(code_challenge)) throw new Error("授权校验参数无效。");
+  if (!redirect_uri) return null;
+  let target;
+  try { target = new URL(redirect_uri); } catch (_) { throw new Error("应用返回地址无效。"); }
+  const loopback = target.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(target.hostname);
+  if ((target.protocol !== "https:" && !loopback) || target.username || target.password || target.href.includes("#")) {
+    throw new Error("应用返回地址必须使用 HTTPS 或本机回环地址，且不能携带账号、密码或片段。");
+  }
+  if (!state || !code_challenge) throw new Error("缺少自动返回应用所需的校验参数。");
+  return target;
+}
+
+function connectMessage(title, message) {
+  hide("login-view");
+  hide("connect-form");
+  show("connect-view");
+  byId("connect-title").textContent = title;
+  byId("connect-result").textContent = message;
+  if (message) byId("connect-title").focus({preventScroll: true});
+}
+
+async function loadConnect() {
+  const current = loginRequestCurrent();
+  document.title = "应用授权 · 百川阁";
+  try {
+    const params = connectParameters();
+    const target = connectCallback(params);
+    const info = await api("/api/connect/info?" + new URLSearchParams({id: params.id, name: params.name}), {}, current);
+    const snapshot = await api("/admin/state", {}, current);
+    requireCurrentRequest(current);
+    if (!info.user_id || info.user_id !== snapshot.user?.id) throw new Error("登录账号已变化，请重新发起授权。");
+    state = snapshot;
+    const {id, name, key, official, official_name} = info;
+    connectDraft = {id, name, key, target, params};
+    connectMessage(name, "");
+    const form = byId("connect-form");
+    setBusy(form, false);
+    setLocalMessage(form);
+    form.dataset.thirdParty = String(!official);
+    byId("connect-identity").textContent = official ? `官方应用 ID · ${official_name}` : "非官方应用 · 第三方开发";
+    byId("connect-id").textContent = id;
+    byId("connect-destination").textContent = target ? `授权后返回 ${target.origin}` : "授权后手动复制一次性领取码";
+    byId("connect-warning").textContent = (official ? "" : "此应用未经百川阁官方认证。") +
+      "名称和 ID 不能证明来源，请确认应用来自开发者的官方渠道。授权后，应用将获得 API Key，费用由您承担。";
+    byId("connect-user").textContent = `当前账号 · ${state.user.username}`;
+    byId("connect-summary").textContent = !key ? "将为此应用创建专属 API Key。" :
+      key.status !== "active" ? "此应用的 Key 已停用，请先在授权管理中启用。" :
+      keyExpired(key) ? "原 Key 已过期，请重置有效期后继续使用。" : "已授权此应用，将继续使用原 API Key。";
+    byId("connect-key").classList.toggle("hidden", !key);
+    if (key) byId("connect-key").textContent = (key.name !== name ? `原名称「${key.name}」将在确认后更新。 ` : "") +
+      `创建于 ${formatDateTime(key.created_at, "—")} · ${key.expires_at ? formatDateTime(key.expires_at) + " 到期" : "永久有效"}`;
+    byId("connect-reset-label").classList.toggle("hidden", key?.status !== "active");
+    byId("connect-reset").checked = false;
+    byId("connect-days").value = "0";
+    byId("connect-confirm").textContent = key ? "确认使用" : "确认授权";
+    syncConnectExpiry();
+    show(form);
+  } catch (error) {
+    if (error.status === 401) throw error;
+    if (current()) connectMessage("无法授权此应用", friendlyError(error));
+  }
+}
+
+function syncConnectExpiry() {
+  if (!connectDraft) return;
+  const {key, busy} = connectDraft;
+  const reset = byId("connect-reset").checked;
+  byId("connect-expiry").classList.toggle("hidden", Boolean(key && !reset));
+  byId("connect-days").disabled = Boolean(busy || (key && !reset));
+  byId("connect-reset").disabled = byId("connect-cancel").disabled = Boolean(busy);
+  byId("connect-confirm").disabled = Boolean(busy || (key && (key.status !== "active" || (keyExpired(key) && !reset))));
+}
+
+function finishConnect(code) {
+  if (!connectDraft) return;
+  const {target, params} = connectDraft;
+  connectDraft = null;
+  connectMessage(code ? "授权成功" : "已取消授权请求", target ? "正在返回应用…" :
+    code ? "请在一小时内回到应用领取 API Key。" : "原有授权未变更。");
+  if (target) {
+    target.hash = new URLSearchParams(code ? {code, state: params.state} : {error: "access_denied", state: params.state});
+    location.replace(target.href);
+  } else if (code) {
+    showSecret("一次性领取码", code, "请在一小时内粘贴到您信任的应用中。领取码仅可使用一次，请勿转发。");
+  }
+}
+
+async function confirmConnect(event) {
+  event.preventDefault();
+  const draft = connectDraft;
+  if (!draft || draft.busy || byId("connect-confirm").disabled) return;
+  const form = event.currentTarget;
+  const active = identityLinkCurrent();
+  const current = () => draft === connectDraft && active();
+  const body = JSON.stringify({id: draft.id, name: draft.name, user_id: state.user.id, expected_key_id: draft.key?.id,
+    code_challenge: draft.params.code_challenge, expires_days: Number(byId("connect-days").value),
+    reset_expiry: byId("connect-reset").checked});
+  draft.busy = true;
+  setBusy(form, true, "授权中…");
+  setLocalMessage(form);
+  syncConnectExpiry();
+  try {
+    const result = await sensitiveAction(() => api("/api/connect/confirm", {method: "POST", body}, current), current);
+    requireCurrentRequest(current);
+    if (!result.code) throw new Error("未收到领取码，请重新发起授权。");
+    finishConnect(result.code);
+  } catch (error) {
+    if (current()) setLocalMessage(form, friendlyError(error));
+  } finally {
+    if (current()) {
+      draft.busy = false;
+      setBusy(form, false);
+      syncConnectExpiry();
+    }
+  }
+}
+
 function takeOIDCRequest(name) {
   const url = new URL(location.href);
   const values = url.searchParams.getAll(name);
@@ -1887,6 +2031,8 @@ async function loginOIDC() {
     location.replace(result.authorization_url);
     return;
   }
+  await rememberConnectReturn(result.authorization_url);
+  requireCurrentRequest(current);
   location.assign(result.authorization_url);
 }
 
@@ -1937,6 +2083,7 @@ async function finishLogin() {
     await loadGroupInvitationAccount(current);
     return;
   }
+  if (location.pathname === "/connect/authorize") return loadConnect();
   history.replaceState(null, "", oidcLinkRequested ? "/#security" : "/#overview");
   await loadDashboard();
   if (oidcLinkRequested) guideIdentityLink();
@@ -2047,6 +2194,8 @@ async function submitReauthentication(event) {
   const method = form.elements.method.value;
   if (method === "oidc") {
     const result = await beginOIDCReauthentication(current);
+    requireCurrentRequest(current);
+    await rememberConnectReturn(result.authorization_url);
     requireCurrentRequest(current);
     oidcPendingReauthentication = new URL(result.authorization_url).searchParams.get("state") || "";
     const fragment = location.hash.slice(1);
@@ -2620,12 +2769,17 @@ function renderProjects() {
 }
 
 function renderAPIKeys() {
-  const keys = state.api_keys;
+  const filter = byId("key-filter").value;
+  const keys = state.api_keys.filter((key) => filter === "all" || filter === (key.app_id ? "apps" : "manual"));
   const projects = new Map(state.projects.map((item) => [item.id, item.slug]));
   const container = byId("keys");
   container.classList.remove("loading");
   container.setAttribute("aria-busy", "false");
   if (!keys.length) {
+    if (filter === "apps") {
+      container.replaceChildren(emptyState("尚未授权应用。请在应用中选择「一键连接百川阁」。"));
+      return;
+    }
     container.replaceChildren(emptyState(
       "还没有 API Key。新 Key 可在控制台再次查看。",
       "创建 API Key",
@@ -2652,8 +2806,8 @@ function renderAPIKeys() {
     });
     status.disabled = expired && nextStatus === "active";
     status.addEventListener("click", () => runButton(status, () => changeKeyStatus(key, nextStatus), nextStatus === "active" ? "启用中…" : "停用中…"));
-    const remove = element("button", {type: "button", className: "danger", text: "删除"});
-    remove.addEventListener("click", () => runButton(remove, () => deleteKey(key), "删除中…"));
+    const remove = element("button", {type: "button", className: "danger", text: key.app_id ? "撤销授权" : "删除"});
+    remove.addEventListener("click", () => runButton(remove, () => deleteKey(key), key.app_id ? "撤销中…" : "删除中…"));
     const expiry = element("button", {type: "button", className: "secondary", text: "修改有效期"});
     expiry.addEventListener("click", () => editKeyExpiry(key));
     actions.append(status, expiry);
@@ -2661,6 +2815,14 @@ function renderAPIKeys() {
       element("span", {text: `到期：${formatDateTime(key.expires_at, "永久有效")}`}));
     if (expired) main.append(element("small", {text: key.status === "active" ? "修改有效期可恢复此 Key。" : "修改有效期不会启用已停用的 Key。"}));
     if (!key.secret_available) main.append(element("small", {text: "历史 Key 无法查看完整值。"}));
+    if (key.app_id) {
+      title.append(element("span", {className: "status-badge", text: key.app_official ? "官方应用 ID" : "非官方应用",
+        dataset: {status: key.app_official ? "ok" : "degraded"}}));
+      main.append(element("span", {className: "app-id", text: `应用 ID · ${key.app_id}`}),
+        element("span", {text: `授权：${formatDateTime(key.created_at, "—")} · 最后使用：${formatDateTime(key.last_used_at)}`}));
+      actions.append(remove);
+      return element("div", {className: "list-row key-card", attributes: {role: "group", "aria-label": key.name}}, main, actions);
+    }
     const allowlist = Array.isArray(key.model_allowlist) && key.model_allowlist.length ? key.model_allowlist.join(", ") : "不额外限制模型";
     const detail = element("div", {className: "list-detail"},
       element("span", {text: `默认项目：${key.default_project_id ? (projects.get(key.default_project_id) || key.default_project_id) : "未分配"}`}),
@@ -3424,6 +3586,7 @@ async function createKey(event) {
   if (!current()) return;
   form.reset();
   form.elements.expires_days.value = "0";
+  byId("key-filter").value = "all";
   byId("key-model-picker").modelPicker = null;
   syncKeyModelScope();
   form.closest("dialog")?.close();
@@ -3502,11 +3665,14 @@ async function changeKeyStatus(key, status) {
 }
 
 async function deleteKey(key) {
-  if (!window.confirm("删除后，API Key 会立即失效，且凭证和完整值无法恢复。既有用量与账务历史仍会保留。确定永久删除？")) return;
+  const prompt = key.app_id
+    ? `确认撤销「${key.name}」的授权？应用 ID：${key.app_id}。所有设备上的原 Key 和尚未使用的领取码将立即失效。重新授权会创建新 Key。`
+    : "删除后，API Key 会立即失效，且凭证和完整值无法恢复。既有用量与账务历史仍会保留。确定永久删除？";
+  if (!window.confirm(prompt)) return;
   await sensitiveAction(() => api(`/admin/api-keys/${encodeURIComponent(key.id)}`, {method: "DELETE"}));
   state.api_keys = state.api_keys.filter((item) => item.id !== key.id);
   renderAPIKeyMutation();
-  notice("API Key 已永久删除。", "ok");
+  notice(key.app_id ? "已撤销应用授权。" : "API Key 已永久删除。", "ok");
   await refreshAfterMutation();
 }
 
@@ -18037,6 +18203,10 @@ function bindUI() {
     location.assign("/");
   }, "正在退出…");
   bindAsync("project-form", "submit", (event) => submitResource(event, "/admin/projects", "项目已添加。"), "添加中…");
+  byId("key-filter").addEventListener("change", renderAPIKeys);
+  byId("connect-reset").addEventListener("change", syncConnectExpiry);
+  byId("connect-cancel").addEventListener("click", () => finishConnect());
+  byId("connect-form").addEventListener("submit", confirmConnect);
   bindAsync("key-form", "submit", createKey, "创建中…", modelSelectionIdentityCurrent);
   bindAsync("key-expiry-form", "submit", updateAPIKeyExpiry, "保存中…", modelSelectionIdentityCurrent);
   byId("key-expiry-dialog").addEventListener("close", () => {
@@ -18214,6 +18384,7 @@ function bindUI() {
   });
   byId("model-access-users-form").addEventListener("submit", (event) => event.preventDefault());
   window.addEventListener("hashchange", () => {
+    if (location.pathname === "/connect/authorize") return;
     if (location.pathname === "/join" && location.hash) {
       configureInvitationView().then(applyWebAuthnSupport).catch((error) => notice(friendlyError(error), "error"));
       return;
@@ -18290,7 +18461,12 @@ async function start() {
   let loggedOut = false;
   setLocalMessage(byId("login-view"), "正在检查现有会话…", "ok");
   try {
-    await loadDashboard();
+    if (path === "/connect/authorize") {
+      byId("login-intro").textContent = "登录百川阁后，请核对应用信息并确认授权。";
+      await loadConnect();
+    } else {
+      await loadDashboard();
+    }
     setLocalMessage(byId("login-view"));
     if (oidcLinkRequested) guideIdentityLink();
     if (oidcVerified) notice(verificationIsRecent() ? "吾水阁账号验证成功。请重新执行刚才的操作。" : "身份验证窗口已结束，请重新验证后再执行操作。", verificationIsRecent() ? "ok" : "error", true);

@@ -901,6 +901,8 @@ nav a.active {
   font-size: .82rem;
 }
 
+#key-filter { width: auto; margin: 0; }
+.key-main .app-id { overflow-wrap: anywhere; color: var(--muted); }
 .key-card .list-title { flex-wrap: wrap; }
 .key-card .list-title code { color: var(--muted); font-size: .81rem; }
 .key-main { display: grid; gap: .35rem; min-width: 0; }
@@ -4305,6 +4307,20 @@ button:hover, .button:hover, nav a:hover { text-decoration: none; }
   line-height: 1.5;
 }
 .auth-card form { gap: .95rem; }
+#connect-view { min-width: 0; overflow-wrap: anywhere; }
+#connect-view p:not(.eyebrow, .auth-card-footer) { margin: 0; }
+#connect-form { grid-template-columns: minmax(0, 1fr); margin-top: .65rem; }
+#connect-form .connect-details { display: grid; gap: .2rem; font-size: .85rem; color: var(--muted); }
+#connect-identity { color: var(--accent-text); }
+#connect-form[data-third-party="true"] :is(#connect-identity, #connect-warning) { color: var(--danger); border-color: var(--danger); }
+#connect-form[data-third-party="true"] #connect-warning { background: rgb(var(--danger-rgb) / 6%); }
+#connect-form .actions { display: grid; grid-template-columns: 1fr 1.5fr; margin-top: 0; }
+#connect-reset { min-height: auto; margin: 0; width: 1rem; height: 1rem; }
+#connect-expiry-help { display: block; margin-top: .35rem; font-weight: 400; }
+#connect-result:empty { display: none; }
+@media (max-width: 680px) {
+  .auth-layout:has(#connect-view:not(.hidden)) .brand-story { display: none; }
+}
 .auth-method-form { margin-top: 0 !important; border-top: 0; padding-top: 0; }
 .auth-card label { color: var(--text); font-size: .88rem; font-weight: 600; }
 .auth-card input, .auth-card select {

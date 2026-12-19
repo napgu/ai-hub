@@ -126,7 +126,7 @@ type CreateAPIKeyParams struct {
 const apiKeyCoreColumns = `id, public_id, key_prefix, key_hash, user_id,
 	default_project_id, name, status, to_json(model_allowlist)::text,
 	rpm_limit, concurrent_limit, daily_request_limit, daily_token_limit,
-	created_at, expires_at, last_used_at, secret_ciphertext IS NOT NULL, rotated_from_id`
+	created_at, expires_at, last_used_at, secret_ciphertext IS NOT NULL, rotated_from_id, COALESCE(app_id, '')`
 
 func scanAPIKeyCore(row rowScanner, extra ...any) (APIKey, error) {
 	var key APIKey
@@ -137,7 +137,7 @@ func scanAPIKeyCore(row rowScanner, extra ...any) (APIKey, error) {
 		&key.DefaultProjectID, &key.Name, &key.Status, &allowlist, &key.RPMLimit,
 		&key.ConcurrentLimit, &key.DailyRequestLimit, &key.DailyTokenLimit,
 		&key.CreatedAt, &expiresAt, &key.LastUsedAt, &key.SecretAvailable,
-		&key.RotatedFromID,
+		&key.RotatedFromID, &key.AppID,
 	}
 	err := row.Scan(append(fields, extra...)...)
 	if err == nil {
@@ -158,61 +158,79 @@ func scanAPIKeyHistory(row rowScanner) (APIKeyHistory, error) {
 }
 
 func (s *Store) CreateAPIKey(ctx context.Context, params CreateAPIKeyParams) (APIKey, error) {
+	if err := s.prepareAPIKey(&params); err != nil {
+		return APIKey{}, err
+	}
+	var key APIKey
+	err := s.withTx(ctx, nil, func(tx *sql.Tx) error {
+		if err := lockNonPendingUserTx(ctx, tx, params.UserID); err != nil {
+			return err
+		}
+		var err error
+		key, err = insertAPIKeyTx(ctx, tx, params, "")
+		return err
+	})
+	return key, err
+}
+
+func validateAPIKeyExpiry(expiry, from time.Time) error {
+	if !expiry.IsZero() && (!expiry.After(from) || expiry.After(from.Add(365*24*time.Hour))) {
+		return fmt.Errorf("%w: API key expiry must be within 365 days", ErrInvalid)
+	}
+	return nil
+}
+
+func (s *Store) prepareAPIKey(params *CreateAPIKeyParams) error {
 	params.Name = strings.TrimSpace(params.Name)
 	if len(params.KeyHash) != 32 || len(params.SecretCiphertext) == 0 ||
 		params.PublicID == "" || params.KeyPrefix == "" ||
 		params.UserID == "" || params.Name == "" {
-		return APIKey{}, fmt.Errorf("%w: invalid API key metadata", ErrInvalid)
+		return fmt.Errorf("%w: invalid API key metadata", ErrInvalid)
 	}
 	if params.CreatedAt.IsZero() {
 		params.CreatedAt = s.now().UTC()
 	}
-	if !params.ExpiresAt.IsZero() && (!params.ExpiresAt.After(params.CreatedAt) ||
-		params.ExpiresAt.After(params.CreatedAt.Add(365*24*time.Hour))) {
-		return APIKey{}, fmt.Errorf("%w: API key expiry must be within 365 days", ErrInvalid)
+	if err := validateAPIKeyExpiry(params.ExpiresAt, params.CreatedAt); err != nil {
+		return err
 	}
 	if params.ID == "" {
 		var err error
 		params.ID, err = newUUID()
 		if err != nil {
-			return APIKey{}, err
+			return err
 		}
 	}
+	return nil
+}
+
+func insertAPIKeyTx(ctx context.Context, tx *sql.Tx, params CreateAPIKeyParams, appID string) (APIKey, error) {
 	allowlist, err := marshalStringArray(params.ModelAllowlist)
 	if err != nil {
 		return APIKey{}, err
 	}
-	var key APIKey
-	err = s.withTx(ctx, nil, func(tx *sql.Tx) error {
-		if err := lockNonPendingUserTx(ctx, tx, params.UserID); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO api_key_history (id, user_id, key_prefix, created_at)
-			VALUES ($1, $2, $3, $4)`,
-			params.ID, params.UserID, params.KeyPrefix, params.CreatedAt,
-		); err != nil {
-			return mapDBError("create API key history", err)
-		}
-		var insertErr error
-		key, insertErr = scanAPIKeyCore(tx.QueryRowContext(ctx, `
-			INSERT INTO api_keys
-				(id, public_id, key_prefix, key_hash, secret_ciphertext, user_id,
-				 default_project_id, name, model_allowlist, rpm_limit, concurrent_limit,
-				 daily_request_limit, daily_token_limit, created_at, expires_at, rotated_from_id)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
-				ARRAY(SELECT jsonb_array_elements_text($9::jsonb)), $10, $11, $12, $13, $14, $15, $16)
-			RETURNING `+apiKeyCoreColumns,
-			params.ID, params.PublicID, params.KeyPrefix, params.KeyHash,
-			params.SecretCiphertext, params.UserID,
-			valueOrNil(params.DefaultProjectID), params.Name, allowlist,
-			params.RPMLimit, params.ConcurrentLimit, params.DailyRequestLimit,
-			params.DailyTokenLimit, params.CreatedAt, valueOrNilTime(params.ExpiresAt),
-			valueOrNil(params.RotatedFromID),
-		))
-		return mapDBError("create API key", insertErr)
-	})
-	return key, err
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO api_key_history (id, user_id, key_prefix, created_at)
+		VALUES ($1, $2, $3, $4)`,
+		params.ID, params.UserID, params.KeyPrefix, params.CreatedAt,
+	); err != nil {
+		return APIKey{}, mapDBError("create API key history", err)
+	}
+	key, err := scanAPIKeyCore(tx.QueryRowContext(ctx, `
+		INSERT INTO api_keys
+			(id, public_id, key_prefix, key_hash, secret_ciphertext, user_id,
+			 default_project_id, name, model_allowlist, rpm_limit, concurrent_limit,
+			 daily_request_limit, daily_token_limit, created_at, expires_at, rotated_from_id, app_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+			ARRAY(SELECT jsonb_array_elements_text($9::jsonb)), $10, $11, $12, $13, $14, $15, $16, $17)
+		RETURNING `+apiKeyCoreColumns,
+		params.ID, params.PublicID, params.KeyPrefix, params.KeyHash,
+		params.SecretCiphertext, params.UserID,
+		valueOrNil(params.DefaultProjectID), params.Name, allowlist,
+		params.RPMLimit, params.ConcurrentLimit, params.DailyRequestLimit,
+		params.DailyTokenLimit, params.CreatedAt, valueOrNilTime(params.ExpiresAt),
+		valueOrNil(params.RotatedFromID), valueOrNil(appID),
+	))
+	return key, mapDBError("create API key", err)
 }
 
 // LookupAPIKey returns key material and owning-user state in one query.
@@ -378,11 +396,9 @@ func (s *Store) SetAPIKeyExpiry(
 	} else {
 		at = at.UTC()
 	}
-	if !expiresAt.IsZero() {
-		expiresAt = expiresAt.UTC()
-		if !expiresAt.After(at) || expiresAt.After(at.Add(365*24*time.Hour)) {
-			return APIKey{}, false, fmt.Errorf("%w: API key expiry must be within 365 days", ErrInvalid)
-		}
+	expiresAt = expiresAt.UTC()
+	if err := validateAPIKeyExpiry(expiresAt, at); err != nil {
+		return APIKey{}, false, err
 	}
 	var key APIKey
 	changed := false

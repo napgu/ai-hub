@@ -57,6 +57,9 @@ func (r Runner) runOnce(ctx context.Context) {
 	if _, err := r.Store.RunInformationCleanupBatch(ctx, 500); err != nil {
 		r.Logger.Warn("information cleanup recovery failed")
 	}
+	if _, err := r.Store.PurgeExpiredOneTimeCodes(ctx); err != nil {
+		r.Logger.Warn("one-time code cleanup failed")
+	}
 	now := r.Now().UTC()
 	r.cleanModelIdentifications(ctx)
 	location, err := time.LoadLocation(r.Timezone)

@@ -44,6 +44,7 @@ type Config struct {
 	ListenAddress    string
 	PublicURL        *url.URL
 	BrowserClientURL *url.URL
+	ConnectApps      map[string]string
 	RPID             string
 	RPOrigins        []string
 	DatabaseURL      string
@@ -153,6 +154,9 @@ func Load() (Config, error) {
 		if cfg.BrowserClientURL, err = parseURL("GATEWAY_BROWSER_CLIENT_URL", value); err != nil {
 			return Config{}, err
 		}
+	}
+	if cfg.ConnectApps, err = parseConnectApps(os.Getenv("GATEWAY_CONNECT_APPS")); err != nil {
+		return Config{}, err
 	}
 	if cfg.SidecarURL, err = parseURL("SIDECAR_URL", os.Getenv("SIDECAR_URL")); err != nil {
 		return Config{}, err
