@@ -45,7 +45,7 @@ function reply(pathname, options) {
       amount_usd: payload.usd_amount || payload.cny_amount, balance_after_usd: "6.00"};
   }
   if (pathname === "/admin/billing/settings") return {usd_per_cny: "1.000000000000"};
-  if (pathname === "/admin/billing/users") return {users: [{id: "target-user", username: "target"}]};
+  if (pathname === "/admin/billing/users?view=summary") return {users: [{id: "target-user", username: "target"}]};
   const userID = decodeURIComponent(pathname.split("?")[0].split("/").pop());
   return {user: {id: userID, username: userID}, cash_balance_usd: "10.15", subscriptions: {}, ledger: []};
 }
@@ -85,6 +85,7 @@ function app(respond = reply) {
     billingUserID = "target-user";
     billingUserSearch = search;
     globalUserSearch = globalSearch;
+    const productionAPI = api;
     api = request;
     sensitiveAction = (operation) => operation();
     notice = () => {};
@@ -92,6 +93,84 @@ function app(respond = reply) {
   `);
   return {run, getNode, requests, search, globalSearch, form};
 }
+
+function dashboard(readUsers) {
+  const ui = app((path) => path === "/admin/groups" ? {ok: true, json: async () => ({groups: []})} : readUsers());
+  ui.run(`
+    globalThis.fetch = request;
+    api = productionAPI;
+    const notices = [];
+    notice = (message) => notices.push(message);
+    refreshState = loadUsageModelPickers = loadFormModelPicker = globalQueryFromForm = () => {};
+    loadBillingDetail = loadBillingPlans = loadBillingSettings = loadSiteContent = loadModelRoutes =
+      loadGlobalUsage = loadModelAccess = async () => {};
+  `);
+  return ui;
+}
+
+function summaryResponse(id) {
+  return {ok: true, json: async () => ({users: [{id, username: id, cash_balance_usd: "5.00", group_ids: ["team"]}]})};
+}
+
+test("dashboard shares a single user summary read across owner panels, but members never request it", async () => {
+  const ui = dashboard(() => summaryResponse("alice"));
+  await ui.run("loadDashboard()");
+  assert.deepEqual(ui.requests.map(({pathname}) => pathname).sort(), ["/admin/billing/users?view=summary", "/admin/groups"]);
+  assert.equal(ui.search.users.find((user) => user.id === "alice").cash_balance_usd, "5.00");
+  assert.equal(ui.run("groupUsers[0].group_ids[0]"), "team");
+  assert.equal(ui.run("notices.length"), 0);
+  const member = dashboard(() => summaryResponse("alice"));
+  await member.run('state.user.role = "member"; loadDashboard()');
+  assert.equal(member.requests.length, 0);
+});
+
+test("a panel refresh supersedes its startup read without cancelling the other panel", async () => {
+  for (const panel of ["billing", "groups"]) {
+    const initial = deferred();
+    let reads = 0;
+    const ui = dashboard(() => ++reads === 1 ? initial.promise : summaryResponse("new"));
+    const startup = ui.run("loadDashboard()");
+    await new Promise(setImmediate);
+    await ui.run(panel === "billing" ? "loadBillingUsers()" : "loadGroups()");
+    initial.resolve(summaryResponse("old"));
+    await startup;
+    assert.equal(reads, 2);
+    assert.equal(ui.search.users.find((user) => user.id !== "owner").id, panel === "billing" ? "new" : "old");
+    assert.equal(ui.run("groupUsers[0].id"), panel === "groups" ? "new" : "old");
+  }
+});
+
+test("a failed shared read reports to both panels and does not block a retry", async () => {
+  let reads = 0;
+  const ui = dashboard(() => ++reads === 1
+    ? {ok: false, status: 500, json: async () => ({error: {message: "unavailable"}})}
+    : summaryResponse("retry"));
+  await ui.run("loadDashboard()");
+  assert.match(ui.run("notices[0]"), /账务用户列表加载失败.*unavailable/);
+  assert.match(ui.getNode("groups-message").textContent, /群组加载失败.*unavailable/);
+  assert.equal(ui.search.disabled, true);
+  await ui.run("loadBillingUsers()");
+  assert.equal(reads, 2);
+  assert.equal(ui.search.disabled, false);
+});
+
+test("late shared results cannot populate or invalidate a replacement session", async () => {
+  for (const status of [200, 401]) {
+    const response = deferred();
+    const ui = dashboard(() => response.promise);
+    ui.run("let invalidations = 0; handleUnauthorized = () => invalidations++");
+    const startup = ui.run("loadDashboard()");
+    await new Promise(setImmediate);
+    ui.run("identityGeneration++");
+    response.resolve(status === 200 ? summaryResponse("old")
+      : {ok: false, status, json: async () => ({error: {code: "invalid_session"}})});
+    await startup;
+    assert.equal(ui.run("invalidations"), 0);
+    assert.equal(ui.search.disabled, true);
+    assert.equal(ui.run("groupUsers.length"), 0);
+    assert.equal(ui.run("notices.length"), 0);
+  }
+});
 
 test("recharge requires successfully loaded details for the selected user", async (t) => {
   for (const state of ["unloaded", "loading", "failed", "mismatched"]) {
@@ -147,7 +226,7 @@ test("an old recharge completion preserves the newly selected user's details and
   const beforeCompletion = harness.requests.length;
   write.resolve(reply(pathname, options));
   await recharge;
-  assert.deepEqual(harness.requests.slice(beforeCompletion).map(({pathname}) => pathname), ["/admin/billing/users"]);
+  assert.deepEqual(harness.requests.slice(beforeCompletion).map(({pathname}) => pathname), ["/admin/billing/users?view=summary"]);
   assert.equal(harness.run("billingDetail.user.id"), "new-user");
   assert.equal(harness.form.resets, 0);
 });

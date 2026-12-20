@@ -169,6 +169,14 @@ func (s *Server) updateCashModels(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) billingUsers(w http.ResponseWriter, r *http.Request) {
+	if views, ok := r.URL.Query()["view"]; ok {
+		if len(views) != 1 || views[0] != "summary" {
+			httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid_billing_view", "账务用户列表视图无效")
+			return
+		}
+		s.billingUserDirectory(w, r)
+		return
+	}
 	users, err := s.store.ListBillingUsers(r.Context())
 	if err != nil {
 		s.billingStoreError(w, r, "list billing users", err)
@@ -187,6 +195,23 @@ func (s *Server) billingUsers(w http.ResponseWriter, r *http.Request) {
 		}
 		addUserSearchFields(item, user.Username, user.DisplayName)
 		items = append(items, item)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"users": items})
+}
+
+func (s *Server) billingUserDirectory(w http.ResponseWriter, r *http.Request) {
+	users, err := s.store.ListBillingUserDirectory(r.Context())
+	if err != nil {
+		s.billingStoreError(w, r, "list billing user directory", err)
+		return
+	}
+	type item struct {
+		store.BillingUserDirectoryEntry
+		userSearchFields
+	}
+	items := make([]item, 0, len(users))
+	for _, user := range users {
+		items = append(items, item{user, deriveUserSearchFields(user.Username, user.DisplayName)})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"users": items})
 }

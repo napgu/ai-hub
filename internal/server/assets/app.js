@@ -5642,7 +5642,7 @@ async function loadUserUpstreamAccess() {
   syncUserUpstreamControls();
   try {
     const [users, access] = await Promise.all([
-      api("/admin/billing/users", undefined, current),
+      fetchBillingUserSummaries(current),
       api("/admin/upstream-access/users", undefined, current),
     ]);
     if (!current()) return;
@@ -6054,7 +6054,11 @@ async function loadBillingDetail(userID = selectedBillingUserID(), offset = 0) {
   }
 }
 
-async function loadBillingUsers() {
+function fetchBillingUserSummaries(current) {
+  return api("/admin/billing/users?view=summary", undefined, current);
+}
+
+async function loadBillingUsers(usersRequest = null) {
   if (loggingOut || state?.user?.role !== "owner") return;
   const sequence = ++billingUsersRequestSequence;
   const actorUserID = state.user.id;
@@ -6065,7 +6069,7 @@ async function loadBillingUsers() {
   billingBatchUsersReady = false;
   renderBillingBatchUsers("正在加载用户…");
   try {
-    const result = await api("/admin/billing/users", undefined, current);
+    const result = await (usersRequest ?? fetchBillingUserSummaries(current));
     if (!current()) return;
     renderBillingUsers(result);
   } catch (error) {
@@ -8729,7 +8733,7 @@ function bindBillingPlanUI() {
   }
 }
 
-async function loadBillingDashboard() {
+async function loadBillingDashboard(usersRequest = null) {
   const tasks = [loadBillingDetail(selectedBillingUserID(), 0), loadBillingPlans().catch((error) => {
     billingPlanMessage(`套餐加载失败：${friendlyError(error)}`);
   })];
@@ -8738,7 +8742,7 @@ async function loadBillingDashboard() {
       loadBillingSettings().catch((error) => {
         setLocalMessage(byId("billing-rate-form"), `充值汇率加载失败：${friendlyError(error)}`);
       }),
-      loadBillingUsers().catch((error) => {
+      loadBillingUsers(usersRequest).catch((error) => {
         notice(`账务用户列表加载失败：${friendlyError(error)}`, "error");
       }),
     );
@@ -10941,16 +10945,22 @@ async function applyGroupListFilters() {
   renderGroupList();
 }
 
-async function loadGroups(preferredID = managedGroup?.id || "") {
+async function loadGroups(preferredID = managedGroup?.id || "", usersRequest = null) {
   if (groupOperation || loggingOut || state?.user?.role !== "owner") return;
   const sequence = ++groupListSequence;
-  const generation = identityGeneration;
   const identityCurrent = groupIdentityCurrent();
   const current = () => identityCurrent() && sequence === groupListSequence && !groupOperation;
   let result, users;
-  try { [result, users] = await Promise.all([api("/admin/groups", undefined, current), api("/admin/billing/users", undefined, current)]); }
-  catch (error) { if (!current()) return; throw error; }
-  if (sequence !== groupListSequence || generation !== identityGeneration || groupOperation || loggingOut || state?.user?.role !== "owner") return;
+  try {
+    [result, users] = await Promise.all([
+      api("/admin/groups", undefined, current),
+      usersRequest ?? fetchBillingUserSummaries(current),
+    ]);
+  } catch (error) {
+    if (!current()) return;
+    throw error;
+  }
+  if (!current()) return;
   if (!Array.isArray(result?.groups) || !Array.isArray(users?.users)) throw new Error("群组列表响应格式无效。");
   managedGroups = result.groups;
   groupUsers = users.users;
@@ -11738,7 +11748,7 @@ async function openUpstreamAccess(account) {
   const identityCurrent = groupIdentityCurrent();
   const current = () => identityCurrent() && sequence === upstreamAccessSequence;
   let result;
-  try { result = await api("/admin/billing/users", undefined, current); }
+  try { result = await fetchBillingUserSummaries(current); }
   catch (error) { if (!current()) return; throw error; }
   if (sequence !== upstreamAccessSequence || generation !== identityGeneration || loggingOut) return;
   if (!Array.isArray(result?.users)) throw new Error("用户列表响应格式无效。");
@@ -14825,7 +14835,7 @@ async function openOwnerTransfer(target) {
   const current = tenantProvidersIdentityCurrent();
   let users = billingUsers;
   if (!users.length) {
-    const result = await api("/admin/billing/users", undefined, current);
+    const result = await fetchBillingUserSummaries(current);
     users = (Array.isArray(result) ? result : result?.users || result?.items || []).map(normalizeBillingUser);
   }
   if (!current() || ownerTransferTarget !== target) return;
@@ -17082,6 +17092,10 @@ function routeFromHash(focusContent = true) {
 
 async function loadDashboard() {
   await refreshState();
+  if (loggingOut || !state) return;
+  // Share only this startup read. Each panel guards its own response and
+  // fetches fresh summaries on manual refresh or after a write.
+  const usersRequest = state.user.role === "owner" ? fetchBillingUserSummaries(billingOwnerCurrent()) : null;
   loadUsageModelPickers();
   if (state.user.role === "owner") loadFormModelPicker("billing-batch-models", "manageable", null, {families: true});
   usageDetailsStale = true;
@@ -17090,7 +17104,7 @@ async function loadDashboard() {
       setLocalMessage(byId("usage-filter"), friendlyError(error));
       notice(`个人用量加载失败：${friendlyError(error)}`, "error");
     })] : []),
-    loadBillingDashboard().catch((error) => {
+    loadBillingDashboard(usersRequest).catch((error) => {
       notice(`额度与订阅加载失败：${friendlyError(error)}`, "error");
     }),
     // Community and recharge cards are optional; a failure leaves them hidden.
@@ -17105,7 +17119,7 @@ async function loadDashboard() {
       loadModelAccess().catch((error) => {
         notice(`模型权限加载失败：${friendlyError(error)}`, "error");
       }),
-      loadGroups().catch((error) => groupMessage(`群组加载失败：${friendlyError(error)}`, true)),
+      loadGroups(undefined, usersRequest).catch((error) => groupMessage(`群组加载失败：${friendlyError(error)}`, true)),
     );
   }
   await Promise.allSettled(tasks);

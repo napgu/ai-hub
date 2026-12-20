@@ -92,7 +92,7 @@ function dashboard(list = groups()) {
     }
     state.reads.push(url);
     if (url === "/admin/groups") return {groups: state.groups.map((group) => ({...group}))};
-    if (url === "/admin/billing/users") return {users: []};
+    if (url === "/admin/billing/users?view=summary") return {users: []};
     const group = state.groups.find((item) => item.id === decodeURIComponent(url.split("/")[3]));
     return {...group, members: []};
   };
