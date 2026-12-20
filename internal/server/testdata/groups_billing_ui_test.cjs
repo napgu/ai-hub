@@ -96,7 +96,7 @@ function memberDashboard() {
   ui.context.api = async (url, options) => {
     if (options) { requests.push({url, method: options.method, body: JSON.parse(options.body)}); return emptyGroup; }
     if (url === "/admin/groups") return {groups: [emptyGroup]};
-    if (url === "/admin/billing/users") return {users: users.map((user) => user.group_id === "group" ? {...user, group_id: null} : user)};
+    if (url === "/admin/billing/users?view=summary") return {users: users.map((user) => user.group_id === "group" ? {...user, group_id: null} : user)};
     return emptyGroup;
   };
   return {...ui, memberForm: form, group, emptyGroup, requests, confirmations, removeAll: () => ui.run("removeAllGroupMembers()")};
@@ -374,7 +374,7 @@ test("remove all retries reuse the operation ID and retain members added after t
       return ui.emptyGroup;
     }
     if (url === "/admin/groups") return {groups: [currentGroup]};
-    if (url === "/admin/billing/users") return {users: [{id: "bob", username: "bob", group_id: "group"}]};
+    if (url === "/admin/billing/users?view=summary") return {users: [{id: "bob", username: "bob", group_id: "group"}]};
     return currentGroup;
   };
   await assert.rejects(ui.removeAll(), /响应丢失/);

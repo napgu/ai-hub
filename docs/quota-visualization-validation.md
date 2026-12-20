@@ -24,6 +24,36 @@
 行为与安全影响：只改前端展示与读取时机，不新增接口、不改变权限、计费或选号。
 刷新按钮复用既有只读接口，受原有会话与 Owner 校验约束。
 
+## Owner 用户列表
+
+Owner 打开“额度与订阅”时，账务和群组共用一次 `GET /admin/billing/users?view=summary`。
+这次读取只在本轮初始化中共享。手动刷新或写入成功后，各面板按需重新取数。
+普通成员没有名单权限。接口保留 `Cache-Control: no-store`，切换身份后忽略旧响应。
+
+摘要用一条只读 SQL 返回非待审核用户的身份、状态、现金余额和未归档群组 ID，
+服务端补充拼音搜索字段。名单查询不锁定账户或群组，不推进订阅周期，也不读取流水。
+省略 `view` 时保留原完整响应。选中用户后，账务详情仍按原规则处理订阅周期和流水。
+
+在本地 PostgreSQL 17.6 上使用 1,000 个无群组、无订阅、无流水的模拟用户，
+预热一次后各取五次中位数。下表从进入 Go 处理函数计时到写完 JSON，
+不含会话校验、浏览器网络和渲染。数据库命令数包含事务开始与提交。
+
+| 单次请求 | 数据库命令数 | 处理耗时 |
+| --- | ---: | ---: |
+| 原完整列表 | 11,001 | 3,417 ms |
+| 用户列表摘要 | 1 | 8.28 ms |
+
+在 Chromium 中使用临时数据库和 1,000 个模拟用户验证，Owner 首次打开该页只请求一次名单，
+普通成员不发起名单请求。用拼音首字母 `zs` 选中张三，充值后名单和详情均显示新余额，
+数据库中只有一笔充值流水。[查看充值后的搜索结果](screenshots/quota-visualization/billing-user-directory-desktop.png)
+
+使用一次性 PostgreSQL 测试库设置 `TEST_DATABASE_URL` 后，可运行以下回归测试。
+
+```sh
+go test -count=1 -tags=integration -run TestBillingUserDirectory ./internal/store ./internal/server
+node --test internal/server/testdata/billing_user_selection.cjs
+```
+
 ## 额度与订阅的账务流水
 
 勾选“折叠具体请求”时，数据库按当前用户的结算时间和流水 ID 排序，每笔非请求操作保留一行，连续请求的金额先汇总再分页。取消勾选后从第一页逐笔查看。

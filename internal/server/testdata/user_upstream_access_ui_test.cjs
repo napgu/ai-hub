@@ -118,7 +118,7 @@ function dashboard() {
   const data = snapshot();
   context.api = async (url, options) => {
     calls.push({url, options});
-    if (url === "/admin/billing/users") return {users: users()};
+    if (url === "/admin/billing/users?view=summary") return {users: users()};
     if (url === "/admin/upstream-access/users" && !options) return JSON.parse(JSON.stringify(data));
     if (url === "/admin/upstream-access/users" && options.method === "PUT") return serverApply(data, JSON.parse(options.body));
     throw new Error(`unexpected request ${url}`);
@@ -140,7 +140,7 @@ function dashboard() {
 test("owner page loads users and accounts once, excludes pending users, and keeps pinyin search", async () => {
   const ui = dashboard(); await ui.load();
   assert.equal(ui.run('ownerOnlySections.has("user-upstream-access")'), true);
-  assert.deepEqual(ui.calls.map((call) => call.url), ["/admin/billing/users", "/admin/upstream-access/users"]);
+  assert.deepEqual(ui.calls.map((call) => call.url), ["/admin/billing/users?view=summary", "/admin/upstream-access/users"]);
   assert.equal(ui.run("userUpstreamUsers.length"), 2);
   assert.equal(ui.userRow("pending"), undefined);
   for (const query of ["member", "张三", "zhangsan", "zs"]) {
@@ -321,7 +321,7 @@ test("late reads cannot overwrite a newer load, and refresh prunes vanished sele
   assert.match(ui.userRow("member").textContent, /Codex 全部/);
   ui.selectUsers("member", "second"); ui.selectAccounts("c1", "a1");
   ui.data.providers[1].accounts = [];
-  ui.context.api = async (url, options) => url === "/admin/billing/users" ? {users: [user("member", "张三", "zhangsan", "zs")]} : original(url, options);
+  ui.context.api = async (url, options) => url === "/admin/billing/users?view=summary" ? {users: [user("member", "张三", "zhangsan", "zs")]} : original(url, options);
   await ui.run("loadUserUpstreamAccess()");
   assert.deepEqual(ui.json("[...userUpstreamSelectedUsers]"), ["member"]);
   assert.deepEqual(ui.json("[...userUpstreamSelectedAccounts]"), ["c1"]);

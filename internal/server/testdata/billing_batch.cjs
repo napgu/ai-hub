@@ -154,7 +154,7 @@ function app(respond = () => ({}), readRespond = null) {
       requests.push({pathname, options});
       if (!options.method) {
         if (readRespond) return readRespond(pathname, options);
-        if (pathname === "/admin/billing/users") return {users};
+        if (pathname === "/admin/billing/users?view=summary") return {users};
         const userID = pathname.split("?")[0].split("/").pop();
         return {user: {id: userID === "me" ? "owner" : userID}, subscriptions: {}, ledger: []};
       }
@@ -607,7 +607,7 @@ test("in-page refresh recovers the user list without discarding uncertain-operat
     () => { throw Object.assign(new Error("lost write response"), {network: true}); },
     (pathname) => {
       if (readsFail) throw new Error("read unavailable");
-      if (pathname === "/admin/billing/users") return {users};
+      if (pathname === "/admin/billing/users?view=summary") return {users};
       return {user: {id: "owner"}, subscriptions: {}, ledger: []};
     },
   );
