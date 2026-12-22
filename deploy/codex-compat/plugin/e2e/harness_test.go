@@ -294,6 +294,7 @@ type upstreamCall struct {
 	Via     string
 	Host    string
 	Path    string
+	Model   string
 	Bearer  string
 	Headers http.Header
 	// ProxyAuth is the credential CPA presented to the proxy on CONNECT.
@@ -481,18 +482,26 @@ data: {"type":"response.completed","response":{"id":"resp_1","object":"response"
 
 func (p *fakeProvider) serve(via, host, proxyAuth string, w http.ResponseWriter, r *http.Request) {
 	var form url.Values
+	var message struct {
+		Model string `json:"model"`
+	}
 	if host == "auth.openai.com" {
 		raw, _ := io.ReadAll(io.LimitReader(r.Body, 64<<10))
 		form, _ = url.ParseQuery(string(raw))
+	} else if host == "api.anthropic.com" && r.URL.Path == "/v1/messages" {
+		if err := json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&message); err != nil || message.Model == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 8<<20))
 	bearer := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	p.mu.Lock()
-	p.calls = append(p.calls, upstreamCall{Via: via, Host: host, Path: r.URL.Path, Bearer: bearer, Headers: r.Header.Clone(), ProxyAuth: proxyAuth, Form: form})
+	p.calls = append(p.calls, upstreamCall{Via: via, Host: host, Path: r.URL.Path, Model: message.Model, Bearer: bearer, Headers: r.Header.Clone(), ProxyAuth: proxyAuth, Form: form})
 	behavior := p.behavior[bearer]
 	p.mu.Unlock()
 	if host == "api.anthropic.com" {
-		serveClaude(r, w)
+		serveClaude(r, w, message.Model)
 		return
 	}
 	if host == "auth.openai.com" {
@@ -612,7 +621,7 @@ func (p *fakeProvider) serveAntigravity(r *http.Request, w http.ResponseWriter) 
 
 // serveClaude answers a Messages request with the unified rate limit headers
 // CPA observes passively.
-func serveClaude(r *http.Request, w http.ResponseWriter) {
+func serveClaude(r *http.Request, w http.ResponseWriter, modelID string) {
 	w.Header().Set("Anthropic-Ratelimit-Unified-5h-Status", "allowed_warning")
 	w.Header().Set("Anthropic-Ratelimit-Unified-5h-Utilization", "0.42")
 	w.Header().Set("Anthropic-Ratelimit-Unified-5h-Reset", "1794200000")
@@ -623,19 +632,20 @@ func serveClaude(r *http.Request, w http.ResponseWriter) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
+	encodedModel, _ := json.Marshal(modelID)
 	if strings.Contains(r.Header.Get("Accept"), "text/event-stream") || r.URL.Query().Get("stream") == "true" {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
-		_, _ = io.WriteString(w, claudeSSE)
+		_, _ = io.WriteString(w, strings.Replace(claudeSSE, "MODEL", string(encodedModel), 1))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_, _ = io.WriteString(w, `{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5","content":[{"type":"text","text":"hello"}],`+
+	_, _ = io.WriteString(w, `{"id":"msg_1","type":"message","role":"assistant","model":`+string(encodedModel)+`,"content":[{"type":"text","text":"hello"}],`+
 		`"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":3,"output_tokens":1}}`)
 }
 
 const claudeSSE = `event: message_start
-data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":3,"output_tokens":1}}}
+data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":MODEL,"content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":3,"output_tokens":1}}}
 
 event: content_block_start
 data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
@@ -868,6 +878,10 @@ func (h *harness) start() {
 	h.t.Helper()
 	binary := requireEnv(h.t, "CPA_E2E_BINARY")
 	pluginDir := requireEnv(h.t, "CPA_E2E_PLUGIN_DIR")
+	catalog := requireEnv(h.t, "CPA_E2E_CATALOG")
+	if !filepath.IsAbs(catalog) {
+		h.t.Fatal("CPA_E2E_CATALOG must be an absolute local path")
+	}
 	port := freePort(h.t)
 	h.base = fmt.Sprintf("http://127.0.0.1:%d", port)
 	write := func(name, content string) string {
@@ -895,6 +909,8 @@ func (h *harness) start() {
 	config := write("config.yaml", fmt.Sprintf(`host: "127.0.0.1"
 port: %d
 auth-dir: %q
+models:
+  catalog: %q
 oauth-excluded-models:
   antigravity:
     - "claude-*"
@@ -945,7 +961,7 @@ remote-management:
   secret-key: %q
   disable-control-panel: true
   disable-auto-update-panel: true
-`, port, h.authDir, pluginDir, h.pluginEnabled, h.strategy, internalKey, managementKey))
+`, port, h.authDir, catalog, pluginDir, h.pluginEnabled, h.strategy, internalKey, managementKey))
 
 	h.cmd = exec.Command(binary, "-config", config, "-local-model")
 	h.cmd.Dir = h.dir

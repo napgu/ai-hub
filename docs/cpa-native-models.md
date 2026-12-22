@@ -1,7 +1,7 @@
 # CPA 原生模型与定价迁移
 
 Gateway 使用 CLIProxyAPI **v8.1.35**（commit `fb3ba1e15de80ffc2465c635ce82f8e4fe70fe0d`）
-的内置目录和账号模型发现结果。目录同步由 Gateway 启动时执行，`/v1/models` 仅返回同时满足价格、
+的离线目录和账号模型发现结果。目录同步由 Gateway 启动时执行，`/v1/models` 仅返回同时满足价格、
 用户权限、API Key 白名单和上游账号能力的模型。Antigravity 默认使用 `gemini-3.8-flash-high`，
 请求使用账号实际提供的精确模型 ID。`ANTIGRAVITY_MODEL_ROUTES_JSON` 留空或为 `{}` 时启用全部已审模型，
 显式配置时仅启用列出的 ID。
@@ -9,8 +9,10 @@ Gateway 使用 CLIProxyAPI **v8.1.35**（commit `fb3ba1e15de80ffc2465c635ce82f8e
 ## v8.1.35 目录变更
 
 与 v8.1.27 相比，内置目录的模型 ID 未变，Codex Team、Plus 和 Pro 更新了两款模型的元数据。
-Claude 和 Antigravity 目录未变，沿用现有价格、权限和排除规则。部署使用 `-local-model`，
-不会自动拉取在线目录中的 `claude-opus-5-6`。开放该模型前还需审核目录和价格。
+镜像构建时在内置目录的 Claude 部分补入 `claude-opus-5-6` 和 `claude-sonnet-5-6`。
+CPA 通过 `models.catalog` 读取这份只读文件，继续使用 `-local-model`。Antigravity 排除规则不变。
+Gateway 新增[两款模型的标准 API 定价](claude-code.md#标准-api-定价与目录升级)，保留旧模型价格。
+启动时沿用现有机制同步模型权限，无需新增数据库迁移。显式模型白名单仍只允许所列 ID。
 详见 [v8.1.35 验证记录](cpa-v8.1.35-validation.md)。
 
 ## v8.1.27 目录变更

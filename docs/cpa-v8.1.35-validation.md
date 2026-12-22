@@ -26,13 +26,21 @@
 
 [内置目录](https://github.com/router-for-me/CLIProxyAPI/blob/v8.1.35/internal/registry/models/models.json)
 的 SHA-256 为 `6592221db1813633987c580d3935f3b7d3665a55acfab090e240358b2568cc4d`。
-模型 ID 没有增删。Codex Team、Plus 和 Pro 为 `gpt-6.3-astra` 标注了原生网络搜索和配置更新能力，
-并修正了 `gpt-6.2-sol` 的描述。Claude 和 Antigravity 目录未变，沿用原有排除规则、权限和价格。
-本次升级无需数据库或凭证迁移。
+与 v8.1.27 相比，上游内置模型 ID 没有增删。Codex Team、Plus 和 Pro 为 `gpt-6.3-astra` 标注了原生网络搜索和配置更新能力，
+并修正了 `gpt-6.2-sol` 的描述。
 
 CPA 的[在线目录](https://github.com/router-for-me/models/blob/ebd556c97c03db3d6090f6b75b9124db3e0b6165/models.json#L1177)
-已收录 `claude-opus-5-6`。本项目的[入口脚本](../deploy/codex-compat/plugin-entrypoint.sh)
-使用 `-local-model`，只读取锁定的内置目录。该目录和 Gateway 价格表均未收录此型号，重启服务也不会开放它。
+已收录 `claude-opus-5-6` 和 `claude-sonnet-5-6`。镜像构建时校验原始目录摘要，
+再由[构建工具](../deploy/codex-compat/plugin/cmd/catalog)从该快照补入这两条 Claude 定义。
+若上游版本已包含同名 ID，保留上游定义。比对生成结果，Claude 从 20 条增至 22 条，其余内容不变。
+[入口脚本](../deploy/codex-compat/plugin-entrypoint.sh)通过 `models.catalog` 指定只读文件，仍使用 `-local-model`。
+无需运行时联网更新目录，也无需数据库或凭证迁移。实际可用性取决于账号能力、用户权限和 Key 白名单。
+
+Gateway 新增两条[标准 API 价格](claude-code.md#标准-api-定价与目录升级)。2026-12-22 核对时无法直连
+[Anthropic 定价页](https://platform.claude.com/docs/en/about-claude/pricing#model-pricing)，使用其
+[文档存档](https://github.com/thevibeworks/claude-code-docs/blob/37928734a8a5b0909b72e37c016881f770bc3d4f/content/en/about-claude/pricing.md#L15-L45)
+核对输入、输出、缓存读取及两种缓存写入单价。两款模型在 100 万 tokens 内均使用单档价格。
+移除新增条目并还原目录日期后，价格文件与升级前逐字节一致，原有 30 条规则、汇率和兜底策略均未改动。
 
 ## 验证范围
 
@@ -46,8 +54,11 @@ CPA 的[在线目录](https://github.com/router-for-me/models/blob/ebd556c97c03d
 - 使用锁定的 PostgreSQL 17.6 镜像和临时 Unix 套接字，运行 `internal/store` 与 `internal/server`
   的定向测试。104 项通过，覆盖 CPA 原生调用、模型迁移、计费、账号分配、额度守卫和 Alpha Search。
   环境未提供 `AGY_CLI_TEST_BINARY`，跳过一项真实客户端测试。
-- 24 项 CPA 升级与部署测试均通过。Python 全套测试中 189 项通过，另有一项可选的 Caddy
-  日志测试在临时副本中单独运行。让容器内的 `wget` 直连本机后，该项也通过。
+- 33 项 CPA 升级、部署和定价目录测试通过。计费测试覆盖上下文边界、混合缓存写入和缺失 TTL。
+- 使用合并后的离线目录，21 组端到端测试全部通过。模拟上游验证两款新模型均出现在 Claude 账号和
+  `/v1/models`，转发到 Anthropic 时保留原始 ID，且不会分配给 Antigravity 账号。
+- 在本地编译的 v8.1.35 插件镜像中加入上述目录和新版入口脚本，使用模拟凭证和禁网容器运行探针。
+  启用执行权限时能读取两款新模型，禁止执行时插件无法加载且请求被拒绝。
 
 合并前须确认 CI 的 `containers` 任务通过。该任务会用同一提交构建 CPA 和插件，核对全部 21 组
 端到端测试，并在插件目录可执行和禁止执行两种挂载模式下运行镜像探针。

@@ -113,6 +113,7 @@ RUN go mod edit -replace github.com/router-for-me/CLIProxyAPI/v8=/src \
     && go vet ./... \
     && go vet -tags e2e ./... \
     && go test -race -count=1 ./... \
+    && go run ./cmd/catalog < /src/internal/registry/models/models.json > /out/models.json \
     && go build -trimpath -buildmode=c-shared -ldflags="-s -w" \
         -o /out/plugins/codex-gateway-v1.0.0.so .
 
@@ -120,6 +121,7 @@ RUN go mod edit -replace github.com/router-for-me/CLIProxyAPI/v8=/src \
 # disk, a fake Gateway and a TLS-intercepted provider, all on loopback. The
 # suite must not skip, so a build without it cannot pass.
 RUN CPA_E2E_BINARY=/out/cli-proxy-api CPA_E2E_PLUGIN_DIR=/out/plugins \
+        CPA_E2E_CATALOG=/out/models.json \
         go test -tags e2e -count=1 -v ./e2e > /tmp/e2e.log 2>&1 \
     || { tail -n 200 /tmp/e2e.log; exit 1; } \
     && ! grep -q -- '--- SKIP' /tmp/e2e.log \
@@ -150,6 +152,7 @@ RUN CPA_E2E_BINARY=/out/cli-proxy-api CPA_E2E_PLUGIN_DIR=/out/plugins \
 
 FROM runtime-base
 COPY --from=build --chown=10001:10001 --chmod=0555 /out/cli-proxy-api /usr/local/bin/cli-proxy-api
+COPY --from=build --chown=0:0 --chmod=0444 /out/models.json /usr/local/lib/cliproxy/models.json
 # Root-owned and read-only: the service user can load the plugin but cannot
 # replace it, and CPA cannot install another one next to it. The directory is
 # created in runtime-base: some BuildKit versions apply --chmod to the parent

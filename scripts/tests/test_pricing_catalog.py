@@ -18,6 +18,8 @@ CLAUDE_MODELS = {
     "claude-fable-5-2": (1000000, 1000000, {"short": ("8", "40", "0.2", "10", "16")}),
     "claude-opus-5-5": (1000000, 1000000, {"short": ("4", "20", "0.20", "5", "8")}),
     "claude-sonnet-5-5": (1000000, 1000000, {"short": ("2", "10", "0.10", "2.50", "4")}),
+    "claude-opus-5-6": (1000000, 1000000, {"short": ("4", "20", "0.20", "5", "8")}),
+    "claude-sonnet-5-6": (1000000, 1000000, {"short": ("2", "10", "0.10", "2.50", "4")}),
     "claude-haiku-4-5-20251001": (200000, 200000, {"short": ("1", "5", "0.10", "1.25", "2")}),
     "claude-haiku-5-5": (1000000, 100000, {
         "short": ("0.10", "0.50", "0.01", "0.125", "0.20"),
@@ -32,7 +34,7 @@ class PricingCatalogTests(unittest.TestCase):
         cls.catalog = json.loads(CATALOG.read_text())
 
     def test_claude_standard_prices_and_context_limits(self):
-        self.assertEqual(self.catalog["catalog_as_of"], "2026-12-12")
+        self.assertEqual(self.catalog["catalog_as_of"], "2026-12-22")
         self.assertEqual(self.catalog["fx_as_of"], "2026-08-20")
         self.assertEqual(self.catalog["usd_cny_rate"], "7.20")
         self.assertEqual(self.catalog["fallback_policy"], {

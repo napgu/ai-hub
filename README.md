@@ -596,13 +596,12 @@ chmod 0600 .env
 构建时编译进 Gateway 镜像，部署即用，`.env` 中不需要任何价格配置。目录覆盖以下模型：
 - GPT-6.3 Astra、GPT-6.2 Astra/Sol、GPT-6.1 Sol/Terra、GPT-6 Astra/Sol/Luna、GPT-5.6 Sol/Terra/Luna、GPT-5.4、GPT-5.4-mini；
 - Gemini；
-- Claude Fable 5.1／Fable 5.2／Opus 5.5／Sonnet 5.5／Haiku 4.5／Haiku 5.5；
+- Claude Fable 5.1／Fable 5.2／Opus 5.5／Opus 5.6／Sonnet 5.5／Sonnet 5.6／Haiku 4.5／Haiku 5.5；
 - 内部零价 `codex-auto-review`。
 
-2026-12-12 仅新增 [GPT-6.3 Astra 的价格](docs/cpa-v8.1.22-validation.md#新增定价)，旧模型价格不变。
+2026-12-22 新增 Claude Opus 5.6 和 Sonnet 5.6 的标准 API 价格，旧模型价格不变。
 Haiku 5.5 按总输入 100,000 Token 分档，Claude 标准五价见
-[Claude 定价说明](docs/claude-code.md#标准-api-定价与目录升级)。新模型或调价只需修改这个文件和对应测试，
-服务器随新版本镜像自动生效。
+[Claude 定价说明](docs/claude-code.md#标准-api-定价与目录升级)。新模型还需核对 CPA 目录、账号支持情况和访问权限。
 
 服务器需要偏离默认价格或固定 USD/CNY 汇率时，才在 `deploy/pricing/override.json` 写本地覆盖。
 覆盖只能改价格，不能增删模型或改结构；用 `./scripts/pricing.sh check` 检查，见
@@ -734,14 +733,14 @@ Gateway，状态随之更新（见[额度推送验证](docs/upstream-quota-push-
 和[验证记录](docs/upstream-credentials-validation.md)。CPA 不接受命令行登录；任何时刻都不得让
 两个 sidecar 共享同一组 refresh token。
 
-公开模型按 CPA v8.1.35 的内置目录和账号发现结果审核，由 Gateway 定价和控制权限。
-部署使用 `-local-model`，重启时不会同步上游在线目录。本版内置目录尚未收录 Claude Opus 5.6。
+公开模型按 CPA v8.1.35 的离线目录和账号发现结果审核，由 Gateway 定价和控制权限。
+构建镜像时从上游目录快照补入 `claude-opus-5-6` 和 `claude-sonnet-5-6`。部署仍使用 `-local-model`，重启时不会同步在线目录。
 Antigravity 默认使用 `gemini-3.8-flash-high`。十个已审 ID 为 `gemini-3-flash`、`gemini-3.1-flash-lite`、`gemini-3.5-flash-lite`、
 `gemini-3.8-flash-high`、`gemini-4-argon-high`、`gemini-3.1-pro-low`、`gemini-3.6-flash-high`、
 `gemini-3.7-flash`、`gemini-4-argon` 和 `gemini-pro-agent`。
 后五个 ID 由 CPA 根据 Antigravity OAuth 账号的模型发现结果注册。调用前可用 `GET /v1/models` 查询
 已定价、已授权且有可用账号的模型。显式设置模型路由的部署仍以所配置的模型为限。
-Codex Team、Plus 和 Pro 目录中的 `gpt-6.3-astra` 继续支持 Standard 和 Fast。本次升级不改变公开模型和价格。
+Codex Team、Plus 和 Pro 目录中的 `gpt-6.3-astra` 继续支持 Standard 和 Fast。
 当前的模型价格、排除规则和历史目录变更见 [CPA 原生模型与价格](docs/cpa-native-models.md) 和
 [兼容层升级规程](docs/compatibility-upgrades.md#antigravity-模型限制)。
 

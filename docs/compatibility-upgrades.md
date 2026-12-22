@@ -378,7 +378,8 @@ Codex 目录新增 `gpt-6.3-astra`，Gateway 增加该模型的 Standard 和 Fas
 排除 CPA 根据账号目录额外生成的三个 ID。过程见 [v8.1.27 验证记录](cpa-v8.1.27-validation.md)。
 
 2026-12-22 升级到 v8.1.35。按上游新的策略解析和选择器构造逻辑重新生成了 `plugin-only` 补丁。
-插件使用 schema 16，继续由 Gateway 负责选号。内置模型 ID 和定价未变。
+插件使用 schema 16，继续由 Gateway 负责选号。构建时从上游目录快照补入 Opus 5.6 和 Sonnet 5.6，
+只为这两款模型新增标准 API 定价。后续升级若内置目录已收录两款模型，应移除补录步骤并复验目录。
 过程见 [v8.1.35 验证记录](cpa-v8.1.35-validation.md)。
 
 ### 回退
@@ -393,6 +394,9 @@ Codex 目录新增 `gpt-6.3-astra`，Gateway 增加该模型的 Standard 和 Fas
 (cd deploy/codex-compat/plugin && go vet ./... && go test -race -count=1 ./...)
 python3 -m unittest scripts.tests.test_cpa_plugin_deploy -v
 # 端到端：需要一个打了残余补丁的 CPA 二进制和编译好的插件
-CPA_E2E_BINARY=/path/to/cli-proxy-api CPA_E2E_PLUGIN_DIR=/path/to/plugins \
+catalog=$(mktemp)
+go run -C deploy/codex-compat/plugin ./cmd/catalog \
+  < /path/to/CPA/internal/registry/models/models.json > "$catalog"
+CPA_E2E_BINARY=/path/to/cli-proxy-api CPA_E2E_PLUGIN_DIR=/path/to/plugins CPA_E2E_CATALOG="$catalog" \
   go test -C deploy/codex-compat/plugin -tags e2e -count=1 ./e2e
 ```
