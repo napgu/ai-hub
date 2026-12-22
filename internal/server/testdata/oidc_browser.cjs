@@ -30,7 +30,7 @@ async function main() {
     "-out", cert, "-days", "1", "-subj", "/CN=gateway.localhost"], {stdio: "ignore"});
   const requests = [], errors = [];
   let gateway, center, state = initial(), enabled = true, completeMode = "confirm", confirmFailure = false;
-  let signedIn = true, stateFailure = false;
+  let signedIn = true, stateFailure = false, configFailure = false;
   let registrationConflict = false;
   const registrationExpiry = "2099-10-03T10:05:00Z";
   const groupToken = "synthetic-group-invite", groupFlow = "synthetic-group-confirmation";
@@ -39,6 +39,7 @@ async function main() {
     expires_at: new Date(Date.now() + 300000).toISOString(), flow_id: groupFlow}});
   let holdComplete = false, releaseComplete, holdBegin = false, releaseBegin;
   let holdConfig = false, releaseConfig, holdReauth = false, releaseReauth;
+  let holdSession = false, releaseSession;
   const server = https.createServer({key: fs.readFileSync(key), cert: fs.readFileSync(cert)}, async (req, res) => {
     try {
       const url = new URL(req.url, `https://${req.headers.host}`);
@@ -73,6 +74,7 @@ async function main() {
       if (url.pathname === "/auth/oidc/callback") return file("oidc-callback.html", "text/html");
       if (url.pathname === "/auth/oidc/config") {
         if (holdConfig) await new Promise((resolve) => {releaseConfig = resolve;});
+        if (configFailure) return send({error: {message: "配置暂不可用"}}, 503);
         return send(enabled ? {enabled, account_center_url: center + "/"} : {enabled});
       }
       if (url.pathname === "/auth/oidc/login") return send({authorization_url: `${center}/authorize`});
@@ -134,6 +136,7 @@ async function main() {
       if (url.pathname === "/auth/password/reauth") return send({ok: true});
       if (url.pathname === "/auth/logout") return send({ok: true});
       if (url.pathname === "/admin/state") {
+        if (holdSession) await new Promise((resolve) => {releaseSession = resolve;});
         if (stateFailure) return send({error: {message: "数据库暂不可用"}}, 500);
         return signedIn ? send(state) : send({error: {code: "session_required", message: "请登录"}}, 401);
       }
@@ -273,16 +276,44 @@ async function main() {
     assert.equal(page.url(), `${gateway}/`, "late begin after logout cannot redirect to account center");
 
     await page.evaluate(() => {bindUI(); show("login-view"); return loadOIDCConfig();});
-    assert.equal(await page.locator("#oidc-login").isVisible(), true);
+    const loginCard = page.locator("#login-view");
+    const checkLogin = async (mode) => {
+      for (const selector of ["#oidc-login", "#show-local-login"]) {
+        assert.equal(await loginCard.locator(selector).isVisible(), mode === "water5", selector);
+      }
+      for (const selector of ["#password-login-form", "#login", 'a[href="/join"]', 'a[href="/recover"]']) {
+        assert.equal(await loginCard.locator(selector).isVisible(), mode !== "water5", selector);
+      }
+      assert.equal(await loginCard.locator("#show-oidc-login").isVisible(), mode === "local");
+    };
     const accountCenter = page.locator("#account-center-link");
     assert.equal(await accountCenter.isVisible(), true);
     assert.equal(await accountCenter.getAttribute("href"), center + "/");
     for (const width of [1440, 390]) {
       await page.setViewportSize({width, height: width < 600 ? 844 : 1000});
+      await checkLogin("water5");
+      assert.equal(await loginCard.locator("#login-intro").innerText(), "请通过吾水阁登陆");
+      assert.ok(await loginCard.getByRole("button", {name: "通过吾水阁登陆", exact: true}).isVisible());
       await page.screenshot({path: path.join(screenshots, `login-${width}.png`), fullPage: true});
+      await loginCard.getByText("我是老用户，没有绑定吾水阁", {exact: true}).click();
+      await checkLogin("local");
+      assert.ok(await loginCard.locator('input[name="username"]').evaluate((field) => field === document.activeElement));
+      const password = loginCard.locator('input[name="password"]');
+      await password.fill("synthetic-password");
+      await loginCard.getByText("返回吾水阁登陆", {exact: true}).click();
+      await checkLogin("water5");
+      assert.ok(await loginCard.locator("#oidc-login").evaluate((button) => button === document.activeElement));
+      assert.equal(await password.inputValue(), "", "leaving local login clears the password");
+      assert.equal(page.url(), gateway + "/");
     }
+    assert.equal(count("/auth/oidc/login"), 0, "switching login methods does not begin authorization");
+    assert.equal(count("/auth/password/login"), 0, "switching login methods does not submit credentials");
+    configFailure = true;
+    await page.evaluate(() => loadOIDCConfig());
+    await checkLogin("fallback");
+    configFailure = false;
     enabled = false; await page.evaluate(() => loadOIDCConfig());
-    assert.equal(await page.locator("#oidc-login").isVisible(), false);
+    await checkLogin("fallback");
     assert.equal(await accountCenter.getAttribute("href"), null);
     assert.equal(await accountCenter.isVisible(), false);
     enabled = true; completeMode = "login";
@@ -331,10 +362,31 @@ async function main() {
     await page.goto(`${gateway}/?login=water5&login=water5`);
     await page.evaluate(() => start());
     assert.equal(count("/auth/oidc/login"), logins, "ambiguous launch markers must not start a login");
+    await page.goto(`${gateway}/?link=water5`);
+    await page.evaluate(() => start());
+    await loginCard.locator("#oidc-link-guidance").waitFor({state: "visible"});
+    assert.equal(await loginCard.locator("#password-login-form").isVisible(), true);
+    assert.equal(await loginCard.locator("#oidc-login").isVisible(), false, "binding an existing account starts with local login");
+    holdSession = true;
+    await launchFromCenter();
+    await waitForSignal(() => releaseSession);
+    assert.equal(await loginCard.locator("#oidc-login").isDisabled(), true);
+    await loginCard.locator("#show-local-login").click();
+    const passwordSubmit = loginCard.locator("#password-login-form button[type=submit]");
+    assert.equal(await passwordSubmit.isDisabled(), true);
+    releaseSession(); holdSession = false;
+    await page.waitForFunction(() => !checkingSession);
+    await page.waitForLoadState("networkidle");
+    await checkLogin("local");
+    assert.equal(await passwordSubmit.isEnabled(), true);
+    assert.equal(count("/auth/oidc/login"), logins, "a late session check cannot override an explicit local login choice");
     holdConfig = true; releaseConfig = undefined;
     await launchFromCenter();
     await waitForSignal(() => releaseConfig);
     await page.waitForFunction(() => !checkingSession);
+    assert.equal(await page.locator("#login-loading").isVisible(), true);
+    assert.equal(await page.locator("#password-login-form").isVisible(), false, "no local form flash while awaiting configuration");
+    assert.equal(await page.locator("#login").isVisible(), false);
     await page.evaluate((value) => renderState(value), initial());
     releaseConfig(); holdConfig = false;
     await page.waitForLoadState("networkidle");

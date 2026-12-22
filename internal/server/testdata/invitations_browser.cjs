@@ -36,7 +36,7 @@ async function main() {
       const send = (body, status = 200, contentType = "application/json") => route.fulfill({status, contentType, body: typeof body === "string" ? body : JSON.stringify(body)});
       assert.ok(!url.search.includes("cgi_v1_"), "invitation codes never appear in query parameters");
       if (["/", "/join", "/recover"].includes(url.pathname)) return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
-      if (url.pathname === "/auth/oidc/config") return send({enabled: false});
+      if (url.pathname === "/auth/oidc/config") return send({enabled: true});
       if (url.pathname === "/site/community") return send({community: null});
       if (url.pathname === "/public/gateway-status") return send({enabled: true});
       if (url.pathname === "/static/style.css") return send(fs.readFileSync(path.join(assets, "style.css"), "utf8"), 200, "text/css");
@@ -261,17 +261,23 @@ async function main() {
     for (const method of ["password", "passkey"]) {
       authenticated = false; currentKind = "group";
       await page.goto(`http://127.0.0.1:8765/join?scenario=group-${method}#token=group-private-token&kind=member`);
-      await page.evaluate(async () => {bindUI(); getPasskey = async () => ({id: "credential"}); await configureInvitationView();});
+      await page.evaluate(async () => {getPasskey = async () => ({id: "credential"}); await start();});
       assert.equal(new URL(page.url()).hash, "");
       assert.equal(await page.evaluate(() => invitationToken), "group-private-token");
       assert.equal(await page.locator("#join-view").isVisible(), false);
       assert.equal(await page.locator("#login-view").isVisible(), true);
+      await page.locator("#show-local-login").click();
+      assert.equal(await page.evaluate(() => invitationToken), "group-private-token");
       if (method === "password") {
         await page.locator('#password-login-form input[name="username"]').fill("alice");
         await page.locator('#password-login-form input[name="password"]').fill("correct-password");
         await page.locator('#password-login-form button[type="submit"]').click();
-      } else await page.locator("#login").click();
+      } else {
+        await page.locator('#password-login-form input[name="password"]').fill("unused-password");
+        await page.locator("#login").click();
+      }
       await page.locator("#group-invitation-join").waitFor({state: "visible"});
+      assert.equal(await page.locator('#password-login-form input[name="password"]').inputValue(), "");
       assert.match(await page.locator("#group-invitation-account").textContent(), /alice/);
       assert.equal(await page.evaluate(() => invitationToken), "group-private-token");
       assert.equal(await page.locator("#login-view").isVisible(), false);
@@ -328,6 +334,7 @@ async function main() {
     currentKind = "member";
     await page.setViewportSize({width: 320, height: 780});
     await page.evaluate(() => start());
+    await page.locator("#show-local-login").click();
     await page.getByRole("link", {name: "已有邀请码"}).click();
     await page.waitForURL(origin + "/join");
     await page.evaluate(() => start());

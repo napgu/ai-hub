@@ -2325,6 +2325,23 @@ code {
 
 .billing-channel-rates dd[data-enabled="false"] { color: var(--muted); }
 
+.billing-plan-channel { margin-top: .25rem; font-size: .875rem; }
+.billing-plan-channel > summary {
+  display: flex;
+  align-items: center;
+  min-height: 2rem;
+  color: var(--accent-text);
+  cursor: pointer;
+  font-weight: 600;
+}
+.billing-plan-channel[open] > summary > span:first-child,
+.billing-plan-channel:not([open]) > summary > span:last-child { display: none; }
+.billing-plan-channel .billing-channel-rates div { padding: .3rem 0; }
+.billing-plan-channel small { display: block; margin-top: .4rem; color: var(--muted); font-size: .8rem; }
+@media (max-width: 760px) {
+  .billing-plan-channel > summary { min-height: 44px; }
+}
+
 #billing-plan-models { min-width: 0; margin: 0; }
 
 .billing-channel-families {
@@ -2431,6 +2448,7 @@ code {
   font-variant-numeric: tabular-nums;
 }
 
+.billing-purchase-quote { display: grid; gap: inherit; }
 .purchase-balance { display: grid; gap: .4rem; border-bottom: 1px solid var(--line); padding-bottom: .5rem; }
 .purchase-balance > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem .75rem; }
 .purchase-balance strong { min-width: 0; overflow-wrap: anywhere; }
@@ -4340,6 +4358,16 @@ button:hover, .button:hover, nav a:hover { text-decoration: none; }
 .auth-divider::before, .auth-divider::after { flex: 1; border-top: 1px solid var(--line); content: ""; }
 .auth-actions { display: grid; gap: .55rem; margin: 0; }
 .auth-actions p { margin: 0; }
+.auth-card .login-switch {
+  justify-self: center;
+  min-height: 2.75rem;
+  padding-inline: .6rem;
+  font-size: .83rem;
+  font-weight: 500;
+}
+#local-login-panel { margin-top: 1.2rem; }
+#login-error { margin-bottom: .8rem; }
+#login-error:not(.hidden) + #login-loading { display: none; }
 .auth-card .auth-card-footer {
   display: flex;
   flex-wrap: wrap;

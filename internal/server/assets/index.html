@@ -104,26 +104,34 @@
       <section id="login-view" class="panel auth-card hidden">
         <p class="eyebrow">WELCOME BACK</p>
         <h1>欢迎回到百川阁</h1>
-        <p id="login-intro" class="auth-intro">登录后，开始今天的创作。</p>
-        <p id="oidc-registration-guidance" class="auth-registration-notice"><strong>新用户可用吾水阁账号注册并验证邮箱，再直接开通百川阁账号。已有百川阁账号请先登录，再到账号管理绑定吾水阁账号。</strong></p>
+        <p id="connect-login-intro" class="auth-intro hidden">登录百川阁后，请核对应用信息并确认授权。</p>
         <p id="login-error" class="form-message hidden" role="alert"></p>
-        <form id="password-login-form" class="auth-method-form">
-          <label>用户名
-            <input name="username" required autocomplete="username" placeholder="输入你的用户名">
-          </label>
-          <label>密码
-            <input name="password" type="password" required autocomplete="current-password" placeholder="输入你的密码">
-          </label>
-          <p class="form-message hidden" role="alert"></p>
-          <button type="submit">使用密码登录 <span aria-hidden="true">→</span></button>
-        </form>
-        <div class="auth-divider"><span>或选择其他方式</span></div>
-        <div class="auth-actions">
-          <button id="login" class="secondary" type="button">使用 Passkey 登录</button>
-          <button id="oidc-login" class="secondary hidden" type="button">使用吾水阁账号登录或注册</button>
-          <p id="oidc-link-guidance" class="muted hidden">请用本站密码或 Passkey 登录已有账号，再到账号管理绑定吾水阁账号。</p>
+        <p id="login-loading" class="auth-intro" role="status">正在加载登录方式…</p>
+        <div id="oidc-login-panel" class="auth-actions hidden">
+          <p id="login-intro" class="auth-intro">请通过吾水阁登陆</p>
+          <button id="oidc-login" type="button">通过吾水阁登陆</button>
+          <button id="show-local-login" class="text-button login-switch" type="button" aria-controls="local-login-panel">我是老用户，没有绑定吾水阁</button>
         </div>
-        <p class="auth-card-footer"><a href="/join">已有邀请码</a><span>无法登录？ <a href="/recover">使用恢复码</a></span></p>
+        <div id="local-login-panel" class="hidden">
+          <p id="oidc-link-guidance" class="auth-intro hidden">请用本站密码或 Passkey 登录已有账号，再到账号管理绑定吾水阁账号。</p>
+          <form id="password-login-form" class="auth-method-form">
+            <label>用户名
+              <input name="username" required autocomplete="username" placeholder="输入你的用户名">
+            </label>
+            <label>密码
+              <input name="password" type="password" required autocomplete="current-password" placeholder="输入你的密码">
+            </label>
+            <p class="form-message hidden" role="alert"></p>
+            <button type="submit">使用密码登录 <span aria-hidden="true">→</span></button>
+          </form>
+          <div class="auth-divider"><span>或</span></div>
+          <div class="auth-actions">
+            <button id="login" class="secondary" type="button">使用 Passkey 登录</button>
+            <p id="login-passkey-warning" class="muted hidden">此浏览器不支持 Passkey，请使用密码登录。</p>
+            <button id="show-oidc-login" class="text-button login-switch hidden" type="button" aria-controls="oidc-login-panel">返回吾水阁登陆</button>
+          </div>
+          <p class="auth-card-footer"><a href="/join">已有邀请码</a><span>无法登录？ <a href="/recover">使用恢复码</a></span></p>
+        </div>
       </section>
 
       <section id="connect-view" class="panel auth-card hidden" aria-labelledby="connect-title">

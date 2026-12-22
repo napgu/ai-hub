@@ -177,14 +177,44 @@ test("owner ordering controls use the merged public plan order and disable at bo
   assert.equal(action("member", "down").disabled, true);
 });
 
-test("only platform plan quotes display channel rates and omit closed model families", () => {
+test("catalog, purchase and renewal separate available models from collapsed channel rates", () => {
   const page = dashboard();
-  page.open();
-  assert.match(page.node("billing-purchase-summary").textContent, /适用模型：GPT 全系.*渠道 文本渠道 · GPT 0\.75× · Gemini 关闭 · Claude 1\.0×/);
-  page.run('initialPlan.platform = false;');
-  page.open();
-  assert.match(page.node("billing-purchase-summary").textContent, /Gemini|gemini-example/);
-  assert.doesNotMatch(page.node("billing-purchase-summary").textContent, /文本渠道/);
+  const checkRates = (host) => {
+    const coverage = host.querySelector(".billing-plan-coverage");
+    assert.match(coverage.querySelector("p").textContent, /适用模型：GPT 全系$/);
+    const details = coverage.querySelector("details");
+    assert.equal(details.getAttribute("open"), null);
+    assert.ok(!details.open);
+    assert.deepEqual(details.querySelector("summary").querySelectorAll("span").map((label) => label.textContent),
+      ["查看渠道倍率", "渠道倍率 · 文本渠道"]);
+    assert.deepEqual(details.querySelectorAll("dt").map((row) => row.textContent), ["GPT", "Gemini", "Claude"]);
+    assert.deepEqual(details.querySelectorAll("dd").map((row) => row.textContent), ["0.75×", "关闭", "1.0×"]);
+    assert.match(details.querySelector("small").textContent, /仅用于计费/);
+    return details;
+  };
+  page.run("renderBillingPlans()");
+  checkRates(page.node("billing-plans"));
+  for (const kind of ["purchase", "renewal"]) {
+    page.open(kind);
+    const summary = page.node("billing-purchase-summary");
+    const details = checkRates(summary);
+    details.open = true;
+    page.purchase.elements.period_count.value = "3";
+    page.run("updateBillingPurchaseSummary()");
+    assert.equal(summary.querySelector("details").open, true);
+  }
+});
+
+test("member plans and plans without channels omit the channel disclosure", () => {
+  for (const setup of ["initialPlan.platform = false", "initialPlan.channel = null"]) {
+    const page = dashboard();
+    page.run(`${setup}; renderBillingPlans()`);
+    page.open();
+    for (const host of [page.node("billing-plans"), page.node("billing-purchase-summary")]) {
+      assert.match(host.textContent, /gemini-example/);
+      assert.equal(host.querySelector(".billing-plan-channel"), null);
+    }
+  }
 });
 
 test("cumulative purchased periods are preserved without imposing a 99-period total", () => {

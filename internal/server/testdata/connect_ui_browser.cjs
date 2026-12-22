@@ -24,6 +24,7 @@ async function main() {
       const {pathname, searchParams} = new URL(route.request().url());
       if (pathname === "/connect/authorize") return route.fulfill({path: path.join(__dirname, "../assets/index.html")});
       if (pathname.startsWith("/static/")) return route.fulfill({path: path.join(__dirname, "../assets", path.basename(pathname))});
+      if (pathname === "/auth/oidc/config") return route.fulfill({json: {enabled: true}});
       if (pathname === "/auth/password/login") signedIn = true;
       if (pathname === "/auth/password/reauth") verified = true;
       if (pathname === "/api/connect/info") {
@@ -58,6 +59,10 @@ async function main() {
     await page.setViewportSize({width: 320, height: 640});
     signedIn = verified = false;
     await open("thirdparty_" + "a".repeat(50), "笔".repeat(80), false);
+    const authorizationURL = page.url();
+    await page.locator("#show-local-login").click();
+    assert.equal(page.url(), authorizationURL, "switching login methods preserves the application request");
+    assert.equal(await page.locator("#connect-login-intro").isVisible(), true);
     await page.locator("#password-login-form input[name=username]").fill(user.username);
     await page.locator("#password-login-form input[name=password]").fill("example");
     await page.locator("#password-login-form button[type=submit]").click();
