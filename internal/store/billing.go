@@ -29,13 +29,8 @@ const (
 	BillingModeAnthropicAPIEquivalent = "anthropic_api_token_equivalent"
 	BillingModeInternalZero           = "internal_zero"
 	BillingModeAlphaSearch            = "alpha_search"
+	BillingModeImages                 = "images"
 )
-
-// Alpha Search has no token matrix. Use the same unit price field in the
-// admission and ledger snapshots, including an explicit "0" for free searches.
-type alphaSearchSnapshot struct {
-	USDPerRequest string `json:"alpha_search_usd_per_request,omitempty"`
-}
 
 // InsufficientFundsError is returned when a billed endpoint has no positive
 // admission-time source. RetryAfter is the earliest eligible group-period or
@@ -518,7 +513,10 @@ func reserveBillingTx(ctx context.Context, tx *sql.Tx, params BillingReservation
 	if params.RequestID == "" || params.UserID == "" || params.APIKeyID == "" || params.Model == "" {
 		return BillingReservation{}, fmt.Errorf("%w: invalid billing reservation", ErrInvalid)
 	}
-	var searchPrice string
+	if config.IsImageModel(params.Model) != (params.BillingMode == BillingModeImages) {
+		return BillingReservation{}, fmt.Errorf("%w: image model and billing mode disagree", ErrInvalid)
+	}
+	var unitPrice string
 	switch params.PricingRuleVersion {
 	case config.PricingSchemaV1:
 		if params.BillingMode == "" {
@@ -537,26 +535,26 @@ func reserveBillingTx(ctx context.Context, tx *sql.Tx, params BillingReservation
 			*price = value
 		}
 	case config.PricingSchemaV2:
-		if params.BillingMode == BillingModeAlphaSearch {
+		if setting := requestPriceForMode(params.BillingMode); setting != nil {
 			// A price supplied by a caller must never override the settings
-			// row. Only an explicit zero in the database permits free search.
+			// row. Only an explicit zero in the database permits a free request.
 			if params.Model != params.PricingModel || config.ModelFamilyOf(params.Model) != config.ModelFamilyGPT ||
 				params.RequestedServiceTier != "" || params.CacheWriteMode != "" || len(params.PricingSnapshot) != 0 ||
 				params.InputUSDPerMillion != "" || params.CachedInputUSDPerMillion != "" || params.OutputUSDPerMillion != "" ||
 				upstreamProviderOrDefault(params.UpstreamProvider) != UpstreamProviderCodex {
-				return BillingReservation{}, fmt.Errorf("%w: invalid search reservation", ErrInvalid)
+				return BillingReservation{}, fmt.Errorf("%w: invalid per-request reservation", ErrInvalid)
 			}
 			var err error
-			searchPrice, err = snapshotAlphaSearchPriceTx(ctx, tx)
+			unitPrice, err = setting.snapshot(ctx, tx)
 			if err != nil {
 				return BillingReservation{}, err
 			}
-			params.PricingSnapshot, err = json.Marshal(alphaSearchSnapshot{USDPerRequest: searchPrice})
+			params.PricingSnapshot, err = json.Marshal(map[string]string{setting.snapshotKey: unitPrice})
 			if err != nil {
 				return BillingReservation{}, err
 			}
 			params.PricingCatalogAsOf = ""
-			// Search accepts OAuth and real API keys, including local ones.
+			// Only OAuth and real API keys (including local suppliers) are eligible.
 			params.OmitSellerQuota = true
 			break
 		}
@@ -652,7 +650,7 @@ func reserveBillingTx(ctx context.Context, tx *sql.Tx, params BillingReservation
 		}
 	}
 	noSources := len(sources) == 0 && len(groups) == 0 && len(restricted) == 0 && len(selfPool) == 0
-	if noSources && searchPrice != "0" && params.BillingMode != BillingModeInternalZero {
+	if noSources && unitPrice != "0" && params.BillingMode != BillingModeInternalZero {
 		retry, err := billingFundingRetryTx(ctx, tx, params.UserID, params.Model, params.Now, channelSchema)
 		if err != nil {
 			return BillingReservation{}, err
@@ -672,9 +670,9 @@ func reserveBillingTx(ctx context.Context, tx *sql.Tx, params BillingReservation
 		}
 		return BillingReservation{}, &InsufficientFundsError{RetryAfter: retry}
 	}
-	// A free search without funds still requires the user's account grants.
+	// A free request without funds still requires the user's account grants.
 	// Never widen a group, subscription or self-use pool just because it's free.
-	personal := len(sources) > 0 || (noSources && searchPrice == "0")
+	personal := len(sources) > 0 || (noSources && unitPrice == "0")
 	layers, emptyLayers, err := fundingLayersTx(ctx, tx, params, groups, restricted, selfPool, personal)
 	if err != nil {
 		return BillingReservation{}, err
@@ -697,7 +695,7 @@ func reserveBillingTx(ctx context.Context, tx *sql.Tx, params BillingReservation
 		}
 	}
 	pricingMultiplier := "1"
-	if params.BillingMode != BillingModeAlphaSearch {
+	if requestPriceForMode(params.BillingMode) == nil {
 		if err := snapshotModelPriceTx(ctx, tx, &params); err != nil {
 			return BillingReservation{}, err
 		}
@@ -2260,7 +2258,8 @@ func settleBillingTx(ctx context.Context, tx *sql.Tx, requestID string, at time.
 	var cacheWriteTokensPresent, cacheWriteTTLPresent bool
 	var cacheWrite5mTokens, cacheWrite1hTokens int64
 	if err := tx.QueryRowContext(ctx, `
-		SELECT endpoint, (state='completed' AND http_status BETWEEN 200 AND 299 AND error_code IS NULL) IS TRUE,
+		SELECT endpoint, ((state='completed' OR (state='degraded' AND endpoint IN ('images.generations','images.edits')))
+			AND http_status BETWEEN 200 AND 299 AND error_code IS NULL) IS TRUE,
 			requested_at, model, actual_service_tier, input_tokens,
 			cached_input_tokens, cache_write_tokens, cache_write_tokens_present,
 			output_tokens, upstream_account_id, cache_write_5m_tokens, cache_write_1h_tokens, cache_write_ttl_present
@@ -2283,23 +2282,24 @@ func settleBillingTx(ctx context.Context, tx *sql.Tx, requestID string, at time.
 	var decision config.PricingDecision
 	pricingFallbackReason := ""
 	var costRemaining *big.Rat
-	var search alphaSearchSnapshot
-	isSearch := reservation.BillingMode == BillingModeAlphaSearch
-	if isSearch != (endpoint == "alpha.search") {
+	setting := requestPriceForMode(reservation.BillingMode)
+	if expected := requestPriceMode(endpoint); (setting != nil || expected != "") && reservation.BillingMode != expected {
 		return BillingReservation{}, fmt.Errorf("request endpoint and billing mode disagree: %w", ErrConflict)
 	}
-	tokenPricingV2 := !isSearch && reservation.PricingRuleVersion == config.PricingSchemaV2
-	if isSearch {
-		if err := json.Unmarshal(reservation.PricingSnapshot, &search); err != nil {
-			return BillingReservation{}, fmt.Errorf("decode search price: %w", err)
+	tokenPricingV2 := setting == nil && reservation.PricingRuleVersion == config.PricingSchemaV2
+	var unitPrice string
+	if setting != nil {
+		var snapshot map[string]string
+		if err := json.Unmarshal(reservation.PricingSnapshot, &snapshot); err != nil {
+			return BillingReservation{}, fmt.Errorf("decode request price: %w", err)
 		}
-		price, parseErr := decimal.ParsePrice(search.USDPerRequest)
-		if parseErr != nil {
-			return BillingReservation{}, fmt.Errorf("invalid search price snapshot: %w", parseErr)
+		unitPrice, err = decimal.ParsePrice(snapshot[setting.snapshotKey])
+		if err != nil {
+			return BillingReservation{}, fmt.Errorf("invalid request price snapshot: %w", err)
 		}
 		costRemaining = new(big.Rat)
 		if successful && upstreamAccountID.Valid {
-			costRemaining, err = billingRat(price)
+			costRemaining, err = billingRat(unitPrice)
 		}
 	} else if reservation.PricingRuleVersion == config.PricingSchemaV1 {
 		costRemaining, err = decimal.CalculateCostExact(inputTokens, cachedTokens, outputTokens,
@@ -2610,11 +2610,15 @@ func settleBillingTx(ctx context.Context, tx *sql.Tx, requestID string, at time.
 	var ledgerAppliedInput, ledgerAppliedCached, ledgerAppliedCacheWrite, ledgerAppliedOutput any
 	var ledgerFallback any
 	var ledgerSnapshot any
-	if len(channelCharges) > 0 || isSearch {
-		body, err := json.Marshal(struct {
-			alphaSearchSnapshot
-			ChannelCharges []billingChannelCharge `json:"channel_charges,omitempty"`
-		}{alphaSearchSnapshot: search, ChannelCharges: channelCharges})
+	if len(channelCharges) > 0 || setting != nil {
+		snapshot := make(map[string]any, 2)
+		if setting != nil {
+			snapshot[setting.snapshotKey] = unitPrice
+		}
+		if len(channelCharges) > 0 {
+			snapshot["channel_charges"] = channelCharges
+		}
+		body, err := json.Marshal(snapshot)
 		if err != nil {
 			return BillingReservation{}, err
 		}

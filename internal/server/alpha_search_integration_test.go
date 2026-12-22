@@ -34,6 +34,16 @@ type alphaSearchHTTPFixture struct {
 
 func newAlphaSearchHTTPFixture(t *testing.T) alphaSearchHTTPFixture {
 	t.Helper()
+	return newPerRequestHTTPFixture(t, searchTestModel)
+}
+
+func newImagesHTTPFixture(t *testing.T) alphaSearchHTTPFixture {
+	t.Helper()
+	return newPerRequestHTTPFixture(t, config.DefaultImageModel)
+}
+
+func newPerRequestHTTPFixture(t *testing.T, model string) alphaSearchHTTPFixture {
+	t.Helper()
 	f := newInvitationHTTPFixture(t)
 	s, repo, ctx := f.s, f.s.store, t.Context()
 	h := newResponsesWebSocketTestHarness(t)
@@ -51,7 +61,7 @@ func newAlphaSearchHTTPFixture(t *testing.T) alphaSearchHTTPFixture {
 		t.Fatal(err)
 	}
 	key, err := repo.CreateAPIKey(ctx, store.CreateAPIKeyParams{
-		UserID: f.owner.ID, Name: "Codex", ModelAllowlist: []string{searchTestModel},
+		UserID: f.owner.ID, Name: "Codex", ModelAllowlist: []string{model},
 		PublicID: h.database.publicID, KeyPrefix: h.database.keyPrefix, KeyHash: h.database.keyHash,
 		SecretCiphertext: h.database.secretCiphertext, ExpiresAt: time.Now().Add(time.Hour),
 	})
@@ -62,7 +72,7 @@ func newAlphaSearchHTTPFixture(t *testing.T) alphaSearchHTTPFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.send(t, "PUT", "/admin/model-routes", map[string]any{"routes": []map[string]string{{"source_model": "alias", "target_model": searchTestModel}}}, f.cookie, 200)
+	f.send(t, "PUT", "/admin/model-routes", map[string]any{"routes": []map[string]string{{"source_model": "alias", "target_model": model}}}, f.cookie, 200)
 
 	return alphaSearchHTTPFixture{invitationHTTPFixture: f, keyID: key.ID, token: h.apiKey, projectID: project.ID}
 }

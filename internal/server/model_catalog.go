@@ -71,7 +71,7 @@ func (s *Server) sessionModelCatalog(w http.ResponseWriter, r *http.Request) {
 	models := s.config.UsagePricing.ManageableModelNames()
 	if scope == "client_setup" {
 		models = slices.DeleteFunc(models, func(model string) bool {
-			return config.ModelFamilyOf(model) == config.ModelFamilyGemini && !s.configuredGeminiModel(model)
+			return config.IsImageModel(model) || config.ModelFamilyOf(model) == config.ModelFamilyGemini && !s.configuredGeminiModel(model)
 		})
 	}
 	if scope == "api_key" {

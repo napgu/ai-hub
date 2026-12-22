@@ -9,7 +9,6 @@ import (
 
 	"github.com/wsw/codex-gateway/internal/config"
 	"github.com/wsw/codex-gateway/internal/httpx"
-	gatewayproxy "github.com/wsw/codex-gateway/internal/proxy"
 )
 
 const maxSearchIDBytes = 4096
@@ -66,23 +65,6 @@ func alphaSearchConversation(header http.Header, id, scope string) string {
 		}
 	}
 	return mixedConversationHash(scope, id)
-}
-
-// Only retry a search when the previous account could not have served it.
-// A broken connection, malformed 200 or ambiguous 5xx may follow a billable
-// search. Never send a second copy in those cases.
-func alphaSearchRetryable(result gatewayproxy.Result, failure *gatewayproxy.Failure) bool {
-	switch result.StatusCode {
-	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusMethodNotAllowed,
-		http.StatusTooManyRequests, http.StatusNotImplemented:
-		return true
-	case 0:
-		switch failure.Code {
-		case "supplier_egress_unavailable", "upstream_access_protocol_unavailable", "upstream_search_protocol_unavailable":
-			return true
-		}
-	}
-	return result.UpstreamAccountID == "" && (failure.Code == "upstream_allocation_unavailable" || failure.Code == "upstream_concurrency_exceeded")
 }
 
 // A control may be omitted, but must have one unambiguous, non-null value

@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/wsw/codex-gateway/internal/config"
+	gatewayproxy "github.com/wsw/codex-gateway/internal/proxy"
 )
 
 const (
@@ -29,8 +30,10 @@ type requestRouting struct {
 	Model       string
 	ServiceTier string
 	Speed       string
-	// modelStart and modelEnd are the byte offsets of the top-level model
-	// string's contents, excluding quotes, in the scanned body.
+	imageStream bool
+	insertModel bool
+	// The offsets delimit the model value, excluding JSON quotes or multipart framing.
+	// An omitted Images JSON model uses an insertion point just after the opening brace.
 	modelStart int64
 	modelEnd   int64
 }
@@ -105,12 +108,19 @@ func (s *Server) prepareModelBody(w http.ResponseWriter, r *http.Request, limit 
 		cleanup()
 		return requestRouting{}, nil, fmt.Errorf("%w: secure temporary file: %v", errRequestBodySpool, err)
 	}
-	size, err := io.Copy(file, original)
+	images := gatewayproxy.IsImagesPath(r.URL.Path)
+	var routing requestRouting
+	var size int64
+	if images {
+		routing, size, err = spoolImages(file, original, r)
+	} else {
+		size, err = io.Copy(file, original)
+	}
 	if err != nil {
 		_ = original.Close()
 		cleanup()
 		var maxBytes *http.MaxBytesError
-		if errors.As(err, &maxBytes) {
+		if errors.As(err, &maxBytes) || errors.Is(err, errInvalidImages) {
 			return requestRouting{}, nil, err
 		}
 		return requestRouting{}, nil, fmt.Errorf("%w: copy request body: %v", errRequestBodySpool, err)
@@ -123,20 +133,32 @@ func (s *Server) prepareModelBody(w http.ResponseWriter, r *http.Request, limit 
 		cleanup()
 		return requestRouting{}, nil, fmt.Errorf("%w: rewind temporary file: %v", errRequestBodySpool, err)
 	}
-	routing, err := scanTopLevelRouting(file, r.URL.Path == "/v1/messages")
-	if err != nil {
-		cleanup()
-		return requestRouting{}, nil, err
-	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		cleanup()
-		return requestRouting{}, nil, fmt.Errorf("%w: rewind parsed request body: %v", errRequestBodySpool, err)
+	if !images {
+		routing, err = scanTopLevelRouting(file, r.URL.Path == "/v1/messages")
+		if err != nil {
+			cleanup()
+			return requestRouting{}, nil, err
+		}
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			cleanup()
+			return requestRouting{}, nil, fmt.Errorf("%w: rewind parsed request body: %v", errRequestBodySpool, err)
+		}
 	}
 	temporary := &temporaryRequestFile{file: file, size: size, path: path, release: release}
 	body := &countingBody{
 		reader: temporary, closer: temporary,
 		replay:      func() io.Reader { return io.NewSectionReader(file, 0, size) },
 		replayBytes: size,
+	}
+	if images {
+		r.ContentLength = size
+		if routing.insertModel {
+			r.ContentLength, err = rewriteTopLevelModel(body, routing, routing.Model)
+			if err != nil {
+				cleanup()
+				return requestRouting{}, nil, err
+			}
+		}
 	}
 	r.Body = body
 	releaseOnReturn = false
@@ -187,6 +209,10 @@ func extractTopLevelRouting(raw []byte) (requestRouting, error) {
 }
 
 func scanTopLevelRouting(source io.Reader, includeSpeed bool) (requestRouting, error) {
+	return scanRoutingObject(source, includeSpeed, false)
+}
+
+func scanRoutingObject(source io.Reader, includeSpeed, defaultImage bool) (requestRouting, error) {
 	var routing requestRouting
 	seenModel, seenServiceTier, seenSpeed := false, false, false
 	counted := &countingByteReader{reader: source}
@@ -196,6 +222,7 @@ func scanTopLevelRouting(source io.Reader, includeSpeed bool) (requestRouting, e
 	if err != nil || character != '{' {
 		return routing, errModelNotFound
 	}
+	insertAt := offset()
 	for {
 		character, err = nextNonSpaceByte(reader)
 		if err != nil {
@@ -271,7 +298,11 @@ func scanTopLevelRouting(source io.Reader, includeSpeed bool) (requestRouting, e
 		return routing, errModelNotFound
 	}
 	if !seenModel {
-		return routing, errModelNotFound
+		if !defaultImage {
+			return routing, errModelNotFound
+		}
+		routing.Model = config.DefaultImageModel
+		routing.modelStart, routing.modelEnd, routing.insertModel = insertAt, insertAt, true
 	}
 	for {
 		character, err = reader.ReadByte()
@@ -303,8 +334,11 @@ func rewriteTopLevelModel(body *countingBody, routing requestRouting, target str
 	file, ok := body.closer.(*temporaryRequestFile)
 	start, end := routing.modelStart, routing.modelEnd
 	if !ok || body.bytes != 0 || !validModel(target) || start <= 0 || end < start || end >= file.size ||
-		end-start != int64(len(routing.Model)) {
+		(!routing.insertModel && end-start != int64(len(routing.Model))) {
 		return 0, errors.New("request body cannot be rewritten")
+	}
+	if routing.insertModel {
+		target = `"model":"` + target + `",`
 	}
 	body.replay = func() io.Reader {
 		return io.MultiReader(io.NewSectionReader(file.file, 0, start), strings.NewReader(target), io.NewSectionReader(file.file, end, file.size-end))

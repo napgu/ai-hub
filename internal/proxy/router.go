@@ -29,6 +29,9 @@ func (r *Router) IsAntigravityModel(model string) bool {
 }
 
 func (r *Router) ForwardWithOptions(ctx context.Context, w http.ResponseWriter, incoming *http.Request, model, path string, options ForwardOptions) (Result, *Failure) {
+	if IsImagesPath(path) != config.IsImageModel(model) || IsImagesPath(path) && r.IsAntigravityModel(model) {
+		return Result{}, unsupportedAdapterRoute()
+	}
 	if path == AlphaSearchPath && (r.IsAntigravityModel(model) || config.ModelFamilyOf(model) != config.ModelFamilyGPT) {
 		return Result{}, &Failure{Status: http.StatusNotImplemented, Type: "invalid_request_error", Code: "endpoint_not_supported", Message: "搜索接口仅支持 Codex 模型"}
 	}

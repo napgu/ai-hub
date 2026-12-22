@@ -64,6 +64,11 @@ function dashboard() {
   const message = new Element("p"); message.className = "form-message hidden";
   search.append(...Object.values(search.elements), message);
   nodes.set("alpha-search-price-form", search);
+  const images = new Element("form");
+  images.elements = {usd_per_request: new Element("input"), reason: new Element("input")};
+  images.append(...Object.values(images.elements), message.cloneNode());
+  nodes.set("images-price-form", images);
+  for (const suffix of ["save", "reload", "status"]) nodes.set("images-price-" + suffix, new Element());
   let operationSequence = 0;
   const context = vm.createContext({
     document: {getElementById: (id) => nodes.get(id), createElement: (tag) => new Element(tag),
@@ -111,8 +116,8 @@ test("Alpha Search reads exact USD prices, accepts zero, and validates amounts a
     }
     return clone(setting);
   };
-  const save = () => ui.run('updateAlphaSearchPrice("save")');
-  await ui.run("updateAlphaSearchPrice()");
+  const save = () => ui.run('updateRequestPrice(requestPrices.search, "save")');
+  await ui.run("updateRequestPrice(requestPrices.search)");
   assert.equal(price.value, "0");
   assert.equal(ui.nodes.get("alpha-search-price-status").textContent, "免费");
   await save();
@@ -142,8 +147,8 @@ test("Alpha Search preserves drafts and retry IDs, handles conflicts, and clears
     writes.push(JSON.parse(options.body));
     throw Object.assign(new Error("simulated error"), {status});
   };
-  const save = () => ui.run('updateAlphaSearchPrice("save")');
-  await ui.run("updateAlphaSearchPrice()");
+  const save = () => ui.run('updateRequestPrice(requestPrices.search, "save")');
+  await ui.run("updateRequestPrice(requestPrices.search)");
   price.value = "0.25"; reason.value = "update";
   const first = save(); assert.equal(price.disabled, true);
   await Promise.all([first, save()]);
@@ -154,18 +159,18 @@ test("Alpha Search preserves drafts and retry IDs, handles conflicts, and clears
   assert.equal(ui.nodes.get("alpha-search-price-save").disabled, true);
   assert.match(ui.search.textContent, /其他页面修改/);
   setting = {revision: 3, usd_per_request: "0.05"};
-  await ui.run('updateAlphaSearchPrice()'); await save();
+  await ui.run('updateRequestPrice(requestPrices.search)'); await save();
   assert.equal(price.value, "0.26"); assert.equal(writes.length, 3);
-  await ui.run('updateAlphaSearchPrice("reload")');
+  await ui.run('updateRequestPrice(requestPrices.search, "reload")');
   assert.equal(price.value, "0.05"); assert.equal(reason.value, "");
   assert.equal(ui.nodes.get("alpha-search-price-save").disabled, false);
   const pending = deferred(); ui.context.api = () => pending.promise;
-  const request = ui.run("updateAlphaSearchPrice()");
+  const request = ui.run("updateRequestPrice(requestPrices.search)");
   ui.run('identityGeneration++; state = null; resetModelPrices();');
   pending.resolve(setting); await request;
   assert.equal(price.value, ""); assert.equal(price.disabled, true);
   ui.context.api = async () => { throw new Error("member read"); };
-  await ui.run('state = {user: {id: "member", role: "member"}}; updateAlphaSearchPrice()');
+  await ui.run('state = {user: {id: "member", role: "member"}}; updateRequestPrice(requestPrices.search)');
   assert.equal(ui.search.textContent, "");
 });
 
@@ -384,4 +389,49 @@ test('Claude TTL prices expose and preserve distinct five-minute and one-hour va
   const saved = JSON.parse(ui.calls.find(call => call.options).options.body).price.service_tiers.standard.short;
   assert.equal(saved.cache_write_5m_usd_per_million, '4.1'); assert.equal(saved.cache_write_1h_usd_per_million, '6.2');
   assert.equal(saved.cache_write_usd_per_million, undefined);
+});
+
+test("Images has independent pricing, revision conflicts, and per-request ledger details", async () => {
+  const ui = dashboard(), writes = [];
+  const form = ui.nodes.get("images-price-form");
+  const {usd_per_request: input, reason} = form.elements;
+  let saved = {usd_per_request: "0.05", revision: 1};
+  ui.context.api = async (url, options) => {
+    if (url === "/admin/billing/alpha-search-price") return {usd_per_request: "0", revision: 9};
+    assert.equal(url, "/admin/billing/images-price");
+    if (options) {
+      const payload = JSON.parse(options.body);
+      assert.equal(options.method, "PUT");
+      if (saved.revision !== payload.revision) throw Object.assign(new Error("stale"), {status: 409});
+      writes.push(payload);
+      saved = {usd_per_request: payload.usd_per_request, revision: payload.revision + 1};
+    }
+    return clone(saved);
+  };
+  const update = (action) => ui.run(`updateRequestPrice(requestPrices.images, "${action}")`);
+  await Promise.all([ui.run("updateRequestPrice(requestPrices.search)"), update("load")]);
+  assert.equal(input.value, "0.05");
+  assert.equal(ui.nodes.get("images-price-status").textContent, "US$0.05 / 次");
+  input.value = "0.07"; reason.value = "新价格";
+  await update("save");
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].revision, 1);
+  assert.equal(writes[0].usd_per_request, "0.07");
+  assert.equal(ui.search.elements.usd_per_request.value, "0");
+  saved = {usd_per_request: "0", revision: 3};
+  input.value = "0.03"; reason.value = "旧页面";
+  await update("save");
+  assert.equal(ui.nodes.get("images-price-save").disabled, true);
+  assert.equal(input.value, "0.03");
+  await update("reload");
+  assert.equal(ui.nodes.get("images-price-status").textContent, "免费");
+  ui.run(`renderBillingLedger({ledger_entries: [
+    {entry_type:"images_price", transaction_snapshot:{revision:2, usd_per_request:"0.07"}},
+    {entry_type:"usage_charge", request_id:"abc", input_tokens:80, transaction_snapshot:{images_usd_per_request:"0.05"}}
+  ]})`);
+  const text = ui.nodes.get("billing-ledger-rows").textContent;
+  assert.match(text, /图片单价调整/);
+  assert.match(text, /图片单价 US\$0.07 \/ 次 · 版本 2/);
+  assert.match(text, /Images · US\$0.05 \/ 次/);
+  assert.doesNotMatch(text, /模型倍率|输入 80/);
 });

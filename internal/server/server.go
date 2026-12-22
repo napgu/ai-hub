@@ -315,6 +315,7 @@ func (s *Server) routes() {
 	s.mux.Handle("PUT /admin/billing/settings/cash-models", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.updateCashModels)))))
 	s.mux.Handle("GET /admin/billing/model-multipliers", s.requireSession(s.ownerOnly(http.HandlerFunc(s.billingModelMultipliers))))
 	s.mux.Handle("GET /admin/billing/model-prices", s.requireSession(s.ownerOnly(http.HandlerFunc(s.billingModelPrices))))
+	s.mux.Handle("GET /admin/billing/images-price", s.requireSession(s.ownerOnly(http.HandlerFunc(s.imagesPrice))))
 	s.mux.Handle("GET /admin/billing/alpha-search-price", s.requireSession(s.ownerOnly(http.HandlerFunc(s.alphaSearchPrice))))
 	s.mux.Handle("GET /admin/billing/users", s.requireSession(s.ownerOnly(http.HandlerFunc(s.billingUsers))))
 	s.mux.Handle("GET /admin/billing/users/{user_id}", s.requireSession(s.ownerOnly(http.HandlerFunc(s.billingUser))))
@@ -346,6 +347,7 @@ func (s *Server) routes() {
 	s.mux.Handle("PUT /admin/billing/settings/recharge-rate", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.updateRechargeRate)))))
 	s.mux.Handle("PUT /admin/billing/model-multipliers/{model}", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.updateModelMultiplier)))))
 	s.mux.Handle("PUT /admin/billing/model-prices/{model}", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.updateModelPrice)))))
+	s.mux.Handle("PUT /admin/billing/images-price", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.updateImagesPrice)))))
 	s.mux.Handle("PUT /admin/billing/alpha-search-price", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.updateAlphaSearchPrice)))))
 	s.mux.Handle("POST /admin/billing/users/{user_id}/recharges", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.rechargeBillingUser)))))
 	s.mux.Handle("POST /admin/billing/users/{user_id}/adjustments", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.adjustBillingUser)))))
@@ -362,6 +364,18 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /v1/responses", s.requireAPIKey(http.HandlerFunc(s.responsesWebSocketUnsupported)))
 	s.mux.Handle("POST /v1/responses", s.requireAPIKey(http.HandlerFunc(s.proxyResponses)))
 	s.mux.Handle("POST /v1/responses/compact", s.requireAPIKey(http.HandlerFunc(s.proxyCompact)))
+	for path, endpoint := range map[string]string{
+		gatewayproxy.ImagesGenerationsPath: "images.generations",
+		gatewayproxy.ImagesEditsPath:       "images.edits",
+	} {
+		s.mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Allow", http.MethodPost)
+			httpx.WriteError(w, r, http.StatusMethodNotAllowed, "invalid_request_error", "method_not_allowed", "Images 仅支持 POST")
+		})
+		s.mux.Handle("POST "+path, s.requireAPIKey(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			s.proxyCodex(w, r, path, endpoint, "")
+		})))
+	}
 	// Keep GET and HEAD off the dashboard's GET / catch-all.
 	s.mux.HandleFunc("GET "+gatewayproxy.AlphaSearchPath, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Allow", http.MethodPost)

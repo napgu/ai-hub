@@ -62,7 +62,7 @@ func (s *Server) proxyMessagesCountTokens(w http.ResponseWriter, r *http.Request
 // Router underneath the adapter preserves exact model dispatch, compact
 // endpoint rejection, bridge outage behavior, and catalog merge semantics.
 // Protocol-specific Gemini and Anthropic paths continue to use their existing
-// adapters below; this registry owns the Responses, search and model routes.
+// adapters below; this registry owns the Responses, Images, search and model routes.
 func providerAdapterRegistry(router *gatewayproxy.Router) *gatewayproxy.AdapterRegistry {
 	return gatewayproxy.NewAdapterRegistry(gatewayproxy.NewRouterAdapter(router, gatewayproxy.ProviderCapabilities{
 		Provider: "gateway",
@@ -100,6 +100,10 @@ func (s *Server) proxyCodex(w http.ResponseWriter, r *http.Request, upstreamPath
 		return
 	}
 	if r.Method == http.MethodPost {
+		images := gatewayproxy.IsImagesPath(upstreamPath)
+		if images && !checkImageMediaType(w, r, upstreamPath) {
+			return
+		}
 		limit := s.config.BodyLimit
 		if upstreamPath == gatewayproxy.AlphaSearchPath {
 			// CPA reads at most 16 MiB on this path. Reject oversized requests
@@ -119,6 +123,8 @@ func (s *Server) proxyCodex(w http.ResponseWriter, r *http.Request, upstreamPath
 			case errors.Is(err, errRequestBodySpoolBusy):
 				w.Header().Set("Retry-After", "1")
 				httpx.WriteError(w, r, http.StatusServiceUnavailable, "server_error", "request_spool_busy", "网关正在处理过多请求，请稍后重试")
+			case errors.Is(err, errInvalidImages):
+				writeInvalidImages(w, r)
 			case errors.Is(err, errRequestBodySpool):
 				internalError(s, w, r, "spool request body", err)
 			default:
@@ -126,11 +132,32 @@ func (s *Server) proxyCodex(w http.ResponseWriter, r *http.Request, upstreamPath
 			}
 			return
 		}
+		if images {
+			prepared.features = feature.ImagesFacts(endpoint, routing.imageStream)
+		}
 		if ok := s.applyModelRoute(w, r, &routing, parsedBody, &prepared); !ok {
 			_ = parsedBody.Close()
 			return
 		}
 		prepared.model, prepared.serviceTier, prepared.body = routing.Model, routing.ServiceTier, parsedBody
+		if images != config.IsImageModel(prepared.model) {
+			_ = parsedBody.Close()
+			message := "GPT Image 模型仅支持图片生成和编辑接口"
+			if images {
+				message = "请为 Images 接口选择 GPT Image 模型"
+			}
+			if prepared.requestedModel != "" {
+				writeModelRouteIncompatible(w, r, prepared.requestedModel, prepared.model, message)
+			} else {
+				httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "model_provider_mismatch", message)
+			}
+			return
+		}
+		if images && parsedBody.replayBytes > limit {
+			_ = parsedBody.Close()
+			badJSON(w, r, &http.MaxBytesError{Limit: limit})
+			return
+		}
 		if upstreamPath == gatewayproxy.AlphaSearchPath && !validateAlphaSearch(w, r, &prepared, limit) {
 			_ = parsedBody.Close()
 			return
@@ -214,6 +241,16 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 			internalError(s, w, r, "resolve effective model catalog", err)
 			return
 		}
+	case gatewayproxy.IsImagesPath(upstreamPath):
+		if pricingRuleVersion != config.PricingSchemaV2 {
+			httpx.WriteError(w, r, http.StatusServiceUnavailable, "server_error", "images_pricing_unavailable", "暂时无法确定图片单价")
+			return
+		}
+		if requestedServiceTier != "" {
+			writeServiceTierNotSupported(w, r)
+			return
+		}
+		billingMode = store.BillingModeImages
 	case upstreamPath == gatewayproxy.AlphaSearchPath:
 		// Search has a fixed price snapshotted by AdmitRequest. Its model
 		// controls permissions and account selection but never token pricing.

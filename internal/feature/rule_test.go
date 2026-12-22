@@ -34,6 +34,55 @@ func TestRuleComplementarySuppliers(t *testing.T) {
 	}
 }
 
+func TestImagesRequireIndependentEndpointOptIn(t *testing.T) {
+	gen := Rule{Only: []string{"images_generations"}}
+	edit := Rule{Only: []string{"images_edits"}}
+	hosted := Rule{Only: []string{"image_generation"}}
+	shared := Rule{Only: []string{"input_image", "stream"}, Policy: "strict"}
+	for _, tc := range []struct {
+		endpoint, id, raw string
+		rule              Rule
+	}{
+		{"images.generations", "images_generations", `{"prompt":"image_generation","stream":true}`, gen},
+		{"images.edits", "images_edits", `{"prompt":"images_generations","images":[{"image_url":"data:image/png;base64,YQ=="}],"stream":true}`, edit},
+	} {
+		t.Run(tc.endpoint, func(t *testing.T) {
+			if tc.rule.Validate("codex") != nil || tc.rule.Validate("anthropic") == nil || tc.rule.Validate("antigravity") == nil {
+				t.Fatal("image endpoints must be exclusive to the Codex catalog")
+			}
+			f := extractFixture(t, tc.endpoint, tc.raw)
+			sim := Facts{Present: map[string]bool{tc.id: true, "stream": true}, Declared: map[string]bool{}}
+			sim.Expand("codex")
+			if !reflect.DeepEqual(f, sim) || !reflect.DeepEqual(f, ImagesFacts(tc.endpoint, true)) ||
+				f.ImagesEndpoint() != tc.id || !slices.Contains(f.SafeIDs(), tc.id) {
+				t.Fatalf("routing facts diverged: %+v, simulator %+v", f, sim)
+			}
+			if !tc.rule.Allows(f) || gen.Allows(f) == edit.Allows(f) || (Rule{}).Allows(f) ||
+				hosted.Allows(f) || shared.Allows(f) || len(shared.Hits(f)) > 0 {
+				t.Fatalf("image request incorrectly eligible or protected: %+v", f)
+			}
+			restricted := Rule{Only: tc.rule.Only, Exclude: []string{"stream"}}
+			if restricted.Allows(f) || !restricted.Allows(ImagesFacts(tc.endpoint, false)) {
+				t.Fatal("image stream exclusion ignored")
+			}
+		})
+	}
+	response := extractFixture(t, "responses", `{"tools":[{"type":"image_generation"}]}`)
+	if gen.Allows(response) || edit.Allows(response) || !hosted.Allows(response) {
+		t.Fatal("Responses image tool matched a standalone Images endpoint")
+	}
+	for _, invalid := range []Facts{
+		{Present: map[string]bool{"images_generations": true, "images_edits": true}},
+		{Present: map[string]bool{"images_edits": true, "responses": true}},
+		{Present: map[string]bool{"images_generations": true, "input_image": true}},
+		{Present: map[string]bool{"images_edits": true}, Declared: map[string]bool{"image_generation": true}},
+	} {
+		if invalid.Validate("codex") == nil {
+			t.Fatalf("accepted incompatible images simulation: %+v", invalid)
+		}
+	}
+}
+
 func TestRuleExclusionAndDeclaration(t *testing.T) {
 	r := Rule{Only: []string{"video_read"}, Exclude: []string{"web_search"}, Match: "declared", Policy: "fallback"}
 	f := Facts{Present: map[string]bool{"video_read": true}, Declared: map[string]bool{"web_search": true}}

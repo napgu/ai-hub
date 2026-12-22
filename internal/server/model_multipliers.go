@@ -35,7 +35,7 @@ func (s *Server) modelMultiplierStorage() modelMultiplierRepository {
 }
 
 func (s *Server) billingModelMultipliers(w http.ResponseWriter, r *http.Request) {
-	models := s.config.UsagePricing.ManageableModelNames()
+	models := s.config.UsagePricing.TokenModelNames()
 	// The internal zero-price model is visible as a fixed rule, including
 	// catalogs that do not accept governance requests.
 	models = append(models, config.InternalGovernanceModel)
@@ -69,7 +69,7 @@ func (s *Server) updateModelMultiplier(w http.ResponseWriter, r *http.Request) {
 	model := r.PathValue("model")
 	// Match the configured pricing key exactly, as admission does. Gemini's
 	// native customtools alias is already normalized before that boundary.
-	if !s.config.UsagePricing.IsManageableModel(model) {
+	if config.IsImageModel(model) || !s.config.UsagePricing.IsManageableModel(model) {
 		httpx.WriteError(w, r, http.StatusNotFound, "invalid_request_error", "model_multiplier_not_editable", "模型未配置或为固定倍率，无法修改")
 		return
 	}

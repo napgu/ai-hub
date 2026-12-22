@@ -22,21 +22,30 @@ import (
 	"github.com/wsw/codex-gateway/internal/store"
 )
 
-func TestAlphaSearchSupplierPostgresIntegration(t *testing.T) {
+func runSupplierTLSTest(t *testing.T, test func(*testing.T)) {
+	t.Helper()
 	if os.Getenv("TEST_DATABASE_URL") == "" {
 		t.Skip("TEST_DATABASE_URL is not set")
 	}
 	// The production CONNECT transport uses system roots. Trust the httptest
 	// certificate in one isolated process only, without disabling TLS checks.
-	if os.Getenv("TEST_SEARCH_SUPPLIER_CHILD") == "" {
+	if os.Getenv("TEST_TLS_SUPPLIER_CHILD") == "" {
 		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v")
-		cmd.Env = append(os.Environ(), "TEST_SEARCH_SUPPLIER_CHILD=1", "GODEBUG="+os.Getenv("GODEBUG")+",x509usefallbackroots=1")
+		cmd.Env = append(os.Environ(), "TEST_TLS_SUPPLIER_CHILD=1", "GODEBUG="+os.Getenv("GODEBUG")+",x509usefallbackroots=1")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("supplier integration: %v\n%s", err, out)
 		}
 		return
 	}
 
+	test(t)
+}
+
+func TestAlphaSearchSupplierPostgresIntegration(t *testing.T) {
+	runSupplierTLSTest(t, testAlphaSearchSupplier)
+}
+
+func testAlphaSearchSupplier(t *testing.T) {
 	const account, key = "8877665544332211", "sk-test-supplier"
 	f := newAlphaSearchHTTPFixture(t)
 	s := f.s
@@ -65,7 +74,7 @@ func TestAlphaSearchSupplierPostgresIntegration(t *testing.T) {
 	s.upstream = withManagement(gatewayproxy.New(base, "internal"))
 
 	var calls atomic.Int32
-	searchSupplierEgress(t, s, account, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	testSupplierEgress(t, s, account, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.Host != "supplier.example.com" || r.RequestURI != "/custom/v1/alpha/search" {
 			t.Errorf("unexpected supplier request: %s %s %s", r.Method, r.Host, r.RequestURI)
 		}
@@ -97,7 +106,7 @@ func TestAlphaSearchSupplierPostgresIntegration(t *testing.T) {
 }
 
 // Route only an authenticated CONNECT for this supplier to the local TLS peer.
-func searchSupplierEgress(t *testing.T, s *Server, account string, handler http.Handler) {
+func testSupplierEgress(t *testing.T, s *Server, account string, handler http.Handler) {
 	t.Helper()
 	const host, secret = "supplier.example.com", "supplier-control-key-is-at-least-32-bytes"
 	remote := httptest.NewTLSServer(handler)

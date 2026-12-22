@@ -21,6 +21,7 @@ async function main() {
     const context = await browser.newContext({viewport: {width: 1440, height: 1080}, deviceScaleFactor: 1, locale: "zh-CN"});
     const page = await context.newPage();
     const errors = [], writes = [], events = [];
+    const imagesPrice = {revision: 1, usd_per_request: "0.05"};
     const searchPrice = {revision: 1, usd_per_request: "0"};
     let failSave = false, holdSave = null, holdRead = null, failRead = false, conflictSave = false;
     page.on("pageerror", (error) => errors.push(error.message));
@@ -36,16 +37,17 @@ async function main() {
       if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
       if (url.pathname === "/admin/billing/me") return send({user: initialState.user, cash_balance_usd: "0", subscriptions: {}});
       if (url.pathname === "/admin/usage") return send({summary: {requests: 0, tokens: 0, error_rate: 0}, requests: []});
-      if (url.pathname === "/admin/billing/alpha-search-price") {
+      if (["/admin/billing/images-price", "/admin/billing/alpha-search-price"].includes(url.pathname)) {
+        const setting = url.pathname.endsWith("/images-price") ? imagesPrice : searchPrice;
         if (request.method() === "PUT") {
           const body = request.postDataJSON();
-          assert.equal(body.revision, searchPrice.revision);
+          assert.equal(body.revision, setting.revision);
           assert.match(body.operation_id, /^[0-9a-f-]{36}$/);
           assert.ok(body.reason);
-          searchPrice.usd_per_request = body.usd_per_request;
-          searchPrice.revision++;
+          setting.usd_per_request = body.usd_per_request;
+          setting.revision++;
         }
-        return send(searchPrice);
+        return send(setting);
       }
       if (url.pathname === "/admin/billing/model-prices") {
         const result = {models: clone(models)};
@@ -83,13 +85,22 @@ async function main() {
     const settled = () => page.waitForFunction(() => !modelPriceLoading && !modelPriceOperation);
     const save = () => card().locator('button[type="submit"]').click();
     await settled();
+    const imageForm = page.locator("#images-price-form");
+    await page.waitForFunction(() => !requestPrices.images.busy && requestPrices.images.price);
+    assert.equal(await imageForm.locator('[name="usd_per_request"]').inputValue(), "0.05");
+    await imageForm.locator('[name="usd_per_request"]').fill("0.08");
+    await imageForm.locator('[name="reason"]').fill("调整图片生成和编辑单价");
+    await imageForm.locator('button[type="submit"]').click();
+    await page.waitForFunction(() => !requestPrices.images.busy && requestPrices.images.price.revision === 2);
+    assert.equal(imagesPrice.usd_per_request, "0.08");
+    assert.equal(await page.locator("#images-price-status").textContent(), "US$0.08 / 次");
     const searchForm = page.locator("#alpha-search-price-form");
-    await page.waitForFunction(() => !alphaSearchPriceBusy && alphaSearchPrice);
+    await page.waitForFunction(() => !requestPrices.search.busy && requestPrices.search.price);
     assert.equal(await searchForm.locator('[name="usd_per_request"]').inputValue(), "0");
     await searchForm.locator('[name="usd_per_request"]').fill("0.01");
     await searchForm.locator('[name="reason"]').fill("设置联网搜索单价");
     await searchForm.locator('button[type="submit"]').click();
-    await page.waitForFunction(() => !alphaSearchPriceBusy && alphaSearchPrice.revision === 2);
+    await page.waitForFunction(() => !requestPrices.search.busy && requestPrices.search.price.revision === 2);
     assert.equal(searchPrice.usd_per_request, "0.01");
     assert.equal(await page.locator("#alpha-search-price-status").textContent(), "US$0.01 / 次");
     assert.equal(await card("codex-auto-review").locator("input, button").count(), 0);
@@ -175,7 +186,7 @@ async function main() {
     await searchForm.locator('[name="usd_per_request"]').fill("0");
     await searchForm.locator('[name="reason"]').fill("恢复免费搜索");
     await searchForm.locator('button[type="submit"]').click();
-    await page.waitForFunction(() => !alphaSearchPriceBusy && alphaSearchPrice.revision === 3);
+    await page.waitForFunction(() => !requestPrices.search.busy && requestPrices.search.price.revision === 3);
     assert.equal(searchPrice.usd_per_request, "0");
     assert.equal(await page.locator("#alpha-search-price-status").textContent(), "免费");
 

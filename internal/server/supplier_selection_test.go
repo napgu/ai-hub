@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/wsw/codex-gateway/internal/feature"
+	gatewayproxy "github.com/wsw/codex-gateway/internal/proxy"
 	"github.com/wsw/codex-gateway/internal/store"
 )
 
@@ -74,11 +75,49 @@ func TestSupplierFeatureCatalogScope(t *testing.T) {
 		{feature.Rule{Exclude: []string{"responses"}}, false},
 		{feature.Rule{Only: []string{"alpha_search", "alpha_weather"}}, false},
 		{feature.Rule{Only: []string{"responses_compact"}}, false},
+		{feature.Rule{Only: []string{"images_generations", "images_edits"}}, false},
+		{feature.Rule{Only: []string{"image_generation"}}, true},
 		{feature.Rule{Only: []string{"alpha_search", "input_audio"}}, true},
 	} {
 		if offersResponses(tc.rule) != tc.want {
 			t.Errorf("wrong discovery for %+v", tc.rule)
 		}
+	}
+}
+
+func TestImageSupplierEligibility(t *testing.T) {
+	s := &Server{}
+	s.config.SuppliersEnabled = true
+	p := preparedAPIRequest{
+		upstreamPath: gatewayproxy.ImagesEditsPath, endpoint: "images.edits", model: "gpt-image-2",
+		body:     &countingBody{replay: func() io.Reader { t.Fatal("read multipart as JSON"); return nil }},
+		features: feature.ImagesFacts("images.edits", false),
+	}
+	if !s.supportsMixedRequest(p, "codex") || s.supportsMixedRequest(p, "anthropic") || s.supportsMixedRequest(p, "antigravity") {
+		t.Fatal("Images must use only the Codex supplier pool")
+	}
+	value := store.ModelSupplier{Provider: "codex", Enabled: true, Models: []string{p.model}}
+	if p.acceptsSupplier(value) || offersImages(value.Rule) {
+		t.Fatal("supplier with empty rule advertised or accepted Images")
+	}
+	value.Rule = feature.Rule{Only: []string{"images_edits"}, Policy: "fallback"}
+	if !p.acceptsSupplier(value) || !offersImages(value.Rule) {
+		t.Fatal("explicitly supported image route rejected")
+	}
+	eligible := []store.UpstreamLayerEligibility{{Accounts: []store.UpstreamAccountEligibility{
+		{ID: "supplier", ConcurrentLimit: 1}, {ID: "official", ConcurrentLimit: 2},
+	}}}
+	selected, failure := p.mixedSelection(eligible, map[string]store.ModelSupplier{"supplier": value}, nil)
+	if failure != nil || len(selected.pools) != 2 || selected.pools[0][0].reason != "preferred" || selected.pools[1][0].reason != "fallback" {
+		t.Fatalf("image fallback selection: %+v, %v", selected, failure)
+	}
+	value.OwnQuota = true
+	if p.acceptsSupplier(value) {
+		t.Fatal("accepted seller quota loopback")
+	}
+	value.OwnQuota, value.Provider = false, "anthropic"
+	if p.acceptsSupplier(value) {
+		t.Fatal("accepted non-Codex provider")
 	}
 }
 
@@ -133,6 +172,8 @@ func TestSupplierNativeEndpointPreviewMatchesDispatch(t *testing.T) {
 		{"codex", "responses", `{"input":[{"type":"video_read_call","execution":"server"}]}`, "video_read_server", "video_read"},
 		{"codex", "responses.compact", `{"input":"previous conversation"}`, "responses_compact", "responses_compact"},
 		{"codex", "alpha.search", `{"commands":{"weather":[{"location":"test"}]}}`, "alpha_weather", "alpha_search"},
+		{"codex", "images.generations", `{"prompt":"draw"}`, "images_generations", "images_generations"},
+		{"codex", "images.edits", `{"prompt":"edit","images":[{"image_url":"data:image/png;base64,YQ=="}]}`, "images_edits", "images_edits"},
 		{"anthropic", "messages", `{"thinking":{"type":"enabled"}}`, "thinking", "messages"},
 		{"anthropic", "messages.count_tokens", `{"messages":[]}`, "count_tokens", "count_tokens"},
 		{"antigravity", "gemini.generateContent", `{"contents":[{"parts":[{"text":"test"}]}]}`, "input_text", "generate_content"},
@@ -160,6 +201,10 @@ func TestSupplierNativeEndpointPreviewMatchesDispatch(t *testing.T) {
 				req.upstreamPath = "/v1/alpha/search"
 			case "responses.compact":
 				req.upstreamPath = "/v1/responses/compact"
+			case "images.generations":
+				req.upstreamPath = gatewayproxy.ImagesGenerationsPath
+			case "images.edits":
+				req.upstreamPath = gatewayproxy.ImagesEditsPath
 			}
 			eligible := []store.UpstreamLayerEligibility{{Accounts: []store.UpstreamAccountEligibility{
 				{ID: "basic", ConcurrentLimit: 1}, {ID: "special", ConcurrentLimit: 1}, {ID: "official", ConcurrentLimit: 1},

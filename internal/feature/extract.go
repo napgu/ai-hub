@@ -29,9 +29,30 @@ type extractor struct {
 	err          error
 }
 
+// ImagesFacts uses validated request controls for both JSON and multipart.
+// Neither the uploaded files nor a user's prompt participates in routing.
+func ImagesFacts(endpoint string, stream bool) Facts {
+	f := Facts{Present: make(map[string]bool), Declared: make(map[string]bool)}
+	switch endpoint {
+	case "images.generations":
+		f.Present["images_generations"] = true
+	case "images.edits":
+		f.Present["images_edits"], f.Present["input_image"] = true, true
+	default:
+		return Facts{}
+	}
+	if stream {
+		f.Present["stream"] = true
+	}
+	return f
+}
+
 // Extract consumes a separate replay reader. It never rewrites the payload.
 // An ambiguous or incomplete scan must not leave usable partial routing facts.
 func Extract(endpoint string, r io.Reader) (Facts, error) {
+	if r == nil {
+		return Facts{}, errInvalidRequest
+	}
 	x := extractor{Facts: Facts{Present: make(map[string]bool), Declared: make(map[string]bool)}}
 	root, id := "responses", endpoint
 	switch endpoint {
@@ -40,6 +61,12 @@ func Extract(endpoint string, r io.Reader) (Facts, error) {
 		id = "responses_compact"
 	case "alpha.search":
 		root, id = "search", "alpha_search"
+	case "images.generations", "images.edits":
+		stream, err := ImageStream(r, endpoint == "images.edits")
+		if err != nil {
+			return Facts{}, err
+		}
+		return ImagesFacts(endpoint, stream), nil
 	case "messages":
 		root = "claude"
 	case "messages.count_tokens":
@@ -50,9 +77,6 @@ func Extract(endpoint string, r io.Reader) (Facts, error) {
 		root, id = "gemini", "stream_generate_content"
 		x.Present["stream"] = true
 	default:
-		return Facts{}, errInvalidRequest
-	}
-	if r == nil {
 		return Facts{}, errInvalidRequest
 	}
 	x.Present[id] = true
@@ -153,6 +177,11 @@ var projection = map[string]map[string]string{
 		"prompt_cache_key": "flag", "prompt_cache_retention": "flag", "prompt_cache_options": "flag", "prompt": "prompt_ref",
 	},
 	"search": {"id": "flag", "model": "flag", "input": "[]item", "commands": "commands", "reasoning": "reasoning"},
+	"images": {
+		"model": "flag", "stream": "flag", "prompt": "imageText",
+		"images": "[]imageRef", "mask": "imageRef", "file_id": "flag",
+	},
+	"imageRef": {"image_url": "imageText", "file_id": "flag"},
 	"commands": {
 		"search_query": "flag", "literature_search_query": "flag", "image_query": "flag",
 		"open": "flag", "click": "flag", "find": "flag", "screenshot": "flag",

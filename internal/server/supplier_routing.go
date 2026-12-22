@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wsw/codex-gateway/internal/config"
 	"github.com/wsw/codex-gateway/internal/egress"
 	"github.com/wsw/codex-gateway/internal/feature"
 	"github.com/wsw/codex-gateway/internal/httpx"
@@ -144,6 +145,10 @@ func (p preparedAPIRequest) acceptsSupplier(value store.ModelSupplier) bool {
 		(value.OwnQuota || value.Provider != store.UpstreamProviderCodex || !slices.Contains(value.Rule.Only, "responses_compact")) {
 		return false
 	}
+	if gatewayproxy.IsImagesPath(p.upstreamPath) &&
+		(value.OwnQuota || value.Provider != store.UpstreamProviderCodex || p.features.ImagesEndpoint() == "") {
+		return false
+	}
 	// Seller-quota loopbacks have no API key and are excluded from
 	// the search funding snapshot. Recheck at acquisition as well.
 	if p.upstreamPath == gatewayproxy.AlphaSearchPath && (value.OwnQuota || value.Provider != store.UpstreamProviderCodex) {
@@ -177,7 +182,7 @@ func (s *Server) acquireSupplier(ctx context.Context, provider, id string, prepa
 	}
 	slot := runtime.slots[id][root]
 	slot.active++
-	if prepared.upstreamPath != gatewayproxy.AlphaSearchPath {
+	if prepared.upstreamPath != gatewayproxy.AlphaSearchPath && !gatewayproxy.IsImagesPath(prepared.upstreamPath) {
 		slot.until = now.Add(supplierStickyTTL)
 	}
 	runtime.slots[id][root] = slot
@@ -195,8 +200,8 @@ func (runtime *supplierRuntime) release(id, root string, policy supplierSlotPoli
 		}
 		runtime.cooldown[id] = time.Now().Add(time.Duration(min(max(failure.RetryAfter, 5), 300)) * time.Second)
 	}
-	// Search may borrow the slot of an existing Responses conversation.
-	// Preserve its original expiry without creating a hold for a new search.
+	// Standalone requests may borrow an existing slot. Preserve its original
+	// expiry without creating a new hold.
 	drop := policy == dropSupplierSlot || failure != nil || slot.until.IsZero()
 	if policy == keepSupplierSlot {
 		drop = !slot.until.After(time.Now())
@@ -357,14 +362,28 @@ func (s *Server) responseSupplierCatalog(ctx context.Context, user string, allow
 	byID := make(map[string][]string)
 	usable := make(map[string]bool)
 	for _, value := range values {
-		if !value.Enabled || !offersResponses(value.Rule) {
+		if !value.Enabled {
 			continue
 		}
+		responses := offersResponses(value.Rule)
 		if value.OwnQuota {
-			quotaReachable = quotaReachable || slices.Contains(reachable, value.ID)
+			quotaReachable = quotaReachable || responses && slices.Contains(reachable, value.ID)
 			continue
 		}
-		byID[value.ID] = value.Models
+		images := offersImages(value.Rule)
+		for _, model := range value.Models {
+			if config.IsImageModel(model) {
+				if !images {
+					continue
+				}
+			} else if !responses {
+				continue
+			}
+			byID[value.ID] = append(byID[value.ID], model)
+		}
+		if len(byID[value.ID]) == 0 {
+			continue
+		}
 		if slices.Contains(reachable, value.ID) {
 			usable[value.ID] = true
 		} else {
@@ -395,7 +414,7 @@ func (s *Server) responseSupplierCatalog(ctx context.Context, user string, allow
 		extra, err := repo.SellerQuotaModels(ctx, user)
 		if err == nil {
 			for _, model := range extra {
-				if _, ok := allowed[model]; ok && !slices.Contains(models, model) {
+				if _, ok := allowed[model]; ok && !config.IsImageModel(model) && !slices.Contains(models, model) {
 					models = append(models, model)
 				}
 			}
@@ -413,7 +432,7 @@ func (s *Server) supportsMixedRequest(prepared preparedAPIRequest, provider stri
 	if !s.config.SuppliersEnabled || prepared.body == nil || prepared.body.replay == nil {
 		return false
 	}
-	if prepared.upstreamPath == gatewayproxy.AlphaSearchPath {
+	if prepared.upstreamPath == gatewayproxy.AlphaSearchPath || gatewayproxy.IsImagesPath(prepared.upstreamPath) {
 		return provider == store.UpstreamProviderCodex
 	}
 	return prepared.anthropic || prepared.gemini || provider == store.UpstreamProviderCodex &&
@@ -426,6 +445,7 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared *
 	}
 	ctx := r.Context()
 	search := prepared.upstreamPath == gatewayproxy.AlphaSearchPath
+	images := gatewayproxy.IsImagesPath(prepared.upstreamPath)
 	if search {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, gatewayproxy.AlphaSearchTimeout)
@@ -442,7 +462,7 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared *
 		// Authorization must precede policy evaluation. A disabled supplier
 		// can still reserve a feature, but can never acquire a slot.
 		if value.OwnQuota {
-			if prepared.upstreamPath == gatewayproxy.AlphaSearchPath || prepared.upstreamPath == "/v1/responses/compact" {
+			if search || images || prepared.upstreamPath == "/v1/responses/compact" {
 				continue
 			}
 		} else if !slices.Contains(value.Models, prepared.model) ||
@@ -458,7 +478,9 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared *
 		}
 	}
 	if len(candidates) == 0 && !prepared.features.Stateful {
-		prepared.features = feature.Facts{}
+		if !images {
+			prepared.features = feature.Facts{}
+		}
 		return gatewayproxy.Result{}, nil, false
 	}
 	// From here on this routing serves the request and no other path reads
@@ -511,6 +533,10 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared *
 	var conversation string
 	if search {
 		conversation = alphaSearchConversation(r.Header, prepared.searchID, options.AffinityScope)
+	} else if images {
+		// Images carries no conversation state. Keep explicit session hints
+		// for accounting, but never inspect uploaded bytes for affinity.
+		conversation = mixedConversation(r.Header, nil, options.AffinityScope)
 	} else {
 		conversation = mixedConversation(r.Header, prepared.body, options.AffinityScope)
 	}
@@ -518,7 +544,7 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared *
 	bindKey := ""
 	if root == "" {
 		root = httpx.RequestID(ctx)
-	} else {
+	} else if !images {
 		bindKey = provider + ":" + prepared.model + ":" + root
 		if search && prepared.features.Present != nil {
 			bindKey = "search:" + bindKey
@@ -578,7 +604,7 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared *
 			result, failure = func() (result gatewayproxy.Result, failure *gatewayproxy.Failure) {
 				defer func() {
 					policy := dropSupplierSlot
-					if search {
+					if search || images {
 						policy = keepSupplierSlot
 					} else if conversation != "" && !prepared.countTokens && !result.CompletedAt.IsZero() {
 						policy = holdSupplierSlot
@@ -599,7 +625,7 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared *
 		// this reader in the background, no later attempt shares it.
 		_ = body.Close()
 		if failure == nil {
-			if !prepared.countTokens {
+			if !prepared.countTokens && !images {
 				now := time.Now()
 				s.supplierRuntime.bind(bindKey, id, now)
 				if prepared.features.Present != nil {
@@ -624,7 +650,7 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared *
 			}
 			continue
 		}
-		if !isSupplier && failure.Code == "upstream_concurrency_exceeded" && (!search || result.UpstreamAccountID == "") {
+		if !isSupplier && failure.Code == "upstream_concurrency_exceeded" && ((!search && !images) || result.UpstreamAccountID == "") {
 			// CPA refused the pinned account before contacting the upstream.
 			continue
 		}
@@ -636,9 +662,26 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared *
 	return result, failure, true
 }
 
+// Only retry a paid search or Images request after a confirmed rejection.
+// A broken connection, malformed 200 or ambiguous 5xx may follow a billable
+// request. Never send a second copy in those cases.
+func perRequestRetryable(result gatewayproxy.Result, failure *gatewayproxy.Failure) bool {
+	switch result.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusMethodNotAllowed,
+		http.StatusTooManyRequests, http.StatusNotImplemented:
+		return true
+	case 0:
+		switch failure.Code {
+		case "supplier_egress_unavailable", "upstream_access_protocol_unavailable", "upstream_search_protocol_unavailable":
+			return true
+		}
+	}
+	return result.UpstreamAccountID == "" && (failure.Code == "upstream_allocation_unavailable" || failure.Code == "upstream_concurrency_exceeded")
+}
+
 func mixedRetryable(path string, result gatewayproxy.Result, failure *gatewayproxy.Failure) bool {
-	if path == gatewayproxy.AlphaSearchPath {
-		return alphaSearchRetryable(result, failure)
+	if path == gatewayproxy.AlphaSearchPath || gatewayproxy.IsImagesPath(path) {
+		return perRequestRetryable(result, failure)
 	}
 	if path == "/v1/responses/compact" {
 		switch failure.Code {
@@ -708,7 +751,12 @@ func (s *Server) dispatchSupplier(w http.ResponseWriter, incoming *http.Request,
 		return gatewayproxy.Result{}, failure
 	}
 	request.ContentLength = incoming.ContentLength
-	request.Header.Set("Content-Type", "application/json")
+	contentType := "application/json"
+	if gatewayproxy.IsImagesPath(prepared.upstreamPath) {
+		// The original multipart boundary belongs to the validated body.
+		contentType = incoming.Header.Get("Content-Type")
+	}
+	request.Header.Set("Content-Type", contentType)
 	for _, name := range []string{"Accept", "Anthropic-Version", "Anthropic-Beta", "OpenAI-Beta"} {
 		if strings.HasPrefix(name, "Anthropic-") && !prepared.anthropic || name == "OpenAI-Beta" && value.Provider != store.UpstreamProviderCodex {
 			continue

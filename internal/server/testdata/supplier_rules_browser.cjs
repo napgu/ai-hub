@@ -13,6 +13,7 @@ const script = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const catalog = [
   ["responses", "Responses 对话", "接口"], ["responses_compact", "Responses 上下文压缩", "接口"],
   ["alpha_search", "Alpha Search 独立联网搜索", "接口"],
+  ["images_generations", "Images 文生图", "接口"], ["images_edits", "Images 图片编辑", "接口"],
   ["input_text", "文本输入", "输入"], ["input_image", "图片输入", "输入"], ["input_file", "文件输入", "输入"],
   ["input_audio", "音频输入", "输入"], ["input_video", "视频输入", "输入"], ["file_id", "已上传的文件 ID", "输入"],
   ["video_read", "视频读取", "工具", true], ["web_search", "网页搜索（含预览版）", "工具", true],
@@ -25,7 +26,7 @@ async function checkRules(browser, role, viewport) {
   const page = await browser.newPage({viewport, locale: "zh-CN"});
   page.setDefaultTimeout(15000);
   const errors = [], writes = [];
-  const suppliers = [cheap, premium].map((item) => ({...item, enabled: true, revision: 7, models: ["gpt-6-sol"]}));
+  const suppliers = [cheap, premium].map((item) => ({...item, enabled: true, revision: 7, models: ["gpt-6-sol", "gpt-image-2"]}));
   const owner = role === "owner";
   const prefix = (owner ? "/admin/cpa/api" : "/admin/me/providers") + "/codex/suppliers";
   const listing = owner ? "/admin/upstream-accounts" : "/admin/me/providers";
@@ -96,6 +97,14 @@ async function checkRules(browser, role, viewport) {
   assert.equal(writes.length, 1);
   const rule = {only: ["alpha_search", "input_audio", "responses_compact", "video_read"], exclude: [], policy: "strict", match: "used"};
   assert.deepEqual(writes[0], [prefix + "/simulate", "POST", {id: premium.id, model: "gpt-6-sol", features: [], declared: ["video_read"], rule}]);
+  await control("model").selectOption("gpt-image-2");
+  await control("query").fill("images_");
+  for (const [label, id] of [[/实际使用 Images 文生图/, "images_generations"], [/实际使用 Images 图片编辑/, "images_edits"]]) {
+    await checkbox(label).check();
+    await control("apply").click();
+    await control("results").getByText("命中仅接受规则").waitFor();
+    assert.deepEqual(writes.at(-1), [prefix + "/simulate", "POST", {id: premium.id, model: "gpt-image-2", features: [id], declared: [], rule}]);
+  }
   assert.ok(await fits());
   await control("preview").click();
   await control("apply").click();
