@@ -73,7 +73,7 @@ chmod 0600 .env
 `scripts/compose.sh`、`scripts/validate-compose.sh` 和 Gateway 都会拒绝运行，避免旧值被
 静默忽略。迁移步骤见[迁移到内置价格目录](#迁移到内置价格目录)。
 
-内置目录于 2026-12-12 新增 GPT-6.3 Astra，保留此前各模型的价格。
+内置目录于 2026-12-22 新增 Claude Opus 5.6 和 Sonnet 5.6，保留此前各模型的价格。
 对照 [OpenAI API Pricing](https://developers.openai.com/api/docs/pricing/) 的核对记录见
 [v8.1.22 验证记录](cpa-v8.1.22-validation.md#新增定价)。
 
@@ -82,7 +82,8 @@ chmod 0600 .env
 - GPT-5.6 Sol 使用至少持续至 2026-11-21 的促销价，见 [GPT-6 与 GPT-5.6 服务端配置](gpt-5.6-server-configuration.md)。
 - AGY 使用十个精确 Gemini ID，Standard 价格和分档见 [Antigravity 目录与价格](cpa-native-models.md#v8117-antigravity-目录与价格)。
 - Claude 标准价格参照 [Anthropic API Pricing](https://platform.claude.com/docs/en/about-claude/pricing)。
-  覆盖的模型是 `claude-fable-5-1`、`claude-fable-5-2`、`claude-opus-5-5`、`claude-sonnet-5-5`、`claude-haiku-4-5-20251001`
+  覆盖的模型是 `claude-fable-5-1`、`claude-fable-5-2`、`claude-opus-5-5`、`claude-opus-5-6`、
+  `claude-sonnet-5-5`、`claude-sonnet-5-6`、`claude-haiku-4-5-20251001`
   和 `claude-haiku-5-5`，五价与上下文分档见 [Claude 定价说明](claude-code.md#标准-api-定价与目录升级)。
   Claude Fast、Batch 与地区附加费不在范围内。
 - 固定 USD/CNY 汇率由运营方选定，不是供应商公布值。默认 `7.20`（`fx_as_of` 2026-08-20），
@@ -102,7 +103,7 @@ Owner 可在“模型定价”修改完整基础价格矩阵，操作和升级�
 ```json
 {
   "schema_version": 2,
-  "catalog_as_of": "2026-12-12",
+  "catalog_as_of": "2026-12-22",
   "fx_as_of": "2026-08-20",
   "usd_cny_rate": "7.20",
   "fallback_policy": {
@@ -336,12 +337,12 @@ git diff -- deploy/images.sources deploy/images.lock.env
 `latest`。CLIProxyAPI 的构建证明 `deploy/codex-compat/plugin.lock.json` 中的 tag 的 peeled
 commit 正是锁定的 commit，并校验残余补丁和模型目录的 SHA-256，不匹配就会失败。镜像标签同样
 记录在该锁文件中，统一提供 Codex、Antigravity 与 Claude，校验脚本和 CI 使用实际完整标签。
-从 v8.1.22 升级到 v8.1.27 可沿用现有数据库、凭证卷和价格配置。请使用本版本构建的
-`codex-compat` 镜像，确保 CPA 加载[更新后的 Antigravity 排除规则](compatibility-upgrades.md#antigravity-模型限制)。
+从 v8.1.27 升级到 v8.1.35 可沿用现有数据库、凭证卷和价格配置。请配套更新
+`gateway` 和 `codex-compat` 镜像，使两款 Claude 5.6 的价格、离线目录和新版插件同时生效。
 既有 v8.0.48 目录迁移仍按原流程保留：价格合并须先移除 `gpt-5.5`，数据库迁移
 `0038_cpa_v8_0_48_model_catalog.sql` 必须在镜像切换前完成。
 Codex refresh 结果不确定时不再重试，需重新授权，详见 [CPA v8 操作流程](cpa-v8-cutover.md)。
-本地验证及真实账号验收范围见 [本次验证记录](cpa-v8.1.27-validation.md)。
+本地验证及真实账号验收范围见 [本次验证记录](cpa-v8.1.35-validation.md)。
 2026-10-12 安全更新使用 Go 1.26.9 构建，并将 CPA 的 `golang.org/x/net`
 升级到 `v0.60.0`，修复 `CVE-2026-78669`；关联依赖由 Go 模块版本选择同步更新。
 2026-11-07 安全更新将 CPA 与 mihomo 的 `golang.org/x/net` 升级到 `v0.62.0`（`CVE-2026-78661`），

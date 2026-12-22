@@ -128,6 +128,16 @@ done
 grep -Fq "Version: ${CPA_PLUGIN_PROBE_VERSION:?}" "$run/startup.log" || fail "unexpected CPA version"
 grep -Fq "Commit: ${CPA_PLUGIN_PROBE_COMMIT:?}" "$run/startup.log" || fail "unexpected CPA commit"
 
+# The local file overrides the embedded catalog asynchronously.
+attempt=0
+until request GET /v0/management/model-definitions/claude "$management" \
+    && grep -Fq '"claude-opus-5-6"' "$run/response" \
+    && grep -Fq '"claude-sonnet-5-6"' "$run/response"; do
+    attempt=$((attempt + 1))
+    test "$attempt" -lt 15 || fail "Claude 5.6 models missing from the local catalog"
+    sleep 1
+done
+
 for namespace in upstream-accounts antigravity-accounts anthropic-accounts; do
     request GET "/v0/management/gateway/$namespace/capabilities" "$management"
     expect_status 200 "$namespace capabilities"

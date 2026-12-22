@@ -106,6 +106,9 @@ cat > "$config_file" <<CONFIG
 host: "${listen_addr}"
 port: ${listen_port}
 auth-dir: "${auth_dir}"
+# Keep discovery offline, including the reviewed Claude 5.6 additions.
+models:
+  catalog: "/usr/local/lib/cliproxy/models.json"
 # No proxy-url: every credential carries its own route, written by the plugin
 # (the global egress included). CPA falls back to its global proxy, and then to
 # a direct connection, when a credential's proxy is missing or unusable; with

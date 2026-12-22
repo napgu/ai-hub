@@ -102,6 +102,19 @@ class CPAPluginDeploymentTests(unittest.TestCase):
         self.assertTrue(self.dockerfile.rstrip().endswith('ENTRYPOINT ["/usr/local/bin/sidecar-entrypoint"]'))
         self.assertIn("USER 10001:10001\nEXPOSE 8317", self.dockerfile)
 
+    def test_offline_claude_additions_match_pricing_and_shipped_catalog(self):
+        additions = json.loads(read(PLUGIN / "cmd/catalog/claude-5-6.json"))
+        prices = json.loads(read(ROOT / "internal/config/data/pricing.json"))["models"]
+        self.assertCountEqual([m["id"] for m in additions], ["claude-opus-5-6", "claude-sonnet-5-6"])
+        for model in additions:
+            self.assertEqual(model["type"], "claude")
+            self.assertEqual(model["context_length"], prices[model["id"]]["max_input_tokens"])
+        self.assertIn("go run ./cmd/catalog < /src/internal/registry/models/models.json > /out/models.json", self.dockerfile)
+        self.assertIn("CPA_E2E_CATALOG=/out/models.json", self.dockerfile)
+        target = "/usr/local/lib/cliproxy/models.json"
+        self.assertIn(f"--chown=0:0 --chmod=0444 /out/models.json {target}", self.dockerfile)
+        self.assertIn(f'models:\n  catalog: "{target}"', self.entrypoint)
+
     def test_plugin_version_is_consistent(self):
         version = self.lock["plugin"]["version"]
         source = read(PLUGIN / "internal" / "gatewayplugin" / "plugin.go")
@@ -202,7 +215,7 @@ class CPAPluginDeploymentTests(unittest.TestCase):
                       "gemini-4-neon-xhigh"):
             self.assertTrue(excluded(model), model)
 
-        # The catalog itself lives in the CPA binary, so the proof is the
+        # The build uses the locked catalog with Claude additions, so the proof is the
         # end-to-end test: it starts CPA with exactly this block, lets the
         # provider report the binary's whole catalog and additional model
         # discoveries, and requires the same reviewed models.

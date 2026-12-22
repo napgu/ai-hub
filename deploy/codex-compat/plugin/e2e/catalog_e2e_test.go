@@ -23,7 +23,7 @@ var discoveredReviewedAntigravityModels = []string{
 
 // TestAntigravityModelCatalog checks that the oauth-excluded-models rule of
 // the deployment confines an Antigravity account to the reviewed models. The
-// catalog is the one this CPA binary embeds, so a CPA upgrade that adds an
+// catalog is the one shipped in the image, so a CPA upgrade that adds an
 // Antigravity model fails here until the model is reviewed or excluded.
 func TestAntigravityModelCatalog(t *testing.T) {
 	h := newHarness(t)
@@ -33,7 +33,7 @@ func TestAntigravityModelCatalog(t *testing.T) {
 	reviewed := append(append([]string{}, embeddedReviewedAntigravityModels...), discoveredReviewedAntigravityModels...)
 	sort.Strings(reviewed)
 
-	// The embedded catalog supplies the initial model definitions.
+	// The local catalog supplies the initial model definitions.
 	status, body := h.management(http.MethodGet, "/v0/management/model-definitions/antigravity", managementKey, "")
 	catalog := modelIDs(t, body)
 	if status != http.StatusOK || len(catalog) == 0 {
@@ -51,12 +51,13 @@ func TestAntigravityModelCatalog(t *testing.T) {
 		t.Fatalf("the catalog has nothing to exclude: %v", catalog)
 	}
 
-	// Google reports the embedded catalog, the discovered models, and
+	// Google reports the local catalog, the discovered models, and
 	// additional models routed through other providers.
 	h.stop()
 	g := h.addAntigravityAccount("g", "0a71a61a00000001")
+	const opus, sonnet = "claude-opus-5-6", "claude-sonnet-5-6"
 	reported := append(append([]string{}, catalog...), discoveredReviewedAntigravityModels...)
-	reported = append(reported, "claude-opus-5-5", model)
+	reported = append(reported, "claude-opus-5-5", opus, sonnet, model)
 	h.provider.mu.Lock()
 	h.provider.discovered = reported
 	h.provider.mu.Unlock()
@@ -92,22 +93,29 @@ func TestAntigravityModelCatalog(t *testing.T) {
 		t.Fatal("CPA did not discover the account's models")
 	}
 
-	// The data plane lists the reviewed models and none of the excluded ones
-	// that no other provider serves.
-	status, body = h.management(http.MethodGet, "/v1/models", internalKey, "")
-	listed := modelIDs(t, body)
-	if status != http.StatusOK {
-		t.Fatalf("model listing: %d %s", status, body)
-	}
+	// CPA loads the local catalog asynchronously and re-registers credentials.
+	// Wait for both the Claude account and the data plane to see the new IDs.
+	claudeModels := []string{shared, opus, sonnet}
+	var listed, claude []string
+	h.eventually("Claude models on the account and /v1/models", func() bool {
+		status, body := h.management(http.MethodGet, "/v0/management/auth-files/models?name="+h.files["c"], managementKey, "")
+		if status != http.StatusOK {
+			return false
+		}
+		claude = modelIDs(t, body)
+		status, body = h.management(http.MethodGet, "/v1/models", internalKey, "")
+		listed = modelIDs(t, body)
+		for _, id := range claudeModels {
+			if !contains(claude, id) || !contains(listed, id) {
+				return false
+			}
+		}
+		return status == http.StatusOK
+	})
 	for _, id := range reviewed {
 		if !contains(listed, id) {
 			t.Fatalf("%s is not listed: %v", id, listed)
 		}
-	}
-	status, body = h.management(http.MethodGet, "/v0/management/auth-files/models?name="+h.files["c"], managementKey, "")
-	claude := modelIDs(t, body)
-	if status != http.StatusOK || !contains(claude, shared) {
-		t.Fatalf("the Claude account's models: %d %s", status, body)
 	}
 	status, body = h.management(http.MethodGet, "/v0/management/auth-files/models?name="+h.files["a"], managementKey, "")
 	codex := modelIDs(t, body)
@@ -121,32 +129,39 @@ func TestAntigravityModelCatalog(t *testing.T) {
 		}
 	}
 
-	// A Claude model the Antigravity catalog also names has only Claude
-	// candidates: the Claude account serves it through the Anthropic callbacks.
-	h.resetObservations()
-	r := h.do(call{path: "/v1/messages", body: `{"model":"` + shared + `","max_tokens":16,"stream":false,"messages":[{"role":"user","content":"hi"}]}`})
-	if r.status != http.StatusOK {
-		t.Fatalf("shared Claude model: %d %s", r.status, r.body)
-	}
-	for _, seen := range h.provider.seen() {
-		if seen.Host == antigravityHost {
-			continue
+	// Even when Google reports these IDs, only the Claude account should
+	// serve them, with the requested ID intact on the upstream request.
+	for _, id := range claudeModels {
+		h.resetObservations()
+		r := h.do(call{path: "/v1/messages", body: `{"model":"` + id + `","max_tokens":16,"stream":false,"messages":[{"role":"user","content":"hi"}]}`})
+		if r.status != http.StatusOK {
+			t.Fatalf("%s returned HTTP %d", id, r.status)
 		}
-		if seen.Host != "api.anthropic.com" || seen.Bearer != c.token {
-			t.Fatalf("the shared Claude model reached %+v", seen)
+		served := false
+		for _, seen := range h.provider.seen() {
+			if seen.Host == antigravityHost && seen.Path == "/v1internal:fetchAvailableModels" {
+				continue
+			}
+			if seen.Host != "api.anthropic.com" || seen.Path != "/v1/messages" || seen.Bearer != c.token || seen.Model != id {
+				t.Fatalf("%s reached the wrong account, endpoint or model (%s%s, %q)", id, seen.Host, seen.Path, seen.Model)
+			}
+			served = true
 		}
-	}
-	h.gateway.mu.Lock()
-	actions, namespaces := append([]string(nil), h.gateway.calls...), append([]string(nil), h.gateway.namespaces...)
-	h.gateway.mu.Unlock()
-	for i, namespace := range namespaces {
-		// Routes are resolved through one endpoint for every provider.
-		if actions[i] != "resolve-egress" && namespace != "anthropic-accounts" {
-			t.Fatalf("allocation used the %s callbacks", namespace)
+		if !served {
+			t.Fatalf("%s never reached the Claude provider", id)
 		}
-	}
-	if reports := h.gateway.reportsFor(r.token); len(reports) == 0 || reports[len(reports)-1].AccountID != c.id {
-		t.Fatalf("attribution %+v", reports)
+		h.gateway.mu.Lock()
+		actions, namespaces := append([]string(nil), h.gateway.calls...), append([]string(nil), h.gateway.namespaces...)
+		h.gateway.mu.Unlock()
+		for i, namespace := range namespaces {
+			// Routes are resolved through one endpoint for every provider.
+			if actions[i] != "resolve-egress" && namespace != "anthropic-accounts" {
+				t.Fatalf("%s allocation used the %s callbacks", id, namespace)
+			}
+		}
+		if reports := h.gateway.reportsFor(r.token); len(reports) == 0 || reports[len(reports)-1].AccountID != c.id {
+			t.Fatalf("%s was not attributed to the Claude account", id)
+		}
 	}
 }
 

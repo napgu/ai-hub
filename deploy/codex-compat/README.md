@@ -16,6 +16,13 @@ under `plugin/`, built as `codex-gateway-v1.0.0.so` against that checkout.
 digest of CPA's embedded model catalog (`internal/registry/models/models.json`)
 and the security module versions, which are applied with `go get`.
 
+After verifying the embedded catalog, the build runs `plugin/cmd/catalog`
+to add the Claude Opus 5.6 and Sonnet 5.6 definitions from a pinned
+[upstream snapshot](https://github.com/router-for-me/models/blob/ebd556c97c03db3d6090f6b75b9124db3e0b6165/models.json#L1177).
+Release definitions take precedence. The tests and the runtime use the same
+read-only file via `models.catalog` with `-local-model`. Remove the supplement
+when the release includes both IDs.
+
 The build verifies the commit, the residual patch digest and the model catalog
 digest, applies the patch without fuzz, runs the residual patch's tests and
 upstream's plugin host tests, then runs the plugin's unit tests, race detector

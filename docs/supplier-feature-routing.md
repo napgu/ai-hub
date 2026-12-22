@@ -73,13 +73,13 @@
 | `503 upstream_feature_unavailable` | 检查所有可用层是否都有规则冲突、停用或缺少支持组合功能的账号。 |
 | `429 upstream_concurrency_exceeded` | 符合规则的账号暂时没有空位，稍后重试。 |
 
-路由只能约束账号选择。项目锁定的 CPA v8.1.27 在 Codex [HTTP](https://github.com/router-for-me/CLIProxyAPI/blob/v8.1.27/internal/runtime/executor/codex_executor_execute.go#L186) 和 [SSE](https://github.com/router-for-me/CLIProxyAPI/blob/v8.1.27/internal/runtime/executor/codex_executor_stream.go#L90) 路径会移除 `previous_response_id`。依赖该字段时请提供完整历史，或使用确认支持续接的直连供应商。
+路由只能约束账号选择。项目锁定的 CPA v8.1.35 在 Codex [HTTP](https://github.com/router-for-me/CLIProxyAPI/blob/v8.1.35/internal/runtime/executor/codex_executor_execute.go#L226) 和 [SSE](https://github.com/router-for-me/CLIProxyAPI/blob/v8.1.35/internal/runtime/executor/codex_executor_stream.go#L103) 路径会移除 `previous_response_id`。依赖该字段时请提供完整历史，或使用确认支持续接的直连供应商。
 
 用量明细和 CSV 的 `route_features`、`route_reason` 显示识别到的固定标签和调度原因。自定义名称、MCP 标签、资源 ID、提示词及媒体不会写进这些字段。规则配置本身会保留管理员填写的精确标识。保存审计只记录版本、策略、匹配方式和项数等信息。
 
 ## 升级与管理接口
 
-升级前备份数据库，按现有流程更新 Gateway，沿用 `SUPPLIERS_ENABLED=true` 和 CPA v8.1.27。迁移 `0071` 为旧供应商添加空规则，`0072` 为用量新增两个默认空字段。旧记录不回填。换 Key 和刷新模型会保留规则。要恢复原调度，可逐个「恢复默认」并保存。关闭供应商开关会同时停用所有 API Key 供应商。若要回滚到不认识新迁移的网关版本，请按[运维手册](operations.md)恢复匹配的数据库备份。
+升级前备份数据库，按现有流程更新 Gateway，沿用 `SUPPLIERS_ENABLED=true` 并使用项目锁定的 CPA 镜像。迁移 `0071` 为旧供应商添加空规则，`0072` 为用量新增两个默认空字段。旧记录不回填。换 Key 和刷新模型会保留规则。要恢复原调度，可逐个「恢复默认」并保存。关闭供应商开关会同时停用所有 API Key 供应商。若要回滚到不认识新迁移的网关版本，请按[运维手册](operations.md)恢复匹配的数据库备份。
 
 Owner 使用前缀 `/admin/cpa/api/{provider}/suppliers`，成员使用 `/admin/me/providers/{provider}/suppliers`。沿用管理会话和原有写入防护。
 

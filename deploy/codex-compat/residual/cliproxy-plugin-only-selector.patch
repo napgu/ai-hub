@@ -113,27 +113,25 @@ index 0000000..452640e
 +	}
 +}
 diff --git a/sdk/cliproxy/service_config.go b/sdk/cliproxy/service_config.go
-index cbda28e..06729ee 100644
+index 8c91a07..6419a93 100644
 --- a/sdk/cliproxy/service_config.go
 +++ b/sdk/cliproxy/service_config.go
-@@ -79,6 +79,8 @@ func normalizedRoutingRuntimeState(cfg *config.Config) routingRuntimeState {
- 		state.strategy = "weighted-round-robin"
- 	case "fill-first", "fillfirst", "ff":
- 		state.strategy = "fill-first"
-+	case coreauth.PluginOnlyStrategy:
+@@ -91,6 +91,8 @@ func normalizedRoutingRuntimeState(cfg *config.Config) routingRuntimeState {
+ 
+ 	if strategy, ok := config.NormalizeRoutingStrategy(cfg.Routing.Strategy); ok {
+ 		state.strategy = strategy
++	} else if strings.EqualFold(strings.TrimSpace(cfg.Routing.Strategy), coreauth.PluginOnlyStrategy) {
 +		state.strategy = coreauth.PluginOnlyStrategy
  	}
  	state.sessionAffinity = cfg.Routing.SessionAffinity
  	if ttl := strings.TrimSpace(cfg.Routing.SessionAffinityTTL); ttl != "" {
-@@ -108,6 +110,11 @@ func newRoutingSelector(state routingRuntimeState) coreauth.Selector {
+@@ -131,6 +133,9 @@ func newRoutingSelectorWithExisting(state routingRuntimeState, existing coreauth
+ 		}
+ 	case "fill-first":
+ 		selector = &coreauth.FillFirstSelector{}
++	case coreauth.PluginOnlyStrategy:
++		// Session affinity must never bypass the scheduler plugin.
++		return coreauth.PluginOnlySelector{}
  	default:
  		selector = &coreauth.RoundRobinSelector{}
  	}
-+	if state.strategy == coreauth.PluginOnlyStrategy {
-+		// Never wrap this selector: session affinity would reuse a binding
-+		// without consulting the scheduler plugin.
-+		return coreauth.PluginOnlySelector{}
-+	}
- 	if state.sessionAffinity {
- 		subagents := state.sessionAffinitySubagents
- 		selector = coreauth.NewSessionAffinitySelectorWithConfig(coreauth.SessionAffinityConfig{

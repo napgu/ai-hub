@@ -282,6 +282,7 @@ const group = (id) => id.startsWith("claude-") ? "Claude" : id.startsWith("gemin
 test("display names use x.x versions and the catalog sorts newest first by tier", () => {
   const ui = dashboard();
   const name = (id) => ui.run(`modelDisplayName(${JSON.stringify(id)})`);
+  assert.deepEqual(["claude-opus-5-6", "claude-sonnet-5-6"].map(name), ["Claude Opus 5.6", "Claude Sonnet 5.6"]);
   assert.deepEqual(["claude-opus-5-5", "claude-haiku-4-5-20251001", "gpt-6-astra", "gpt-6.2-sol", "gpt-5.4-mini", "gemini-3-flash", "gemini-4-neon-xhigh", "opaque-one"].map(name),
     ["Claude Opus 5.5", "Claude Haiku 4.5", "GPT-6.0 Astra", "GPT-6.2 Sol", "GPT-5.4 Mini", "Gemini 3.0 Flash", "Gemini 4.0 Neon XHigh", "opaque-one"]);
   ui.context.ids = pricedModels;
@@ -289,7 +290,8 @@ test("display names use x.x versions and the catalog sorts newest first by tier"
   const byGroup = (brand) => sorted.filter((id) => group(id) === brand);
   assert.deepEqual(byGroup("GPT"), ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna",
     "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.4", "gpt-5.4-mini"]);
-  assert.deepEqual(byGroup("Claude"), ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-fable-5-1", "claude-haiku-4-5-20251001"]);
+  assert.deepEqual(byGroup("Claude"), ["claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
+    "claude-fable-5-2", "claude-fable-5-1", "claude-haiku-4-5-20251001"]);
   assert.deepEqual(byGroup("Gemini"), ["gemini-4-argon", "gemini-4-argon-high", "gemini-3.8-flash-high", "gemini-3.7-flash", "gemini-3.6-flash-high",
     "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.1-pro-low", "gemini-3-flash", "gemini-pro-agent"]);
 });
