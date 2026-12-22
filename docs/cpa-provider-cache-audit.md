@@ -257,3 +257,12 @@ Codex 与 Claude 两行经过实测（真实 CPA 进程，同一个上游账号�
   推理重放键仍包含调用方作用域，有凭证作用域时也包含该作用域。Gemini 并行工具调用的拼接状态
   仅保留在当前响应流中，Claude 的工具别名分配表按请求生成，新增的 gzip 压缩默认关闭。
   未发现新增的跨调用方共享对话状态，缺口 1–4 的缓存键均未变。详见 [v8.1.27 验证记录](cpa-v8.1.27-validation.md)。
+- **v8.1.27 → v8.1.35（2026-12-22）。** 同一范围的 `git grep` 从 313 处增加到 318 处。
+  `internal/cache` 未变。`DeriveID` 改为逐段计算摘要，[仍写入调用方作用域](https://github.com/router-for-me/CLIProxyAPI/blob/v8.1.35/sdk/cliproxy/session/identity.go#L1673-L1681)。
+  Codex Responses 仍优先使用非空的 `prompt_cache_key`，新加的 `CodexHeaderSessionUUID` 仅用于 Chat 和 Claude 格式。
+  Codex 的 [persistent 计时缓存](https://github.com/router-for-me/CLIProxyAPI/blob/v8.1.35/internal/runtime/executor/helps/codex_persistent_turn.go#L25-L58)
+  只保存时间。能从请求头取得会话 ID 时，键包含调用方、会话、模型和截至本轮开始的用户输入等信息的摘要。
+  取不到时，按调用方、模型和首个工具调用 ID 的摘要关联。缺少调用方作用域时不缓存。
+  Claude 和 Codex 各自按刷新令牌合并并发刷新。Gateway 插件负责调度时，CPA [不启用原生会话绑定恢复](https://github.com/router-for-me/CLIProxyAPI/blob/v8.1.35/internal/pluginhost/session_binding_restore.go#L83-L90)。
+  Antigravity 推理重放仍按调用方分区，新增的 Google Ultra 额度缓存对应本部署未接入的 Provider。
+  未发现新增的跨调用方共享对话状态，缺口 1–4 的缓存键均未变。

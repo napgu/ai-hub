@@ -336,12 +336,12 @@ git diff -- deploy/images.sources deploy/images.lock.env
 `latest`。CLIProxyAPI 的构建证明 `deploy/codex-compat/plugin.lock.json` 中的 tag 的 peeled
 commit 正是锁定的 commit，并校验残余补丁和模型目录的 SHA-256，不匹配就会失败。镜像标签同样
 记录在该锁文件中，统一提供 Codex、Antigravity 与 Claude，校验脚本和 CI 使用实际完整标签。
-从 v8.1.22 升级到 v8.1.27 可沿用现有数据库、凭证卷和价格配置。请使用本版本构建的
-`codex-compat` 镜像，确保 CPA 加载[更新后的 Antigravity 排除规则](compatibility-upgrades.md#antigravity-模型限制)。
+从 v8.1.27 升级到 v8.1.35 可沿用现有数据库、凭证卷和价格配置。请使用本版本构建的
+`codex-compat` 镜像，确保加载与新版 CPA 匹配的 `plugin-only` 选择器和 Gateway 插件。
 既有 v8.0.48 目录迁移仍按原流程保留：价格合并须先移除 `gpt-5.5`，数据库迁移
 `0038_cpa_v8_0_48_model_catalog.sql` 必须在镜像切换前完成。
 Codex refresh 结果不确定时不再重试，需重新授权，详见 [CPA v8 操作流程](cpa-v8-cutover.md)。
-本地验证及真实账号验收范围见 [本次验证记录](cpa-v8.1.27-validation.md)。
+本地验证及真实账号验收范围见 [本次验证记录](cpa-v8.1.35-validation.md)。
 2026-10-12 安全更新使用 Go 1.26.9 构建，并将 CPA 的 `golang.org/x/net`
 升级到 `v0.60.0`，修复 `CVE-2026-78669`；关联依赖由 Go 模块版本选择同步更新。
 2026-11-07 安全更新将 CPA 与 mihomo 的 `golang.org/x/net` 升级到 `v0.62.0`（`CVE-2026-78661`），

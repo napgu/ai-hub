@@ -48,7 +48,7 @@ Cloudflare Edge
       │                     身份、配额、审计和 usage 元数据
       │ 内部固定凭证
       ▼
-  CLIProxyAPI v8.1.27 + Gateway 插件
+  CLIProxyAPI v8.1.35 + Gateway 插件
       │ 每个凭证显式出口；无直接互联网路由
       ▼
   Squid 域名白名单出口
@@ -512,7 +512,7 @@ Ultrafast、税费或基础设施成本。Gemini 使用对应 API 家族的 Stan
 
 ### 已验证
 
-以下为既有部署的历史验证。CPA v8.1.27 的验证范围见 [升级验证记录](docs/cpa-v8.1.27-validation.md)。
+以下为既有部署的历史验证。CPA v8.1.35 的验证范围见 [升级验证记录](docs/cpa-v8.1.35-validation.md)。
 
 - `go test ./...`、`go test -race ./...`、`go vet ./...` 和格式检查通过。
 - PostgreSQL 17 真实集成测试已覆盖迁移、配额、usage、日/月聚合、审计和告警，
@@ -646,11 +646,11 @@ connector token 以精确 `0640` 保存为
 
 基础镜像由 [deploy/images.lock.env](deploy/images.lock.env) 中的 manifest digest
 锁定；CLIProxyAPI 的版本、commit、残余补丁和模型目录的 SHA-256 记录在
-[deploy/codex-compat/plugin.lock.json](deploy/codex-compat/plugin.lock.json)（当前为 `v8.1.27` / commit
-`466d4c96b57575601b078317a09e5ee12a142f54`）。镜像构建必须通过残余补丁的无 fuzz 应用、插件单测
+[deploy/codex-compat/plugin.lock.json](deploy/codex-compat/plugin.lock.json)（当前为 `v8.1.35` / commit
+`fb3ba1e15de80ffc2465c635ce82f8e4fe70fe0d`）。镜像构建必须通过残余补丁的无 fuzz 应用、插件单测
 与针对所产出二进制的端到端测试，部署使用 CI 产出的不可变镜像 digest。
 兼容层使用独立的 `CLIPROXY_RUNTIME_IMAGE` 锁定 Debian slim；Gateway 使用 `RUNTIME_IMAGE` 锁定 Alpine。
-此次版本升级的验证状态见 [v8.1.27 验证记录](docs/cpa-v8.1.27-validation.md)。生产切换及真实 OAuth 账号验收
+此次版本升级的验证状态见 [v8.1.35 验证记录](docs/cpa-v8.1.35-validation.md)。生产切换及真实 OAuth 账号验收
 按[运维手册](docs/operations.md#cpa-插件镜像的升级与回退)执行。
 `cpa-upgrade` workflow 每天检查上游新版本，自动改写全部版本锁定点、在提案分支上运行完整 CI 并打开 PR，
 但从不自动合并，见[每日自动提案](docs/compatibility-upgrades.md#每日自动提案)与
@@ -658,7 +658,7 @@ connector token 以精确 `0640` 保存为
 
 部署运行**插件模式**：未修改的 CLIProxyAPI，Gateway 需要的账号分配、身份隔离、
 账号控制和账号独立出口由 `deploy/codex-compat/plugin/` 中的插件实现，源码改动只剩一个
-139 行的残余补丁（插件未选号时拒绝请求），CPA 升级不再需要重基大补丁。上游请求全部由
+137 行的残余补丁（插件未选号时拒绝请求），CPA 升级不再需要重基大补丁。上游请求全部由
 CPA 生成，插件不自行构造供应商请求：额度取自 CPA 对真实请求响应的被动观测，“上游账号”
 页面的凭证操作经 CPA 原生管理接口完成，模型鉴定的探针也是由 CPA 生成的普通请求，
 账号出口失败时不会改走全局出口或直连。凭证只在“上游账号”页面维护。源码补丁镜像、
@@ -734,7 +734,8 @@ Gateway，状态随之更新（见[额度推送验证](docs/upstream-quota-push-
 和[验证记录](docs/upstream-credentials-validation.md)。CPA 不接受命令行登录；任何时刻都不得让
 两个 sidecar 共享同一组 refresh token。
 
-公开模型按 CPA v8.1.27 的已接入 provider 目录和账号发现结果审核，由 Gateway 定价和控制权限。
+公开模型按 CPA v8.1.35 的内置目录和账号发现结果审核，由 Gateway 定价和控制权限。
+部署使用 `-local-model`，重启时不会同步上游在线目录。本版内置目录尚未收录 Claude Opus 5.6。
 Antigravity 默认使用 `gemini-3.8-flash-high`。十个已审 ID 为 `gemini-3-flash`、`gemini-3.1-flash-lite`、`gemini-3.5-flash-lite`、
 `gemini-3.8-flash-high`、`gemini-4-argon-high`、`gemini-3.1-pro-low`、`gemini-3.6-flash-high`、
 `gemini-3.7-flash`、`gemini-4-argon` 和 `gemini-pro-agent`。
@@ -746,7 +747,7 @@ Codex Team、Plus 和 Pro 目录中的 `gpt-6.3-astra` 继续支持 Standard 和
 
 升级须在维护窗口完成数据库迁移及账号验收，不能仅替换镜像标签；价格随镜像内置目录更新。已有 CPA v8 凭据继续复用。
 参见[切换与回滚](docs/cpa-v8-cutover.md)、[模型与价格](docs/cpa-native-models.md)、[上游账号凭据维护](docs/cpa-management.md)和
-[v8.1.27 验证记录](docs/cpa-v8.1.27-validation.md)（[v8.1.22](docs/cpa-v8.1.22-validation.md)、[v8.1.17](docs/cpa-v8.1.17-validation.md)、[v8.1.1](docs/cpa-v8.1.1-validation.md)、[v8.0.77](docs/cpa-v8.0.77-validation.md)、[v8.0.76](docs/cpa-v8.0.76-validation.md)、[v8.0.69](docs/cpa-v8.0.69-validation.md)、[v8.0.59](docs/cpa-v8.0.59-validation.md)、[v8.0.58](docs/cpa-v8.0.58-validation.md)、[v8.0.30](docs/cpa-v8.0.30-validation.md) 保留为历史）。首次 v8 切换的
+[v8.1.35 验证记录](docs/cpa-v8.1.35-validation.md)（[v8.1.27](docs/cpa-v8.1.27-validation.md)、[v8.1.22](docs/cpa-v8.1.22-validation.md)、[v8.1.17](docs/cpa-v8.1.17-validation.md)、[v8.1.1](docs/cpa-v8.1.1-validation.md)、[v8.0.77](docs/cpa-v8.0.77-validation.md)、[v8.0.76](docs/cpa-v8.0.76-validation.md)、[v8.0.69](docs/cpa-v8.0.69-validation.md)、[v8.0.59](docs/cpa-v8.0.59-validation.md)、[v8.0.58](docs/cpa-v8.0.58-validation.md)、[v8.0.30](docs/cpa-v8.0.30-validation.md) 保留为历史）。首次 v8 切换的
 [历史验证记录](docs/cpa-v8-validation.md)仍保留。
 
 ### 5. 初始化 Owner

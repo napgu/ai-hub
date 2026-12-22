@@ -13,7 +13,7 @@ Antigravity。CPA 的版本、提交、残余补丁与模型目录摘要统一�
 `CPA_INTEGRATION`（非 `plugin`）、`ANTIGRAVITY_TRANSPORT`（非 `cpa`）或任何 `ANTIGRAVITY_BRIDGE_*`
 时拒绝启动。旧补丁镜像的设计与历次重基记录保留在 Git 历史以及各 `docs/cpa-v8.0.*-validation.md` 中。
 
-残余补丁只有 139 行：CPA v8 提供了正式的插件接口，同一段时间里（v8.0.48 → v8.0.59）原补丁改到的
+残余补丁共 137 行。CPA v8 提供了正式的插件接口，同一段时间里（v8.0.48 → v8.0.59）原补丁改到的
 127 个上游文件中有 85 个被上游修改，而插件接口只变了 48 行。上游请求全部由 CPA 生成，插件和
 Gateway 不自行构造供应商请求，也不通过补丁改变 CPA 生成请求的方式。
 验证过程见 [CPA 插件迁移验证记录](cpa-plugin-migration-validation.md)，后续步骤见
@@ -126,10 +126,10 @@ Gemini 4 Neon XHigh 在 v8.1.1 加入。v8.1.27 会从账号发现的带档位�
 
 ### Provider 缓存与会话标识
 
-CPA 推导的会话身份包含调用方作用域。v8.1.27 的 Antigravity 推理重放在有上游凭证作用域时
+CPA 推导的会话身份包含调用方作用域。v8.1.35 的 Antigravity 推理重放在有上游凭证作用域时
 也将其纳入缓存键，续传凭证绑定使用调用方与续传令牌作为键。客户端提供的 `prompt_cache_key`
 沿用 CPA 原生传递规则。已知的缓存键缺口与本次升级的核对记录见
-[CPA Provider 缓存键核对](cpa-provider-cache-audit.md) 和 [v8.1.27 验证记录](cpa-v8.1.27-validation.md)。
+[CPA Provider 缓存键核对](cpa-provider-cache-audit.md) 和 [v8.1.35 验证记录](cpa-v8.1.35-validation.md)。
 
 ### 额度查询
 
@@ -284,8 +284,8 @@ Gateway 用与 Owner 查询相同的非自动读数写入额度守卫，并要�
    宿主与账号管理器测试、插件单测与竞态检测、针对所产出二进制的端到端测试。任何一步
    失败都不产生镜像。
 4. 残余补丁应用失败时，说明 `sdk/cliproxy/service_config.go` 中选择策略的那段代码
-   变了，按新代码重新生成补丁并更新锁文件中的 SHA-256。插件编译失败时，说明插件接口
-   的类型变了，按编译错误修改。
+   变了，按新代码重新生成补丁。同步更新锁文件和 Compose 中的补丁 SHA-256 与镜像标签。
+   插件编译失败时，核对插件接口的类型并按编译错误修改。
 5. `TestAntigravityModelCatalog` 失败时，说明 CPA 的 Antigravity 目录变了，按上文
    “Antigravity 模型限制”处理。`TestProviderSessionsAreCallerScoped` 失败时，说明 CPA
    推导会话身份的方式变了。无论是否失败，都按
@@ -376,6 +376,10 @@ Codex 目录新增 `gpt-6.3-astra`，Gateway 增加该模型的 Standard 和 Fas
 
 2026-12-15 升级到 v8.1.27。内置目录的模型 ID 未变。为保持 Antigravity 的十个已审模型范围，
 排除 CPA 根据账号目录额外生成的三个 ID。过程见 [v8.1.27 验证记录](cpa-v8.1.27-validation.md)。
+
+2026-12-22 升级到 v8.1.35。按上游新的策略解析和选择器构造逻辑重新生成了 `plugin-only` 补丁。
+插件使用 schema 16，继续由 Gateway 负责选号。内置模型 ID 和定价未变。
+过程见 [v8.1.35 验证记录](cpa-v8.1.35-validation.md)。
 
 ### 回退
 
