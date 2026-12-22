@@ -457,3 +457,16 @@ test("usage details show recorded feature identifiers and explain strict routing
   assert.match(ui.run('usageFailureAdvice("upstream_resource_conflict", 409, "failed")[0]'), /无法复用/);
   assert.match(ui.run('usageFailureAdvice("invalid_feature_request", 400, "failed")[0]'), /功能参数无效/);
 });
+
+test("Images simulator selects one dedicated endpoint and clears incompatible tool declarations", () => {
+  const ui = dashboard("owner");
+  const select = (key, id) => ui.run(`setSupplierRuleFeature(view, "${key}", "${id}", true)`);
+  ui.run('const view = {simulating:true,request:{features:["responses","input_image","stream"],declared:["image_generation"]}}');
+  select("features", "images_edits");
+  assert.equal(ui.run("view.request.features.join()"), "input_image,stream,images_edits");
+  assert.equal(ui.run("view.request.declared.length"), 0);
+  select("features", "images_generations");
+  assert.equal(ui.run("view.request.features.join()"), "stream,images_generations");
+  select("features", "responses");
+  assert.equal(ui.run("view.request.features.join()"), "stream,responses");
+});

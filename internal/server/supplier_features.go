@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/wsw/codex-gateway/internal/config"
 	"github.com/wsw/codex-gateway/internal/feature"
 	"github.com/wsw/codex-gateway/internal/httpx"
 	gatewayproxy "github.com/wsw/codex-gateway/internal/proxy"
@@ -70,18 +71,23 @@ func featureUnavailable() *gatewayproxy.Failure {
 	return &gatewayproxy.Failure{Status: http.StatusServiceUnavailable, Type: "server_error", Code: "upstream_feature_unavailable", Message: "暂无符合功能路由规则的上游账号"}
 }
 
-// Model discovery describes the Responses endpoint. A supplier reserved
-// exclusively for Alpha Search must not advertise ordinary generation.
+// A supplier reserved exclusively for standalone endpoints must not
+// advertise ordinary Responses models.
 func offersResponses(rule feature.Rule) bool {
 	if slices.Contains(rule.Exclude, "responses") {
 		return false
 	}
 	for _, id := range rule.Only {
-		if id != "responses_compact" && !strings.HasPrefix(id, "alpha_") {
+		if id != "responses_compact" && id != "images_generations" && id != "images_edits" && !strings.HasPrefix(id, "alpha_") {
 			return true
 		}
 	}
 	return len(rule.Only) == 0
+}
+
+func offersImages(rule feature.Rule) bool {
+	return rule.Allows(feature.ImagesFacts("images.generations", false)) ||
+		rule.Allows(feature.ImagesFacts("images.edits", false))
 }
 
 type simulateSupplierInput struct {
@@ -112,7 +118,7 @@ func (in simulateSupplierInput) facts(provider string) (feature.Facts, bool) {
 	f.Expand(provider)
 	switch provider {
 	case store.UpstreamProviderCodex:
-		if !f.Present["alpha_search"] && !f.Present["responses_compact"] {
+		if !f.Present["alpha_search"] && !f.Present["responses_compact"] && f.ImagesEndpoint() == "" {
 			f.Present["responses"] = true
 		}
 	case store.UpstreamProviderAnthropic:
@@ -142,7 +148,8 @@ func (s *Server) simulateSupplierRules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f, ok := in.facts(provider)
-	if !ok || !validModel(in.Model) || in.ID != "" && !validUpstreamAccountID(in.ID) || in.Rule != nil && in.Rule.Validate(provider) != nil {
+	if !ok || !validModel(in.Model) || (f.ImagesEndpoint() != "") != config.IsImageModel(in.Model) ||
+		in.ID != "" && !validUpstreamAccountID(in.ID) || in.Rule != nil && in.Rule.Validate(provider) != nil {
 		invalidSupplierRule(w, r)
 		return
 	}
@@ -187,6 +194,8 @@ func previewSuppliers(model string, f feature.Facts, values []store.ModelSupplie
 			entry.Reason = "模型不在供应商范围内"
 		case v.Rule.Excludes(f):
 			entry.Reason = "命中排除功能"
+		case f.ImagesEndpoint() != "" && !slices.Contains(v.Rule.Only, f.ImagesEndpoint()):
+			entry.Reason = "未在仅接受中选择该 Images 接口"
 		case !v.Rule.Allows(f):
 			entry.Reason = "未命中仅接受的功能"
 		default:

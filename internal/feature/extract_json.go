@@ -87,12 +87,25 @@ func (s *scanner) readValue(first byte, shape string, depth int, stream string) 
 	case '{', '[':
 		return s.compound(first, shape, depth, stream)
 	case '"':
+		// For input images and prompts only inspect presence. A data URL
+		// may be almost as large as the entire request budget.
+		nonempty := false
+		if shape == "imageText" {
+			b, err := s.ReadByte()
+			for b == ' ' && err == nil {
+				b, err = s.ReadByte()
+			}
+			if err != nil || s.UnreadByte() != nil {
+				return value{}, errInvalidRequest
+			}
+			nonempty = b != '"'
+		}
 		word, err := s.readString(shape == "word" || shape == "ref")
 		s.wordBytes += len(word)
 		if err != nil || s.wordBytes > maxWordsPerItem {
 			return value{}, errInvalidRequest
 		}
-		return value{kind: first, word: word}, nil
+		return value{kind: first, word: word, nonempty: nonempty}, nil
 	default:
 		return s.primitive(first)
 	}
@@ -125,7 +138,7 @@ func (s *scanner) compound(first byte, shape string, depth int, stream string) (
 			if ch != '"' {
 				return value{}, errInvalidRequest
 			}
-			key, err = s.readKey(spec != nil)
+			key, err = s.readKey(spec != nil, shape == "images" || shape == "imageRef")
 			if err != nil {
 				return value{}, err
 			}
@@ -139,6 +152,9 @@ func (s *scanner) compound(first byte, shape string, depth int, stream string) (
 			}
 			ch, err = s.next()
 			if err != nil {
+				return value{}, errInvalidRequest
+			}
+			if child == "[]imageRef" && ch != '[' {
 				return value{}, errInvalidRequest
 			}
 		}
@@ -184,7 +200,7 @@ func (s *scanner) compound(first byte, shape string, depth int, stream string) (
 	}
 }
 
-func (s *scanner) readKey(capture bool) (string, error) {
+func (s *scanner) readKey(capture, exact bool) (string, error) {
 	key, err := s.readString(capture)
 	if err != nil {
 		return "", err
@@ -194,7 +210,11 @@ func (s *scanner) readKey(capture bool) (string, error) {
 	}
 	// Match Go's case folding of ASCII field names, including Unicode long s.
 	// Escapes are decoded before checking for duplicate routing fields.
-	return strings.ReplaceAll(strings.ToLower(key), "ſ", "s"), nil
+	folded := strings.ReplaceAll(strings.ToLower(key), "ſ", "s")
+	if exact && key != folded {
+		return "", errInvalidRequest
+	}
+	return folded, nil
 }
 
 // Validate booleans, null and numbers without allocating a slice proportional

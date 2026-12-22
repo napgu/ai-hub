@@ -132,7 +132,7 @@ func TestAlphaSearchSupplierSessions(t *testing.T) {
 	}
 }
 
-func TestAlphaSearchSupplierRetryPolicy(t *testing.T) {
+func TestPerRequestSupplierRetryPolicy(t *testing.T) {
 	for _, tc := range []struct {
 		status int
 		code   string
@@ -154,8 +154,10 @@ func TestAlphaSearchSupplierRetryPolicy(t *testing.T) {
 	} {
 		result := gatewayproxy.Result{StatusCode: tc.status, UpstreamAccountID: "0123456789abcdef"}
 		failure := &gatewayproxy.Failure{Status: http.StatusBadGateway, Code: tc.code}
-		if mixedRetryable(gatewayproxy.AlphaSearchPath, result, failure) != tc.retry {
-			t.Errorf("unexpected retry policy for HTTP %d, %s", tc.status, tc.code)
+		for _, path := range []string{gatewayproxy.AlphaSearchPath, gatewayproxy.ImagesGenerationsPath, gatewayproxy.ImagesEditsPath} {
+			if mixedRetryable(path, result, failure) != tc.retry {
+				t.Errorf("unexpected retry policy for %s HTTP %d, %s", path, tc.status, tc.code)
+			}
 		}
 	}
 }

@@ -6,11 +6,11 @@ Owner 在“上游账号”页面选择协议标签页，点击“添加 API Key
 
 | 账号池 | 供应商接口 |
 |---|---|
-| Codex | `/v1/models`、`/v1/responses`、`/v1/responses/compact`、`/v1/alpha/search` |
+| Codex | `/v1/models`、`/v1/responses`、`/v1/responses/compact`、`/v1/alpha/search`、`/v1/images/generations`、`/v1/images/edits` |
 | Claude | `/v1/models`、`/v1/messages`、`/v1/messages/count_tokens` |
 | Gemini | `/v1beta/models`、`/v1beta/models/{model}:generateContent` 或 `:streamGenerateContent` |
 
-Base URL 可包含供应商的路径前缀，例如 `https://api.example.com/compatible/v1`。同一供应商仅用于相应原生协议，不参与跨协议转换或 WebSocket。Codex API Key 供应商可承接 `/v1/responses/compact`，但每家供应商的实现支持范围不同，管理员须在功能路由的「仅接受」中显式选择「Responses 上下文压缩」。选择「Responses 对话」会让供应商接收普通 Responses 请求；如果规则还选择其他普通 Responses 功能，则符合那些功能的请求也按现有规则参与。未显式选择 compact 的供应商继续不参与该接口，严格分流仍按原规则执行。供应商明确以 404、405 或 501 表示不支持接口时，网关会在响应开始前尝试下一可用账号；严格分流不允许官方账号兜底。超时等结果不确定时不会重试。压缩请求会把完整上下文发给被选中的供应商。`/v1/models` 只从 Codex 供应商追加普通 Responses 可用的模型，只有 compact 能力的供应商不会单独增补模型；列表仍按用户和 API Key 权限过滤。
+Base URL 可包含供应商的路径前缀，例如 `https://api.example.com/compatible/v1`。同一供应商仅用于相应原生协议，不参与跨协议转换或 WebSocket。Codex API Key 供应商可承接 `/v1/responses/compact`，但每家供应商的实现支持范围不同，管理员须在功能路由的「仅接受」中显式选择「Responses 上下文压缩」。选择「Responses 对话」会让供应商接收普通 Responses 请求；如果规则还选择其他普通 Responses 功能，则符合那些功能的请求也按现有规则参与。未显式选择 compact 的供应商继续不参与该接口，严格分流仍按原规则执行。供应商明确以 404、405 或 501 表示不支持接口时，网关会在响应开始前尝试下一可用账号；严格分流不允许官方账号兜底。超时等结果不确定时不会重试。压缩请求会把完整上下文发给被选中的供应商。`/v1/models` 可从 Codex 供应商追加普通 Responses 或已明确开启的 Images 模型，只有 compact 能力的供应商不会单独增补模型；列表仍按用户和 API Key 权限过滤。
 
 供应商与官方账号共用账单、权限、分组、权重、并发限制和出口绑定。Key 加密保存，换 Key 保留账号索引；删除先停用、等待进行中的请求，然后删除凭据和出口绑定，保留历史账单和权限记录。API Key 供应商没有官方订阅额度查询。并发、短期会话与冷却状态由单个 Gateway 实例维护；不要以多副本部署此功能。
 
@@ -19,6 +19,15 @@ Gateway 核验并转发供应商请求，不向 CPA 传送供应商 URL 或凭�
 ## 按功能分流
 
 在「上游账号」或「我的供应商」打开 API Key 供应商的「功能路由」，可设置「仅接受」和「排除」规则，预览哪些账号会接收请求。详见[音视频和独立搜索分流示例](supplier-feature-routing.md)。
+
+## Images 图片生成与编辑
+
+1. 在 Codex 标签页添加或刷新供应商，确认模型列表包含目标 GPT Image 模型，必要时手动选择。
+2. 打开「功能路由」，在「仅接受」中分别勾选文生图 `images_generations` 和图片编辑 `images_edits`。两项独立生效。空规则、普通图片输入、Responses 工具 `image_generation` 均不会启用这两条路由。若同一供应商还要接普通对话，请同时勾选 `responses`。
+3. 在模拟器选择对应图片模型和接口，验证「共同调度」「严格分流」或「允许官方账号兜底」的结果。实际调用时仍检查授权、资金层、并发和账号状态。
+
+被选中的供应商能看到提示词、参考图和遮罩。请仅向可信服务开放图片编辑。网关使用该供应商的 Key，支持手动配置的本站 Key，不使用免填 Key 的“使用自己的额度”回环。网关按成功请求计一次，默认 0.05 美元，上游费用以供应商的约定为准。
+未发送请求或上游明确拒绝时才允许按策略换号。超时、断连、无效图片结果、结果不明的 5xx 和已开始输出的请求不会重新发送。
 
 ## Codex 联网搜索
 

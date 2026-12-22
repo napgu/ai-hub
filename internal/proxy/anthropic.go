@@ -382,45 +382,58 @@ func anthropicServiceTier(fields map[string]json.RawMessage) string {
 // Preserve bytes (including event names, comments, ping and unknown events)
 // while examining only the minimal data needed for settlement.
 func readAnthropicEvents(r io.Reader, emit func(raw, data []byte) error) error {
-	scanner := bufio.NewScanner(r)
-	scanner.Split(scanAnthropicLine)
-	scanner.Buffer(make([]byte, 4096), maxSSEEventBytes)
-	var frame, data bytes.Buffer
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		if frame.Len()+len(line) > maxSSEEventBytes {
-			return errors.New("Anthropic event too large")
-		}
-		frame.Write(line)
-		trimmed := bytes.TrimRight(line, "\r\n")
-		if len(trimmed) == 0 {
-			if err := emit(frame.Bytes(), bytes.TrimSuffix(data.Bytes(), []byte("\n"))); err != nil {
-				return err
-			}
-			frame.Reset()
-			data.Reset()
-		} else if bytes.HasPrefix(trimmed, []byte("data:")) {
-			value := bytes.TrimPrefix(trimmed, []byte("data:"))
-			value = bytes.TrimPrefix(value, []byte(" "))
-			data.Write(value)
-			data.WriteByte('\n')
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return err
-	}
-	if frame.Len() != 0 {
-		return errors.New("truncated Anthropic event")
-	}
-	return nil
+	return readBoundedEvents(r, maxSSEEventBytes, emit)
 }
 
-func scanAnthropicLine(data []byte, atEOF bool) (int, []byte, error) {
-	if i := bytes.IndexByte(data, '\n'); i >= 0 {
-		return i + 1, data[:i+1], nil
+func readBoundedEvents(r io.Reader, limit int, emit func(raw, data []byte) error) error {
+	// A data line can span many reads. Accumulate directly in the frame so
+	// large images don't need a separate line-sized scanner buffer.
+	reader := bufio.NewReaderSize(r, 32<<10)
+	var frame bytes.Buffer
+	lineStart := 0
+	for {
+		part, err := reader.ReadSlice('\n')
+		if frame.Len()+len(part) > limit {
+			return errors.New("SSE event too large")
+		}
+		frame.Write(part)
+		switch err {
+		case bufio.ErrBufferFull:
+			continue
+		case io.EOF:
+			if frame.Len() != 0 {
+				return errors.New("truncated SSE event")
+			}
+			return nil
+		case nil:
+			if len(bytes.TrimRight(frame.Bytes()[lineStart:], "\r\n")) == 0 {
+				if err := emit(frame.Bytes(), eventPayload(frame.Bytes())); err != nil {
+					return err
+				}
+				frame.Reset()
+			}
+			lineStart = frame.Len()
+		default:
+			return err
+		}
 	}
-	if atEOF && len(data) > 0 {
-		return len(data), data, nil
+}
+
+// The usual single data line can be inspected directly inside the raw
+// frame. Only multi-line events require a second buffer to join the values.
+func eventPayload(frame []byte) []byte {
+	var data []byte
+	for line := range bytes.Lines(frame) {
+		value, ok := bytes.CutPrefix(line, []byte("data:"))
+		if !ok {
+			continue
+		}
+		value = bytes.TrimPrefix(bytes.TrimRight(value, "\r\n"), []byte(" "))
+		if data == nil {
+			data = value[:len(value):len(value)]
+		} else {
+			data = append(append(data, '\n'), value...)
+		}
 	}
-	return 0, nil, nil
+	return data
 }

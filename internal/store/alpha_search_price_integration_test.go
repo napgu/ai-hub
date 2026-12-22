@@ -40,7 +40,7 @@ func TestAlphaSearchPricePostgresIntegration(t *testing.T) {
 		t.Fatalf("price change = %+v, %v", changed, err)
 	}
 	snapshot := func(tx *sql.Tx) error {
-		price, err := snapshotAlphaSearchPriceTx(ctx, tx)
+		price, err := alphaSearchSetting.snapshot(ctx, tx)
 		if err == nil && price != changed.USDPerRequest {
 			t.Fatalf("snapshot = %q, want %q", price, changed.USDPerRequest)
 		}

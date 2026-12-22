@@ -537,13 +537,16 @@ func (c *Client) ForwardWithOptions(ctx context.Context, w http.ResponseWriter, 
 		return Result{}, &Failure{Status: http.StatusNotFound, Type: "invalid_request_error", Code: "unsupported_endpoint", Message: "不支持的接口"}
 	}
 	search := upstreamPath == AlphaSearchPath
-	if search {
+	images := IsImagesPath(upstreamPath)
+	if search || images {
 		if c.AccountProvider() != "codex" {
 			return Result{}, unsupportedAdapterRoute()
 		}
 		if options.UserID == "" || options.AffinityScope == "" || c.ledger == nil {
-			return Result{}, protocolFailure(errors.New("missing Alpha Search dispatch identity"))
+			return Result{}, protocolFailure(errors.New("missing Codex dispatch identity"))
 		}
+	}
+	if search {
 		// The plugin's fallback slot lifetime must outlive the whole dispatch.
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, AlphaSearchTimeout)
@@ -580,9 +583,16 @@ func (c *Client) ForwardWithOptions(ctx context.Context, w http.ResponseWriter, 
 		return Result{}, protocolFailure(err)
 	}
 	outgoing.ContentLength = incoming.ContentLength
-	if search {
+	client := c.http
+	switch {
+	case images:
+		if !setImagesHeaders(outgoing.Header, incoming.Header, upstreamPath) {
+			return Result{}, unsupportedAdapterRoute()
+		}
+		client = singleDispatchClient(client)
+	case search:
 		setAlphaSearchHeaders(outgoing.Header, incoming.Header)
-	} else {
+	default:
 		c.copyAllowedHeaders(outgoing.Header, incoming.Header)
 	}
 	outgoing.Header.Set("Authorization", "Bearer "+c.token)
@@ -617,14 +627,18 @@ func (c *Client) ForwardWithOptions(ctx context.Context, w http.ResponseWriter, 
 		defer c.completeAlphaSearch(ctx, opened.token)
 	}
 
-	response, err := c.http.Do(outgoing)
+	response, err := client.Do(outgoing)
 	if err != nil {
 		var result Result
-		if search {
+		if search || images {
 			opened.apply(&result)
 			result.CompletedAt = time.Now()
 		}
-		return result, c.transportFailure(ctx, err)
+		failure := c.transportFailure(ctx, err)
+		if images {
+			failure.Cause = nil
+		}
+		return result, failure
 	}
 	defer response.Body.Close()
 
@@ -633,16 +647,31 @@ func (c *Client) ForwardWithOptions(ctx context.Context, w http.ResponseWriter, 
 		ContentType:       response.Header.Get("Content-Type"),
 		UpstreamRequestID: firstHeader(response.Header, "X-Request-Id", "Openai-Request-Id"),
 	}
-	opened.apply(&result)
-	notifyUpstreamAccount(options, result.UpstreamAccountID)
-	notifyConversation(options, result.ConversationHash)
+	observe := func(current *Result) {
+		account, conversation := current.UpstreamAccountID, current.ConversationHash
+		opened.apply(current)
+		if current.UpstreamAccountID != account {
+			notifyUpstreamAccount(options, current.UpstreamAccountID)
+		}
+		if current.ConversationHash != conversation {
+			notifyConversation(options, current.ConversationHash)
+		}
+	}
+	observe(&result)
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		failure := opened.failure(sanitizeUpstreamFailure(response), parseRetryAfter(response.Header.Get("Retry-After")))
+		sanitize := sanitizeUpstreamFailure
+		if images {
+			sanitize = sanitizeImagesFailure
+		}
+		failure := opened.failure(sanitize(response), parseRetryAfter(response.Header.Get("Retry-After")))
 		result.CompletedAt = time.Now()
 		return result, failure
 	}
 	if c.antigravity {
 		return c.forwardNativeResponses(ctx, w, response, nativeModel, nativeTools, result)
+	}
+	if images {
+		return forwardImagesResponse(ctx, w, response, result, upstreamPath, observe)
 	}
 	if search {
 		return forwardAlphaSearchResponse(ctx, w, response, result)
@@ -680,7 +709,7 @@ func allowedPath(method, path string) bool {
 	if method == http.MethodGet && path == "/v1/models" {
 		return true
 	}
-	if method == http.MethodPost && (path == "/v1/responses" || path == "/v1/responses/compact" || path == AlphaSearchPath) {
+	if method == http.MethodPost && (path == "/v1/responses" || path == "/v1/responses/compact" || path == AlphaSearchPath || IsImagesPath(path)) {
 		return true
 	}
 	return false

@@ -117,6 +117,8 @@ sidecar，不进入数据库或备份。
 - `POST /v1/responses`
 - `POST /v1/responses/compact`
 - `POST /v1/alpha/search`（Codex 独立联网搜索，非流式 JSON）
+- `POST /v1/images/generations`（文生图，JSON 请求）
+- `POST /v1/images/edits`（图片编辑，JSON 或 multipart 文件上传）
 - `GET /v1/models`
 - `POST /v1beta/models/{model}:generateContent`
 - `POST /v1beta/models/{model}:streamGenerateContent?alt=sse`
@@ -153,7 +155,8 @@ API Key 模型限制、价格、计费方式、扣费来源和上游账号池都
 使用记录同时保留客户端请求的模型和实际模型，控制台显示为“请求模型 → 实际模型”。
 响应不改写，客户端看到的是目标模型。路由只跳转一次，目标不能再是另一条规则的原模型。
 `/v1/messages` 只能路由到 Claude 模型（CPA 对原生 Messages 固定使用 Claude
-执行器）。`/v1/responses/compact` 和 `/v1/alpha/search` 只能路由到 Codex 模型。经 `/v1/responses` 路由到 Claude
+执行器）。两个 Images 接口只接受 GPT Image 模型。图片模型不能作为 Responses、Compact 或独立搜索的目标。
+`/v1/responses/compact` 和 `/v1/alpha/search` 只能路由到 Codex 模型。经 `/v1/responses` 路由到 Claude
 模型还需要 Owner 开启模型协议转换。不兼容时在转发和扣费前返回
 `400 model_route_incompatible`；Gemini 原生接口的模型在 URL 路径中，不参与路由；
 `/v1/models` 不列出路由别名。路由查询失败时返回 `503 model_route_unavailable`，
@@ -216,6 +219,10 @@ CSV 使用最近一次成功查询的条件，在下载时重新读取，期间�
 ### 额度与订阅计费
 
 一般 Responses、compact 和 Gemini 原生生成请求都需要可用的 USD 额度；`GET /v1/models` 不计费。
+
+**图片生成和编辑共用一个单价，默认每次 0.05 美元。** Owner 可在「模型定价 → Images 图片生成与编辑」调整单价，填 0 可免费使用。每次成功请求只计一次，多张图片、遮罩和流式预览不额外计费。失败、取消或未返回有效图片时不收取图片费用。单价按请求准入时的快照结算，调价不影响在途请求。模型倍率不参与计算，资金来源、账号权限、自用和官方订阅渠道倍率沿用现有规则。上游报告的 Token 计入用量和配额，不用于计算图片价格。Responses 的 `image_generation` 工具延续原有计费方式。
+
+升级时 Gateway 自动执行迁移 `0078`，启动时将 GPT Image 模型同步到「模型权限」。新增模型按现有规则默认启用，受 API Key 白名单、用户权限、GPT 全系或具体模型的资金范围限制。使用有图片权限的 Codex OAuth 账号，或在 Codex 供应商「功能路由 → 仅接受」勾选所需的图片接口。详见[图片调用示例](docs/client-config.md#images-图片生成与编辑)和[供应商接入](docs/model-suppliers.md#images-图片生成与编辑)。
 
 **Codex 联网搜索按成功的 HTTP 请求计价，默认 0 USD/次。** Owner 可在“模型定价 → Alpha Search 联网搜索”
 填写单价和操作原因。单价允许为 0，最多 12 位小数，保存后只对新请求生效。一次请求含多个搜索操作
@@ -444,7 +451,7 @@ Owner 可在「管理 → 站点设置」顶部点击「关闭网关服务」，
 在可见时每 10 秒检查一次，切回标签页时也会刷新。
 
 - 关闭期间，所有用户（包括 Owner）的模型列表、Responses、Compact、Messages、Token 计数、
-  Gemini 和 Alpha Search 请求均返回 HTTP 503，无需重试授权。网关不转发这些请求，也不占用配额或扣费。
+  Gemini、Images 和 Alpha Search 请求均返回 HTTP 503，无需重试授权。网关不转发这些请求，也不占用配额或扣费。
   依赖上游模型列表的供应商验证与刷新、模型鉴别的新探测也暂停。已经开始的请求可继续完成和结算。
 - 登录、控制台管理、健康检查和内部结算回调保持可用。在同一处点击「恢复网关服务」即可重新接收请求。
   如已启用敏感操作二次验证，切换前需通过验证。每次切换写入 `gateway.requests_enabled_changed` 审计事件。
@@ -482,11 +489,11 @@ Owner 在“站点设置”页编辑两张卡片，均默认关闭。交流群�
   余下 $3 由余额支付。原价统计为 $2.50，实际扣款为 $7。自用请求只计原价，实扣为零。
 
 全员汇总按实际扣款降序，用户占比仍按 Token 计算。人民币金额按报表固定汇率分别换算。
-按次结算的 Alpha Search 计入请求次数和费用，服务层与上下文档位仅统计具有相应字段的流水。
+按次结算的 Images 和 Alpha Search 计入请求次数和费用，服务层与上下文档位仅统计具有相应字段的流水。
 兼容字段 `estimated_usd` 与 `actual_cost_usd` 相同，等于实扣、未覆盖和自用计费成本之和。
 
 这些数值不代表供应商实际账单：上游使用 ChatGPT Plus/Pro OAuth 或 Antigravity
-订阅，内部零价、独立搜索单价和保守兜底属于本地策略。报表不包含订阅费、其他工具、区域、Batch、
+订阅，内部零价、图片单价、独立搜索单价和保守兜底属于本地策略。报表不包含订阅费、其他工具、区域、Batch、
 Ultrafast、税费或基础设施成本。Gemini 使用对应 API 家族的 Standard 等价价格，
 账单模式为 `gemini_api_token_equivalent`。修改价格目录不会改变历史 ledger 金额。
 

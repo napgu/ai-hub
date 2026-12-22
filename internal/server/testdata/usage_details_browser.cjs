@@ -50,6 +50,8 @@ async function main() {
       return send({summary: {requests: 503, tokens: 50000, original_cost_usd: "0.005", charged_usd: "0.010001"}, requests: [
         row, {...row, Model: "example-model", ErrorCode: "cgk_v1_secret", RequestID: "private-secret", HTTPStatus: 502},
         {...row, State: "degraded", HTTPStatus: 200, ErrorCode: null, RequestedModel: "gpt-original"},
+        ...["images.generations", "images.edits"].map(Endpoint => ({...row, Endpoint, Model: "gpt-image-2", State: "completed",
+          HTTPStatus: 200, ErrorCode: null, original_cost_usd: "0.05", charged_usd: "0.05"})),
         {...row, State: "completed", HTTPStatus: 200, ErrorCode: null, Endpoint: "alpha.search", original_cost_usd: "0.005", charged_usd: "0.010001"},
       ]});
     });
@@ -76,6 +78,11 @@ async function main() {
     assert.match(await filter.innerText(), /最多导出最近 500 条/);
     assert.doesNotMatch(await rows.textContent(), /cgk_v1|private|secret/);
     assert.match(await rows.textContent(), /Alpha Search 联网搜索/);
+    for (const label of ["Images 文生图 · 按次", "Images 图片编辑 · 按次"]) {
+      const image = rows.locator("tr").filter({hasText: label});
+      assert.match(await image.textContent(), /gpt-image-2/);
+      assert.match(await image.locator(".usage-cost-details").first().textContent(), /原价 US\$0\.05实际扣款 US\$0\.05/);
+    }
     assert.equal(await rows.locator(".usage-help").count(), 2);
     assert.equal(await page.locator("#usage-original-usd").textContent(), "US$0.005");
     assert.equal(await page.locator("#usage-charged-usd").textContent(), "≈US$0.01");

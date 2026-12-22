@@ -22,6 +22,8 @@ var catalogs = map[string][]Definition{
 		{"responses", "Responses 对话", "接口", false},
 		{"responses_compact", "Responses 上下文压缩", "接口", false},
 		{"alpha_search", "Alpha Search 独立联网搜索", "接口", false},
+		{"images_generations", "Images 文生图", "接口", false},
+		{"images_edits", "Images 图片编辑", "接口", false},
 
 		{"input_text", "文本输入", "输入", false},
 		{"input_image", "图片输入", "输入", false},
@@ -36,7 +38,7 @@ var catalogs = map[string][]Definition{
 		{"web_search", "网页搜索（含预览版）", "工具", true},
 		{"web_search_preview", "网页搜索预览版", "工具", true},
 		{"file_search", "文件搜索", "工具", true},
-		{"image_generation", "图片生成", "工具", true},
+		{"image_generation", "Responses 图片生成工具", "工具", true},
 		{"code_interpreter", "代码解释器", "工具", true},
 		{"computer", "计算机操作", "工具", true},
 		{"computer_use_preview", "计算机操作预览版", "工具", true},

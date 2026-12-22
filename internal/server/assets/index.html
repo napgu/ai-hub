@@ -448,7 +448,7 @@
                 <div class="model-routes-head">
                   <div>
                     <h3 id="model-routes-title">模型路由</h3>
-                    <p>把客户端请求的模型转到另一个模型，适用于你所有的 API Key。权限、Key 模型限制和 Token 计费都按目标模型判断，协议转换由 CPA 完成。Messages 接口只能路由到 Claude 模型。<code>/v1/responses/compact</code> 和按次计费的 <code>/v1/alpha/search</code> 只能路由到 Codex 模型。</p>
+                    <p>把客户端请求的模型转到另一个模型，适用于你所有的 API Key。权限、Key 模型限制和计费都按目标模型判断，协议转换由 CPA 完成。Messages 接口只能路由到 Claude 模型。Images 接口只能路由到 GPT Image 模型。<code>/v1/responses/compact</code> 和按次计费的 <code>/v1/alpha/search</code> 只能路由到 Codex 模型。</p>
                   </div>
                   <button id="model-route-add" type="button" class="secondary">添加规则</button>
                 </div>
@@ -1202,7 +1202,7 @@ cli_auth_credentials_store = "file"</code></pre>
 
           <section class="view owner-only hidden" data-section="model-pricing" aria-labelledby="model-prices-title">
             <div class="section-head">
-              <div><p class="eyebrow">OWNER · MODEL PRICES</p><h2 id="model-prices-title">模型定价</h2><p>管理联网搜索的每次调用价格和各模型的 Token 单价。</p></div>
+              <div><p class="eyebrow">OWNER · MODEL PRICES</p><h2 id="model-prices-title">模型定价</h2><p>管理图片生成、图片编辑和联网搜索的按次价格，以及各模型的 Token 单价。</p></div>
               <button id="model-prices-refresh" type="button" class="secondary">刷新价格</button>
             </div>
             <p class="callout" role="note"><strong>仅影响新请求。</strong>价格保存后立即生效，并跨重启、部署保留。进行中的请求和历史账单使用原价格快照。</p>
@@ -1218,6 +1218,22 @@ cli_auth_credentials_store = "file"</code></pre>
                   <label>操作原因（必填）<input name="reason" type="text" maxlength="500" placeholder="说明此次调价的原因" required disabled></label>
                   <button id="alpha-search-price-save" type="submit" disabled>保存搜索单价</button>
                   <button id="alpha-search-price-reload" type="button" class="secondary hidden">丢弃草稿并重新加载</button>
+                </div>
+                <p class="form-message hidden" role="status" aria-live="polite"></p>
+              </form>
+            </article>
+            <article class="panel" aria-labelledby="images-price-title">
+              <header class="model-price-heading">
+                <h3 id="images-price-title">Images 图片生成与编辑</h3>
+                <span id="images-price-status" class="badge">未加载</span>
+              </header>
+              <p class="model-price-meta"><code>/v1/images/generations</code> 和 <code>/v1/images/edits</code> 共用单价，默认每次 0.05 美元。成功出图才计费，一次返回多张也只计一次。设为 0 表示免费。图片单价不乘模型倍率，官方订阅仍按渠道倍率扣减。Responses 中的图片生成工具沿用原计费规则。</p>
+              <form id="images-price-form" autocomplete="off">
+                <div class="model-price-actions">
+                  <label>图片单价（USD / 次）<input name="usd_per_request" type="text" inputmode="decimal" maxlength="31" required disabled></label>
+                  <label>操作原因（必填）<input name="reason" type="text" maxlength="500" placeholder="说明此次调价的原因" required disabled></label>
+                  <button id="images-price-save" type="submit" disabled>保存图片单价</button>
+                  <button id="images-price-reload" type="button" class="secondary hidden">丢弃草稿并重新加载</button>
                 </div>
                 <p class="form-message hidden" role="status" aria-live="polite"></p>
               </form>
@@ -2295,7 +2311,7 @@ cli_auth_credentials_store = "file"</code></pre>
     </header>
     <fieldset id="supplier-rule-fields" class="hidden" aria-label="功能选择">
       <div id="supplier-rule-editor">
-        <p>勾选「仅接受」后，请求须命中其中至少一项。命中任一「排除」项时，跳过此供应商。全部留空则不限制。</p>
+        <p>勾选「仅接受」后，请求须命中其中至少一项。命中任一「排除」项时，跳过此供应商。Codex 供应商要接收 Images 文生图、图片编辑或上下文压缩请求，须在「仅接受」中分别勾选对应接口。</p>
         <div class="supplier-rule-options">
           <label>工具匹配方式<select id="supplier-rule-match"><option value="declared">含工具声明</option><option value="used">忽略仅声明的工具</option></select></label>
           <label>命中「仅接受」时<select id="supplier-rule-policy"><option value="mixed">与其他账号共同调度</option><option value="strict">严格分流</option><option value="fallback">允许官方账号兜底</option></select></label>
@@ -2312,7 +2328,7 @@ cli_auth_credentials_store = "file"</code></pre>
         </details>
       </div>
       <div id="supplier-rule-simulator" class="hidden">
-        <p>用当前草稿和其他供应商已保存的规则模拟筛选，不调用上游，不产生费用。每次可选一个接口，留空时自动推断。新供应商按支持所选模型预估。</p>
+        <p>用当前草稿和其他供应商已保存的规则模拟筛选，不调用上游，不产生费用。每次可选一个接口，留空时自动推断。新供应商按支持所选模型预估。模拟 Images 时，请选择 GPT Image 模型和对应的图片接口。</p>
         <label>目标模型<select id="supplier-rule-model"></select></label>
         <div id="supplier-rule-results" aria-live="polite"></div>
       </div>

@@ -30,14 +30,16 @@ func TestGatewayMaintenancePostgresIntegration(t *testing.T) {
 	for _, path := range []string{"/healthz", "/readyz", "/admin/usage/global"} {
 		f.send(t, "GET", path, nil, f.cookie, 200)
 	}
-	search := func() *httptest.ResponseRecorder {
-		r := httptest.NewRequest("POST", "/v1/alpha/search", strings.NewReader(`{"model":"`+searchTestDeniedModel+`"}`))
+	post := func(path string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", path, strings.NewReader(`{"model":"`+searchTestDeniedModel+`"}`))
 		r.Header.Set("Authorization", "Bearer "+f.token)
 		r.Header.Set("Content-Type", "application/json")
 		return serveSite(f.s, r)
 	}
-	if w := search(); w.Code != 503 || !strings.Contains(w.Body.String(), "gateway_maintenance") {
-		t.Fatalf("disabled: %d %s", w.Code, w.Body)
+	for _, path := range []string{"/v1/alpha/search", "/v1/images/generations", "/v1/images/edits"} {
+		if w := post(path); w.Code != 503 || !strings.Contains(w.Body.String(), "gateway_maintenance") {
+			t.Fatalf("disabled %s: %d %s", path, w.Code, w.Body)
+		}
 	}
 	var untouched bool
 	if err := f.s.store.DB().QueryRowContext(t.Context(), `SELECT
@@ -49,7 +51,7 @@ func TestGatewayMaintenancePostgresIntegration(t *testing.T) {
 	f.send(t, "PUT", settings, map[string]any{"enabled": true, "revision": 2}, f.cookie, 200)
 	assertStatus(true)
 	// A legitimate key again reaches normal authorization, with no upstream required.
-	if w := search(); w.Code != 403 || !strings.Contains(w.Body.String(), "model_not_allowed") {
+	if w := post("/v1/alpha/search"); w.Code != 403 || !strings.Contains(w.Body.String(), "model_not_allowed") {
 		t.Fatalf("reopened: %d %s", w.Code, w.Body)
 	}
 }

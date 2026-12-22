@@ -154,8 +154,10 @@ let modelPriceDrafts = new Map();
 let modelPriceSequence = 0;
 let modelPriceOperation = null;
 let modelPriceLoading = false;
-let alphaSearchPrice = null;
-let alphaSearchPriceBusy = false;
+const requestPrices = {
+  search: {id: "alpha-search-price", label: "搜索单价", price: null, busy: false},
+  images: {id: "images-price", label: "图片单价", price: null, busy: false},
+};
 let billingLedgerOffset = 0;
 let billingLedgerNextOffset = 0;
 let billingRequestSequence = 0;
@@ -4700,6 +4702,7 @@ function billingTypeLabel(type) {
     model_multiplier: "模型倍率调整",
     model_price: "模型基础定价调整",
     alpha_search_price: "联网搜索单价调整",
+    images_price: "图片单价调整",
     channel_write: "渠道配置变更",
     subscription_set: "订阅重开",
     subscription_purchase: "购买订阅",
@@ -4845,9 +4848,9 @@ function renderBillingLedger(detail) {
         description.append(element("small", {text: tier?.label || String(subscriptionTier)}));
       }
 
-      if (type === "alpha_search_price") {
+      if (type === "alpha_search_price" || type === "images_price") {
         const price = entry.transaction_snapshot;
-        if (price?.usd_per_request != null) description.append(element("small", {text: `搜索单价 ${formatUSD(price.usd_per_request)} / 次 · 版本 ${price.revision}`}));
+        if (price?.usd_per_request != null) description.append(element("small", {text: `${type === "images_price" ? "图片" : "搜索"}单价 ${formatUSD(price.usd_per_request)} / 次 · 版本 ${price.revision}`}));
       }
       if (type === "model_price") {
         const snapshot = field(entry, "transaction_snapshot");
@@ -4888,8 +4891,9 @@ function renderBillingLedger(detail) {
       const model = field(entry, "model");
       request.append(requestID ? element("code", {text: requestID}) : element("span", {text: "—"}));
       if (model) request.append(element("small", {text: String(model)}));
-      const searchPrice = entry?.transaction_snapshot?.alpha_search_usd_per_request;
-      if (searchPrice != null) request.append(element("small", {text: `Alpha Search · ${formatUSD(searchPrice)} / 次`}));
+      const imagesPrice = entry?.transaction_snapshot?.images_usd_per_request;
+      const fixedPrice = imagesPrice ?? entry?.transaction_snapshot?.alpha_search_usd_per_request;
+      if (fixedPrice != null) request.append(element("small", {text: `${imagesPrice != null ? "Images" : "Alpha Search"} · ${formatUSD(fixedPrice)} / 次`}));
       else if (requestID) request.append(element("small", {text: `模型倍率 ${displayModelMultiplier(field(entry, "pricing_multiplier") || "1")}×`}));
       const channelCharges = entry?.transaction_snapshot?.channel_charges;
       if (Array.isArray(channelCharges)) {
@@ -4903,7 +4907,7 @@ function renderBillingLedger(detail) {
         const value = field(entry, name);
         if (value != null) tokenParts.push(`${label} ${String(value)}`);
       }
-      if (searchPrice == null && tokenParts.length) request.append(element("small", {text: tokenParts.join(" · ")}));
+      if (fixedPrice == null && tokenParts.length) request.append(element("small", {text: tokenParts.join(" · ")}));
       const pricingParts = [];
       for (const [name, label] of [["pricing_service_tier", "计价层"], ["context_class", "上下文"], ["cache_write_mode", "写入模式"]]) {
         const value = field(entry, name);
@@ -4911,7 +4915,7 @@ function renderBillingLedger(detail) {
       }
       const fallback = field(entry, "pricing_fallback_reason");
       if (fallback) pricingParts.push(`兜底 ${fallback === "missing_cache_write_ttl" ? "缓存 TTL 分项缺失，按快照较高写入价结算" : String(fallback)}`);
-      if (searchPrice == null && pricingParts.length) request.append(element("small", {text: pricingParts.join(" · ")}));
+      if (fixedPrice == null && pricingParts.length) request.append(element("small", {text: pricingParts.join(" · ")}));
 
       const label = billingTypeLabel(type);
       const typeCell = element("td", {className: "money-cell"}, element("span", {text: label}));
@@ -6488,8 +6492,10 @@ function modelPriceMessage(message = "", kind = "error") {
 }
 
 function resetModelPrices() {
-  alphaSearchPriceBusy = false;
-  setAlphaSearchPrice(null);
+  for (const editor of Object.values(requestPrices)) {
+    editor.busy = false;
+    setRequestPrice(editor, null);
+  }
   modelPriceSequence++;
   modelPriceModels = [];
   modelPriceDrafts.clear();
@@ -6501,87 +6507,87 @@ function resetModelPrices() {
   if (byId("model-prices-message")) modelPriceMessage();
 }
 
-function setAlphaSearchPrice(price) {
+function setRequestPrice(editor, price) {
   const amount = price ? editablePlanDecimal(price.usd_per_request) : "";
-  alphaSearchPrice = price && {revision: price.revision, amount};
-  const form = byId("alpha-search-price-form");
+  editor.price = price && {revision: price.revision, amount};
+  const form = byId(`${editor.id}-form`);
   if (!form?.elements?.usd_per_request) return;
   form.elements.usd_per_request.value = amount;
   form.elements.reason.value = "";
-  byId("alpha-search-price-status").textContent = !price ? "未加载" : amount === "0" ? "免费" : `${formatUSD(amount)} / 次`;
-  hide("alpha-search-price-reload");
+  byId(`${editor.id}-status`).textContent = !price ? "未加载" : amount === "0" ? "免费" : `${formatUSD(amount)} / 次`;
+  hide(`${editor.id}-reload`);
   setLocalMessage(form);
-  syncAlphaSearchPriceControls();
+  syncRequestPriceControls(editor);
 }
 
-function syncAlphaSearchPriceControls() {
-  const form = byId("alpha-search-price-form");
-  const disabled = alphaSearchPriceBusy || !alphaSearchPrice || loggingOut || state?.user?.role !== "owner";
-  form.setAttribute("aria-busy", String(alphaSearchPriceBusy));
+function syncRequestPriceControls(editor) {
+  const form = byId(`${editor.id}-form`);
+  const disabled = editor.busy || !editor.price || loggingOut || state?.user?.role !== "owner";
+  form.setAttribute("aria-busy", String(editor.busy));
   form.elements.usd_per_request.disabled = form.elements.reason.disabled = disabled;
-  byId("alpha-search-price-save").disabled = disabled || Boolean(alphaSearchPrice?.stale);
-  byId("alpha-search-price-reload").disabled = disabled;
+  byId(`${editor.id}-save`).disabled = disabled || Boolean(editor.price?.stale);
+  byId(`${editor.id}-reload`).disabled = disabled;
 }
 
-async function updateAlphaSearchPrice(action = "load") {
+async function updateRequestPrice(editor, action = "load") {
   const current = billingOwnerCurrent();
-  if (!current() || alphaSearchPriceBusy) return;
-  const form = byId("alpha-search-price-form");
+  if (!current() || editor.busy) return;
+  const form = byId(`${editor.id}-form`);
   const amount = form.elements.usd_per_request.value;
   const reason = form.elements.reason.value.trim();
   const saving = action === "save";
   if (saving) {
-    if (!alphaSearchPrice || alphaSearchPrice.stale) return;
-    if (!billingPlanDecimalPattern.test(amount)) return setLocalMessage(form, "搜索单价必须大于或等于 0，最多 18 位整数、12 位小数。");
+    if (!editor.price || editor.price.stale) return;
+    if (!billingPlanDecimalPattern.test(amount)) return setLocalMessage(form, `${editor.label}必须大于或等于 0，最多 18 位整数、12 位小数。`);
     if (!reason) return setLocalMessage(form, "必须填写操作原因。");
     if (!crypto?.randomUUID) return setLocalMessage(form, "当前浏览器无法生成安全的操作 ID，请升级浏览器后重试。");
-    const payload = {usd_per_request: amount, reason, revision: alphaSearchPrice.revision};
+    const payload = {usd_per_request: amount, reason, revision: editor.price.revision};
     const fingerprint = JSON.stringify(payload);
-    if (alphaSearchPrice.retry?.fingerprint !== fingerprint) {
-      alphaSearchPrice.retry = {fingerprint, body: JSON.stringify({...payload, operation_id: crypto.randomUUID()})};
+    if (editor.price.retry?.fingerprint !== fingerprint) {
+      editor.price.retry = {fingerprint, body: JSON.stringify({...payload, operation_id: crypto.randomUUID()})};
     }
   }
 
-  const path = "/admin/billing/alpha-search-price";
-  alphaSearchPriceBusy = true;
-  syncAlphaSearchPriceControls();
+  const path = `/admin/billing/${editor.id}`;
+  editor.busy = true;
+  syncRequestPriceControls(editor);
   const conflict = () => {
-    alphaSearchPrice.stale = true;
-    byId("alpha-search-price-status").textContent = "价格已变更";
-    show("alpha-search-price-reload");
-    setLocalMessage(form, "搜索单价已在其他页面修改。输入已保留，请重新加载最新单价后再编辑。");
+    editor.price.stale = true;
+    byId(`${editor.id}-status`).textContent = "价格已变更";
+    show(`${editor.id}-reload`);
+    setLocalMessage(form, `${editor.label}已在其他页面修改。输入已保留，请重新加载最新单价后再编辑。`);
   };
   try {
     const result = saving
-      ? await sensitiveAction(() => api(path, {method: "PUT", body: alphaSearchPrice.retry.body}, current), current)
+      ? await sensitiveAction(() => api(path, {method: "PUT", body: editor.price.retry.body}, current), current)
       : await api(path, undefined, current);
     if (!current()) return;
     if (!Number.isSafeInteger(result?.revision) || result.revision < 1 ||
         typeof result.usd_per_request !== "string" || !billingPlanDecimalPattern.test(result.usd_per_request)) {
-      throw new Error("搜索单价响应无效，请刷新价格。");
+      throw new Error(`${editor.label}响应无效，请刷新价格。`);
     }
     // A refresh must not silently rebase an edit on another owner's new price.
-    if (action === "load" && alphaSearchPrice && (reason || amount !== alphaSearchPrice.amount)) {
-      if (result.revision !== alphaSearchPrice.revision) conflict();
+    if (action === "load" && editor.price && (reason || amount !== editor.price.amount)) {
+      if (result.revision !== editor.price.revision) conflict();
       return;
     }
-    setAlphaSearchPrice(result);
-    if (saving) setLocalMessage(form, "搜索单价已保存，仅影响新请求。", "ok");
+    setRequestPrice(editor, result);
+    if (saving) setLocalMessage(form, `${editor.label}已保存，仅影响新请求。`, "ok");
   } catch (error) {
     if (!current()) return;
     if (saving && error.status === 409) conflict();
-    else setLocalMessage(form, `搜索单价${saving ? "保存" : "加载"}失败，${friendlyError(error)}`);
+    else setLocalMessage(form, `${editor.label}${saving ? "保存" : "加载"}失败，${friendlyError(error)}`);
   } finally {
     if (current()) {
-      alphaSearchPriceBusy = false;
-      syncAlphaSearchPriceControls();
+      editor.busy = false;
+      syncRequestPriceControls(editor);
     }
   }
 }
 
 function refreshModelPricing() {
   loadModelPrices();
-  updateAlphaSearchPrice();
+  for (const editor of Object.values(requestPrices)) updateRequestPrice(editor);
 }
 
 function modelPriceRows(price) {
@@ -10118,7 +10124,11 @@ function renderPersonalUsage(result, otherUser = false) {
       element("td", {text: projectID ? (names.projects.get(projectID) || projectID) : "未分配"}),
       element("td", {},
         usageModelCell(request, requestState),
-        element("small", {text: field(request, "endpoint", "Endpoint") === "alpha.search" ? "Alpha Search 联网搜索" : [
+        element("small", {text: ({
+          "alpha.search": "Alpha Search 联网搜索",
+          "images.generations": "Images 文生图 · 按次",
+          "images.edits": "Images 图片编辑 · 按次",
+        })[field(request, "endpoint", "Endpoint")] || [
           field(request, "pricing_service_tier", "PricingServiceTier"),
           field(request, "context_class", "ContextClass"),
           field(request, "pricing_fallback_reason", "PricingFallbackReason"),
@@ -14258,12 +14268,19 @@ function setSupplierRuleFeature(view, key, id, checked) {
     draft[field] = draft[field].filter((item) => item !== id);
   }
   if (!checked) return;
+  if (view.simulating && id !== "stream") {
+    draft.features = draft.features.filter((item) => item !== "images_generations" && (item !== "images_edits" || id === "input_image"));
+  }
   if (view.simulating && key === "features") {
     // A request uses a single native endpoint. Search commands and
     // Antigravity streaming implicitly select their own endpoint.
-    const endpoints = ["responses", "responses_compact", "alpha_search", "messages", "count_tokens", "generate_content", "stream_generate_content"];
+    const endpoints = ["responses", "responses_compact", "alpha_search", "images_generations", "images_edits", "messages", "count_tokens", "generate_content", "stream_generate_content"];
     if (endpoints.includes(id)) draft.features = draft.features.filter((item) => !endpoints.includes(item));
-    if (id.startsWith("alpha_")) draft.features = draft.features.filter((item) => item !== "responses" && item !== "responses_compact");
+    if (id.startsWith("alpha_")) draft.features = draft.features.filter((item) => !endpoints.includes(item) || item === "alpha_search");
+    if (id === "images_generations" || id === "images_edits") {
+      draft.features = draft.features.filter((item) => item === "stream" || (id === "images_edits" && item === "input_image"));
+      draft.declared = [];
+    }
     if (id === "responses" || id === "responses_compact") draft.features = draft.features.filter((item) => !item.startsWith("alpha_"));
     if (id === "stream") draft.features = draft.features.filter((item) => item !== "generate_content");
     if (id === "generate_content") draft.features = draft.features.filter((item) => item !== "stream");
@@ -18243,8 +18260,10 @@ function bindUI() {
   bindAsync("reauth-form", "submit", submitReauthentication, "验证中…", () => reauthRequestCurrent);
   byId("model-multipliers-refresh").addEventListener("click", () => loadModelMultipliers());
   byId("model-prices-refresh").addEventListener("click", refreshModelPricing);
-  byId("alpha-search-price-form").addEventListener("submit", (event) => { event.preventDefault(); updateAlphaSearchPrice("save"); });
-  byId("alpha-search-price-reload").addEventListener("click", () => updateAlphaSearchPrice("reload"));
+  for (const editor of Object.values(requestPrices)) {
+    byId(`${editor.id}-form`).addEventListener("submit", (event) => { event.preventDefault(); updateRequestPrice(editor, "save"); });
+    byId(`${editor.id}-reload`).addEventListener("click", () => updateRequestPrice(editor, "reload"));
+  }
   byId("model-prices-search").addEventListener("input", renderModelPrices);
   bindAsync("billing-rate-form", "submit", updateBillingRate, "更新中…");
   bindAsync("billing-cash-models-form", "submit", updateBillingCashModels, "保存中…", modelSelectionIdentityCurrent);

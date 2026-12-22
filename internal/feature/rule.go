@@ -124,6 +124,8 @@ func (f *Facts) Expand(provider string) {
 				ids["structured_output"] = true
 			case "stream_generate_content":
 				ids["stream"] = true
+			case "images_edits":
+				ids["input_image"] = true
 			default:
 				switch {
 				case strings.HasPrefix(id, "reasoning_effort_"):
@@ -195,7 +197,7 @@ func (f Facts) Validate(provider string) error {
 			continue
 		}
 		switch id {
-		case "responses", "responses_compact", "alpha_search", "messages", "count_tokens", "generate_content", "stream_generate_content":
+		case "responses", "responses_compact", "alpha_search", "images_generations", "images_edits", "messages", "count_tokens", "generate_content", "stream_generate_content":
 			if endpoint != "" {
 				return errors.New("每次模拟只能使用一个接口")
 			}
@@ -207,12 +209,41 @@ func (f Facts) Validate(provider string) error {
 	if searchCommand && endpoint != "" && endpoint != "alpha_search" {
 		return errors.New("独立搜索命令只能用于 Alpha Search 接口")
 	}
+	if f.ImagesEndpoint() != "" {
+		if len(f.Declared) > 0 {
+			return errors.New("Images 接口不支持工具声明")
+		}
+		for id, present := range f.Present {
+			if present && id != endpoint && id != "stream" && !(endpoint == "images_edits" && id == "input_image") {
+				return errors.New("功能不适用于该 Images 接口")
+			}
+		}
+	}
 	for id := range f.Declared {
 		if declarable, ok := lookup(provider, id); !ok || !declarable {
 			return errors.New("工具声明包含无效的功能标识")
 		}
 	}
 	return nil
+}
+
+// ImagesEndpoint returns the fixed route ID, distinct from the image_generation
+// hosted tool available on ordinary Responses requests.
+func (f Facts) ImagesEndpoint() string {
+	if f.Present["images_generations"] {
+		return "images_generations"
+	}
+	if f.Present["images_edits"] {
+		return "images_edits"
+	}
+	return ""
+}
+
+// Existing suppliers must opt into each Images endpoint independently. A
+// shared feature like stream or input_image cannot confer this capability.
+func (r Rule) acceptsEndpoint(f Facts) bool {
+	id := f.ImagesEndpoint()
+	return id == "" || slices.Contains(r.Only, id)
 }
 
 func (r Rule) matches(f Facts, id string) bool {
@@ -229,10 +260,9 @@ func (r Rule) Excludes(f Facts) bool {
 	return false
 }
 
-// Allows is the eligibility gate. Any exclusion wins, otherwise an empty
-// only-list accepts all requests and a non-empty one requires at least one hit.
+// Allows applies endpoint opt-in, exclusions, and finally any only-list.
 func (r Rule) Allows(f Facts) bool {
-	if r.Excludes(f) {
+	if !r.acceptsEndpoint(f) || r.Excludes(f) {
 		return false
 	}
 	for _, id := range r.Only {
@@ -246,6 +276,9 @@ func (r Rule) Allows(f Facts) bool {
 // Hits reports the features covered by a supplier's only-list, in rule order.
 // A strict policy may still cover a request that this supplier must exclude.
 func (r Rule) Hits(f Facts) []string {
+	if !r.acceptsEndpoint(f) {
+		return nil
+	}
 	var result []string
 	for _, id := range r.Only {
 		if r.matches(f, id) {

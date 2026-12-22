@@ -18,9 +18,18 @@ import (
 	"github.com/wsw/codex-gateway/internal/cpaprotocol"
 )
 
-// SupplierBaseURL has already validated the configured prefix. A search
-// must use the native route below that prefix with a supplier bearer.
-func validSupplierSearch(r *http.Request, provider, model, account string) bool {
+// Keep the selected egress transport, but never follow a redirect or attach
+// cookies. These calls can be billed even if the response is lost.
+func singleDispatchClient(client *http.Client) *http.Client {
+	return &http.Client{
+		Transport: client.Transport, Timeout: client.Timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+// SupplierBaseURL has already validated the configured prefix. Native
+// Codex calls must use the exact route under that prefix and a supplier bearer.
+func validSupplierCodexRequest(r *http.Request, provider, model, account string) bool {
 	u := r.URL
 	key, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	return provider == "codex" && config.ModelFamilyOf(model) == config.ModelFamilyGPT &&
@@ -31,32 +40,41 @@ func validSupplierSearch(r *http.Request, provider, model, account string) bool 
 }
 
 func ForwardSupplier(ctx context.Context, w http.ResponseWriter, outgoing *http.Request, client *http.Client, provider, path, model, account, conversation string) (Result, *Failure) {
-	// Match the logical search route and the actual request target in both
-	// directions. The supplier may be mounted under a custom base prefix.
-	if outgoing == nil || outgoing.URL == nil || (path == AlphaSearchPath) != strings.HasSuffix(outgoing.URL.Path, AlphaSearchPath) {
+	if outgoing == nil || outgoing.URL == nil {
 		return Result{}, unsupportedAdapterRoute()
 	}
-	if path == AlphaSearchPath {
-		if !validSupplierSearch(outgoing, provider, model, account) {
+	// Match the logical route and the actual request target in both directions.
+	for _, route := range []string{AlphaSearchPath, ImagesGenerationsPath, ImagesEditsPath} {
+		if (path == route) != strings.HasSuffix(outgoing.URL.Path, route) {
 			return Result{}, unsupportedAdapterRoute()
 		}
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(outgoing.Context(), AlphaSearchTimeout)
-		defer cancel()
+	}
+	images := IsImagesPath(path)
+	if images != config.IsImageModel(model) {
+		return Result{}, unsupportedAdapterRoute()
+	}
+	if path == AlphaSearchPath || images {
+		if !validSupplierCodexRequest(outgoing, provider, model, account) {
+			return Result{}, unsupportedAdapterRoute()
+		}
 		// Keep CPA's credentials and caller/session hints off supplier requests.
+		headers := http.Header{"Authorization": {outgoing.Header.Get("Authorization")}}
+		ctx = outgoing.Context()
+		if images {
+			if !setImagesHeaders(headers, outgoing.Header, path) {
+				return Result{}, unsupportedAdapterRoute()
+			}
+		} else {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, AlphaSearchTimeout)
+			defer cancel()
+			headers.Set("Accept", "application/json")
+			headers.Set("Content-Type", "application/json")
+		}
 		outgoing = outgoing.WithContext(ctx)
-		outgoing.Header = http.Header{
-			"Authorization": {outgoing.Header.Get("Authorization")},
-			"Accept":        {"application/json"},
-			"Content-Type":  {"application/json"},
-		}
+		outgoing.Header = headers
 		outgoing.Trailer = nil
-		// Reuse the selected egress transport, but never follow a supplier
-		// redirect or attach cookies to the authenticated native endpoint.
-		client = &http.Client{
-			Transport: client.Transport, Timeout: client.Timeout,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		}
+		client = singleDispatchClient(client)
 	}
 	parser := &Client{}
 	var tools map[string]struct{}
@@ -77,8 +95,8 @@ func ForwardSupplier(ctx context.Context, w http.ResponseWriter, outgoing *http.
 		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
 		// In-process suppliers deliver the request without acquiring a connection.
 		WroteRequest: func(info httptrace.WroteRequestInfo) {
-			// Even a partial write is too late to safely replay a paid search.
-			if info.Err == nil || path == AlphaSearchPath {
+			// Even a partial write is too late to safely replay a paid call.
+			if info.Err == nil || path == AlphaSearchPath || images {
 				connected.Store(true)
 			}
 		},
@@ -102,6 +120,9 @@ func ForwardSupplier(ctx context.Context, w http.ResponseWriter, outgoing *http.
 			return result, &Failure{Status: http.StatusBadGateway, Code: "supplier_endpoint_unsupported", Type: "upstream_error", Message: "供应商不支持上下文压缩接口"}
 		}
 		return result, sanitizeSupplierFailure(response)
+	}
+	if images {
+		return forwardImagesResponse(ctx, w, response, result, path, nil)
 	}
 	if path == AlphaSearchPath {
 		return forwardAlphaSearchResponse(ctx, w, response, result)

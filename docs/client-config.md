@@ -112,6 +112,45 @@ WebSocket；Gateway 会返回一次 `426 responses_websocket_unsupported`，客�
 Gateway 不实现真正的 WebSocket、Chat Completions 或任意 URL 代理。Codex 的
 文件读取、命令执行和代码修改仍发生在本地设备。
 
+### Images 图片生成与编辑
+
+使用相同的网关地址和 Bearer Key。`GATEWAY_URL` 不含末尾的 `/v1`。
+先通过 `GET /v1/models` 核对账号和 Key 可见的图片模型。当前内置目录包括
+`gpt-image-1.5`、`gpt-image-2`、`gpt-image-2.5`、`gpt-image-2.6`，以及 2.5 和 2.6 的
+`-flare`、`-sunburst` 变体。省略 `model` 时网关填入 `gpt-image-2`。
+模型路由生效后，用户权限、Key 白名单和计费范围均按实际目标模型校验。
+
+**文生图**使用 JSON。下面的命令会保存完整响应，并用 jq 和 GNU base64 提取第一张图片。
+
+```sh
+curl --fail-with-body "$GATEWAY_URL/v1/images/generations" \
+  -H "Authorization: Bearer $GATEWAY_API_KEY" \
+  -H "Content-Type: application/json" \
+  --data '{"model":"gpt-image-2","prompt":"水彩画，一叶小舟驶过青山","size":"1024x1024","output_format":"png"}' \
+  -o generation.json
+jq -er '.data[0].b64_json' generation.json | base64 --decode > original.png
+```
+
+**图片编辑**可上传原图。上传多张时重复使用 `image[]`，局部编辑可另加 `-F 'mask=@mask.png'`。
+由 curl 自动生成 multipart 边界。
+
+```sh
+curl --fail-with-body "$GATEWAY_URL/v1/images/edits" \
+  -H "Authorization: Bearer $GATEWAY_API_KEY" \
+  -F 'model=gpt-image-2' -F 'image=@original.png' \
+  -F 'prompt=保留小舟和青山，改成下雪的冬天' -o edit.json
+```
+
+编辑接口也接受 JSON，传入 `prompt`、`images` 数组（每项包含 `image_url`，可用图片数据 URL）和可选的
+`mask.image_url`。网关不代为下载图片，不支持按 `file_id` 引用其他账号的文件。请求正文整体上限为 64 MiB，
+不支持查询参数或 `service_tier`。两条接口均可设置 `stream` 为 `true`，在支持流式的上游读取
+`image_generation.completed` 或 `image_edit.completed` 事件。普通 JSON 响应和单个 SSE 事件分别限制为 64 MiB。
+
+两条接口默认每次成功请求 0.05 美元，即使请求中包含多张图片也只计一次。
+在「使用明细」查看 `images.generations` 和 `images.edits`。只有预览、流中断、错误或无有效图片的响应不会产生图片费。
+若上游超时，先用网关请求 ID 核对状态，再决定是否重新提交，避免上游重复出图。已知 Free 或禁用生图的
+Codex OAuth 凭据不能用于独立 Images 接口。供应商需要[明确开启对应功能](model-suppliers.md#images-图片生成与编辑)。
+
 ### Codex 独立联网搜索
 
 支持独立搜索的 Codex 客户端可继续使用已配置的 `/v1` 基址和 API Key。直接调用时，

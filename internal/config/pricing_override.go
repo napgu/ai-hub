@@ -425,7 +425,7 @@ func MigrateLegacyUsagePricing(builtIn UsagePricing, raw []byte) (LegacyPricingM
 			override.Models[model] = rule
 		}
 	}
-	for _, model := range builtIn.ManageableModelNames() {
+	for _, model := range builtIn.TokenModelNames() {
 		if _, ok := legacy.Models[model]; !ok {
 			result.NewInBuiltIn = append(result.NewInBuiltIn, model)
 		}
