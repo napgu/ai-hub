@@ -30,14 +30,14 @@ func TestAnthropicMessagesAndCountTokensPostgresIntegration(t *testing.T) {
 	s.config.Limits = config.Limits{KeyRPM: 100, UserRPM: 100, KeyConcurrent: 3, UserConcurrent: 3, GlobalConcurrent: 10, KeyRequestsPerDay: 100}
 	const model = "claude-test"
 	const account = "1122334455667788"
-	if err := repo.SyncModelAccessCatalog(ctx, []string{model}); err != nil {
-		t.Fatal(err)
-	}
 	pricing, err := config.ParseUsagePricing(`{"schema_version":2,"catalog_as_of":"2026-10-08","fx_as_of":"2026-10-08","usd_cny_rate":"7","fallback_policy":{"unknown_service_tier":"max_published","missing_price_combination":"max_published","missing_cache_write_tokens":"all_uncached_as_write"},"models":{"claude-test":{"cache_write_mode":"separate_by_ttl","max_input_tokens":200000,"long_context_threshold_tokens":200000,"service_tiers":{"standard":{"short":{"input_usd_per_million":"3","cached_input_usd_per_million":"0.3","cache_write_5m_usd_per_million":"3.75","cache_write_1h_usd_per_million":"6","output_usd_per_million":"15"}}}}}}`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.config.UsagePricing = pricing
+	if err := repo.SyncModelAccessCatalog(ctx, pricing.ManageableModelNames()); err != nil {
+		t.Fatal(err)
+	}
 	key, err := repo.CreateAPIKey(ctx, store.CreateAPIKeyParams{UserID: f.owner.ID, Name: "Claude", PublicID: h.database.publicID, KeyPrefix: h.database.keyPrefix, KeyHash: h.database.keyHash, SecretCiphertext: h.database.secretCiphertext, ModelAllowlist: []string{model}, CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(time.Hour)})
 	if err != nil {
 		t.Fatal(err)
