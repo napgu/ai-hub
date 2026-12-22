@@ -108,14 +108,18 @@ async function checkAuthContrast(page, theme) {
     const input = getComputedStyle(card.querySelector("input"));
     const placeholder = getComputedStyle(card.querySelector("input"), "::placeholder");
     const action = getComputedStyle(card.querySelector('button[type="submit"]'));
+    const oidc = getComputedStyle(card.querySelector("#oidc-login"));
     const cardStyle = getComputedStyle(card);
     return {paper: cardStyle.backgroundColor, title: getComputedStyle(card.querySelector("h1")).color, field: input.backgroundColor,
+      oidc: oidc.backgroundColor, oidcInk: oidc.color, loginSwitch: getComputedStyle(card.querySelector("#show-local-login")).color,
       border: input.borderTopColor, placeholder: placeholder.color, button: action.backgroundColor, buttonInk: action.color};
   });
   assertContrast(colors.title, colors.paper, 4.5, `${theme} login title`);
   assertContrast(colors.placeholder, colors.field, 4.5, `${theme} field placeholder`);
   assertContrast(colors.border, colors.field, 3, `${theme} field border`);
   assertContrast(colors.buttonInk, colors.button, 4.5, `${theme} password action`);
+  assertContrast(colors.oidcInk, colors.oidc, 4.5, `${theme} Water5 login`);
+  assertContrast(colors.loginSwitch, colors.paper, 4.5, `${theme} local login switch`);
 }
 async function checkOverviewContrast(page, theme) {
   await settleTransitions(page);
@@ -168,6 +172,7 @@ async function main() {
     await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
     await page.emulateMedia({colorScheme: "light"});
     await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
+    await page.locator("#show-local-login").press("Enter");
     await page.locator('#password-login-form input[name="username"]').fill("lin");
     await page.locator('#password-login-form input[name="password"]').fill("synthetic-password");
     await choice(page, "dark").focus();
@@ -204,6 +209,11 @@ async function main() {
         assert.equal(await page.locator(".story-landscape").getAttribute("aria-hidden"), "true");
         assert.equal(await page.locator(".story-landscape").evaluate((svg) => getComputedStyle(svg).pointerEvents), "none");
         if (width === 390) await capture(page, `login-${theme}-mobile.png`);
+        await page.locator("#show-local-login").click();
+        await noOverflow(page, `${width} ${theme} local login fits`);
+        if (width === 390) await capture(page, `login-local-${theme}-mobile.png`);
+        await page.locator("#show-oidc-login").press("Space");
+        assert.equal(await page.locator("#oidc-login").isVisible(), true);
       }
     }
 
@@ -211,6 +221,7 @@ async function main() {
     await page.setViewportSize({width: 320, height: 600});
     await page.emulateMedia({forcedColors: "active", reducedMotion: "reduce"});
     assert.equal(await page.locator(".story-landscape").isVisible(), false);
+    await page.locator("#show-local-login").click();
     const username = page.locator('#password-login-form input[name="username"]');
     await username.focus();
     assert.equal(await username.evaluate((input) => getComputedStyle(input).outlineStyle), "solid");
@@ -284,6 +295,7 @@ async function main() {
       assert.equal(await currentTheme(probe.page), "dark");
       await select(probe.page, "light");
       await noOverflow(probe.page, `320 login with ${blocked ? "blocked" : "invalid"} storage fits`);
+      await probe.page.locator("#show-local-login").click();
       await probe.page.locator('#password-login-form input[name="username"]').fill("lin");
       await probe.page.locator('#password-login-form input[name="password"]').fill("synthetic-password");
       await probe.page.locator('#password-login-form button[type="submit"]').click();

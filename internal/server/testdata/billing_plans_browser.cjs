@@ -132,6 +132,21 @@ async function main() {
     await page.waitForSelector("#billing-plan-filters:visible");
     assert.equal(await page.locator("#billing-plans .billing-plan-card").count(), 2);
     assert.equal(await page.locator("#billing-plans [data-billing-plan-order]").count(), 4);
+    const catalogRates = page.locator("#billing-plans .billing-plan-channel");
+    const customCard = page.locator("#billing-plans .billing-plan-card").filter({hasText: "十日自选金额"});
+    const channelToggle = customCard.locator(".billing-plan-channel > summary");
+    assert.equal(await catalogRates.count(), 2);
+    assert.equal(await catalogRates.locator("dl:visible").count(), 0);
+    assert.equal(await channelToggle.innerText(), "查看渠道倍率");
+    assert.match(await customCard.innerText(), /适用模型：gpt-example/);
+    assert.doesNotMatch(await customCard.innerText(), /Gemini|Claude|默认渠道/);
+    await channelToggle.press("Enter");
+    assert.equal(await catalogRates.locator("dl:visible").count(), 1);
+    assert.equal(await channelToggle.innerText(), "渠道倍率 · 默认渠道");
+    assert.deepEqual(await customCard.locator("dt").allInnerTexts(), ["GPT", "Gemini", "Claude"]);
+    assert.deepEqual(await customCard.locator("dd").allInnerTexts(), ["1.0×", "1.0×", "1.0×"]);
+    await channelToggle.press("Space");
+    assert.equal(await catalogRates.locator("dl:visible").count(), 0);
     await page.locator("#plan-filter-family-gemini").check();
     assert.equal(await page.locator("#billing-plans .billing-plan-card").count(), 1);
     assert.match(await page.locator("#billing-plans").textContent(), /创作月卡/);
@@ -145,6 +160,11 @@ async function main() {
     await snapshot("plan-catalog-desktop");
     await page.setViewportSize({width: 390, height: 844});
     await snapshot("plan-catalog-mobile");
+    await channelToggle.click();
+    assert.equal(await customCard.locator("dl").isVisible(), true);
+    await snapshot("plan-channel-rates-mobile");
+    await channelToggle.click();
+    assert.equal(await customCard.locator("dl").isVisible(), false);
     await page.setViewportSize({width: 1440, height: 1080});
     await page.evaluate(() => { location.hash = "billing"; });
     await page.waitForSelector('[data-section="billing"]:visible');
@@ -161,6 +181,9 @@ async function main() {
     // Renew an existing binding while its plan is off sale; current benefits stay.
     await page.evaluate(() => { billingDetail.subscriptions[0].plan.active = false; renderBillingSubscriptions(billingDetail); syncBillingSourceControls(); });
     await page.locator('[data-billing-renew="sub-one"]').click();
+    const quoteRates = page.locator("#billing-purchase-summary .billing-plan-channel");
+    assert.equal(await quoteRates.locator("summary").isVisible(), true);
+    assert.equal(await quoteRates.locator("dl").isVisible(), false);
     assert.match(await page.locator("#billing-purchase-summary").textContent(), /追加权益生效.*2099/);
     assert.match(await page.locator("#billing-purchase-summary").textContent(), /每期额度：US\$100.*保留本周期和剩余额度/);
     await snapshot("renewal-entitlements-desktop");
@@ -211,9 +234,13 @@ async function main() {
     await snapshot("plans-desktop");
     await page.locator('[data-billing-buy="plan-custom"]').click();
     const purchase = page.locator("#billing-purchase-form");
+    assert.equal(await quoteRates.locator("dl").isVisible(), false);
+    await quoteRates.locator("summary").click();
     await purchase.locator('[name="quantity"]').fill("2");
     await purchase.locator('[name="period_count"]').fill("3");
     await purchase.locator('[name="amount_usd"]').fill("50");
+    assert.equal(await quoteRates.locator("dl").isVisible(), true);
+    await quoteRates.locator("summary").click();
     const preview = purchase.locator(".purchase-balance");
     assert.match(await preview.textContent(), /余额不足，还差/);
     await purchase.locator('[name="confirmed"]').check();

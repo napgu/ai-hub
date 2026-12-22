@@ -16,6 +16,7 @@ class Element {
     this.classList = {add: () => {this.hidden = true;}, remove: () => {this.hidden = false;}, toggle: (_, value) => {this.hidden = value;}};
   }
   addEventListener(name, handler) {this.listeners[name] = handler;}
+  removeAttribute(name) {delete this[name];}
   reset() {}
   showModal() {this.open = true;}
   close() {this.open = false;}
@@ -49,6 +50,24 @@ const registration = {result: "registration_required", flow_id: "registration-fl
   suggested_username: "sample_a1b2c3", suggested_display_name: "Sample User", expires_at: "2099-01-01T00:00:00Z"};
 const groupLogin = () => ({result: "login", group_invitation: {group_name: "设计组", status: "active", requires_approval: true,
   user: {username: "lin", display_name: "林同学"}, flow_id: "group-only-flow", expires_at: new Date(Date.now() + 60000).toISOString()}});
+
+test("Water5 is the default login, with local fallback for unavailable or linking flows", async () => {
+  for (const [config, linking, water5] of [
+    [{enabled: true}, false, true],
+    [{enabled: false}, false, false],
+    [{httpStatus: 503}, false, false],
+    [{enabled: true}, true, false],
+  ]) {
+    const ui = setup(application, () => config);
+    ui.run(`oidcLinkRequested = ${linking}`);
+    assert.equal(await ui.run("loadOIDCConfig()"), water5);
+    assert.equal(ui.node("oidc-login-panel").hidden, !water5);
+    assert.equal(ui.node("local-login-panel").hidden, water5);
+    assert.equal(ui.node("oidc-link-guidance").hidden, !linking);
+    assert.equal(ui.node("show-oidc-login").hidden, !water5);
+    assert.deepEqual(ui.calls.map((call) => call.pathname), ["/auth/oidc/config"]);
+  }
+});
 
 test("group login waits for explicit confirmation, submits only once and never stores the handoff", async () => {
   const pending = deferred();

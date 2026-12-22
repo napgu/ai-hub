@@ -286,6 +286,7 @@ let reauthReject = null;
 let reauthPromise = null;
 let reauthRequestCurrent = null;
 let oidcLinkRequested = false;
+let oidcLoginEnabled = false;
 const oidcReturnKey = "cg_oidc_reauth_return";
 let oidcPendingReauthentication = "";
 
@@ -1529,6 +1530,10 @@ function setBusy(host, busy, label = "处理中…") {
   if (host.closest?.("#groups, #group-detail") || host.id === "groups-refresh" || host.id === "groups-list-refresh") syncGroupControls();
   if (host.closest?.('[data-section="information"]')) syncInformationControls();
   if (host.id === "model-identification-form") syncModelIdentificationControls();
+  if (host.id === "oidc-login") byId("show-local-login").disabled = busy;
+  if (host.id === "password-login-form" || host.id === "login") {
+    byId("show-oidc-login").disabled = Boolean(byId("local-login-panel").querySelector('[aria-busy="true"]'));
+  }
   if (host.closest?.('[data-section="invitations"], #invitation-dialog')) syncInvitationControls();
 }
 
@@ -1655,6 +1660,7 @@ function handleUnauthorized() {
   setUpstreamAccountMessage("upstream-account-refresh-message");
   clearUpstreamQuotaTimers();
   resetUpstreamCredentials();
+  if (state?.user) renderLoginPanel();
   state = null;
   billingDetail = null;
   billingDetailReceivedAt = null;
@@ -1860,22 +1866,51 @@ function renderIdentityLink() {
   }
 }
 
+function setCheckingSession(checking) {
+  checkingSession = checking;
+  // Allow switching panels, but don't race a login request against a pending 401.
+  byId("oidc-login").disabled = checking;
+  byId("password-login-form").querySelector("button[type=submit]").disabled = checking;
+  byId("login").disabled = checking || !webAuthnSupported();
+}
+
+function renderLoginPanel(preferLocal = false) {
+  const allowOIDC = oidcLoginEnabled && !oidcLinkRequested;
+  const local = preferLocal || !allowOIDC;
+  hide("login-loading");
+  byId("oidc-login-panel").classList.toggle("hidden", local);
+  byId("local-login-panel").classList.toggle("hidden", !local);
+  byId("show-oidc-login").classList.toggle("hidden", !allowOIDC);
+  byId("oidc-link-guidance").classList.toggle("hidden", !oidcLinkRequested);
+}
+
+function switchLoginPanel(local) {
+  const form = byId("password-login-form");
+  if (!local) form.reset();
+  setLocalMessage(form);
+  setLocalMessage(byId("login-view"));
+  renderLoginPanel(local);
+  (local ? form.elements.username : byId("oidc-login")).focus();
+}
+
 async function loadOIDCConfig() {
   const center = byId("account-center-link");
   hide(center);
   center?.removeAttribute("href");
   try {
-    const result = await api("/auth/oidc/config");
+    // A stalled configuration request must not lock users out of local login.
+    const result = await api("/auth/oidc/config", {signal: window.AbortSignal?.timeout?.(10000)});
+    oidcLoginEnabled = result.enabled === true;
     const home = siteLink(result.account_center_url);
-    if (center && result.enabled === true && home) {
+    if (center && oidcLoginEnabled && home) {
       center.href = home;
       show(center);
     }
-    const oidcUnavailable = result.enabled !== true || oidcLinkRequested;
-    byId("oidc-login")?.classList.toggle("hidden", oidcUnavailable);
-    byId("oidc-registration-guidance")?.classList.toggle("hidden", oidcUnavailable);
-    return result.enabled === true;
-  } catch (_) { hide("oidc-login"); hide("oidc-registration-guidance"); return false; }
+  } catch (_) {
+    oidcLoginEnabled = false;
+  }
+  renderLoginPanel();
+  return oidcLoginEnabled && !oidcLinkRequested;
 }
 
 let connectDraft = null;
@@ -2082,13 +2117,13 @@ async function passwordLogin(event) {
   const data = Object.fromEntries(new FormData(form));
   await api("/auth/password/login", {method: "POST", body: JSON.stringify(data)}, current);
   requireCurrentRequest(current);
-  form.reset();
   await finishLogin();
 }
 
 async function finishLogin() {
   const current = loginRequestCurrent();
   requireCurrentRequest(current);
+  byId("password-login-form").reset();
   if (invitationKind === "group" && invitationToken) {
     await loadGroupInvitationAccount(current);
     return;
@@ -6114,9 +6149,12 @@ function billingChannelRate(family) {
   return family.enabled ? `${displayModelMultiplier(family.multiplier)}×` : "关闭";
 }
 
-function billingChannelText(channel) {
-  const rates = billingChannelFamilyRows(channel).map((family) => `${family.group} ${billingChannelRate(family)}`);
-  return `渠道 ${channel.name} · ${rates.join(" · ")}`;
+function billingChannelRates(channel) {
+  const rows = billingChannelFamilyRows(channel).map((family) => element("div", {},
+    element("dt", {text: family.group}), element("dd", {
+      text: billingChannelRate(family), dataset: {enabled: String(family.enabled)},
+    })));
+  return element("dl", {className: "billing-channel-rates"}, ...rows);
 }
 
 function billingChannelMessage(message = "", kind = "error") {
@@ -6158,10 +6196,6 @@ function syncBillingChannelControls() {
 function renderBillingChannels() {
   const list = byId("billing-channels-list");
   const cards = billingChannels.map((channel) => {
-    const rows = billingChannelFamilyRows(channel).map((family) => element("div", {},
-      element("dt", {text: family.group}), element("dd", {
-        text: billingChannelRate(family), dataset: {enabled: String(family.enabled)},
-      })));
     const edit = element("button", {type: "button", className: "secondary", text: "编辑", dataset: {billingChannelAction: "edit"}});
     edit.addEventListener("click", () => openBillingChannelEditor(channel));
     const actions = element("div", {className: "actions"}, edit);
@@ -6173,7 +6207,7 @@ function renderBillingChannels() {
     return element("article", {className: "billing-plan-card billing-channel-card", dataset: {channelId: channel.id}},
       element("header", {}, element("h3", {text: channel.name}),
         channel.is_default ? element("span", {className: "status-badge", text: "默认", dataset: {status: "active"}}) : null),
-      element("dl", {className: "billing-channel-rates"}, ...rows), actions);
+      billingChannelRates(channel), actions);
   });
   list.replaceChildren(...(cards.length ? cards : [emptyState("暂无渠道。")]));
   syncBillingChannelControls();
@@ -7045,6 +7079,19 @@ function billingPlanModelText(plan) {
     model === `family:${family.id}` || modelFamilyGroup(model) === family.group))) || "无";
 }
 
+function billingPlanCoverage(plan, prefix = "") {
+  const models = billingPlanModelText(plan);
+  if (!plan.channel || billingPlanMember(plan)) return element("p", {text: `${prefix || "适用模型："}${models}`});
+  return element("div", {className: "billing-plan-coverage"},
+    element("p", {text: `${prefix}适用模型：${models}`}),
+    element("details", {className: "billing-plan-channel"},
+      element("summary", {},
+        element("span", {text: "查看渠道倍率"}),
+        element("span", {text: `渠道倍率 · ${plan.channel.name}`})),
+      billingChannelRates(plan.channel),
+      element("small", {text: "倍率仅用于计费，套餐支持的模型见上方「适用模型」。"})));
+}
+
 function billingAmountTierText(plan) {
   const tiers = plan.amount_tiers.map((tier) => `达到 ${formatUSD(tier.threshold_usd)} 为 ${tier.multiplier} 倍`);
   return `每份每期的金额决定额度倍率，基础为 1 倍。${tiers.join("，")}。达到多个门槛时，取门槛最高的一档。`;
@@ -7301,8 +7348,7 @@ function renderBillingPlans() {
           element("span", {className: "price-period", text: "/ 期"}))
           : element("strong", {className: "billing-plan-price", text: `${formatUSD(plan.price_usd)} / 期`}),
       discounted ? element("small", {className: "price-saving", text: custom ? `按所填金额的 ${zhe}扣款，额度按所填金额计算` : `每期立省 ${formatUSD(quote.saving)}`}) : null,
-      element("p", {text: `每期 ${billingPeriodDays(plan)} 天 · ${billingPlanModelText(plan)}`}),
-      !seller && plan.channel ? element("p", {className: "billing-plan-scope", text: billingChannelText(plan.channel)}) : null,
+      billingPlanCoverage(plan, `每期 ${billingPeriodDays(plan)} 天 · `),
       custom ? element("p", {text: billingAmountTierText(plan)}) : null,
       element("p", {text: `${custom ? "" : `每期额度 ${formatUSD(plan.allowance_usd)} · `}${singlePeriod ? "每份 1 期" : `${plan.min_period_count} 期起购`}`}),
       limitText ? element("p", {className: "billing-plan-limit", text: limitText}) : null,
@@ -8109,6 +8155,9 @@ function openBillingPurchase(plan, kind = "purchase", subscription = null) {
   byId("billing-purchase-third-party")?.classList.toggle("hidden", !thirdParty);
   byId("billing-purchase-title").textContent = kind === "renewal" ? "续费当前套餐" : "购买订阅";
   renderBillingPurchasePlan(billingPurchaseDraft);
+  // Keep the disclosure state intact while the quote changes.
+  byId("billing-purchase-summary").replaceChildren(
+    element("div", {className: "billing-purchase-quote"}), billingPlanCoverage(plan));
   const limited = planPurchaseLimit(plan) ? `${planPurchaseLimitText(plan)}。` : "";
   const terms = singlePeriod
     ? kind === "renewal"
@@ -8163,16 +8212,14 @@ function updateBillingPurchaseSummary() {
   const draft = billingPurchaseDraft;
   if (!draft || billingPlanOperation) return;
   const {plan, subscription, kind} = draft;
-  const host = byId("billing-purchase-summary");
+  const host = byId("billing-purchase-summary").querySelector(".billing-purchase-quote");
   try {
     // Every figure comes from the draft's frozen quote, never the live view.
     const {count, quantity, price, allowance, multiplier, total, unit, listTotal, discount} = billingPurchaseQuote(draft, byId("billing-purchase-form"));
     const copies = kind === "purchase" ? ` × ${quantity} 份` : "";
     const quota = plan.amount_tiers?.length ? `${formatUSD(price)} × ${multiplier} = ${formatUSD(allowance)}` : formatUSD(allowance);
     const lines = [`本次金额：${formatUSD(unit)} × ${count} 期${copies} = ${formatUSD(total)}`,
-      `每份每期额度：${quota} · 每期 ${billingPeriodDays(plan)} 天`,
-      `适用模型：${billingPlanModelText(plan)}`];
-    if (plan.channel && !billingPlanMember(plan)) lines.push(billingChannelText(plan.channel));
+      `每份每期额度：${quota} · 每期 ${billingPeriodDays(plan)} 天`];
     if (kind === "renewal") {
       lines.push(`追加权益生效：${formatDateTime(subscription.expires_at)}；追加 ${count} 期；新到期时间：${formatDateTime(billingRenewalExpiry(subscription, plan, count))}`);
       lines.push(`当前第 ${subscription.current_period_number} 期，剩余额度 ${formatUSD(subscription.remaining_usd)}；续费保留本周期和剩余额度。`);
@@ -17220,7 +17267,7 @@ async function configureInvitationView(token = invitationFragmentToken(location.
   syncPasswordFields(form, false);
   setBusy(form, false);
   setLocalMessage(form);
-  for (const id of ["group-invitation-join", "group-invitation-logout", "login"]) setBusy(byId(id), false);
+  for (const id of ["group-invitation-join", "group-invitation-logout", "login", "oidc-login"]) setBusy(byId(id), false);
   setBusy(byId("password-login-form"), false);
   byId("group-invitation-title").textContent = "申请加入群组";
   byId("group-invitation-name").textContent = "";
@@ -17262,14 +17309,14 @@ async function configureInvitationView(token = invitationFragmentToken(location.
   if (invitationKind === "group") {
     renderGroupInvitation();
     const probeSequence = invitationContextSequence;
-    checkingSession = true;
+    setCheckingSession(true);
     checkingInvitationSession = probeSequence;
     try { await loadGroupInvitationAccount(current); }
     catch (error) {
       if (current() && error.status !== 401) setLocalMessage(byId("group-invitation-view"), friendlyError(error));
     } finally {
       if (checkingInvitationSession === probeSequence) {
-        checkingSession = false;
+        setCheckingSession(false);
         checkingInvitationSession = false;
       }
     }
@@ -17307,7 +17354,8 @@ async function configureInvitationView(token = invitationFragmentToken(location.
 function applyWebAuthnSupport() {
   if (webAuthnSupported()) return;
   const message = "此浏览器不支持 WebAuthn Passkey。请使用支持 Passkey 的现代浏览器，并确认站点通过 HTTPS 访问。";
-  const visibleAuth = all("#login-view, #join-form, #recover-view").find((view) => !view.closest(".hidden"));
+  show("login-passkey-warning");
+  const visibleAuth = all("#join-form, #recover-view").find((view) => !view.closest(".hidden"));
   if (visibleAuth) notice(message + "你仍可使用密码。", "info");
   byId("webauthn-warning").textContent = message;
   show("webauthn-warning");
@@ -18189,6 +18237,8 @@ function bindUI() {
   bindBillingBatchAction("billing-batch-retry", "click", retryBillingBatch);
   bindBillingBatchAction("billing-batch-reset", "click", finishBillingBatch);
   bindBillingBatchAction("billing-batch-refresh-users", "click", refreshBillingBatchData);
+  byId("show-local-login").addEventListener("click", () => switchLoginPanel(true));
+  byId("show-oidc-login").addEventListener("click", () => switchLoginPanel(false));
   bindAsync("oidc-login", "click", loginOIDC, "正在跳转…", loginRequestCurrent);
   bindAsync("identity-link-begin", "click", beginIdentityLink, "正在验证…", identityLinkCurrent);
   bindAsync("identity-link-unlink", "click", unlinkIdentity, "正在解绑…", identityLinkCurrent);
@@ -18478,7 +18528,6 @@ async function start() {
   document.addEventListener("visibilitychange", pollGatewayStatus);
   pollGatewayStatus();
   loadPublicCommunity();
-  byId("oidc-link-guidance")?.classList.toggle("hidden", !oidcLinkRequested);
   const oidcConfig = loadOIDCConfig();
   initializeDateFilters();
   const path = location.pathname;
@@ -18498,12 +18547,13 @@ async function start() {
   hide("join-view");
   hide("recover-view");
   show("login-view");
-  checkingSession = true;
+  setCheckingSession(true);
   let loggedOut = false;
   setLocalMessage(byId("login-view"), "正在检查现有会话…", "ok");
   try {
     if (path === "/connect/authorize") {
-      byId("login-intro").textContent = "登录百川阁后，请核对应用信息并确认授权。";
+      hide("login-intro");
+      show("connect-login-intro");
       await loadConnect();
     } else {
       await loadDashboard();
@@ -18520,15 +18570,16 @@ async function start() {
       setLocalMessage(byId("login-view"), `无法加载控制台：${friendlyError(error)}`);
     }
   } finally {
-    checkingSession = false;
+    setCheckingSession(false);
   }
   applyWebAuthnSupport();
   if (autoOIDCLogin && loggedOut) {
     const current = loginRequestCurrent();
     const enabled = await oidcConfig;
     if (!current() || state?.user || byId("login-view").classList.contains("hidden")) return;
-    if (enabled) byId("oidc-login").click();
-    else setLocalMessage(byId("login-view"), "吾水阁账号登录暂不可用，请使用密码或 Passkey 登录。");
+    if (!enabled) setLocalMessage(byId("login-view"), "吾水阁账号登录暂不可用，请使用密码或 Passkey 登录。");
+    // A user may already have chosen local login while the session check was pending.
+    else if (!byId("oidc-login-panel").classList.contains("hidden")) byId("oidc-login").click();
   }
 }
 

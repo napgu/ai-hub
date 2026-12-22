@@ -27,6 +27,7 @@ class Element {
   addEventListener() {}
   querySelectorAll() { return []; }
   focus() {}
+  reset() { this.wasReset = true; }
 }
 
 function setup(overrides = {}, query = params) {
@@ -53,6 +54,7 @@ function setup(overrides = {}, query = params) {
 test("login returns to an explicit review, defaults to permanent and submits only once", async () => {
   const ui = setup();
   await ui.run("finishLogin()");
+  assert.equal(ui.node("password-login-form").wasReset, true);
   assert.match(ui.node("connect-identity").textContent, /非官方应用/);
   assert.match(ui.node("connect-warning").textContent, /官方渠道/);
   assert.match(ui.node("connect-destination").textContent, /https:\/\/app.test$/);
