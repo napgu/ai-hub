@@ -6,7 +6,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const assets = path.join(__dirname, "../assets");
-const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+const {dashboardAsset} = require("./dashboard-assets.cjs");
+const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const origin = "http://127.0.0.1:8768";
 const output = process.env.SCREENSHOT_DIR || "/tmp/gateway-marketplace-screenshots";
@@ -84,10 +85,10 @@ async function dashboard(browser, viewport, user, hash, handler) {
     const request = route.request(), url = new URL(request.url());
     assert.equal(url.origin, origin);
     const send = (body, status = 200, contentType = "application/json") => route.fulfill({status, contentType, body: typeof body === "string" ? body : JSON.stringify(body)});
-    if (url.pathname === "/") return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
+    if (["/", "/manage", "/balance", "/subscriptions", "/purchase"].includes(url.pathname)) return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
     if (url.pathname === "/static/app.js") return send(app, 200, "application/javascript");
     for (const [name, contentType] of [["style.css", "text/css"], ["theme.js", "application/javascript"], ["favicon.svg", "image/svg+xml"]]) {
-      if (url.pathname === `/static/${name}`) return send(fs.readFileSync(path.join(assets, name), "utf8"), 200, contentType);
+      if (url.pathname === `/static/${name}`) return send(dashboardAsset(name), 200, contentType);
     }
     if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
     if (url.pathname === "/admin/model-catalog") return send({models: [
@@ -102,7 +103,7 @@ async function dashboard(browser, viewport, user, hash, handler) {
     }
     return send({error: {message: "不在本测试夹具中", code: "fixture_missing"}}, 404);
   });
-  await page.goto(`${origin}/#${hash}`);
+  await page.goto(origin + (hash === "plans" ? "/purchase" : "/manage#" + hash));
   await page.evaluate(value => {window.open = () => null; bindUI(); initializeDateFilters(); renderState(value);},
     {user, recently_verified: true, marketplace: marketplaceFor(user), projects: [], api_keys: [], passkeys: []});
   return {page, errors};
@@ -203,7 +204,7 @@ async function sellerRecovery(page, name) {
       // The buyer page carries the buyer sub-slogan.
       assert.equal(await page.locator('[data-section="plans"] .page-slogan').textContent(), "一处接入，百家模型");
       assert.ok(await page.locator('[data-section="plans"] .page-slogan').isVisible());
-      assert.equal(await page.title(), "套餐 · 百川阁");
+      assert.equal(await page.title(), "选购套餐 · 百川阁");
       await page.screenshot({path: path.join(output, `marketplace-member-${name}.png`), fullPage: true});
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await page.locator(".billing-plan-card", {hasText: "Bob 的 GPT 日卡"}).getByRole("button", {name: "购买订阅"}).click();

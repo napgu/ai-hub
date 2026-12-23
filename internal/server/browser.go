@@ -564,7 +564,7 @@ func (s *Server) adminState(w http.ResponseWriter, r *http.Request) {
 	response.BrowserClientEnabled = s.config.BrowserClientURL != nil
 	response.Marketplace = s.marketplaceState(r.Context())
 	response.Promotions = s.promotionsState(r.Context())
-	if response.Marketplace.Enabled && user.Role == store.UserRoleOwner && s.marketPlanStorage() != nil {
+	if response.Marketplace.Enabled && user.Role == store.UserRoleOwner && r.URL.Query().Get("scope") != "self" && s.marketPlanStorage() != nil {
 		// The review badge is a convenience: a failed count shows none.
 		if pending, err := s.marketPlanStorage().PendingSellerPlans(r.Context()); err == nil {
 			response.Marketplace.PendingReviews = len(pending)

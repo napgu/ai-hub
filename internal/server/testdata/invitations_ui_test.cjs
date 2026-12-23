@@ -285,7 +285,7 @@ test("Owner bootstrap and recovery links keep both original credential flows", a
       assert.equal(firstRegistration.pathname, method === "passkey" ? "/auth/register/begin" : kind === "recovery" ? "/auth/password/recovery" : "/auth/password/register");
       assert.equal(JSON.parse(firstRegistration.options.body).invitation_token, "legacy-token");
       ui.secrets[0][3]();
-      assert.equal(ui.redirects.at(-1), "/#overview");
+      assert.equal(ui.redirects.at(-1), "/#signed-in");
     }
   }
 });

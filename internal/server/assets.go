@@ -1,18 +1,46 @@
 package server
 
 import (
-	_ "embed"
+	"bytes"
+	"embed"
 	"net/http"
 )
 
 //go:embed assets/index.html
 var indexHTML []byte
 
-//go:embed assets/app.js
-var appJS []byte
+// Assemble the two dashboard assets at startup. This keeps the production
+// build independent of a bundler, with a single script and style request.
+//
+//go:embed assets/*.css assets/app.js assets/gallery.js assets/covers/*.webp
+var dashboardFiles embed.FS
 
-//go:embed assets/style.css
-var styleCSS []byte
+var (
+	appJS    = dashboardBundle("gallery.js", "app.js")
+	styleCSS = dashboardBundle("style.css", "shell.css", "plan-admin.css", "gallery.css")
+)
+
+func dashboardBundle(names ...string) []byte {
+	parts := make([][]byte, len(names))
+	for i, name := range names {
+		data, err := dashboardFiles.ReadFile("assets/" + name)
+		if err != nil {
+			panic(err)
+		}
+		parts[i] = data
+	}
+	return bytes.Join(parts, []byte("\n"))
+}
+
+func (s *Server) subscriptionCover(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("cover")
+	if len(name) != len("1.webp") || name[0] < '1' || name[0] > '6' || name[1:] != ".webp" {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	http.ServeFileFS(w, r, dashboardFiles, "assets/covers/"+name)
+}
 
 //go:embed assets/theme.js
 var themeJS []byte

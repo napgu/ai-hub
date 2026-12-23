@@ -81,7 +81,7 @@ function dashboard({role = "member", handler} = {}) {
   const context = vm.createContext({
     role, calls,
     document: {getElementById: node, createElement: (tag) => new Element(tag), querySelectorAll: (selector) => root.querySelectorAll(selector)},
-    window: {setTimeout, clearTimeout}, location: {hash: "#site-settings"}, URLSearchParams,
+    window: {setTimeout, clearTimeout}, location: {pathname: "/manage", hash: "#site-settings"}, URLSearchParams,
     request: async (url, options = {}) => {
       calls.push({url, options});
       if (handler) return handler(url, options);

@@ -5,8 +5,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
-const assets = path.join(__dirname, "../assets");
-const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+const {dashboardAsset} = require("./dashboard-assets.cjs");
+const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const models = ["gpt-alpha", "gpt-beta", "gpt-gamma"];
 const users = [
@@ -32,10 +32,10 @@ async function main() {
       const request = route.request(), url = new URL(request.url());
       assert.equal(url.origin, "http://127.0.0.1:8765");
       const send = (body, status = 200, contentType = "application/json") => route.fulfill({status, contentType, body: typeof body === "string" ? body : JSON.stringify(body)});
-      if (url.pathname === "/") return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
-      if (url.pathname === "/static/style.css") return send(fs.readFileSync(path.join(assets, "style.css"), "utf8"), 200, "text/css");
-      if (url.pathname === "/static/theme.js") return send(fs.readFileSync(path.join(assets, "theme.js"), "utf8"), 200, "application/javascript");
-      if (url.pathname === "/static/favicon.svg") return send(fs.readFileSync(path.join(assets, "favicon.svg"), "utf8"), 200, "image/svg+xml");
+      if (url.pathname === "/manage") return send(dashboardAsset("index.html"), 200, "text/html");
+      if (url.pathname === "/static/style.css") return send(dashboardAsset("style.css"), 200, "text/css");
+      if (url.pathname === "/static/theme.js") return send(dashboardAsset("theme.js"), 200, "application/javascript");
+      if (url.pathname === "/static/favicon.svg") return send(dashboardAsset("favicon.svg"), 200, "image/svg+xml");
       if (url.pathname === "/static/app.js") return send(app, 200, "application/javascript");
       if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
       if (url.pathname === "/auth/password/reauth" && request.method() === "POST") return send({});
@@ -68,7 +68,7 @@ async function main() {
       }
       throw new Error(`Unexpected request: ${request.method()} ${url.pathname}`);
     });
-    await page.goto("http://127.0.0.1:8765/#model-access");
+    await page.goto("http://127.0.0.1:8765/manage#model-access");
     await page.evaluate(async (value) => { bindUI(); initializeDateFilters(); renderState(value); await loadModelAccess(); }, initialState);
     const row = (id) => page.locator("#model-access-user-rows tr").filter({has: page.locator(`input[value="${id}"]`)});
     const userCheck = (id) => page.locator(`#model-access-user-rows input[value="${id}"]`);

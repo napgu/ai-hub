@@ -1,4 +1,5 @@
 "use strict";
+const {dashboardAsset} = require("./dashboard-assets.cjs");
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -6,7 +7,7 @@ const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const assets = path.join(__dirname, "../assets");
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../../docs/screenshots");
-const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const owner = {id: "synthetic-owner", username: "lin", display_name: "林同学", role: "owner", status: "active"};
 const session = {user: owner, recently_verified: true, login_methods: {password: true}, projects: [], api_keys: [], passkeys: []};
@@ -35,10 +36,10 @@ async function main() {
       assert.equal(url.origin, "http://127.0.0.1:8765");
       const send = (value, status = 200, contentType = "application/json") =>
         route.fulfill({status, contentType, body: typeof value === "string" ? value : JSON.stringify(value)});
-      if (url.pathname === "/") return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
+      if (url.pathname === "/manage") return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
       if (url.pathname.startsWith("/static/")) {
         const name = path.basename(url.pathname);
-        return send(name === "app.js" ? app : fs.readFileSync(path.join(assets, name), "utf8"), 200,
+        return send(name === "app.js" ? app : dashboardAsset(name), 200,
           name.endsWith(".css") ? "text/css" : name.endsWith(".svg") ? "image/svg+xml" : "application/javascript");
       }
       if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
@@ -75,7 +76,7 @@ async function main() {
       if (url.pathname === "/admin/usage") return send({summary: {requests: 0, tokens: 0, error_rate: 0}, requests: []});
       return send({});
     });
-    await page.goto("http://127.0.0.1:8765/#billing-channels");
+    await page.goto("http://127.0.0.1:8765/manage#billing-channels");
     await page.evaluate((value) => { bindUI(); initializeDateFilters(); renderState(value); setConnection("已连接", "ok"); }, session);
     const card = (id) => page.locator('.billing-channel-card[data-channel-id="' + id + '"]');
     const dialog = page.locator("#billing-channel-dialog");
@@ -140,7 +141,7 @@ async function main() {
     await page.evaluate(() => { renderState({...state, user: {...state.user, role: "member"}}); });
     assert.equal(await page.locator('nav [data-view="billing-channels"]').isVisible(), false);
     assert.equal(await page.locator('[data-section="billing-channels"]').isVisible(), false);
-    assert.equal(await page.evaluate(() => location.hash), "#overview");
+    assert.equal(await page.evaluate(() => location.pathname + location.hash), "/manage");
     assert.equal(reads, ownerReads);
     assert.deepEqual(errors, []);
     console.log("Billing channels: default protection, validation, reauthentication, stable retry, deletion, role isolation and responsive screenshots passed.");

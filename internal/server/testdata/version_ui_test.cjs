@@ -42,7 +42,7 @@ function dashboard() {
       clearTimeout(id) { timers.delete(id); },
       confirm(message) { prompts.push(message); return true; },
     },
-    location: {hash: "#versions"}, URLSearchParams,
+    location: {pathname: "/manage", hash: "#versions"}, URLSearchParams,
     snapshot: {previous, supports_online_upgrade: true, jobs: [], services: [], backups: [], commits: [{revision: target, subject: "test"}]},
     async fetch(url, options) {
       if (options.method === "POST") {

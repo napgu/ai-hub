@@ -7,9 +7,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const {rows, clone} = require("./model_prices_fixtures.cjs");
-const assets = path.join(__dirname, "../assets");
+const {dashboardAsset} = require("./dashboard-assets.cjs");
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../../docs/screenshots");
-const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const initialState = {user: {id: "owner", username: "owner", display_name: "团队管理员", role: "owner", status: "active"},
   recently_verified: true, login_methods: {password: true}, projects: [], api_keys: [], passkeys: []};
@@ -29,10 +29,10 @@ async function main() {
       const request = route.request(), url = new URL(request.url());
       assert.equal(url.origin, "http://127.0.0.1:8765");
       const send = (body, status = 200, contentType = "application/json") => route.fulfill({status, contentType, body: typeof body === "string" ? body : JSON.stringify(body)});
-      if (url.pathname === "/") return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
-      if (url.pathname === "/static/style.css") return send(fs.readFileSync(path.join(assets, "style.css"), "utf8"), 200, "text/css");
-      if (url.pathname === "/static/theme.js") return send(fs.readFileSync(path.join(assets, "theme.js"), "utf8"), 200, "application/javascript");
-      if (url.pathname === "/static/favicon.svg") return send(fs.readFileSync(path.join(assets, "favicon.svg"), "utf8"), 200, "image/svg+xml");
+      if (url.pathname === "/manage") return send(dashboardAsset("index.html"), 200, "text/html");
+      if (url.pathname === "/static/style.css") return send(dashboardAsset("style.css"), 200, "text/css");
+      if (url.pathname === "/static/theme.js") return send(dashboardAsset("theme.js"), 200, "application/javascript");
+      if (url.pathname === "/static/favicon.svg") return send(dashboardAsset("favicon.svg"), 200, "image/svg+xml");
       if (url.pathname === "/static/app.js") return send(app, 200, "application/javascript");
       if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
       if (url.pathname === "/admin/billing/me") return send({user: initialState.user, cash_balance_usd: "0", subscriptions: {}});
@@ -77,7 +77,7 @@ async function main() {
       }
       throw new Error(`Unexpected request ${request.method()} ${url.pathname}`);
     });
-    await page.goto("http://127.0.0.1:8765/#model-pricing");
+    await page.goto("http://127.0.0.1:8765/manage#model-pricing");
     await page.evaluate((value) => { bindUI(); initializeDateFilters(); renderState(value); setConnection("已连接", "ok"); }, initialState);
     const card = (model = "gpt-example") => page.locator(`.model-price-card[data-model="${model}"]`);
     const input = () => card().locator('[name="standard.short.input_usd_per_million"]');
@@ -193,7 +193,7 @@ async function main() {
     await page.evaluate(() => { renderState({...state, user: {...state.user, role: "member"}}); });
     assert.equal(await page.locator('nav [data-view="model-pricing"]').isVisible(), false);
     assert.equal(await page.locator('[data-section="model-pricing"]').isVisible(), false);
-    assert.equal(await page.evaluate(() => location.hash), "#overview");
+    assert.equal(page.url(), "http://127.0.0.1:8765/manage");
     assert.equal(await page.evaluate(() => modelPriceDrafts.size), 0);
     assert.deepEqual(errors, []);
     console.log("Model pricing: complete matrices, validation, reauthentication, retry, restore, conflicts, stale responses, Owner routing and responsive screenshots passed.");

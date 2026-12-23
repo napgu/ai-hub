@@ -31,6 +31,12 @@ type usageSummary struct {
 	P95DurationMillis  int64   `json:"p95_duration_ms"`
 }
 
+// scope=self narrows an authenticated owner's session to the personal
+// view. No query parameter can grant administrator access to a member.
+func managementUsage(r *http.Request) bool {
+	return userFrom(r.Context()).Role == store.UserRoleOwner && r.URL.Query().Get("scope") != "self"
+}
+
 func (s *Server) usageJSON(w http.ResponseWriter, r *http.Request) {
 	filter, err := s.usageFilter(r)
 	if err != nil {
@@ -47,7 +53,7 @@ func (s *Server) usageJSON(w http.ResponseWriter, r *http.Request) {
 		internalError(s, w, r, "summarize usage", err)
 		return
 	}
-	owner := userFrom(r.Context()).Role == store.UserRoleOwner
+	owner := managementUsage(r)
 	accounts, err := s.usageAccountMetadata(r.Context(), requests, owner)
 	if err != nil {
 		internalError(s, w, r, "list usage account metadata", err)
@@ -73,7 +79,7 @@ func (s *Server) usageCSV(w http.ResponseWriter, r *http.Request) {
 		internalError(s, w, r, "export usage", err)
 		return
 	}
-	owner := userFrom(r.Context()).Role == store.UserRoleOwner
+	owner := managementUsage(r)
 	accounts, err := s.usageAccountMetadata(r.Context(), requests, owner)
 	if err != nil {
 		internalError(s, w, r, "export usage account metadata", err)
@@ -156,7 +162,7 @@ func (s *Server) usageFilter(r *http.Request) (store.UsageFilter, error) {
 	}
 	user := userFrom(r.Context())
 	userID := user.ID
-	if user.Role == store.UserRoleOwner && query.Get("user_id") != "" {
+	if query.Get("user_id") != "" && managementUsage(r) {
 		userID = query.Get("user_id")
 	}
 	filter := store.UsageFilter{

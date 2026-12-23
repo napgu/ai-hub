@@ -85,11 +85,17 @@ func TestDashboardAssetsRemainDependencyFreeAndCSPCompatible(t *testing.T) {
 	}
 	// Allow only a dashboard section or the public Connect request to return
 	// from same-tab SSO. Never persist credentials or pending confirmations.
-	navigationOnlyStorage := `sessionStorage.setItem(oidcReturnKey, JSON.stringify({section: Object.hasOwn(sectionTitles, section) ? section : "security"}));`
+	navigationOnlyStorage := `sessionStorage.setItem(oidcReturnKey, JSON.stringify(dashboardReturn()));`
 	if strings.Count(javascript, navigationOnlyStorage) != 1 || !strings.Contains(javascript, `const oidcReturnKey = "cg_oidc_reauth_return";`) {
 		t.Fatal("OIDC return storage must contain only an allowlisted feature name")
 	}
 	javascript = strings.Replace(javascript, navigationOnlyStorage, "", 1)
+	loginNavigation := `sessionStorage.setItem("cg_connect_return", JSON.stringify({digest, page: dashboardReturn()}));`
+	if strings.Count(javascript, loginNavigation) != 1 || !strings.Contains(javascript, `!Object.hasOwn(sectionTitles, section) && !Object.hasOwn(sectionAliases, section)`) ||
+		!strings.Contains(javascript, `return isManagePage() ? {section, manage: true} : {section};`) {
+		t.Fatal("SSO login may only remember a flow digest, workspace and allowlisted section")
+	}
+	javascript = strings.Replace(javascript, loginNavigation, "", 1)
 	connectNavigation := `sessionStorage.setItem("cg_connect_return", JSON.stringify({digest, params: connectParameters()}));`
 	if strings.Count(javascript, connectNavigation) != 1 {
 		t.Fatal("Connect return storage must contain only public request parameters and a flow digest")
@@ -559,8 +565,8 @@ func TestPasswordIdentityUIIncludesFallbackAndSafeSessionHandling(t *testing.T) 
 			t.Errorf("identity JavaScript is missing %q", required)
 		}
 	}
-	if strings.Count(javascript, `location.assign("/#overview")`) != 1 {
-		t.Error("login must update the dashboard in place; only recovery-code confirmation may navigate to /#overview")
+	if strings.Count(javascript, `location.assign("/#signed-in")`) != 1 {
+		t.Error("login must update the dashboard in place; only recovery-code confirmation may navigate to /#signed-in")
 	}
 }
 

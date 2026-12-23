@@ -1,4 +1,5 @@
 "use strict";
+const {dashboardAsset} = require("./dashboard-assets.cjs");
 // Synthetic identities and credentials only. Standalone dashboard browser checks;
 // the workbench suite exercises exchange and CORS with two live local origins.
 const assert = require("node:assert/strict");
@@ -6,7 +7,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const assets = path.join(__dirname, "../assets");
-const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const origin = "https://ai.xxx.xx";
 const initial = () => ({user: {id: "member", username: "lin", display_name: "林同学", role: "member", status: "active"},
@@ -26,7 +27,7 @@ async function main() {
         if (url.origin === "https://ai-browser.xxx.xx") return send("<h1>工作台</h1>", 200, "text/html");
         if (url.pathname === "/") return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
         if (url.pathname === "/static/app.js") return send(app, 200, "application/javascript");
-        if (url.pathname === "/static/style.css") return send(fs.readFileSync(path.join(assets, "style.css"), "utf8"), 200, "text/css");
+        if (url.pathname === "/static/style.css") return send(dashboardAsset("style.css"), 200, "text/css");
         if (url.pathname === "/static/theme.js") return send(fs.readFileSync(path.join(assets, "theme.js"), "utf8"), 200, "application/javascript");
         if (url.pathname === "/static/favicon.svg") return send(fs.readFileSync(path.join(assets, "favicon.svg"), "utf8"), 200, "image/svg+xml");
         if (url.pathname === "/admin/state") return send(state);

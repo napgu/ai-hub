@@ -104,7 +104,7 @@ func TestSellerAndBuyerPagesCarryTheirSubSlogans(t *testing.T) {
 
 	html := string(indexHTML)
 	seller := `<p class="page-slogan" data-page-role="seller">` + testSellerSlogan + `</p>`
-	buyer := `<p class="page-slogan" data-page-role="buyer">` + testBuyerSlogan + `</p>`
+	buyer := `<p class="page-slogan user-only" data-page-role="buyer">` + testBuyerSlogan + `</p>`
 	for section, want := range map[string]string{
 		"providers": seller,
 		"my-plans":  seller,

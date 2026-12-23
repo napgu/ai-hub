@@ -87,7 +87,7 @@ function dashboard(accounts = [account()], extra = {}, provider = "codex") {
   filter.append(submit);
   const context = vm.createContext({
     document: {getElementById: (id) => nodes.get(id), createElement: (tag) => new TestElement(tag), querySelectorAll: (selector) => root.querySelectorAll(selector)},
-    window: {clearTimeout, setTimeout, performance: {now: () => monotonicClock.now}}, location: {hash: provider === "antigravity" ? "#antigravity-accounts" : "#upstream-accounts"}, AbortController, URLSearchParams, DOMException, accounts, extra, provider,
+    window: {clearTimeout, setTimeout, performance: {now: () => monotonicClock.now}}, location: {pathname: "/manage", hash: provider === "antigravity" ? "#antigravity-accounts" : "#upstream-accounts"}, AbortController, URLSearchParams, DOMException, accounts, extra, provider,
   });
   const source = readFileSync(path.join(__dirname, "../assets/app.js"), "utf8");
   vm.runInContext(source.slice(0, source.lastIndexOf("\nstart().catch")), context);

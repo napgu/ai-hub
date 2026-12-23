@@ -143,7 +143,7 @@ test("first login opens the new-account form directly with suggested profile val
   assert.deepEqual(ui.calls.at(-1).body, {flow_id: "registration-flow", username: "sample_a1b2c3", display_name: "Sample User"});
   assert.equal(ui.calls.length, 2);
   pending.resolve({result: "login"}); await first;
-  assert.deepEqual(ui.navigation, ["/#overview"]);
+  assert.deepEqual(ui.navigation, ["/#signed-in"]);
 });
 
 test("username may be left blank and callback directs existing users to account management", async () => {
@@ -203,7 +203,7 @@ test("safe profile failures rotate tokens while preserving input and the origina
     ui.node("oidc-register-form").elements.username.value = "available";
     await ui.run('oidcRegister("create")');
     assert.deepEqual(ui.calls.at(-1).body, {flow_id: "retry-flow", username: "available", display_name: "保留名称"});
-    assert.deepEqual(ui.navigation, ["/#overview"]);
+    assert.deepEqual(ui.navigation, ["/#signed-in"]);
   }
 });
 
@@ -341,4 +341,62 @@ test("unlink still needs confirmation and an expired window cannot send the dele
   await cancelled;
   assert.deepEqual(ui.calls.map((value) => value.pathname), ["/auth/oidc/reauth/begin"]);
   assert.deepEqual(ui.navigation, ["https://accounts.test/authorize?state=unlink-flow"]);
+});
+
+async function loginWorkspace(role, entry, marketplace = false) {
+  const ui = setup(application, () => ({}), "");
+  const navigate = (path) => {
+    const {pathname, hash} = new URL(path, "https://gateway.test");
+    Object.assign(ui.context.location, {pathname, hash});
+  };
+  navigate(entry);
+  ui.context.document.body = {dataset: {}};
+  ui.context.history.replaceState = (_, __, path) => navigate(path);
+  ui.context.identity = {user: {role, id: role}, marketplace: {enabled: marketplace}};
+  ui.run("loadDashboard = async () => {state = identity; resolveWorkspace();};");
+  await ui.run("finishLogin()");
+  return ui;
+}
+
+test("default login uses the role once, and an Owner can return to a personal deep link", async () => {
+  const owner = await loginWorkspace("owner", "/");
+  assert.equal(owner.context.location.pathname, "/manage");
+  assert.equal(owner.context.location.hash, "");
+  assert.ok(owner.run('isManagementOwner() && sectionAllowed("site-settings") && sectionAllowed("official-plans")'));
+  assert.equal(owner.run('sectionAllowed("providers") || sectionAllowed("my-plans")'), false);
+  owner.run('location.pathname = "/"; resolveWorkspace();');
+  assert.equal(owner.context.location.pathname, "/");
+  assert.equal(owner.run('isManagementOwner() || sectionAllowed("site-settings") || sectionAllowed("official-plans")'), false);
+  assert.ok(owner.run('sectionAllowed("plans") && sectionAllowed("subscriptions")'));
+  const buyer = await loginWorkspace("owner", "/purchase");
+  assert.equal(buyer.context.location.pathname, "/purchase");
+  assert.equal(buyer.run("isManagementOwner()"), false);
+  const member = await loginWorkspace("member", "/");
+  assert.equal(member.context.location.pathname, "/");
+  assert.equal(member.context.location.hash, "");
+});
+
+test("legacy management links preserve seller access while Owner tools stay unavailable to members", async () => {
+  const seller = await loginWorkspace("member", "/#providers", true);
+  assert.equal(seller.context.location.pathname, "/manage");
+  assert.equal(seller.context.location.hash, "#providers");
+  assert.ok(seller.run('sectionAllowed("my-plans") && sectionAllowed("egress-servers") && sectionAllowed("providers")'));
+  assert.equal(seller.run('sectionAllowed("plans") || sectionAllowed("official-plans") || sectionAllowed("tenant-providers")'), false);
+  assert.equal(seller.run("egressBase()"), "/admin/me/egress-servers");
+  const disabled = await loginWorkspace("member", "/manage#my-plans");
+  assert.equal(disabled.run('sectionAllowed("my-plans") || sectionAllowed("providers") || sectionAllowed("egress-servers")'), false);
+  const legacy = await loginWorkspace("owner", "/#site-settings");
+  assert.equal(legacy.context.location.pathname, "/manage");
+  assert.equal(legacy.context.location.hash, "#site-settings");
+});
+
+test("management reauthentication restores the official catalog in its own workspace", async () => {
+  const owner = await loginWorkspace("owner", "/manage#official-plans");
+  const pending = deferred();
+  const ui = setup(callback, () => pending.promise);
+  ui.storage.set("cg_oidc_reauth_return", owner.run("JSON.stringify(dashboardReturn())"));
+  pending.resolve({result: "reauthenticated"});
+  await settle();
+  assert.deepEqual(ui.navigation, ["/manage?verified=water5#official-plans"]);
+  assert.equal(ui.storage.size, 0);
 });

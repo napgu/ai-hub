@@ -68,6 +68,7 @@ function dashboard({role = "owner", userID = "self"} = {}) {
     node(id).elements = new Proxy({}, {get: (fields, name) => typeof name === "string" ? (fields[name] ??= new Element("input")) : undefined});
   }
   const context = vm.createContext({
+    location: {pathname: role === "owner" ? "/manage" : "/", hash: ""},
     document: {getElementById: node, createElement: (tag) => new Element(tag), addEventListener() {}, querySelectorAll: (selector) => root.querySelectorAll(selector), querySelector: (selector) => root.querySelector(selector)},
     window: {setTimeout: () => 0, clearTimeout() {}}, Intl, URLSearchParams, URL, crypto: {randomUUID}, console,
     // queryFromForm reads the fake form's named elements.
@@ -260,7 +261,7 @@ test("the usage page opens on 24-hour per-model charges and keeps the request li
   usageForm(ui);
   ui.context.respond = async (url) => url.startsWith("/admin/usage/models") ? usageModels() : {summary: {requests: 1}, requests: []};
   await ui.run(`loadUsageModels()`);
-  assert.deepEqual(ui.calls.map(({url}) => url), ["/admin/usage/models"]);
+  assert.deepEqual(ui.calls.map(({url}) => url), ["/admin/usage/models?scope=self"]);
   assert.equal(ui.node("usage-models-original").textContent, "≈US$7.00");
   assert.equal(ui.node("usage-models-charged").textContent, "≈US$3.75");
   assert.match(ui.node("usage-models-charged").querySelector("button").attributes.title, /US\$3\.750000000001/);

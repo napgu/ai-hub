@@ -1,4 +1,5 @@
 "use strict";
+const {dashboardAsset} = require("./dashboard-assets.cjs");
 // Exercise the real key form against a synthetic catalog and intercepted requests.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -22,11 +23,12 @@ async function main() {
     await page.route("**/*", (route) => {
       const request = route.request(), url = new URL(request.url());
       assert.equal(url.origin, "http://127.0.0.1:8765");
-      if (url.pathname === "/") return route.fulfill({path: path.join(assets, "index.html")});
+      if (["/", "/manage", "/keys", "/subscriptions", "/balance"].includes(url.pathname)) return route.fulfill({path: path.join(assets, "index.html")});
       if (url.pathname === "/static/app.js") {
-        const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+        const source = dashboardAsset("app.js");
         return route.fulfill({contentType: "application/javascript", body: source.slice(0, source.lastIndexOf("\nstart().catch("))});
       }
+      if (url.pathname === "/static/style.css") return route.fulfill({body: dashboardAsset("style.css"), contentType: "text/css"});
       if (url.pathname.startsWith("/static/")) return route.fulfill({path: path.join(assets, path.basename(url.pathname))});
       if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
       if (url.pathname === "/admin/model-catalog") return route.fulfill({json: {models}});
@@ -84,7 +86,7 @@ async function main() {
     assert.deepEqual(writes[0].models, ["claude-opus-5-5", "gpt-6.2-astra"]);
 
     // Rebuilding a batch selection must not unlock individual controls inside the picker.
-    await page.reload();
+    await page.goto("http://127.0.0.1:8765/manage#billing");
     await page.evaluate(({user, models}) => {
       bindUI();
       renderState({user: {...user, id: "owner", role: "owner"}});

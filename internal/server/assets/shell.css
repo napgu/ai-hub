@@ -1,0 +1,249 @@
+/* User centre and management share the same theme and session. Keep layout
+   decisions here, so each page can still use the native form and table styles. */
+:root:not([data-theme="dark"]) body[data-workspace] {
+  --bg: #f8f9f8;
+  --bg-elevated: #fff;
+  --surface: #fff;
+  --surface-soft: #f6f8f7;
+  --surface-strong: #e8f1ec;
+  --line: #e1e6e3;
+  --line-strong: #bdcbc3;
+  --header-bg: rgb(255 255 255 / 97%);
+}
+body[data-workspace] {
+  --content-width: 82rem;
+  --gutter: clamp(1rem, 3vw, 2.25rem);
+}
+body[data-workspace] .workspace { background: var(--bg); }
+body[data-workspace] #content { padding: var(--gutter); }
+body[data-workspace] :is(.panel, .metrics article, .subscription-card) {
+  border-radius: var(--radius-md);
+  box-shadow: none;
+}
+body[data-workspace] .switch-workspace {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.4rem;
+  color: var(--accent-text);
+  font-size: .89rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+body[data-workspace] .switch-workspace:hover { text-decoration: underline; }
+body[data-workspace="manage"] .user-only,
+body[data-workspace="user"] .manage-only,
+body[data-workspace="manage"] #promotion-banner,
+body[data-workspace="manage"] [data-section="overview"] > :not(.overview-management, #member-management, .sr-only),
+body[data-workspace="manage"] .security-grid > :not(#owner-tools),
+body[data-workspace="user"] [data-section="usage"] > .tabs,
+body[data-workspace="user"][data-page="subscriptions"] [data-section="billing"] > :is(.billing-metrics, #billing-recharge, #billing-self-use, #billing-group, .billing-ledger-panel),
+body[data-workspace="user"][data-page="billing"] .billing-period-panel { display: none; }
+
+/* Brand and identity on the first row, current page and task links below. */
+body[data-workspace="user"] #dashboard { grid-template-columns: minmax(0, 1fr); }
+body[data-workspace="user"] #content { max-width: var(--content-width); }
+body[data-workspace="user"] .workspace-header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: "logo tools" "title tabs";
+  align-items: center;
+  padding: 0 max(var(--gutter), calc((100% - var(--content-width)) / 2 + var(--gutter)));
+  min-height: unset;
+  gap: 0 1rem;
+}
+body[data-workspace="user"] .workspace-header::after {
+  content: "";
+  position: absolute;
+  top: 4.45rem;
+  inset-inline: 0;
+  border-top: 1px solid var(--line);
+  pointer-events: none;
+}
+body[data-workspace="user"] :is(.workspace-eyebrow, .workspace-current, .connection, #page-menu) { display: none; }
+body[data-workspace="user"] .connection[data-state="error"] { display: inline-flex; }
+body[data-workspace="user"] .workspace-heading { grid-area: title; }
+body[data-workspace="user"] .workspace-heading h1 { font-family: inherit; font-weight: 650; font-size: 1.24rem; }
+body[data-workspace="user"] .workspace-tools { grid-area: tools; height: 4.45rem; gap: clamp(.7rem, 1.65vw, 1.4rem); }
+.user-brand img { border-radius: 10px; }
+.user-brand {
+  grid-area: logo;
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  color: var(--text);
+  text-decoration: none;
+  font: 700 1.45rem/1.1 var(--serif);
+  letter-spacing: .08em;
+  white-space: nowrap;
+}
+.user-navigation {
+  grid-area: tabs;
+  display: flex;
+  align-items: stretch;
+  justify-content: flex-end;
+  gap: clamp(.7rem, 2.4vw, 2rem);
+  margin: 0;
+  min-height: 3.6rem;
+  overflow: visible;
+}
+.user-navigation a {
+  display: flex;
+  align-items: center;
+  font-size: .94rem;
+  font-weight: 550;
+  padding: .65rem .1rem;
+  border-radius: 0;
+  border-bottom: 3px solid transparent;
+  white-space: nowrap;
+}
+.user-navigation a:is(:hover,.active) { color: var(--accent-text); background: transparent; box-shadow: none; }
+.user-navigation a.active { font-weight: 700; border-color: currentColor; }
+.user-wallet {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  color: var(--muted);
+  text-decoration: none;
+  min-height: 44px;
+  font-size: .88rem;
+  white-space: nowrap;
+}
+.user-wallet strong { color: var(--text); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; max-width: 12rem; }
+.user-wallet:is(:hover,.active), .user-wallet:is(:hover,.active) strong { color: var(--accent-text); }
+.user-profile { position: relative; }
+.user-profile > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  min-height: 44px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.user-profile > summary::before, .user-profile > summary::-webkit-details-marker { display: none; }
+.user-profile > summary::after {
+  content: "";
+  width: .44rem;
+  height: .44rem;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  margin: 0 .15rem .16rem 0;
+  transform: rotate(45deg);
+}
+.user-profile[open] > summary::after { transform: rotate(225deg); }
+#user-avatar {
+  display: grid;
+  place-items: center;
+  width: 2.2rem;
+  height: 2.2rem;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 1rem;
+  font-weight: 650;
+}
+#user-name { max-width: 8rem; overflow: hidden; text-overflow: ellipsis; font-size: .92rem; }
+.user-popover {
+  position: absolute;
+  inset: calc(100% + .3rem) 0 auto auto;
+  display: grid;
+  padding: .4rem;
+  width: 13rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+  z-index: 5;
+}
+.user-popover :is(a,button.quiet) {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: .6rem .85rem;
+  min-height: 44px;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  font: inherit;
+  text-decoration: none;
+}
+.user-popover :is(a,button.quiet):is(:hover,.active) { color: var(--accent-text); background: var(--hover); }
+body[data-workspace="user"] .view > .section-head::after { display: none; }
+body[data-workspace="user"] .overview-welcome { border-radius: var(--radius-md); padding: clamp(1.3rem, 2.8vw, 2.3rem); }
+body[data-workspace="user"] .overview-welcome h2 { font-size: clamp(1.55rem, 2.4vw, 2.2rem); }
+body[data-workspace="user"] #resources-keys { scroll-margin-top: 9rem; }
+body[data-workspace="user"] .page-tools { position: static; }
+.user-popover .theme-switcher { justify-self: center; margin-block: .4rem; }
+.user-popover .theme-switcher button { min-height: 44px; }
+.user-popover #profile-logout { color: var(--danger); }
+body[data-workspace="user"] #site-footer { margin-left: 0; }
+
+/* Dense operational views and the seller workspace retain a searchable rail. */
+body[data-workspace="manage"] #sidebar { padding: .85rem; }
+body[data-workspace="manage"] #sidebar nav { margin-top: .6rem; }
+body[data-workspace="manage"] #sidebar nav a { padding-block: .42rem; }
+body[data-workspace="manage"] .overview-management { margin-top: 0; }
+body[data-workspace="manage"] .overview-management > .panel-heading { flex-wrap: wrap; }
+body[data-workspace="manage"] .overview-management > .panel-heading h2 { margin-right: auto; }
+#owner-tools { grid-column: 1 / -1; }
+.seller-entries { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%),1fr)); }
+.seller-entries a {
+  display: grid;
+  gap: .5rem;
+  border-radius: var(--radius-md);
+  padding: 1.4rem;
+  background: var(--surface-soft);
+  color: var(--accent-text);
+  border: 1px solid var(--line);
+  text-decoration: none;
+}
+.seller-entries a:hover { border-color: currentColor; }
+.seller-entries span { font-size: .9rem; color: var(--muted); }
+.seller-entries strong::after { content: "→"; float: right; }
+details.billing-source-help { margin-bottom: 1rem; }
+@media (min-width: 851px) {
+  body[data-workspace="user"] #sidebar, body[data-workspace="manage"] #sidebar .switch-workspace { display: none; }
+}
+@media (max-width: 1100px) {
+  body[data-workspace="manage"] .workspace-header .switch-workspace { display: none; }
+  body[data-workspace="manage"] #sidebar .switch-workspace.manage-only { display: flex; }
+  body[data-workspace="user"] #user-name, body[data-workspace="user"] .connection { display: none; }
+}
+@media (max-width: 850px) {
+  body[data-workspace="user"] .workspace-header {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "menu logo tools" "title title title";
+    padding: .45rem var(--gutter) .75rem;
+    gap: .4rem .75rem;
+  }
+  body[data-workspace="user"] .workspace-header::after, body[data-workspace="user"] .user-navigation { display: none; }
+  body[data-workspace="user"] .workspace-header .navigation-toggle { grid-area: menu; }
+  body[data-workspace="user"] .workspace-header .workspace-tools { height: auto; gap: .75rem; }
+  body[data-workspace="user"] .workspace-heading { grid-area: title; display: flex; align-items: center; min-height: 2.8rem; }
+  body[data-workspace="user"] .workspace-heading h1 { font-size: 1.1rem; }
+  body[data-workspace="user"] .user-brand { gap: .3rem; font-size: 1.18rem; }
+  .user-brand img { width: 34px; height: 34px; }
+  .user-wallet strong { max-width: 8rem; }
+  .user-profile > summary { justify-content: center; width: 44px; }
+  .user-profile > summary::after { display: none; }
+  body[data-workspace] .switch-workspace { min-height: 44px; }
+}
+@media (max-width: 720px) {
+  body[data-workspace="user"] .workspace-tools { position: static; }
+  body[data-workspace="user"] .page-tools { position: absolute; bottom: .65rem; right: calc(var(--gutter) + 5rem); }
+  body[data-workspace="user"] .workspace-tools .switch-workspace { position: absolute; bottom: .65rem; right: var(--gutter); }
+  body[data-workspace="user"] .workspace-header { padding-inline: .8rem; gap: .35rem; }
+  body[data-workspace="user"] .workspace-header .workspace-tools { gap: .45rem; }
+  .user-wallet span { display: none; }
+}
+@media (max-width: 420px) {
+  body[data-workspace="user"] .navigation-toggle { padding: .5rem; min-width: 44px; font-size: 0; gap: 0; }
+  body[data-workspace="user"] .navigation-toggle .nav-icon { width: 1.25rem; height: 1.25rem; }
+  body[data-workspace="user"] .user-brand { font-size: 1.05rem; }
+  .user-wallet strong { max-width: 5.6rem; font-size: .8rem; }
+}
+@media (max-width: 360px) {
+  .user-wallet .nav-icon { display: none; }
+}

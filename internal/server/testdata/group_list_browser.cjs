@@ -7,9 +7,9 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
-const assets = path.join(__dirname, "../assets");
+const {dashboardAsset} = require("./dashboard-assets.cjs");
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../../docs/screenshots/group-management");
-const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const origin = "http://127.0.0.1:8765";
 const initialState = {user: {id: "owner", username: "owner", display_name: "团队管理员", role: "owner", status: "active"},
@@ -41,8 +41,8 @@ async function main() {
       const request = route.request(), url = new URL(request.url());
       assert.equal(url.origin, origin);
       const send = (body, status = 200, contentType = "application/json") => route.fulfill({status, contentType, body: typeof body === "string" ? body : JSON.stringify(body)});
-      const files = {"/": ["index.html", "text/html"], "/static/style.css": ["style.css", "text/css"], "/static/theme.js": ["theme.js", "application/javascript"], "/static/favicon.svg": ["favicon.svg", "image/svg+xml"]};
-      if (files[url.pathname]) return send(fs.readFileSync(path.join(assets, files[url.pathname][0]), "utf8"), 200, files[url.pathname][1]);
+      const files = {"/manage": ["index.html", "text/html"], "/static/style.css": ["style.css", "text/css"], "/static/theme.js": ["theme.js", "application/javascript"], "/static/favicon.svg": ["favicon.svg", "image/svg+xml"]};
+      if (files[url.pathname]) return send(dashboardAsset(files[url.pathname][0]), 200, files[url.pathname][1]);
       if (url.pathname === "/static/app.js") return send(app, 200, "application/javascript");
       if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
       if (url.pathname === "/admin/billing/users") return send({users});
@@ -74,7 +74,7 @@ async function main() {
     const names = () => page.locator("#group-list .group-select strong").allTextContents();
     const noOverflow = async (label) => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, label);
 
-    await page.goto(`${origin}/#groups`);
+    await page.goto(`${origin}/manage#groups`);
     await page.evaluate(async (value) => { bindUI(); initializeDateFilters(); renderState(value); await loadGroups(); }, initialState);
     assert.deepEqual(await names(), ["产品设计团队", "研发效能组", "Ops On-call"], "archived groups are hidden by default");
     assert.equal(await page.locator("#group-show-archived").isChecked(), false);

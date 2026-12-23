@@ -7,8 +7,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const zlib = require("node:zlib");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
-const assets = path.join(__dirname, "../assets");
-const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+const {dashboardAsset} = require("./dashboard-assets.cjs");
+const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const origin = "http://127.0.0.1:8765";
 const output = process.env.SCREENSHOT_DIR || "/tmp/gateway-site-settings-screenshots";
@@ -83,10 +83,10 @@ async function routes(page) {
     assert.equal(url.origin, origin);
     const send = (body, status = 200, contentType = "application/json") => route.fulfill({status, contentType,
       body: Buffer.isBuffer(body) || typeof body === "string" ? body : JSON.stringify(body)});
-    if (url.pathname === "/") return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
+    if (["/", "/manage"].includes(url.pathname)) return send(dashboardAsset("index.html"), 200, "text/html");
     if (url.pathname === "/static/app.js") return send(app, 200, "application/javascript");
     for (const [name, contentType] of [["style.css", "text/css"], ["theme.js", "application/javascript"], ["favicon.svg", "image/svg+xml"]]) {
-      if (url.pathname === `/static/${name}`) return send(fs.readFileSync(path.join(assets, name), "utf8"), 200, contentType);
+      if (url.pathname === `/static/${name}`) return send(dashboardAsset(name), 200, contentType);
     }
     if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
     const image = url.pathname.match(/^\/(?:admin\/)?site\/images\/([a-z_]+)$/);
@@ -152,7 +152,7 @@ async function snapshot(page, name, fullPage = true) {
     // The Owner edits both cards and uploads three synthetic codes.
     const ownerPage = await browser.newPage(viewport);
     const ownerErrors = await routes(ownerPage);
-    await ownerPage.goto(origin + "/#site-settings");
+    await ownerPage.goto(origin + "/manage#site-settings");
     await ownerPage.evaluate((value) => { bindUI(); initializeDateFilters(); renderState(value); setConnection("已连接", "ok"); }, session(owner));
     await ownerPage.waitForFunction(() => siteSettingsLoaded);
     const form = ownerPage.locator("#site-settings-form");
@@ -161,7 +161,7 @@ async function snapshot(page, name, fullPage = true) {
     await form.getByLabel("QQ 群号").fill("123456789");
     await form.getByLabel("加群链接（可选）").fill("https://qm.qq.com/q/example");
     await form.getByLabel("说明（可选）", {exact: true}).fill("使用问题、公告与充值客服都在群里。");
-    await form.getByLabel("在额度与订阅页显示充值卡片").check();
+    await form.getByLabel("在账户余额页显示充值卡片").check();
     await form.getByLabel("客服联系方式（可选）").fill("群主 @水源喵");
     await form.getByLabel("补充说明（可选）").fill("最低充值 ¥10，通常 24 小时内到账。\n到账以结算流水为准。");
     await form.getByRole("button", {name: "保存文字设置"}).click();
@@ -248,7 +248,7 @@ async function snapshot(page, name, fullPage = true) {
     // A member sees the community card on the overview and recharge on billing.
     const memberPage = await browser.newPage(viewport);
     const memberErrors = await routes(memberPage);
-    await memberPage.goto(origin + "/#overview");
+    await memberPage.goto(origin + "/");
     await memberPage.evaluate(async (value) => {
       bindUI(); initializeDateFilters(); renderState(value); setConnection("已连接", "ok");
       await Promise.all([loadSiteContent(), loadBillingDetail()]);

@@ -59,6 +59,7 @@ function dashboard({role = "owner", fetch = true} = {}) {
   usageForm.reset = () => { usageForm.elements.enabled.checked = false; usageForm.elements.reason.value = ""; };
   for (const id of ["group-form", "group-members-form", "upstream-access-form"]) node(id).reset = () => {};
   const context = vm.createContext({
+    location: {pathname: role === "owner" ? "/manage" : "/", hash: ""},
     document: {getElementById: node, createElement: (tag) => new Element(tag), addEventListener() {}, querySelectorAll: () => []},
     window: {setTimeout: () => 0, clearTimeout() {}}, Intl, URLSearchParams, crypto: {randomUUID},
     ...(fetch ? {fetch: () => { throw new Error("use the api stub"); }} : {}),

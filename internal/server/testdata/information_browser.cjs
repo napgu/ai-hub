@@ -6,9 +6,9 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
-const assets = path.join(__dirname, "../assets");
+const {dashboardAsset} = require("./dashboard-assets.cjs");
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../../docs/screenshots");
-const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const initialState = {user: {id: "owner", username: "owner", display_name: "团队管理员", role: "owner", status: "active"},
   recently_verified: true, login_methods: {password: true}, projects: [], api_keys: [], passkeys: []};
@@ -50,10 +50,10 @@ async function main() {
       assert.equal(url.origin, "http://127.0.0.1:8765");
       const send = (body, status = 200, contentType = "application/json") => route.fulfill({status, contentType, body: typeof body === "string" ? body : JSON.stringify(body)});
       if (url.pathname === "/admin/egress-servers") return send({servers: [], version: 1, runtime: {ready: true, applied_version: 1}});
-      if (url.pathname === "/") return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
-      if (url.pathname === "/static/style.css") return send(fs.readFileSync(path.join(assets, "style.css"), "utf8"), 200, "text/css");
-      if (url.pathname === "/static/theme.js") return send(fs.readFileSync(path.join(assets, "theme.js"), "utf8"), 200, "application/javascript");
-      if (url.pathname === "/static/favicon.svg") return send(fs.readFileSync(path.join(assets, "favicon.svg"), "utf8"), 200, "image/svg+xml");
+      if (url.pathname === "/manage") return send(dashboardAsset("index.html"), 200, "text/html");
+      if (url.pathname === "/static/style.css") return send(dashboardAsset("style.css"), 200, "text/css");
+      if (url.pathname === "/static/theme.js") return send(dashboardAsset("theme.js"), 200, "application/javascript");
+      if (url.pathname === "/static/favicon.svg") return send(dashboardAsset("favicon.svg"), 200, "image/svg+xml");
       if (url.pathname === "/static/app.js") return send(app, 200, "application/javascript");
       if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
       if (url.pathname === "/admin/billing/me") return send({user: initialState.user, cash_balance_usd: "0", subscriptions: {}});
@@ -98,7 +98,7 @@ async function main() {
       }
       throw new Error(`Unexpected mocked request: ${request.method()} ${url.pathname}`);
     });
-    await page.goto("http://127.0.0.1:8765/#information");
+    await page.goto("http://127.0.0.1:8765/manage#information");
     await page.evaluate((value) => { bindUI(); initializeDateFilters(); renderState(value); setConnection("已连接", "ok"); }, initialState);
     await page.waitForFunction(() => informationUsersReady);
     assert.equal(await page.locator("#information-user-rows tr").count(), 2);
@@ -209,7 +209,7 @@ async function main() {
       {State: "failed", Model: "test-model", upstream_account_id: "a1b2c3d4e5f60001", upstream_masked_email: "al***@example.test"},
       {State: "completed", Model: "test-model", upstream_account_id: null, upstream_masked_email: null},
     ]}));
-    assert.equal(await page.locator("#usage-rows tr").first().locator("td:not(.record-details-cell)").count(), 9);
+    assert.equal(await page.locator("#usage-rows tr").first().locator("td:not(.record-details-cell)").count(), 8);
     assert.match(await page.locator("#usage-rows").textContent(), /al\*\*\*@example.test.*a1b2c3d4e5f60001.*未归因/);
     assert.equal(await page.locator("#metric-ttft").textContent(), "—");
     await page.evaluate((value) => {
@@ -217,9 +217,9 @@ async function main() {
       renderPersonalUsage({summary: {}, requests: [{State: "completed", upstream_account_id: "private-account", upstream_masked_email: "private-email"}]});
       location.hash = "information";
     }, initialState);
-    await page.waitForFunction(() => location.hash === "#overview");
+    await page.waitForFunction(() => location.pathname === "/manage" && !location.hash);
     assert.equal(await page.locator('nav a[href="#information"]').isVisible(), false);
-    assert.equal(await page.locator("#usage-rows tr").first().locator("td:not(.record-details-cell)").count(), 8);
+    assert.equal(await page.locator("#usage-rows tr").first().locator("td:not(.record-details-cell)").count(), 7);
     assert.doesNotMatch(await page.locator("#usage-rows").textContent(), /private-account|private-email/);
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({browser: await browser.version(), previews: previews.length, jobs: jobs.length, deletions: deletions.length, concurrencyReads, errors}));

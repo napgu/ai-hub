@@ -1,4 +1,5 @@
 "use strict";
+const {dashboardAsset} = require("./dashboard-assets.cjs");
 // Real cross-site HTTPS navigation and Strict cookies, synthetic backend and
 // identities. This checks browser behavior, not a real Supabase integration.
 const assert = require("node:assert/strict");
@@ -10,7 +11,7 @@ const {execFileSync} = require("node:child_process");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const assets = path.join(__dirname, "../assets");
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../../docs/screenshots/oidc");
-const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+const source = dashboardAsset("app.js");
 const application = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const cookie = (name, value) => `${name}=${value}; Path=/; Secure; HttpOnly; SameSite=Strict`;
 const initial = () => ({user: {id: "synthetic-user", username: "lin", display_name: "林同学", role: "member", status: "active"},
@@ -55,7 +56,7 @@ async function main() {
         res.writeHead(status, {"Content-Type": type});
         res.end(typeof value === "string" ? value : JSON.stringify(value));
       };
-      const file = (name, type) => send(fs.readFileSync(path.join(assets, name), "utf8"), 200, type);
+      const file = (name, type) => send(dashboardAsset(name), 200, type);
       if (url.hostname === "accounts.localhost") {
         if (url.pathname === "/sites") return send(`<html lang="zh-CN"><a id="launch" href="${gateway}/?login=water5">进入已授权网关</a></html>`, 200, "text/html");
         const query = url.searchParams.get("query") || "state=synthetic-state&code=synthetic-code";
@@ -65,7 +66,7 @@ async function main() {
         res.setHeader("Set-Cookie", [cookie("__Host-cg_oidc", "synthetic-transaction"), cookie("__Host-cg_session", "synthetic-local-session")]);
         return send(`<a href="${center}/authorize" id="center">前往账号中心</a>`, 200, "text/html");
       }
-      if (url.pathname === "/" || url.pathname === "/join") return file("index.html", "text/html");
+      if (["/", "/join", "/account", "/manage"].includes(url.pathname)) return file("index.html", "text/html");
       if (url.pathname === "/static/app.js") return send(application, 200, "application/javascript");
       if (url.pathname === "/static/style.css") return file("style.css", "text/css");
       if (url.pathname === "/static/theme.js") return file("theme.js", "application/javascript");
@@ -270,7 +271,7 @@ async function main() {
     await page.setViewportSize({width: 1440, height: 1000});
     await initialize(); await page.locator("#identity-link-begin").click(); await reauth();
     await waitForSignal(() => releaseBegin);
-    await page.locator("#logout").click(); await page.waitForURL(`${gateway}/`);
+    await page.locator("#profile-menu > summary").click(); await page.locator("#profile-logout").click(); await page.waitForURL(`${gateway}/`);
     releaseBegin(); holdBegin = false;
     await page.waitForLoadState("networkidle");
     assert.equal(page.url(), `${gateway}/`, "late begin after logout cannot redirect to account center");
@@ -317,7 +318,7 @@ async function main() {
     assert.equal(await accountCenter.getAttribute("href"), null);
     assert.equal(await accountCenter.isVisible(), false);
     enabled = true; completeMode = "login";
-    await goCallback(); await page.waitForURL(`${gateway}/#overview`);
+    await goCallback(); await page.waitForURL(`${gateway}/#signed-in`);
 
     const launchFromCenter = async () => {
       await page.goto(`${center}/sites`);
@@ -422,7 +423,7 @@ async function main() {
       await page.screenshot({path: path.join(screenshots, `registration-profile-${width}.png`), fullPage: true});
       await page.locator('#oidc-register-form input[name="username"]').fill("new_member");
       await page.locator("#oidc-register-submit").dblclick();
-      await page.waitForURL(`${gateway}/#overview`);
+      await page.waitForURL(`${gateway}/#signed-in`);
       assert.equal(count("/auth/oidc/register"), creates + 2, "rotated creation is single use even on double click");
       assert.deepEqual(requests.filter((value) => value.path === "/auth/oidc/register").at(-1).body, {flow_id: "synthetic-registration-retry", username: "new_member", display_name: "新会员"});
       await initialize();
@@ -452,7 +453,7 @@ async function main() {
       await page.locator("#authorize").click();
       await page.waitForURL(`${gateway}/?verified=water5#billing`);
       await page.evaluate(() => start());
-      assert.equal(page.url(), `${gateway}/#billing`);
+      assert.equal(page.url(), `${gateway}/balance`);
       assert.match(await page.locator("#notice").textContent(), /请重新执行/);
       assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
       assert.equal(requests.some((value) => value.path.includes("purchase") || value.path === "/admin/password"), false,
@@ -469,7 +470,7 @@ async function main() {
     releaseReauth(); holdReauth = false;
     await waitForSignal(() => count("/auth/oidc/cancel") > cancelledBegins);
     assert.deepEqual(requests.filter((value) => value.path === "/auth/oidc/cancel").at(-1).body, {flow_id: "synthetic-reauth-state"});
-    assert.equal(page.url(), `${gateway}/#security`, "cancelled late reauth begin cannot navigate");
+    assert.equal(page.url(), `${gateway}/account`, "cancelled late reauth begin cannot navigate");
 
     // Unlinking after an SSO return must reuse the newly granted window, so
     // the required manual retry can finish instead of redirecting forever.

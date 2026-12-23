@@ -1,4 +1,5 @@
 "use strict";
+const {dashboardAsset} = require("./dashboard-assets.cjs");
 
 // Synthetic usage metadata only. No live gateway, credentials or billing.
 const assert = require("node:assert/strict");
@@ -7,7 +8,7 @@ const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const assets = path.join(__dirname, "../assets");
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../../docs/screenshots");
-const read = (name) => fs.readFileSync(path.join(assets, name), "utf8");
+const read = (name) => dashboardAsset(name);
 const source = read("app.js");
 const script = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const requestID = "0123456789abcdef0123456789abcdef";
@@ -141,12 +142,14 @@ async function main() {
     release();
     await done();
     assert.match(await hints.innerText(), /尚未应用/);
-    assert.match(await href(), /model=draft$/);
+    assert.equal(new URL(await href(), page.url()).searchParams.get("model"), "draft");
+    assert.equal(new URL(await href(), page.url()).searchParams.get("scope"), "self");
     await model.fill("draft");
     assert.equal(await hints.textContent(), "");
 
     actor = "admin";
     await page.evaluate(async (value) => {
+      history.replaceState(null, "", "/manage#usage");
       renderState({...value, user: {...value.user, role: "owner", id: "admin"}});
     }, initial);
     assert.equal(await href(), null);
@@ -166,7 +169,7 @@ async function main() {
     await apply.click();
     await waiting;
     actor = "self";
-    await page.evaluate((value) => { renderState(value); }, initial);
+    await page.evaluate((value) => { history.replaceState(null, "", "/usage"); renderState(value); }, initial);
     release();
     await done();
     assert.equal(await href(), null);

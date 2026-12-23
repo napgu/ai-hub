@@ -92,20 +92,28 @@ async function takeConnectReturn(flow) {
   try {
     const saved = JSON.parse(sessionStorage.getItem("cg_connect_return") || "null");
     sessionStorage.removeItem("cg_connect_return");
-    if (!flow || !saved?.params) return "";
+    if (!flow || (!saved?.params && !saved?.page)) return "";
     const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(flow))));
     if (JSON.stringify(digest) === JSON.stringify(saved.digest)) {
-      return "/connect/authorize?" + new URLSearchParams(saved.params);
+      if (saved.params) return "/connect/authorize?" + new URLSearchParams(saved.params);
+      return dashboardTarget(saved.page);
     }
   } catch (_) { /* Fall back to the dashboard. */ }
   return "";
+}
+
+// Build a local route from fixed paths and a single section name. Neither
+// query parameters nor a caller-provided redirect URL survive authentication.
+function dashboardTarget(saved, verified = false) {
+  if (typeof saved?.section !== "string" || !/^[a-z][a-z-]{0,40}$/.test(saved.section)) return "";
+  return (saved.manage === true ? "/manage" : "/") + (verified ? "?verified=water5" : "") + "#" + saved.section;
 }
 
 function finishLogin(result) {
   oidcFinished = true;
   oidcCancellationID = "";
   if (!oidcGroupLogin && !Object.hasOwn(result, "group_invitation")) {
-    location.replace(connectReturn || "/#overview");
+    location.replace(connectReturn || "/#signed-in");
     return;
   }
   // Stay in this document. Only the clean join path may enter history.
@@ -237,7 +245,7 @@ oidcRegisterForm.addEventListener("submit", (event) => { event.preventDefault();
       const saved = JSON.parse(sessionStorage.getItem("cg_oidc_reauth_return") || "null");
       sessionStorage.removeItem("cg_oidc_reauth_return");
       // Only fixed same-site destinations: a dashboard section.
-      if (/^[a-z][a-z-]{0,40}$/.test(saved?.section || "")) target = `/?verified=water5#${saved.section}`;
+      target = dashboardTarget(saved, true) || target;
     } catch (_) { /* Return to account security if storage is unavailable. */ }
     location.replace(connectReturn || target);
     return;

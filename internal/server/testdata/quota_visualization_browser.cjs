@@ -1,4 +1,5 @@
 "use strict";
+const {dashboardAsset} = require("./dashboard-assets.cjs");
 
 // Optional browser validation of quota freshness labels, refresh buttons and
 // quota line bars. Install Playwright outside the application and set
@@ -10,7 +11,7 @@ const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const assets = path.join(__dirname, "../assets");
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../../docs/screenshots/quota-visualization");
-const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const origin = "http://127.0.0.1:8765";
 // The production policy from internal/httpx: no inline styles or scripts.
@@ -121,12 +122,12 @@ async function main() {
       const request = route.request(), url = new URL(request.url());
       assert.equal(url.origin, origin, "all traffic must stay on the mocked origin");
       const send = (body, status = 200, contentType = "application/json") => route.fulfill({status, contentType, body: typeof body === "string" ? body : JSON.stringify(body)});
-      if (url.pathname === "/") {
+      if (["/", "/manage", "/keys", "/subscriptions", "/balance"].includes(url.pathname)) {
         return route.fulfill({status: 200, contentType: "text/html", body: fs.readFileSync(path.join(assets, "index.html"), "utf8"),
           headers: {"Content-Security-Policy": csp}});
       }
       if (url.pathname === "/static/app.js") return send(app, 200, "application/javascript");
-      if (url.pathname === "/static/style.css") return send(fs.readFileSync(path.join(assets, "style.css"), "utf8"), 200, "text/css");
+      if (url.pathname === "/static/style.css") return send(dashboardAsset("style.css"), 200, "text/css");
       if (url.pathname === "/static/theme.js") return send(fs.readFileSync(path.join(assets, "theme.js"), "utf8"), 200, "application/javascript");
       if (url.pathname === "/static/favicon.svg") return send(fs.readFileSync(path.join(assets, "favicon.svg"), "utf8"), 200, "image/svg+xml");
       if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
@@ -194,7 +195,7 @@ async function main() {
       identity = user;
       // A distinct query string forces a fresh document, so no state or
       // listener from the previous scene survives the hash change.
-      await page.goto(`${origin}/?scene=${encodeURIComponent(hash)}-${user.id}#${hash}`);
+      await page.goto(`${origin}/${user === owner ? "manage" : ""}?scene=${encodeURIComponent(hash)}-${user.id}#${hash}`);
       await page.evaluate(async ([value, script]) => {
         bindUI(); initializeDateFilters(); renderState(value); routeFromHash(false);
         await (0, eval)(script)();
@@ -219,7 +220,7 @@ async function main() {
     await page.locator(".billing-group-card").waitFor();
     for (const id of ["#billing-cash-time", "#billing-subscriptions-time"]) assert.match(await page.locator(id).textContent(), dataTime);
     assert.match(await page.locator("#billing-group .quota-freshness-time").textContent(), dataTime);
-    await page.locator("#billing-subscriptions-time + .quota-refresh").click();
+    await page.locator("#billing-cash-time + .quota-refresh").click();
     await page.waitForFunction(() => !billingDetailLoading && /^数据时间/.test(document.getElementById("billing-subscriptions-time").textContent));
     const fold = page.getByRole("checkbox", {name: "折叠具体请求"});
     const ledgerRows = page.locator("#billing-ledger-rows tr");
@@ -241,6 +242,9 @@ async function main() {
     await page.setViewportSize({width: 390, height: 844});
     await noOverflow("billing mobile");
     await capture(".billing-ledger-panel", "billing-ledger-folded-mobile.png");
+    await open("subscriptions", member, "await loadBillingDashboard();");
+    await page.locator("#billing-subscriptions-time + .quota-refresh").click();
+    await page.waitForFunction(() => !billingDetailLoading && /^数据时间/.test(document.getElementById("billing-subscriptions-time").textContent));
     await capture(".billing-period-panel", "billing-quota-freshness-mobile.png");
     await page.setViewportSize({width: 1440, height: 1000});
 

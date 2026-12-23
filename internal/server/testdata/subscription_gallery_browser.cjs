@@ -1,0 +1,184 @@
+// Full dashboard startup, using only a synthetic member and synthetic plans.
+"use strict";
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const fs = require("node:fs");
+const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
+const {dashboardAsset} = require("./dashboard-assets.cjs");
+const dir = process.env.SCREENSHOT_DIR;
+const origin = "http://127.0.0.1:8765";
+const member = {id: "member", username: "lin", display_name: "林同学", role: "member", status: "active"};
+const channel = {id: "first", name: "默认渠道", families: {gpt: {enabled: true, multiplier: "1"}}};
+const plans = ["晨曦体验", "碧川标准", "云梦进阶", "星穹专业", "雪境旗舰", "天阙尊享"].map((name, i) => ({
+  id: "plan-" + i, cover_level: i + 1, name, tier: "custom", period_days: 28,
+  price_usd: String([8, 24, 40, 68, 120, 160][i]), allowance_usd: String([20, 100, 200, 400, 800, 1200][i]),
+  model_ids: ["family:gpt"], min_period_count: 1, active: true, version: 1, platform: true, channel_id: channel.id, channel,
+}));
+const ordinary = {...plans[0], id: "standard", cover_level: 0, name: "常规套餐"};
+const capture = async (page, name, fullPage = false) => {
+  if (!dir) return;
+  fs.mkdirSync(dir, {recursive: true});
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await Promise.all([...document.images].filter(img => img.closest(".offer-gallery")).map(img => img.decode()));
+    await Promise.allSettled(document.getAnimations().filter(a => a.effect.getTiming().iterations === 1).map(a => a.finished));
+  });
+  await page.screenshot({path: path.join(dir, name + ".png"), fullPage});
+};
+
+async function main() {
+  const browser = await chromium.launch({executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});
+  try {
+    const page = await browser.newPage({viewport: {width: 1440, height: 980}, locale: "zh-CN", hasTouch: true});
+    page.setDefaultTimeout(15000);
+    const errors = [];
+    page.on("pageerror", e => errors.push(e.message));
+    page.on("console", e => { if (e.type() === "error") errors.push(e.text()); });
+    let offers = [...plans].reverse();
+    let user = member;
+    const calls = [], purchases = [], subscriptions = [];
+    await page.route("**/*", route => {
+      const request = route.request(), url = new URL(request.url());
+      const file = url.pathname;
+      assert.equal(url.origin, origin);
+      const send = json => route.fulfill({json});
+      if (file === "/admin/billing/me/purchases" && request.method() === "POST") {
+        purchases.push(request.postDataJSON());
+        const plan = plans[1];
+        const subscription = {id: "owned", enabled: true, name: plan.name, plan, quota_usd: "100", remaining_usd: "100",
+          period_days: 28, period_count: 1, current_period_number: 1, expires_at: "2099-01-01T00:00:00Z"};
+        subscriptions.push(subscription);
+        return send({plan, subscription, balance_usd: "234", total_usd: "24"});
+      }
+      assert.equal(request.method(), "GET");
+      if (file === "/purchase" || file === "/balance" || file === "/subscriptions" || file === "/") {
+        return route.fulfill({contentType: "text/html", body: dashboardAsset("index.html"), headers: {
+          "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'",
+        }});
+      }
+      if (file.startsWith("/static/covers/")) return route.fulfill({path: path.join(__dirname, "../assets/covers", path.basename(file))});
+      if (file.startsWith("/static/")) return route.fulfill({body: dashboardAsset(path.basename(file)),
+        contentType: file.endsWith(".svg") ? "image/svg+xml" : file.endsWith(".css") ? "text/css" : "application/javascript"});
+      calls.push(file + url.search);
+      if (file === "/admin/state") return send({user, projects: [], passkeys: [], api_keys: [], recently_verified: true, login_methods: {password: true}});
+      if (file === "/admin/billing/plans") return send({plans: [ordinary, ...offers]});
+      if (file === "/admin/billing/me") return send({user, cash_balance_usd: purchases.length ? "234" : "258", subscriptions,
+        cash_preferences: {priority: 100, charge_enabled: true}, ledger_entries: [], pagination: {offset: 0, has_more: false}});
+      if (file === "/admin/model-routes") return send({routes: [], max_routes: 32});
+      if (file === "/admin/model-catalog") return send({models: []});
+      if (file === "/public/gateway-status") return send({enabled: true});
+      if (file === "/site/community") return send({community: null});
+      if (file === "/auth/oidc/config") return send({enabled: false});
+      if (file === "/admin/usage") return send({summary: {}, requests: []});
+      return send({});
+    });
+    const selected = () => page.locator(".offer-title").textContent();
+    const deck = page.locator(".offer-gallery");
+    const catalogReads = () => calls.filter(url => url.startsWith("/admin/billing/plans")).length;
+    const noOverflow = async () => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const go = async () => {
+      const before = catalogReads();
+      await page.goto(origin + "/purchase");
+      await deck.waitFor().catch(async e => { console.error(errors, calls, (await page.locator("body").innerText()).slice(0, 400)); throw e; });
+      assert.equal(catalogReads() - before, 1, "member startup fetches the catalog once");
+    };
+    await go();
+    assert.equal(await selected(), plans[0].name);
+    await page.getByRole("button", {name: "下一款"}).click();
+    assert.equal(await selected(), plans[1].name);
+    assert.equal(await page.locator(".offer-saving strong").innerText(), "76%");
+    assert.match(await page.locator(".offer-sheet").innerText(), /¥532\.00/);
+    await capture(page, "gallery", true);
+    await deck.press("ArrowRight");
+    assert.equal(await selected(), plans[2].name);
+    await deck.press("End");
+    assert.equal(await selected(), plans[5].name);
+    await deck.press("ArrowRight");
+    assert.equal(await selected(), plans[0].name);
+    const box = await page.locator(".offer-track").boundingBox();
+    await page.mouse.move(box.x + 120, box.y + 100);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 25, box.y + 100, {steps: 8});
+    await page.mouse.up();
+    assert.equal(await selected(), plans[1].name);
+    await page.locator(".offer-buy").click();
+    await page.locator("#billing-purchase-dialog").waitFor();
+    assert.match(await page.locator("#billing-purchase-plan").innerText(), /碧川标准/);
+    await capture(page, "confirmation");
+    await page.locator('#billing-purchase-form [name="confirmed"]').check();
+    await page.locator("#billing-purchase-submit").click();
+    await page.locator("#billing-plan-message a").click();
+    await page.waitForURL("**/subscriptions");
+    assert.equal(purchases.length, 1);
+    assert.equal(purchases[0].plan_id, plans[1].id);
+    assert.equal(purchases[0].cover_level, undefined);
+    await page.locator(".subscription-thumb").waitFor();
+    assert.equal(await page.locator(".subscription-thumb").getAttribute("src"), "/static/covers/2.webp");
+    assert.equal(await page.locator(".billing-ledger-panel").isVisible(), false);
+    await page.locator(".workspace-header .user-wallet").click();
+    await page.waitForURL("**/balance");
+    assert.equal(await page.locator(".billing-period-panel").isVisible(), false);
+    assert.equal(await page.locator(".billing-ledger-panel").isVisible(), true);
+    await page.goBack();
+    await page.waitForURL("**/subscriptions");
+    const refresh = page.waitForRequest(origin + "/admin/billing/plans");
+    await page.goBack();
+    await page.waitForURL("**/purchase");
+    await refresh;
+    await page.waitForFunction(() => !billingPlansLoading);
+    await page.locator('[data-catalog-tab="regular"]').click();
+    assert.equal(await page.locator(".billing-plan-card").count(), 1);
+    await page.locator('[data-catalog-tab="official"]').click();
+    assert.equal(await selected(), plans[1].name);
+    await go();
+    await deck.press("ArrowRight");
+    await page.emulateMedia({colorScheme: "dark", reducedMotion: "reduce"});
+    for (const width of [1920, 851, 850, 390, 320]) {
+      await page.setViewportSize({width, height: 920});
+      await noOverflow();
+      if (width === 390) {
+        await page.locator(".offer-arrow[data-step='1']").tap();
+        assert.equal(await selected(), plans[2].name);
+        await capture(page, "mobile", true);
+      }
+    }
+    offers = [{...plans[1], purchase_limit: 1, purchases_remaining: 0}];
+    await go();
+    assert.equal(await page.locator(".offer-arrow").count(), 0);
+    assert.ok(await page.locator(".offer-buy").isDisabled());
+    await page.setViewportSize({width: 1440, height: 940});
+    await page.emulateMedia({colorScheme: "light", reducedMotion: "reduce"});
+    offers = plans.slice(0, 2);
+    await go();
+    await capture(page, "pair");
+    await deck.locator('[data-slot="1"]').click();
+    assert.equal(await selected(), plans[1].name);
+    await noOverflow();
+    offers = plans.slice(0, 3);
+    await go();
+    for (let i = 0; i < 7; i++) {
+      await deck.press("ArrowLeft");
+      const shown = await deck.locator(".subscription-art-card").evaluateAll(cards => cards
+        .filter(card => getComputedStyle(card).opacity === "1").map(card => card.dataset.index));
+      assert.deepEqual(shown.sort(), ["0", "1", "2"]);
+      assert.equal(await selected(), plans[2 - i % 3].name);
+    }
+    offers = Array.from({length: 14}, (_, i) => ({...plans[0], name: "同级订阅 " + i, id: "many-" + i}));
+    await go();
+    await deck.press("End");
+    assert.equal(await deck.locator(".offer-position").innerText(), "14 / 14");
+    assert.equal(await deck.locator(".subscription-art-card").count(), 7);
+    user = {...member, role: "owner"};
+    offers = [];
+    const before = catalogReads();
+    await page.goto(origin + "/purchase");
+    await page.locator(".billing-plan-card").waitFor();
+    assert.equal(catalogReads() - before, 1, "Owner as buyer fetches the catalog once");
+    assert.equal(await page.locator("#plan-catalog-picker").isVisible(), false);
+    assert.equal(await page.locator("#billing-plan-create").isVisible(), false);
+    assert.deepEqual(calls.filter(c => /include_inactive|billing\/users|usage\/global|billing\/settings/.test(c)), []);
+    assert.deepEqual(errors, []);
+    console.log("Subscription gallery passed");
+  } finally { await browser.close(); }
+}
+main().catch(error => {console.error(error); process.exitCode = 1;});

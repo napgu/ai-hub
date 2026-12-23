@@ -33,7 +33,7 @@ function dashboard({confirmResult = true} = {}) {
   const node = (id) => { if (!nodes.has(id)) { const value = new Element(); nodes.set(id, value); root.append(value); } return nodes.get(id); };
   const context = vm.createContext({
     document: {getElementById: node, createElement: (tag) => new Element(tag), querySelectorAll: (selector) => root.querySelectorAll(selector)},
-    location: {hash: "#model-access"}, URLSearchParams, DOMException, AbortController,
+    location: {pathname: "/manage", hash: "#model-access"}, URLSearchParams, DOMException, AbortController,
     window: {setTimeout: () => 0, clearTimeout: () => {}, confirm: (message) => { confirms.push(message); return confirmResult; }},
   });
   const source = readFileSync(path.join(__dirname, "../assets/app.js"), "utf8");

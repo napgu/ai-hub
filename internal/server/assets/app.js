@@ -7,8 +7,10 @@ const sectionTitles = {
   overview: "概览",
   resources: "API Keys 与项目",
   guide: "使用指导",
-  billing: "额度与订阅",
-  plans: "套餐",
+  billing: "账户余额",
+  subscriptions: "我的订阅",
+  "official-plans": "官方订阅",
+  plans: "选购套餐",
   "billing-channels": "渠道管理",
   "model-multipliers": "模型倍率",
   "model-pricing": "模型定价",
@@ -55,6 +57,52 @@ ownerOnlySections.add("market");
 // Members reach these while the marketplace is enabled; egress-servers then
 // lists their own nodes.
 const memberMarketSections = new Set(["providers", "egress-servers", "my-plans"]);
+// The same authenticated user can deliberately visit either workspace. A
+// role is not a workspace: only /manage may present the Owner's admin tools.
+const userRoutes = {
+  overview: "/", plans: "/purchase", subscriptions: "/subscriptions", billing: "/balance",
+  resources: "/keys", usage: "/usage", guide: "/guide", security: "/account",
+};
+const userSections = new Map(Object.entries(userRoutes).map(([section, path]) => [path, section]));
+const managementNames = {
+  overview: "管理概览", plans: "普通套餐", billing: "账务管理", usage: "使用统计", security: "邀请与恢复",
+};
+
+function isManagePage() {
+  return typeof location !== "undefined" && location.pathname === "/manage";
+}
+
+function isManagementOwner() {
+  return isManagePage() && state?.user?.role === "owner";
+}
+
+// Shared sections such as #usage and #plans belong to the personal workspace
+// unless the address explicitly starts with /manage.
+function managementOnlySection(section) {
+  return state?.user?.role === "owner"
+    ? ownerOnlySections.has(section) || section === "official-plans"
+    : marketplaceMember() && memberMarketSections.has(section);
+}
+
+function currentSection() {
+  const hash = location.hash.slice(1);
+  if (hash === "official-plans") return "plans";
+  return Object.hasOwn(sectionAliases, hash) ? sectionAliases[hash].section : hash || userSections.get(location.pathname) || "overview";
+}
+
+// Validate deep links only after reading the server session. The signed-in
+// marker is consumed once, so switching back to / never redirects an Owner.
+function resolveWorkspace() {
+  const hash = location.hash.slice(1);
+  const owner = state.user.role === "owner";
+  if (!isManagePage() && managementOnlySection(hash)) {
+    history.replaceState(null, "", "/manage#" + hash);
+  } else if (hash === "signed-in") {
+    history.replaceState(null, "", owner ? "/manage" : "/");
+  }
+  document.body.dataset.workspace = isManagePage() ? "manage" : "user";
+}
+
 const dateTimeFormatter = new Intl.DateTimeFormat("zh-CN", {
   year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
 });
@@ -107,6 +155,7 @@ let billingDetailReceivedAt = null;
 let billingUsers = [];
 let billingSettings = null;
 let billingPlans = [];
+let planCatalog = "";
 let billingPlansLoading = false;
 let billingPlansSequence = 0;
 let billingPlanOrderBusy = false;
@@ -627,7 +676,7 @@ function syncKeyModelScope() {
 
 function loadUsageModelPickers() {
   for (const [id, formID, scope] of [["usage-model-picker", "usage-filter", "usage"], ["global-model-picker", "global-filter", "global_usage"]]) {
-    if (scope === "global_usage" && state?.user?.role !== "owner") continue;
+    if (scope === "global_usage" && !isManagementOwner()) continue;
     const host = byId(id);
     if (!host) continue;
     bindModelCombobox(host, byId(formID).elements.model, updateCSVLink);
@@ -1680,6 +1729,12 @@ function handleUnauthorized() {
   if (!preserveGroupInvitation) hide("group-invitation-view");
   show("login-view");
   byId("whoami").textContent = "—";
+  if (navigationMedia) {
+    byId("user-name").textContent = "";
+    byId("user-avatar").textContent = "";
+    delete document.body.dataset.workspace;
+    delete document.body.dataset.page;
+  }
   byId("role").textContent = "—";
   for (const id of [
     "metric-requests", "metric-tokens", "metric-errors", "metric-active-keys",
@@ -1735,10 +1790,12 @@ async function api(path, options = {}, current = null) {
   const requestedProfileRevision = profileRevision;
   const requestedVerificationRevision = verificationRevision;
   const headers = {...(options.headers || {})};
+  const selfState = path === "/admin/state" && typeof location !== "undefined" && userSections.has(location.pathname) &&
+    location.hash !== "#signed-in" && !ownerOnlySections.has(location.hash.slice(1));
   if (options.body != null && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
   let response;
   try {
-    response = await fetch(path, {credentials: "same-origin", cache: "no-store", ...options, headers});
+    response = await fetch(selfState ? "/admin/state?scope=self" : path, {credentials: "same-origin", cache: "no-store", ...options, headers});
   } catch (cause) {
     const error = new Error("网络请求失败", {cause});
     error.network = true;
@@ -1927,13 +1984,22 @@ function connectParameters() {
   return params;
 }
 
-async function rememberConnectReturn(authorizationURL) {
-  if (location.pathname !== "/connect/authorize") return;
+function dashboardReturn() {
+  const hash = location.hash.slice(1);
+  const section = hash || userSections.get(location.pathname) || "overview";
+  if (!Object.hasOwn(sectionTitles, section) && !Object.hasOwn(sectionAliases, section)) return {section: "security"};
+  return isManagePage() ? {section, manage: true} : {section};
+}
+
+async function rememberConnectReturn(authorizationURL, login = false) {
+  const connect = location.pathname === "/connect/authorize";
+  if (!connect && (!login || (location.pathname === "/" && !location.hash))) return;
   const flow = new URL(authorizationURL).searchParams.get("state");
   if (!flow) return;
   const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(flow))));
   try {
-    sessionStorage.setItem("cg_connect_return", JSON.stringify({digest, params: connectParameters()}));
+    if (connect) sessionStorage.setItem("cg_connect_return", JSON.stringify({digest, params: connectParameters()}));
+    else sessionStorage.setItem("cg_connect_return", JSON.stringify({digest, page: dashboardReturn()}));
   } catch (_) { /* If storage is unavailable, reopen the app after sign-in. */ }
 }
 
@@ -2058,7 +2124,7 @@ async function confirmConnect(event) {
 function takeOIDCRequest(name) {
   const url = new URL(location.href);
   const values = url.searchParams.getAll(name);
-  if (url.pathname !== "/" || values.length !== 1 || values[0] !== "water5") return false;
+  if ((url.pathname !== "/" && !(name === "verified" && url.pathname === "/manage")) || values.length !== 1 || values[0] !== "water5") return false;
   url.searchParams.delete(name);
   history.replaceState(null, "", url.pathname + url.search + url.hash);
   return true;
@@ -2076,7 +2142,7 @@ async function loginOIDC() {
     location.replace(result.authorization_url);
     return;
   }
-  await rememberConnectReturn(result.authorization_url);
+  await rememberConnectReturn(result.authorization_url, true);
   requireCurrentRequest(current);
   location.assign(result.authorization_url);
 }
@@ -2129,14 +2195,15 @@ async function finishLogin() {
     return;
   }
   if (location.pathname === "/connect/authorize") return loadConnect();
-  history.replaceState(null, "", oidcLinkRequested ? "/#security" : "/#overview");
+  if (oidcLinkRequested) history.replaceState(null, "", "/account");
+  else if (location.pathname === "/" && !location.hash) history.replaceState(null, "", "/#signed-in");
   await loadDashboard();
   if (oidcLinkRequested) guideIdentityLink();
 }
 
 function guideIdentityLink() {
   oidcLinkRequested = false;
-  history.replaceState(null, "", "/#security");
+  history.replaceState(null, "", "/account");
   routeFromHash(false);
   notice(state?.external_identity?.linked ? "此账号已绑定吾水阁账号。" : "已登录原账号。请点击“绑定吾水阁账号”，重新授权后确认绑定。", "ok", true);
 }
@@ -2243,10 +2310,8 @@ async function submitReauthentication(event) {
     await rememberConnectReturn(result.authorization_url);
     requireCurrentRequest(current);
     oidcPendingReauthentication = new URL(result.authorization_url).searchParams.get("state") || "";
-    const fragment = location.hash.slice(1);
-    const section = Object.hasOwn(sectionAliases, fragment) ? sectionAliases[fragment].section : fragment;
     // Save navigation only. Never persist a pending mutation or authorization credential.
-    try { sessionStorage.setItem(oidcReturnKey, JSON.stringify({section: Object.hasOwn(sectionTitles, section) ? section : "security"})); } catch (_) { /* The callback safely falls back to account management. */ }
+    try { sessionStorage.setItem(oidcReturnKey, JSON.stringify(dashboardReturn())); } catch (_) { /* The callback safely falls back to account management. */ }
     cancelReauthentication();
     location.assign(result.authorization_url);
     return;
@@ -2342,7 +2407,7 @@ function finishWithRecoveryCodes(codes, status = "approved") {
     values.join("\n"),
     "恢复码只显示这一次。请立即离线保存；每个恢复码只能使用一次。",
     () => {
-      if (status !== "pending") { location.assign("/#overview"); return; }
+      if (status !== "pending") { location.assign("/#signed-in"); return; }
       for (const id of ["login-view", "join-view", "recover-view", "group-invitation-view", "dashboard"]) hide(id);
       show("auth");
       show("registration-pending-view");
@@ -2552,9 +2617,13 @@ function overviewUpdated(at = new Date()) {
 
 function resetOverview() {
   if (navigationMedia) {
+    byId("user-balance").textContent = "—";
+    byId("user-balance").removeAttribute("title");
+    byId("profile-menu").open = false;
     byId("nav-search").value = "";
     foldedMenus.clear();
     byId("nav-shortcuts").replaceChildren();
+    delete byId("nav-shortcuts").dataset.scope;
     all(".action-feedback").forEach((message) => message.remove());
   }
   if (byId("money-dialog")?.open) byId("money-dialog").close();
@@ -2578,6 +2647,7 @@ function resetOverview() {
 
 function renderOverviewBilling(detail, receivedAt = new Date()) {
   byId("overview-cash").replaceChildren(moneySummary(detail?.cash_balance_usd ?? detail?.account?.cash_balance_usd));
+  renderHeaderBalance(detail);
   const active = billingSubscriptions(detail).filter(billingSubscriptionEnabled);
   byId("overview-subscriptions").replaceChildren(...(active.length ? active.map((subscription) =>
     element("div", {}, element("span", {text: subscription.name || "订阅"}), element("b", {}, moneySummary(subscription.remaining_usd, "USD", "数据不可用")))) : [element("small", {text: "当前没有有效订阅"})]));
@@ -2693,9 +2763,9 @@ async function loadOverview() {
     }
   };
   byId("overview-usage-updated").textContent = "正在刷新本人最近 7 天…";
-  const tasks = [
+  const tasks = isManagePage() ? [] : [
     loadOverviewBilling(),
-    snapshot("usage", `/admin/usage?${overviewPeriodQuery()}`, "overview-recent-requests", renderOverviewUsage, (error) => {
+    snapshot("usage", `/admin/usage?scope=self&${overviewPeriodQuery()}`, "overview-recent-requests", renderOverviewUsage, (error) => {
       renderOnboarding();
       byId("metric-original").textContent = "—";
       byId("metric-charged").textContent = "—";
@@ -2706,7 +2776,7 @@ async function loadOverview() {
       byId("overview-usage-updated").textContent = "最近 7 天数据不可用，请刷新重试。";
     }),
   ];
-  if (role === "owner") {
+  if (isManagementOwner()) {
     byId("overview-global-updated").textContent = "正在刷新全员本月统计…";
     tasks.push(snapshot("global", `/admin/usage/global?${overviewPeriodQuery(true)}`, "global-overview", (result) => {
       renderGlobalOverview(result);
@@ -2771,7 +2841,7 @@ function bindOverview() {
     } catch (error) {
       if (!current() || error.code === "stale_request") return;
       setConnection("同步失败", "error");
-      if (location.hash === "#overview") await loadOverview();
+      if (currentSection() === "overview") await loadOverview();
       if (current()) throw new Error(`API Key 状态未更新：${friendlyError(error)}`);
     }
   }, "刷新中…"));
@@ -2779,11 +2849,11 @@ function bindOverview() {
   all("[data-overview-usage]").forEach((button) => button.addEventListener("click", () => runButton(button, () => openOverviewUsage(), "加载中…")));
   all("[data-overview-billing]").forEach((button) => button.addEventListener("click", () => runButton(button, async () => {
     if (!state?.user?.id || loggingOut) return;
-    location.hash = "billing";
+    location.hash = button.dataset.overviewBilling || "billing";
     await selectBillingUser(state.user);
   }, "加载中…")));
   byId("overview-global-usage").addEventListener("click", (event) => runButton(event.currentTarget, async () => {
-    if (state?.user?.role !== "owner" || loggingOut) return;
+    if (!isManagementOwner() || loggingOut) return;
     location.hash = "usage";
     showUsageTab("global");
     byId("global-filter").elements.range.value = "month";
@@ -3469,7 +3539,10 @@ function renderProfile() {
 }
 
 function renderCurrentIdentity() {
-  byId("whoami").textContent = state.user.display_name || state.user.username;
+  const name = state.user.display_name || state.user.username;
+  byId("whoami").textContent = name;
+  byId("user-name").textContent = name;
+  byId("user-avatar").textContent = Array.from(name || "我")[0].toUpperCase();
   byId("role").textContent = `${state.user.username} · ${state.user.role === "owner" ? "Owner" : "Member"}`;
   renderProfile();
   renderVerificationPreference();
@@ -3511,7 +3584,7 @@ async function saveProfile(event) {
   }
 }
 
-function renderState(value) {
+function renderState(value, {deferPlanLoad = false} = {}) {
   const previousUser = state?.user;
   state = {
     ...value,
@@ -3521,7 +3594,8 @@ function renderState(value) {
     login_methods: value.login_methods || {},
   };
   if (!state.user) throw new Error("管理台状态缺少当前用户信息。");
-  const owner = state.user.role === "owner";
+  if (!previousUser && navigationMedia) resolveWorkspace();
+  const owner = isManagementOwner();
   if (previousUser && (previousUser.id !== state.user.id || previousUser.role !== state.user.role)) {
     resetSiteSettings();
     resetVersions();
@@ -3562,7 +3636,8 @@ function renderState(value) {
   }
   all(".owner-only").forEach((node) => node.classList.toggle("hidden", !owner));
   if (!marketplaceMember() && (mySellerPlans || sellerPlanOperation || byId("seller-plan-dialog")?.open)) resetMySellerPlans();
-  all(".member-market").forEach((node) => node.classList.toggle("hidden", !marketplaceMember()));
+  all(".member-market").forEach((node) => node.classList.toggle("hidden", !isManagePage() || !marketplaceMember()));
+  if (navigationMedia) renderWorkspace();
   adoptPromotions(value.promotions);
   renderMarketReviewBadge();
   // A login survives a state refresh while its page stays open to this user.
@@ -3581,17 +3656,17 @@ function renderState(value) {
   renderBrowserHandoff();
   renderResourceSummary();
   renderOnboarding();
-  return routeFromHash(false);
+  return routeFromHash(false, {deferPlanLoad});
 }
 
-async function refreshState({waitForOverview = false} = {}) {
+async function refreshState({waitForOverview = false, deferPlanLoad = false} = {}) {
   const generation = identityGeneration;
   const sequence = ++stateRequestSequence;
   const current = () => !loggingOut && generation === identityGeneration && sequence === stateRequestSequence;
   setConnection("正在同步", "loading");
   const value = await api("/admin/state", {}, current);
   requireCurrentRequest(current);
-  const overview = renderState(value);
+  const overview = renderState(value, {deferPlanLoad});
   setConnection("已连接", "ok");
   if (waitForOverview) await overview;
 }
@@ -4457,11 +4532,12 @@ function querySuffix(query) {
 }
 
 function usageScopeID() {
-  return state?.user?.role === "owner" ? byId("usage-filter").elements.user_id.value : "";
+  return isManagementOwner() ? byId("usage-filter").elements.user_id.value : "";
 }
 
 function usageFilters(query) {
   const params = new URLSearchParams(query);
+  if (!isManagementOwner()) params.set("scope", "self");
   const userID = usageScopeID();
   params.delete("user_id");
   if (userID) params.set("user_id", userID);
@@ -4790,7 +4866,9 @@ function renderBillingSubscriptions(detail) {
     const {ratio} = display;
     const name = subscription.name || "订阅";
     const card = element("article", {className: "subscription-card", dataset: {subscriptionId: subscription.id}},
-      element("header", {}, element("strong", {text: name}), element("span", {className: "status-badge", text: "订阅有效", dataset: {status: "active"}})),
+      element("header", {},
+        subscription.plan?.cover_level ? element("img", {className: "subscription-thumb", attributes: {src: subscriptionArt(subscription.plan.cover_level), alt: "", loading: "lazy"}}) : null,
+        element("strong", {text: name}), element("span", {className: "status-badge", text: "订阅有效", dataset: {status: "active"}})),
       element("small", {text: "本周期剩余额度"}), element("strong", {className: "subscription-remaining"}, moneySummary(subscription.remaining_usd, "USD", display.remaining)),
       element("small", {text: `每 ${billingPeriodDays(subscription)} 天 · 周期额度 `}, moneySummary(subscription.quota_usd, "USD", display.quota)),
       ratio == null ? null : element("progress", {className: "subscription-progress", attributes: {value: ratio, max: 100, "aria-label": `${name}剩余额度比例`}}),
@@ -4805,14 +4883,14 @@ function renderBillingSubscriptions(detail) {
       element("details", {className: "subscription-period-details"}, element("summary", {text: "已购权益详情"}),
         element("small", {text: `${billingPeriodProgress(subscription)} · 额度不结转`}),
         ...(subscription.entitlements || []).map((segment) => element("small", {text: `${formatDateTime(segment.starts_at)} → ${segment.ends_at ? formatDateTime(segment.ends_at) : "无限期"} · 每 ${segment.period_days} 天 ${formatUSD(segment.quota_usd ?? segment.allowance_usd)} · ${billingModelText(billingModels(segment))}`}))));
-    if (state?.user?.role === "owner") {
+    if (isManagementOwner()) {
       const edit = element("button", {type: "button", className: "secondary", text: "重开或停用", dataset: {subscriptionManage: subscription.id}});
       edit.addEventListener("click", () => openBillingSubscriptionEditor(subscription));
       card.append(edit);
     }
     return card;
   });
-  container.replaceChildren(...(cards.length ? cards : [emptyState("当前没有有效订阅。可前往套餐页面购买。") ]));
+  container.replaceChildren(...(cards.length ? cards : [emptyState("当前没有有效订阅。") ]));
 }
 
 function usageChargeSummaryRow(summary) {
@@ -4991,7 +5069,7 @@ function renderBillingLedger(detail) {
 }
 
 function renderBillingAdminValues() {
-  if (state?.user?.role !== "owner") return;
+  if (!isManagementOwner()) return;
   syncBillingUserControls();
 }
 
@@ -5006,7 +5084,16 @@ async function refreshBillingQuota() {
   await loadBillingDetail(selectedBillingUserID(), billingLedgerOffset);
 }
 
+function renderHeaderBalance(detail) {
+  const balance = byId("user-balance");
+  if (!balance || !billingViewingSelf()) return;
+  const amount = detail?.cash_balance_usd ?? detail?.account?.cash_balance_usd;
+  balance.textContent = moneyPreview(String(amount ?? ""), "USD") || "—";
+  balance.title = formatUSD(amount);
+}
+
 function renderBillingDetail(detail, receivedAt = new Date()) {
+  renderHeaderBalance(detail);
   billingDetail = detail || {};
   billingDetailReceivedAt = receivedAt;
   renderBillingFreshness();
@@ -5015,7 +5102,7 @@ function renderBillingDetail(detail, receivedAt = new Date()) {
   const cash = detail?.cash_balance_usd ?? detail?.account?.cash_balance_usd;
   byId("billing-cash-balance").replaceChildren(moneySummary(cash, "USD", "数据不可用"));
   byId("billing-cash-source").replaceChildren(billingSourceControl("cash"));
-  if (state?.user?.role === "owner") {
+  if (isManagementOwner()) {
     byId("billing-scope-name").textContent = user.id === state.user.id
       ? `${user.display_name || user.username || "当前用户"} · 当前登录用户`
       : `${user.display_name || user.username || user.id} · ${user.username || user.id}`;
@@ -5963,7 +6050,7 @@ function resetBillingUserSearch() {
 }
 
 function billingUserReady() {
-  return state?.user?.role === "owner" && !billingDetailLoading && Boolean(billingDetail) &&
+  return isManagementOwner() && !billingDetailLoading && Boolean(billingDetail) &&
     billingUserForDetail().id === selectedBillingUserID();
 }
 
@@ -6037,7 +6124,7 @@ async function updateBillingCashModels(event) {
 }
 
 function selectedBillingUserID() {
-  if (state?.user?.role !== "owner") return state?.user?.id || "";
+  if (!isManagementOwner()) return state?.user?.id || "";
   return billingUserID || state?.user?.id || "";
 }
 
@@ -6098,12 +6185,12 @@ function fetchBillingUserSummaries(current) {
 }
 
 async function loadBillingUsers(usersRequest = null) {
-  if (loggingOut || state?.user?.role !== "owner") return;
+  if (loggingOut || !isManagementOwner()) return;
   const sequence = ++billingUsersRequestSequence;
   const actorUserID = state.user.id;
   const generation = identityGeneration;
   const current = () => sequence === billingUsersRequestSequence && generation === identityGeneration &&
-    !loggingOut && state?.user?.id === actorUserID && state.user.role === "owner";
+    !loggingOut && state?.user?.id === actorUserID && isManagementOwner();
   billingUserSearch.unavailable("正在加载用户…");
   billingBatchUsersReady = false;
   renderBillingBatchUsers("正在加载用户…");
@@ -6133,7 +6220,7 @@ function billingOwnerCurrent() {
   const actor = state?.user?.id;
   const generation = identityGeneration;
   return () => Boolean(actor) && generation === identityGeneration && !loggingOut &&
-    state?.user?.id === actor && state.user.role === "owner";
+    state?.user?.id === actor && isManagementOwner();
 }
 
 const billingChannelsPath = "/admin/billing/channels";
@@ -6247,7 +6334,7 @@ async function loadBillingChannels() {
 }
 
 function openBillingChannelEditor(channel = null) {
-  if (loggingOut || state?.user?.role !== "owner" || billingChannelOperation) return;
+  if (loggingOut || !isManagementOwner() || billingChannelOperation) return;
   const form = byId("billing-channel-form");
   const rows = billingChannelFamilyRows(channel).map(({id, group, enabled, multiplier}) => {
     const toggle = element("input", {type: "checkbox", attributes: {name: `${id}_enabled`}});
@@ -6326,7 +6413,7 @@ async function mutateBillingChannel(channel, method, payload, form = null) {
 }
 
 function deleteBillingChannel(channel) {
-  if (channel.is_default || loggingOut || state?.user?.role !== "owner" || billingChannelOperation) return;
+  if (channel.is_default || loggingOut || !isManagementOwner() || billingChannelOperation) return;
   if (window.confirm(`确认删除「${channel.name}」？`)) {
     return mutateBillingChannel(channel, "DELETE", {revision: channel.revision}).catch((error) => billingChannelMessage(friendlyError(error)));
   }
@@ -6367,7 +6454,7 @@ function resetModelMultipliers() {
 }
 
 function syncModelMultiplierControls() {
-  const owner = !loggingOut && state?.user?.role === "owner";
+  const owner = !loggingOut && isManagementOwner();
   const busy = Boolean(modelMultiplierOperation);
   byId("model-multipliers-refresh").disabled = !owner || busy || modelMultiplierLoading;
   for (const form of all(".model-multiplier-form")) {
@@ -6556,7 +6643,7 @@ function setRequestPrice(editor, price) {
 
 function syncRequestPriceControls(editor) {
   const form = byId(`${editor.id}-form`);
-  const disabled = editor.busy || !editor.price || loggingOut || state?.user?.role !== "owner";
+  const disabled = editor.busy || !editor.price || loggingOut || !isManagementOwner();
   form.setAttribute("aria-busy", String(editor.busy));
   form.elements.usd_per_request.disabled = form.elements.reason.disabled = disabled;
   byId(`${editor.id}-save`).disabled = disabled || Boolean(editor.price?.stale);
@@ -6640,7 +6727,7 @@ function newModelPriceDraft(row) {
 }
 
 function syncModelPriceControls() {
-  const owner = !loggingOut && state?.user?.role === "owner";
+  const owner = !loggingOut && isManagementOwner();
   const busy = Boolean(modelPriceOperation);
   byId("model-prices-refresh").disabled = !owner || busy || modelPriceLoading;
   for (const form of all(".model-price-form")) {
@@ -6860,11 +6947,11 @@ async function saveModelPrice(model, form, action) {
 }
 
 async function loadBillingSettings() {
-  if (loggingOut || state?.user?.role !== "owner") return;
+  if (loggingOut || !isManagementOwner()) return;
   const actorUserID = state.user.id;
   const generation = identityGeneration;
   const current = () => generation === identityGeneration && !loggingOut &&
-    state?.user?.id === actorUserID && state.user.role === "owner";
+    state?.user?.id === actorUserID && isManagementOwner();
   try {
     const result = await api("/admin/billing/settings", undefined, current);
     if (current()) renderBillingSettings(result);
@@ -6941,6 +7028,7 @@ function syncPendingRenewal() {
 }
 
 function resetBillingPlans() {
+  planCatalog = "";
   billingPlansSequence++;
   billingPlanChannelSequence++;
   billingPlanChannelsReady = false;
@@ -7000,7 +7088,7 @@ function billingPlanOperationKind(kind) {
 
 function syncBillingPlanControls() {
   const self = Boolean(state?.user?.id) && selectedBillingUserID() === state.user.id;
-  const owner = !loggingOut && state?.user?.role === "owner";
+  const owner = !loggingOut && isManagementOwner();
   const pending = billingPlanOperation;
   all(".purchase-balance button").forEach((button) => { button.disabled = Boolean(pending) || billingDetailLoading; });
   all("[data-billing-buy], [data-billing-renew], [data-billing-refund]").forEach((button) => {
@@ -7014,7 +7102,7 @@ function syncBillingPlanControls() {
   });
   const create = byId("billing-plan-create");
   if (create) create.disabled = !owner || Boolean(pending) || billingPlansLoading;
-  byId("billing-plan-readonly")?.classList.toggle("hidden", self || !state);
+  byId("billing-plan-readonly")?.classList.toggle("hidden", owner || self || !state);
   const visiblePending = pending && billingPlanOperationCurrent(pending) && (pending.kind === "plan" ? owner : self);
   byId("billing-plan-pending")?.classList.toggle("hidden", !visiblePending);
   byId("billing-refund-pending")?.classList.toggle("hidden", !visiblePending || pending?.kind !== "refund");
@@ -7043,7 +7131,7 @@ function syncBillingPlanControls() {
     button.disabled = Boolean(pending?.busy) || Boolean(pending && !matches) || (kind === "plan"
       ? !owner || Boolean(form.planDraft?.conflict) || !matches && !billingPlanEdit?.delete && !billingPlanChannelsReady : !billingSourceReady() || kind === "refund" && !matches && !billingRefundDraft?.quote);
     button.textContent = matches ? pending.busy ? "正在确认结果…" : "重试原操作" : kind === "plan"
-      ? billingPlanEdit?.delete ? "确认删除" : billingPlanEdit ? "保存套餐" : "创建套餐"
+      ? billingPlanEdit?.delete ? "确认删除" : billingPlanEdit ? "保存修改" : planCatalog === "official" ? "创建官方订阅" : "创建套餐"
       : kind === "refund" ? "确认退款" : billingPurchaseDraft?.kind === "renewal" ? "确认续费" : "确认购买";
   }
 }
@@ -7060,6 +7148,46 @@ function mergeMarketPlans(platform, market, role) {
 
 function billingPlanMember(plan) {
   return plan?.platform === false || plan?.member_plan === true;
+}
+
+// Cover levels select the gallery, independently of an existing platform
+// plan's discount eligibility. Seller plans always stay in the regular list.
+const planCoverNames = ["普通套餐", "晨曦", "碧川", "云梦", "星穹", "雪境", "天阙"];
+
+function planCoverLevel(plan) {
+  const level = plan?.cover_level;
+  return !billingPlanMember(plan) && Number.isInteger(level) && level > 0 && level < planCoverNames.length ? level : 0;
+}
+
+function selectPlanCatalog(catalog) {
+  if (catalog === planCatalog) return;
+  planCatalog = catalog;
+  clearBillingPlanFilters();
+  renderBillingPlans();
+}
+
+function syncPlanCatalog(host, official, owner, hasOfficial) {
+  const catalog = official ? "official" : "regular";
+  const panel = byId("billing-plans-panel");
+  if (panel) {
+    panel.dataset.catalog = catalog;
+    panel.dataset.mode = owner ? "admin" : "buyer";
+  }
+  byId("plans-subscriptions-link")?.classList.toggle("hidden", owner);
+  byId("plan-catalog-picker")?.classList.toggle("hidden", !owner && !hasOfficial);
+  for (const tab of all("[data-catalog-tab]")) tab.setAttribute("aria-pressed", String(tab.dataset.catalogTab === catalog));
+  host.classList.toggle("subscription-gallery", official && !owner);
+  byId("plan-filter-drawer")?.classList.toggle("hidden", official);
+  const heading = byId("plans-title");
+  if (heading) heading.textContent = owner ? "套餐管理" : "选购套餐";
+  const title = byId("billing-plans-title");
+  if (title) title.textContent = official ? "官方订阅" : "普通套餐";
+  const help = byId("plan-catalog-help");
+  if (help) help.textContent = !owner ? "使用现金余额购买，每次购买新增独立订阅。每期剩余额度不结转。"
+    : official ? "商城按卡面等级升序展示。同一等级的已上架订阅可以调整顺序。"
+      : "管理平台套餐，调整平台和成员套餐的展示顺序。";
+  const create = byId("billing-plan-create");
+  if (create) create.textContent = official ? "创建官方订阅" : "创建套餐";
 }
 
 function marketPlanProviderText(plan) {
@@ -7150,10 +7278,10 @@ function planPurchaseLimitInput(value) {
 }
 
 async function resetBillingPlanPurchases(plan) {
-  if (loggingOut || state?.user?.role !== "owner") return;
+  if (loggingOut || !isManagementOwner()) return;
   if (!window.confirm?.(`将「${plan.name}」的已购数量重设为 0？限购数量不变，已售订阅不受影响。`)) return;
   const generation = identityGeneration, actor = state.user.id;
-  const current = () => !loggingOut && generation === identityGeneration && state?.user?.id === actor && state.user.role === "owner";
+  const current = () => !loggingOut && generation === identityGeneration && state?.user?.id === actor && isManagementOwner();
   await sensitiveAction(() => api(`/admin/billing/plans/${encodeURIComponent(plan.id)}/purchases/reset`, {method: "POST", body: "{}"}, current), current);
   if (!current()) return;
   billingPlanMessage(`已将「${plan.name}」的已购数量重设为 0。`, false);
@@ -7264,9 +7392,9 @@ function billingPlanOrderCandidates(plans = billingPlans) {
 }
 
 async function moveBillingPlan(plan, neighbor, direction) {
-  if (!plan || !neighbor || !["up", "down"].includes(direction) || loggingOut || state?.user?.role !== "owner" || billingPlanOrderBusy) return;
+  if (!plan || !neighbor || !["up", "down"].includes(direction) || loggingOut || !isManagementOwner() || billingPlanOrderBusy) return;
   const generation = identityGeneration, actor = state.user.id;
-  const current = () => !loggingOut && generation === identityGeneration && state?.user?.id === actor && state.user.role === "owner";
+  const current = () => !loggingOut && generation === identityGeneration && state?.user?.id === actor && isManagementOwner();
   billingPlanOrderBusy = true;
   syncBillingPlanControls();
   try {
@@ -7293,9 +7421,26 @@ async function moveBillingPlan(plan, neighbor, direction) {
 function renderBillingPlans() {
   const host = byId("billing-plans");
   if (!host) return;
-  const plans = orderedBillingPlans();
+  const owner = isManagementOwner();
+  const catalog = orderedBillingPlans().filter((plan) => owner || plan.active);
+  const hasOfficial = catalog.some(planCoverLevel);
+  const official = owner ? planCatalog === "official" : hasOfficial && planCatalog !== "regular";
+  const plans = catalog.filter((plan) => Boolean(planCoverLevel(plan)) === official);
+  syncPlanCatalog(host, official, owner, hasOfficial);
+  if (official) {
+    // Array.sort is stable. Preserve the server's order within each level.
+    plans.sort((a, b) => planCoverLevel(a) - planCoverLevel(b));
+    if (!owner) {
+      renderSubscriptionGallery(host, plans);
+      syncBillingPlanControls();
+      return;
+    }
+  }
   const filters = readBillingPlanFilters();
   const matchingPlans = plans.filter((plan) => billingPlanMatchesFilters(plan, filters));
+  const tally = byId("plan-filter-count");
+  if (tally) tally.textContent = filters.error ? "请检查筛选条件" : billingPlanFiltersActive(filters)
+    ? `已筛选 ${matchingPlans.length} / ${plans.length} 个` : `共 ${plans.length} 个`;
   const filterMessage = byId("billing-plan-filter-message");
   if (filterMessage) {
     filterMessage.textContent = filters.error || (billingPlanFiltersActive(filters) ? `显示 ${matchingPlans.length} / ${plans.length} 个套餐。` : "");
@@ -7303,7 +7448,8 @@ function renderBillingPlans() {
     filterMessage.dataset.kind = filters.error ? "error" : "ok";
   }
   if (!plans.length) {
-    host.replaceChildren(element("p", {className: "muted", text: state?.user?.role === "owner" ? "尚未创建套餐。新套餐默认下架。" : "暂无上架套餐。"}));
+    host.replaceChildren(element("p", {className: "muted", text: !owner ? "暂无上架的普通套餐。"
+      : official ? "尚未创建官方订阅。创建后选择卡面并上架，即可在商城展示。" : "尚未创建套餐。新套餐默认下架。"}));
     syncBillingPlanControls();
     return;
   }
@@ -7312,7 +7458,7 @@ function renderBillingPlans() {
     syncBillingPlanControls();
     return;
   }
-  const orderCandidates = billingPlanOrderCandidates(plans);
+  const orderCandidates = billingPlanOrderCandidates(plans).sort((a, b) => planCoverLevel(a) - planCoverLevel(b));
   const candidateIndex = new Map(orderCandidates.map((plan, index) => [plan.id, index]));
   const discount = activeOfficialDiscount();
   host.replaceChildren(...matchingPlans.map((plan) => {
@@ -7328,14 +7474,21 @@ function renderBillingPlans() {
       const discounted = Boolean(ratio);
       const zhe = discounted ? discountZheText(ratio) : "";
       const dataset = discounted ? {planID: plan.id, discount: ratio} : {planID: plan.id};
-      const merchant = state?.user?.role === "owner" && !seller;
+      const merchant = owner && !seller;
+      const cover = planCoverLevel(plan);
+      const saving = !owner && !custom ? subscriptionSavings(plan) : null;
       const soldOut = planSoldOut(plan);
       const limitText = planPurchaseLimitText(plan, merchant);
       const card = element("article", {className: `billing-plan-card${seller ? " seller-plan" : ""}`, dataset},
-      element("header", {}, element("h4", {text: plan.name}),
+      element("header", {},
+        cover ? element("img", {className: "plan-cover-thumb", attributes: {src: subscriptionArt(cover), alt: "", loading: "lazy"}}) : null,
+        element("h4", {text: plan.name}),
+        cover ? element("span", {className: "status-badge", text: `Lv.${cover} · ${planCoverNames[cover]}`}) : null,
+        saving ? element("span", {className: "status-badge", text: `按额度省 ${saving.percent}%`,
+          attributes: {title: "按用满每期额度估算，实际价值随模型及渠道倍率而变。"}}) : null,
         seller ? element("span", {className: "status-badge", text: "成员套餐", dataset: {status: "pending"}}) : null,
         discounted ? element("span", {className: "status-badge", text: `官方 ${zhe}`, dataset: {status: "discount"}}) : null,
-        element("span", {className: "status-badge", text: plan.active ? "已上架" : "已下架", dataset: {status: plan.active ? "active" : "disabled"}}),
+        owner ? element("span", {className: "status-badge", text: plan.active ? "已上架" : "已下架", dataset: {status: plan.active ? "active" : "disabled"}}) : null,
         soldOut ? element("span", {className: "status-badge", text: "已售罄", dataset: {status: "disabled"}}) : null),
       seller ? element("p", {className: "seller-plan-seller", text: `卖家：${plan.seller_name || "成员"}`}) : null,
       plan.description ? element("p", {className: "seller-plan-description", text: plan.description}) : null,
@@ -7363,13 +7516,13 @@ function renderBillingPlans() {
         ? `每份固定 1 期，续费只追加当前已开始周期后面的一期。${planPurchaseLimit(plan) ? "购买和续费各计入 1 份限购。" : ""}`
         : "每次购买或续费最多 99 期，续费累计不限 99 期。"}));
     const actions = element("div", {className: "actions"});
-    if (plan.active && !plan.own && !planSoldOut(plan) && selectedBillingUserID() === state?.user?.id) {
+    if (!owner && plan.active && !plan.own && !planSoldOut(plan) && selectedBillingUserID() === state?.user?.id) {
       const buy = element("button", {type: "button", text: "购买订阅", dataset: {billingBuy: plan.id}});
       buy.addEventListener("click", () => openBillingPurchase(plan, "purchase"));
       actions.append(buy);
     }
-    if (state?.user?.role === "owner" && !seller) {
-      const edit = element("button", {type: "button", className: "secondary", text: "编辑套餐", dataset: {billingPlanEdit: plan.id}});
+    if (merchant) {
+      const edit = element("button", {type: "button", className: "secondary", text: cover ? "编辑官方订阅" : "编辑套餐", dataset: {billingPlanEdit: plan.id}});
       edit.addEventListener("click", () => openBillingPlanEditor(plan));
       actions.append(edit);
       const reset = element("button", {type: "button", className: "secondary", text: "重置已购", dataset: {billingPlanEdit: plan.id}});
@@ -7385,11 +7538,12 @@ function renderBillingPlans() {
       }
     }
     const orderPosition = candidateIndex.get(plan.id);
-    if (state?.user?.role === "owner" && orderPosition != null) {
+    if (owner && orderPosition != null) {
       const orderActions = element("div", {className: "billing-plan-order-actions", attributes: {"aria-label": `调整「${plan.name}」的默认顺序`}});
+      const adjacent = (index) => planCoverLevel(orderCandidates[index]) === cover ? orderCandidates[index] : null;
       for (const [direction, neighbor, label] of [
-        ["up", orderCandidates[orderPosition - 1], "前移"],
-        ["down", orderCandidates[orderPosition + 1], "后移"],
+        ["up", adjacent(orderPosition - 1), "前移"],
+        ["down", adjacent(orderPosition + 1), "后移"],
       ]) {
         const button = element("button", {type: "button", className: "secondary", text: label,
           dataset: {billingPlanOrder: plan.id, neighborPlanId: neighbor?.id || "", direction},
@@ -7414,7 +7568,8 @@ async function loadBillingPlans() {
   billingPlansLoading = true;
   syncBillingPlanControls();
   try {
-    const result = await api(`/admin/billing/plans${state.user.role === "owner" ? "?include_inactive=true" : ""}`, undefined, current);
+    const management = isManagementOwner();
+    const result = await api(`/admin/billing/plans${management ? "?include_inactive=true" : ""}`, undefined, current);
     if (!current()) return;
     if (!Array.isArray(result?.plans)) throw new Error("套餐目录格式无效，请刷新后重试。");
     // The cards below are redrawn anyway; the banner and Owner form follow.
@@ -7429,7 +7584,7 @@ async function loadBillingPlans() {
       }
       if (!current()) return;
     }
-    billingPlans = orderedBillingPlans(mergeMarketPlans(result.plans, marketPlans, state.user.role));
+    billingPlans = orderedBillingPlans(mergeMarketPlans(result.plans, marketPlans, management ? "owner" : "member"));
     await loadBillingPlanScopes(current);
     if (!current()) return;
     renderBillingPlans();
@@ -7445,7 +7600,7 @@ async function loadBillingPlans() {
 
 // Plan provider scopes are the Owner's while the marketplace is enabled.
 function billingPlanScopesAllowed() {
-  return !loggingOut && state?.user?.role === "owner" && state?.marketplace?.enabled === true;
+  return !loggingOut && isManagementOwner() && state?.marketplace?.enabled === true;
 }
 
 async function loadBillingPlanScopes(current) {
@@ -7901,7 +8056,7 @@ function renderPromotionBanner() {
     items.push(element("p", {className: "promotion-item", dataset: {promotion: "official-discount"}},
       element("span", {className: "status-badge", text: `官方 ${zhe}`, dataset: {status: "discount"}}),
       element("span", {className: "promotion-text", text: `购买或续费官方套餐享 ${zhe}，结算自动生效。`}),
-      element("a", {className: "promotion-link", text: "查看套餐 →", attributes: {href: "#plans"}})));
+      element("a", {className: "promotion-link", text: "查看套餐 →", attributes: {href: "/purchase"}})));
   }
   const reduced = defaultChannelReductions();
   if (reduced.length) {
@@ -7991,7 +8146,7 @@ function fillOfficialDiscountForm(form, view) {
 
 function renderOfficialDiscountPanel() {
   const form = byId("official-discount-form");
-  if (!form?.elements?.ratio || !form.elements.enabled || loggingOut || state?.user?.role !== "owner") return;
+  if (!form?.elements?.ratio || !form.elements.enabled || loggingOut || !isManagementOwner()) return;
   const view = officialDiscountView;
   if (view && view.revision !== officialDiscountFormBase?.revision) {
     // Refill only an untouched form; an edit in progress is never overwritten.
@@ -8037,7 +8192,7 @@ function updateOfficialDiscountPreview() {
 function syncOfficialDiscountControls() {
   const form = byId("official-discount-form");
   if (!form?.elements?.ratio || !form.elements.enabled) return;
-  const owner = !loggingOut && state?.user?.role === "owner";
+  const owner = !loggingOut && isManagementOwner();
   const busy = Boolean(officialDiscountOperation);
   form.elements.enabled.disabled = busy || !owner;
   form.elements.ratio.disabled = busy || !owner;
@@ -8225,6 +8380,11 @@ function updateBillingPurchaseSummary() {
       lines.push(`当前第 ${subscription.current_period_number} 期，剩余额度 ${formatUSD(subscription.remaining_usd)}；续费保留本周期和剩余额度。`);
     } else lines.push(`将获得 ${quantity} 个独立订阅，每个订阅从第 1 期开始，共 ${count} 期，首期补满 ${formatUSD(allowance)}。`);
     const nodes = lines.map((text) => element("p", {text}));
+    const value = decimalString(decimalUnits(allowance) * BigInt(quantity * count));
+    const estimate = subscriptionSavings(plan, total, value);
+    if (estimate) nodes.push(element("p", {className: "purchase-estimate"},
+      element("strong", {text: `按额度省 ${estimate.percent}% · 约 ${estimate.savedCNY}`}),
+      element("small", {text: "按用满本次购买额度估算，1 美元折合 7 元。实际消耗受模型及渠道倍率影响。"})));
     if (discount) {
       nodes.splice(1, 0, element("p", {className: "billing-purchase-discount"},
         element("span", {text: "原价"}),
@@ -8257,6 +8417,7 @@ async function loadBillingPlanChannels(plan) {
       element("option", {text: channel.name, attributes: {value: channel.id}})));
     select.value = plan ? plan.channel_id || plan.channel?.id || "" : channels.find((channel) => channel.is_default)?.id || "";
     if (form.planDraft) form.planDraft.channel = select.value;
+    updatePlanCoverPreview();
     billingPlanChannelsReady = channels.length > 0;
     if (!billingPlanChannelsReady) throw new Error("渠道列表为空。");
   } catch (error) {
@@ -8287,6 +8448,9 @@ function addBillingPlanTier(tier = {}) {
 }
 
 function syncBillingPlanPricing(form) {
+  const customPeriod = form.elements.tier.value === "custom";
+  byId("billing-plan-custom-days").classList.toggle("hidden", !customPeriod);
+  form.elements.period_days.disabled = !customPeriod || Boolean(billingPlanOperation);
   const amountPricing = form.elements.pricing_mode.value === "amount";
   for (const [id, visible] of [["billing-plan-fixed-pricing", !amountPricing], ["billing-plan-amount-pricing", amountPricing]]) {
     const fields = byId(id);
@@ -8317,7 +8481,7 @@ function readBillingPlanAmountTiers() {
 function planEditorFields(prefix) {
   const fields = byId(`${prefix}-plan-form`).elements;
   const values = ["name", "price_usd", "allowance_usd", "tier", "period_days", "active", "purchase_limit", "description",
-    "pricing_mode", "min_period_count", "reason"].map((name) => fields[name]?.value);
+    "pricing_mode", "min_period_count", "reason", "cover_level"].map((name) => fields[name]?.value);
   if (prefix === "seller") values.push(fields.use_own_quota.checked);
   else values.push(all(".billing-plan-tier-row", byId("billing-plan-amount-tiers")).map((row) =>
     [row.querySelector(".tier-threshold").value, row.querySelector(".tier-multiplier").value]));
@@ -8415,7 +8579,7 @@ function planComparisonValues(plan, seller) {
   if (seller) return {...values, "套餐说明": plan.description || "无", "使用自己的额度": plan.use_own_quota ? "是" : "否"};
   const channelID = plan.channel_id || plan.channel?.id;
   const channelName = plan.channel?.name || all("option", byId("billing-plan-form").elements.channel_id).find((option) => option.value === channelID)?.textContent;
-  return {...values, "渠道": channelName || channelID, "最低购买周期数": `${plan.min_period_count || 1} 期`};
+  return {...values, "卡面": planCoverNames[planCoverLevel(plan)], "渠道": channelName || channelID, "最低购买周期数": `${plan.min_period_count || 1} 期`};
 }
 
 async function showPlanEditConflict(prefix, edit, operation) {
@@ -8474,8 +8638,45 @@ async function showPlanEditConflict(prefix, edit, operation) {
   }
 }
 
+function setupPlanCoverPicker(level) {
+  const fieldset = byId("plan-cover-picker");
+  const preview = byId("plan-cover-preview");
+  fieldset.disabled = !level;
+  fieldset.classList.toggle("hidden", !level);
+  preview.classList.toggle("hidden", !level);
+  preview.replaceChildren();
+  const choices = byId("plan-cover-options");
+  choices.replaceChildren();
+  if (!level) return;
+  for (let index = 1; index < planCoverNames.length; index++) {
+    const input = element("input", {type: "radio", attributes: {name: "cover_level", value: index, required: ""}});
+    input.checked = index === level;
+    choices.append(element("label", {}, input,
+      element("img", {attributes: {src: subscriptionArt(index), alt: ""}}),
+      element("span", {text: `Lv.${index} ${planCoverNames[index]}`})));
+  }
+}
+
+function updatePlanCoverPreview() {
+  const form = byId("billing-plan-form");
+  if (!form || byId("plan-cover-picker").disabled) return;
+  const fields = form.elements;
+  const cover = Number(fields.cover_level?.value);
+  if (!cover) return;
+  const custom = fields.pricing_mode.value === "amount";
+  const amount = (input) => billingPlanDecimalPattern.test(input.value.trim()) ? input.value.trim() : "";
+  const plan = {
+    name: fields.name.value.trim() || "官方订阅", cover_level: cover,
+    channel_id: fields.channel_id.value, tier: fields.tier.value,
+    period_days: Number(fields.period_days.value) || 1,
+    price_usd: amount(fields.price_usd), allowance_usd: amount(fields.allowance_usd),
+    amount_tiers: custom ? [{}] : [], active: true,
+  };
+  byId("plan-cover-preview").replaceChildren(subscriptionCard(plan));
+}
+
 function openBillingPlanEditor(plan = null, deleting = false) {
-  if (loggingOut || state?.user?.role !== "owner" || billingPlanOperation) return;
+  if (loggingOut || !isManagementOwner() || billingPlanOperation) return;
   billingPlanEdit = plan ? {...plan, delete: deleting} : null;
   billingPlanChannelsReady = false;
   const form = byId("billing-plan-form");
@@ -8488,7 +8689,10 @@ function openBillingPlanEditor(plan = null, deleting = false) {
     active: String(plan?.active === true), period_days: plan?.period_days || 1, reason: ""})) form.elements[name].value = String(value);
   byId("billing-plan-amount-tiers").replaceChildren();
   for (const tier of plan?.amount_tiers || []) addBillingPlanTier(tier);
-  byId("billing-plan-dialog-title").textContent = plan ? "编辑套餐" : "创建套餐";
+  const level = plan ? planCoverLevel(plan) : planCatalog === "official" ? 1 : 0;
+  setupPlanCoverPicker(deleting ? 0 : level);
+  updatePlanCoverPreview();
+  byId("billing-plan-dialog-title").textContent = (plan ? "编辑" : "创建") + (level ? "官方订阅" : "套餐");
   byId("billing-plan-edit-warning").classList.toggle("hidden", !plan);
   byId("billing-plan-edit-warning").textContent = "修改配置保留已有绑定。周期、额度和模型范围的新配置用于之后的购买与续费；切换渠道从下一次请求起生效。下架后已有订阅仍可续费。";
   byId("billing-plan-channel-field").classList.toggle("hidden", deleting);
@@ -8612,7 +8816,7 @@ async function submitBillingPlan() {
     if (billingPlanOperation.kind === "plan") await executeBillingPlanOperation(billingPlanOperation);
     return;
   }
-  if (state?.user?.role !== "owner" || loggingOut) return;
+  if (!isManagementOwner() || loggingOut) return;
   const form = byId("billing-plan-form"), data = new FormData(form);
   if (form.planDraft?.conflict || form.planDraft && !form.planDraft.current()) return;
   if (billingPlanEdit?.delete) {
@@ -8625,6 +8829,10 @@ async function submitBillingPlan() {
     min_period_count: billingPlanPeriodCount(data.get("min_period_count")), purchase_limit: planPurchaseLimitInput(data.get("purchase_limit")),
     active: data.get("active") === "true", reason: billingReason(form)};
   if (!payload.name) throw new Error("请输入套餐名称。");
+  if (!byId("plan-cover-picker").disabled) {
+    payload.cover_level = Number(data.get("cover_level"));
+    if (!planCoverLevel(payload)) throw new Error("请选择订阅卡面。");
+  }
   if (!billingPlanChannelsReady || !payload.channel_id) throw new Error("请选择套餐渠道。");
   if (form.elements.pricing_mode.value === "amount") {
     payload.amount_tiers = readBillingPlanAmountTiers();
@@ -8643,7 +8851,7 @@ async function submitBillingPlan() {
 
 async function refreshBillingPlanData() {
   const tasks = [loadBillingPlans(), loadBillingDetail(selectedBillingUserID(), 0)];
-  if (state?.user?.role === "owner") tasks.push(loadBillingUsers());
+  if (isManagementOwner()) tasks.push(loadBillingUsers());
   return (await Promise.allSettled(tasks)).every((result) => result.status === "fulfilled");
 }
 
@@ -8662,7 +8870,7 @@ async function executeBillingPlanOperation(operation) {
   };
   const current = () => billingPlanOperationCurrent(operation);
   const selection = billingSourceGeneration;
-  const allowed = () => current() && (operation.kind === "plan" ? state.user.role === "owner" : selectedBillingUserID() === operation.userID) &&
+  const allowed = () => current() && (operation.kind === "plan" ? isManagementOwner() : selectedBillingUserID() === operation.userID) &&
     (!renewal || (renewal === billingPurchaseDraft && billingSourceGeneration === selection));
   if (!allowed()) throw new Error("请回到本人账务后重试原操作。");
   operation.busy = true;
@@ -8702,6 +8910,11 @@ async function executeBillingPlanOperation(operation) {
     const refreshed = await refreshBillingPlanData();
     const expiry = renewal && result.subscription.expires_at ? `新到期时间：${formatDateTime(result.subscription.expires_at)}。` : "";
     messageForOperation(message + expiry + (refreshed ? "" : " 部分数据刷新失败，请刷新核对，已完成的操作无需重复提交。"), !refreshed);
+    if (operation.kind === "purchase" && !loggingOut && state?.user?.id === operation.userID && identityGeneration === operation.generation) {
+      const receipt = byId("billing-plan-message");
+      receipt.append(element("a", {text: "查看我的订阅 →", attributes: {href: "/subscriptions"}}));
+      receipt.scrollIntoView?.({block: "nearest"});
+    }
   } catch (error) {
     if (!billingPlanOperationCurrent(operation)) return;
     const uncertain = operation.uncertain || operation.sent && (error.network || !error.status || error.status >= 500 || error.status === 408);
@@ -8743,6 +8956,14 @@ function resumeBillingPlanOperation() {
 function bindBillingPlanUI() {
   bindPlanDraftGuard("billing");
   bindPlanDraftGuard("seller");
+  for (const tab of all("[data-catalog-tab]")) {
+    tab.addEventListener("click", () => {
+      const catalog = tab.dataset.catalogTab;
+      if (isManagementOwner()) location.hash = catalog === "official" ? "official-plans" : "plans";
+      else selectPlanCatalog(catalog);
+    });
+  }
+  byId("billing-plan-form")?.addEventListener("input", updatePlanCoverPreview);
   const filters = byId("billing-plan-filters");
   filters?.addEventListener("submit", (event) => event.preventDefault());
   filters?.addEventListener("input", renderBillingPlans);
@@ -8753,6 +8974,7 @@ function bindBillingPlanUI() {
   });
   byId("billing-plan-create")?.addEventListener("click", () => openBillingPlanEditor());
   byId("billing-plan-channel-retry")?.addEventListener("click", () => loadBillingPlanChannels(billingPlanEdit));
+  byId("billing-plan-form")?.elements.tier.addEventListener("change", (event) => syncBillingPlanPricing(event.currentTarget.form));
   byId("billing-plan-form")?.elements.pricing_mode.addEventListener("change", (event) => {
     const form = event.currentTarget.form;
     if (form.elements.pricing_mode.value === "amount" && !byId("billing-plan-amount-tiers").children.length) addBillingPlanTier();
@@ -8790,7 +9012,7 @@ async function loadBillingDashboard(usersRequest = null) {
   const tasks = [loadBillingDetail(selectedBillingUserID(), 0), loadBillingPlans().catch((error) => {
     billingPlanMessage(`套餐加载失败：${friendlyError(error)}`);
   })];
-  if (state.user.role === "owner") {
+  if (isManagementOwner()) {
     tasks.push(
       loadBillingSettings().catch((error) => {
         setLocalMessage(byId("billing-rate-form"), `充值汇率加载失败：${friendlyError(error)}`);
@@ -9485,7 +9707,7 @@ async function disableBillingSubscription() {
 }
 
 async function deleteBillingPlan(plan) {
-  if (state?.user?.role !== "owner" || billingPlanOperation || !window.confirm(`删除“${plan.name}”将取消全部关联订阅的续费资格。已购权益继续有效。确认删除？`)) return;
+  if (!isManagementOwner() || billingPlanOperation || !window.confirm(`删除“${plan.name}”将取消全部关联订阅的续费资格。已购权益继续有效。确认删除？`)) return;
   openBillingPlanEditor(plan, true);
   byId("billing-plan-dialog-title").textContent = `删除套餐：${plan.name}`;
   byId("billing-plan-submit").textContent = "确认删除";
@@ -9953,7 +10175,7 @@ function usageNameMaps() {
 }
 
 function usageColumnCount() {
-  return state?.user?.role === "owner" ? 8 : 7;
+  return isManagementOwner() ? 8 : 7;
 }
 
 // Request rows name an account as its card does: alias, then CPA name, then
@@ -10194,7 +10416,7 @@ function renderPersonalUsage(result, otherUser = false) {
           element("small", {text: `原价 ${formatUSD(request.original_cost_usd)}`}),
           element("small", {text: `实际扣款 ${formatUSD(request.charged_usd)}`}))),
     );
-    if (state?.user?.role === "owner") tr.append(requestUpstreamCell(request));
+    if (isManagementOwner()) tr.append(requestUpstreamCell(request));
     return responsiveRecordRow(tr, [0, 3, 4], ["时间", "Key", "项目", "模型", "状态", "HTTP", "Token", "上游账号"]);
   });
   tbody.replaceChildren(...rows);
@@ -10202,6 +10424,7 @@ function renderPersonalUsage(result, otherUser = false) {
 
 function usageModelsQuery() {
   const query = new URLSearchParams();
+  if (!isManagementOwner()) query.set("scope", "self");
   const userID = usageScopeID();
   if (userID) query.set("user_id", userID);
   return query;
@@ -10429,7 +10652,7 @@ function renderGlobalOverview(result) {
 
 function setPersonalScope(user = null) {
   const form = byId("usage-filter");
-  const isOtherUser = Boolean(state?.user?.role === "owner" && user?.id && user.id !== state.user.id);
+  const isOtherUser = Boolean(isManagementOwner() && user?.id && user.id !== state.user.id);
   if (form.elements.user_id.value !== (isOtherUser ? user.id : "")) {
     clearUsageResults();
     resetUsageModels();
@@ -10451,7 +10674,7 @@ function setPersonalScope(user = null) {
 }
 
 async function drillDownUser(user) {
-  if (state?.user?.role !== "owner" || loggingOut) return;
+  if (!isManagementOwner() || loggingOut) return;
   location.hash = "usage";
   showUsageTab("personal");
   setPersonalScope(user);
@@ -10570,7 +10793,7 @@ function globalQueryFromForm() {
 }
 
 async function loadGlobalUsage(query) {
-  if (loggingOut || state?.user?.role !== "owner") return;
+  if (loggingOut || !isManagementOwner()) return;
   const sequence = ++globalRequestSequence;
   setLocalMessage(byId("global-filter"));
   globalUserSearch.unavailable("正在加载用户…");
@@ -11255,7 +11478,7 @@ async function saveGroupAccountUsage(event) {
   delete form.dataset.dirty;
   managedGroup = {...group, account_usage_visible: enabled};
   renderGroupAccountUsage();
-  await refreshGroupsAfterWrite(group.id, enabled ? "已允许成员查看用量；成员刷新“额度与订阅”页即可看到。" : "已关闭成员查看用量。");
+  await refreshGroupsAfterWrite(group.id, enabled ? "已允许成员查看用量；成员刷新“账户余额”页即可看到。" : "已关闭成员查看用量。");
 }
 
 async function loadGroupAccountPeriods(group) {
@@ -12631,13 +12854,13 @@ function upstreamAllocationBlock(account) {
 }
 
 function ownerSectionVisible(section) {
-  return !loggingOut && state?.user?.role === "owner" && document.visibilityState !== "hidden" && location.hash === `#${section}`;
+  return !loggingOut && isManagementOwner() && document.visibilityState !== "hidden" && location.hash === `#${section}`;
 }
 
 function monitoringIdentityCurrent(generation = identityGeneration, sequence = monitoringRequestSequence) {
   const actorUserID = state?.user?.id;
   return () => generation === identityGeneration && sequence === monitoringRequestSequence &&
-    !loggingOut && state?.user?.role === "owner" && state?.user?.id === actorUserID &&
+    !loggingOut && isManagementOwner() && state?.user?.id === actorUserID &&
     ownerSectionVisible("monitoring");
 }
 
@@ -12756,7 +12979,7 @@ function resetMonitoring(message = "登录后加载请求监控。") {
 }
 
 async function loadMonitoring({manual = false} = {}) {
-  if (loggingOut || state?.user?.role !== "owner") return;
+  if (loggingOut || !isManagementOwner()) return;
   if (!manual && !ownerSectionVisible("monitoring")) return;
   const sequence = ++monitoringRequestSequence;
   const generation = identityGeneration;
@@ -15710,7 +15933,7 @@ const informationReasonLabels = {
 const informationReasonRemedies = {
   owner: "管理员账号不能删除。",
   pending_approval: "注册申请尚待审批，先在“邀请管理”中处理。",
-  balance: "先在“额度与订阅”中把余额调整为零。",
+  balance: "先在“账务管理”中把余额调整为零。",
   subscriptions: "订阅停用后，由旧账务清理删除早于截止时间的订阅记录。",
   subscription_entitlements: "订阅停用后，由旧账务清理删除早于截止时间的订阅记录。",
   requests: "用上方的旧账务清理删除早于截止时间的历史。",
@@ -16836,7 +17059,7 @@ function syncUpstreamAccountRange() {
 
 function showUsageTab(tab) {
   globalUserSearch?.close();
-  const isGlobal = tab === "global" && state?.user?.role === "owner";
+  const isGlobal = tab === "global" && isManagementOwner();
   byId("personal-tab").classList.toggle("active", !isGlobal);
   byId("global-tab").classList.toggle("active", isGlobal);
   byId("personal-tab").setAttribute("aria-selected", isGlobal ? "false" : "true");
@@ -16856,7 +17079,7 @@ function filterNavigation() {
   const term = normalize(byId("nav-search").value);
   const aliases = {
     resources: "密钥 凭证 令牌", guide: "接入 配置 OpenCode Codex Claude Antigravity",
-    billing: "充值 续费 调账 余额", usage: "用量 记录 费用 CSV", invitations: "注册 审核",
+    billing: "充值 调账 余额", subscriptions: "续费 退款", usage: "用量 记录 费用 CSV", invitations: "注册 审核",
     monitoring: "监控 实时", "model-access": "授权", "user-upstream-access": "上游授权",
   };
   const groups = all("#nav-sections .nav-group:not(.hidden)");
@@ -16889,10 +17112,13 @@ function filterNavigation() {
 function syncNavigation(navigating) {
   if (!navigationMedia) return;
   const shortcuts = byId("nav-shortcuts");
-  const targets = state.user.role === "owner" ? ["billing", "upstream-accounts", "monitoring"] : ["resources", "usage", "billing"];
-  const labels = {billing: "账务", usage: "用量", resources: "密钥", monitoring: "监控", "upstream-accounts": "上游"};
-  if (shortcuts.dataset.role !== state.user.role || !shortcuts.childElementCount) {
-    shortcuts.dataset.role = state.user.role;
+  const targets = isManagementOwner() ? ["billing", "upstream-accounts", "monitoring"] :
+    isManagePage() ? ["providers", "egress-servers", "my-plans"] : ["resources", "usage", "billing"];
+  const labels = {billing: "账务", usage: "用量", resources: "密钥", monitoring: "监控", "upstream-accounts": "上游",
+    providers: "供应商", "egress-servers": "出口", "my-plans": "套餐"};
+  const scope = targets.filter(sectionAllowed).join(",");
+  if (shortcuts.dataset.scope !== scope) {
+    shortcuts.dataset.scope = scope;
     shortcuts.replaceChildren(...targets.filter(sectionAllowed).map((section) => element("button", {
       type: "button", className: "secondary", text: labels[section], dataset: {shortcut: section},
       attributes: {title: sectionTitles[section], "aria-label": `快速打开${sectionTitles[section]}`},
@@ -16990,7 +17216,44 @@ function openNavigationDrawer() {
   byId("navigation-close").focus({preventScroll: true});
 }
 
+function bindUserMenu() {
+  const menu = byId("profile-menu");
+  byId("profile-logout").addEventListener("click", () => byId("logout").click());
+  byId("overview-admin-refresh").addEventListener("click", (event) =>
+    runButton(event.currentTarget, () => refreshState({waitForOverview: true}), "刷新中…"));
+  document.addEventListener("keydown", (event) => {
+    if (menu.open && event.key === "Escape") {
+      menu.open = false;
+      menu.querySelector("summary").focus();
+    }
+  });
+  document.addEventListener("focusin", (event) => {
+    if (menu.open && !menu.contains(event.target)) menu.open = false;
+  });
+  document.addEventListener("click", (event) => {
+    const link = event.target.closest("a[href]");
+    if (menu.open && (!menu.contains(event.target) || link)) menu.open = false;
+    // Keep in-page filters and pending transactions intact. Crossing the
+    // workspace boundary is a full navigation, including the unload guard.
+    if (!link || !state || isManagePage() || !byId("dashboard").contains(link) ||
+        event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey ||
+        event.shiftKey || event.altKey || link.target || link.hasAttribute("download")) return;
+    const path = link.getAttribute("href");
+    if (!userSections.has(path)) return;
+    event.preventDefault();
+    if (path !== location.pathname) history.pushState(null, "", path);
+    routeFromHash();
+  });
+  // Fragment navigation has its own event. Restoring a clean user URL via
+  // Back / Forward only sends popstate, with the saved scroll entry.
+  window.addEventListener("popstate", () => {
+    if (state && !location.hash && userSections.has(location.pathname) &&
+        history.state?.dashboardEntry !== dashboardEntry) routeFromHash();
+  });
+}
+
 function bindNavigation() {
+  bindUserMenu();
   navigationMedia = window.matchMedia("(max-width: 850px)");
   bindNavigationSearch();
   window.addEventListener("beforeunload", (event) => {
@@ -17050,24 +17313,60 @@ function bindNavigation() {
   });
 }
 
-// The Owner's accounts are the platform's: "providers" is for members, who
-// reach it and their own egress nodes only while the marketplace is enabled.
 function sectionAllowed(section) {
-  if (state?.user?.role === "owner") return section !== "providers" && section !== "my-plans";
-  if (memberMarketSections.has(section)) return marketplaceMember();
-  return !ownerOnlySections.has(section);
+  if (!isManagePage()) return Object.hasOwn(userRoutes, section);
+  return section === "overview" || managementOnlySection(section) || (isManagementOwner() && Object.hasOwn(managementNames, section));
 }
 
-function routeFromHash(focusContent = true) {
+function renderWorkspace() {
+  const manage = isManagePage();
+  const seller = manage && !isManagementOwner();
+  const theme = document.querySelector(".workspace-header .theme-switcher");
+  if (manage && theme.closest("#profile-menu")) byId("profile-menu").before(theme);
+  else if (!manage && !theme.closest("#profile-menu")) byId("profile-logout").before(theme);
+  byId("member-management").classList.toggle("hidden", !seller);
+  byId("seller-disabled").classList.toggle("hidden", marketplaceMember());
+  byId("group-billing").classList.toggle("hidden", seller);
+  byId("nav-billing").textContent = manage ? "用量与套餐" : "用量与账务";
+  byId("nav-workspace").textContent = manage ? "管理中心" : "工作台";
+  for (const link of all("#sidebar [data-view]")) {
+    const key = link.dataset.view;
+    link.classList.toggle("hidden", !sectionAllowed(key) || (link.classList.contains("owner-only") && !isManagementOwner()));
+    if (Object.hasOwn(userRoutes, key)) {
+      link.href = manage ? "#" + key : userRoutes[key];
+      link.lastChild.textContent = (manage && managementNames[key]) || sectionTitles[key];
+    }
+  }
+  byId("security-title").textContent = manage ? managementNames.security : sectionTitles.security;
+  byId("security-title").nextElementSibling.textContent = manage ?
+    "管理成员邀请与账号恢复。" : "管理个人资料、登录方式和敏感操作验证。";
+}
+
+function renderBillingPage(section) {
+  const subscriptions = section === "subscriptions";
+  const owner = isManagementOwner();
+  const related = byId("billing-related");
+  related.href = subscriptions ? "/purchase" : "/subscriptions";
+  related.textContent = subscriptions ? "选购套餐" : "我的订阅";
+  byId("billing-title").textContent = owner ? managementNames.billing : sectionTitles[section];
+  byId("billing-description").textContent = owner ? "查看并管理用户的余额、订阅与账务流水。" :
+    subscriptions ? "查看订阅额度、到期时间和续费选项。" : "管理余额扣费方式，查看充值和结算流水。";
+}
+
+function routeFromHash(focusContent = true, {deferPlanLoad = false} = {}) {
   if (!state) return;
   billingUserSearch?.close();
   globalUserSearch?.close();
   const fragment = location.hash.slice(1);
   const alias = Object.hasOwn(sectionAliases, fragment) ? sectionAliases[fragment] : null;
-  const requested = alias ? alias.section : fragment;
-  const known = Object.prototype.hasOwnProperty.call(sectionTitles, requested);
-  const owner = state.user.role === "owner";
-  const section = known && sectionAllowed(requested) ? requested : "overview";
+  const requested = alias?.section || fragment || userSections.get(location.pathname) || "overview";
+  const manage = isManagePage();
+  if (!manage && managementOnlySection(requested)) {
+    location.replace("/manage#" + requested);
+    return;
+  }
+  const route = sectionAllowed(requested) ? requested : "overview";
+  const section = route === "official-plans" ? "plans" : route === "subscriptions" ? "billing" : route;
   if (cpaErrorView && cpaErrorView.section !== section) resetCPAErrors();
   // Keep positions per history entry, so a new visit starts at the top even
   // if the same view appears elsewhere in Back / Forward history.
@@ -17083,14 +17382,19 @@ function routeFromHash(focusContent = true) {
     dashboardEntry = dashboardScroll.has(previous) ? previous : ++dashboardSequence;
     restore = dashboardScroll.get(dashboardEntry) || 0;
   }
-  if (navigating || fragment !== section) history.replaceState({dashboardEntry}, "", `#${section}`);
+  const target = manage ? (route === "overview" ? "/manage" : "/manage#" + route) : userRoutes[route];
+  if (navigating || location.pathname + location.hash !== target) history.replaceState({dashboardEntry}, "", target);
+  document.body.dataset.page = route;
+  byId("profile-menu").open = false;
+  if (section === "billing") renderBillingPage(route);
   all(".view").forEach((view) => view.classList.toggle("hidden", view.dataset.section !== section));
-  all("#sidebar [data-view]").forEach((link) => {
-    const active = link.dataset.view === section || (link.dataset.view === "upstream-accounts" && ["antigravity-accounts", "anthropic-accounts"].includes(section));
+  all("#dashboard [data-view]").forEach((link) => {
+    const active = link.dataset.view === route || (link.dataset.view === "upstream-accounts" && ["antigravity-accounts", "anthropic-accounts"].includes(section));
     link.classList.toggle("active", active);
     if (active) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
   });
-  const pageTitle = section === "egress-servers" && !owner ? "我的出口" : sectionTitles[section];
+  const pageTitle = section === "egress-servers" && !isManagementOwner() ? "我的出口" :
+    (manage && managementNames[route]) || sectionTitles[route];
   byId("page-title").textContent = pageTitle;
   document.title = `${pageTitle} · ${brandName}`;
   if (focusContent || navigationDrawerOpen) {
@@ -17114,7 +17418,7 @@ function routeFromHash(focusContent = true) {
   if (section === "tenant-providers") loadTenantProviders().catch((error) => tenantProvidersMessage(friendlyError(error)));
   if (section === "my-plans") loadMySellerPlans().catch((error) => mySellerPlansMessage(friendlyError(error)));
   if (section === "market") loadMarketAdmin().catch((error) => marketAdminMessage(friendlyError(error)));
-  if (focusContent && section === "guide") renderGuide();
+  if (section === "guide") renderGuide();
   if (focusContent && section === "resources") renderAPIKeys();
   if (section === "overview") {
     if (focusContent) {
@@ -17126,8 +17430,9 @@ function routeFromHash(focusContent = true) {
   // Errors are shown inside the panel, next to its data time.
   if (section === "usage") loadUsageModels().catch(() => {});
   if (section === "plans") {
+    if (isManagementOwner()) selectPlanCatalog(route === "official-plans" ? "official" : "regular");
     if (selectedBillingUserID() !== state?.user?.id) selectBillingUser(state.user).catch((error) => billingPlanMessage(friendlyError(error)));
-    loadBillingPlans().catch((error) => billingPlanMessage(friendlyError(error)));
+    if (!deferPlanLoad) loadBillingPlans().catch((error) => billingPlanMessage(friendlyError(error)));
   }
   if (section === "model-multipliers") loadModelMultipliers();
   if (section === "billing-channels") loadBillingChannels();
@@ -17155,13 +17460,16 @@ function routeFromHash(focusContent = true) {
 }
 
 async function loadDashboard() {
-  await refreshState();
+  // The startup billing read below fetches the catalog in the resolved
+  // workspace. Later navigation and state refreshes still fetch fresh plans.
+  await refreshState({deferPlanLoad: true});
   if (loggingOut || !state) return;
   // Share only this startup read. Each panel guards its own response and
   // fetches fresh summaries on manual refresh or after a write.
-  const usersRequest = state.user.role === "owner" ? fetchBillingUserSummaries(billingOwnerCurrent()) : null;
+  if (isManagePage() && !isManagementOwner()) return;
+  const usersRequest = isManagementOwner() ? fetchBillingUserSummaries(billingOwnerCurrent()) : null;
   loadUsageModelPickers();
-  if (state.user.role === "owner") loadFormModelPicker("billing-batch-models", "manageable", null, {families: true});
+  if (isManagementOwner()) loadFormModelPicker("billing-batch-models", "manageable", null, {families: true});
   usageDetailsStale = true;
   const tasks = [
     ...(usageDetailsOpen ? [loadPersonalUsage().catch((error) => {
@@ -17169,13 +17477,12 @@ async function loadDashboard() {
       notice(`个人用量加载失败：${friendlyError(error)}`, "error");
     })] : []),
     loadBillingDashboard(usersRequest).catch((error) => {
-      notice(`额度与订阅加载失败：${friendlyError(error)}`, "error");
+      notice(`账务数据加载失败：${friendlyError(error)}`, "error");
     }),
-    // Community and recharge cards are optional; a failure leaves them hidden.
-    loadSiteContent().catch(() => {}),
-    loadModelRoutes(),
+    // Community, recharge and client configuration belong to the user workspace.
+    ...(!isManagePage() ? [loadSiteContent().catch(() => {}), loadModelRoutes()] : []),
   ];
-  if (state.user.role === "owner") {
+  if (isManagementOwner()) {
     tasks.push(
       loadGlobalUsage(globalQueryFromForm()).catch((error) => {
         setLocalMessage(byId("global-filter"), friendlyError(error));
@@ -17944,7 +18251,7 @@ function resetMarketAdmin() {
 function renderMarketReviewBadge() {
   const badge = byId("market-review-badge");
   if (!badge) return;
-  const count = state?.user?.role === "owner" && state?.marketplace?.enabled ? Number(state.marketplace.pending_reviews || 0) : 0;
+  const count = isManagementOwner() && state?.marketplace?.enabled ? Number(state.marketplace.pending_reviews || 0) : 0;
   badge.textContent = count ? String(count) : "";
   badge.classList.toggle("hidden", !count);
   if (count) badge.setAttribute("aria-label", `${count} 个套餐待审核`); else badge.removeAttribute("aria-label");
@@ -18475,7 +18782,7 @@ function bindUI() {
   });
   byId("model-access-users-form").addEventListener("submit", (event) => event.preventDefault());
   window.addEventListener("hashchange", () => {
-    if (location.pathname === "/connect/authorize") return;
+    if (location.pathname === "/connect/authorize" || location.hash === "#main-content") return;
     if (location.pathname === "/join" && location.hash) {
       configureInvitationView().then(applyWebAuthnSupport).catch((error) => notice(friendlyError(error), "error"));
       return;

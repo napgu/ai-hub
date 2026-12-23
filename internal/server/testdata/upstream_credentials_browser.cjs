@@ -8,9 +8,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const origin = "http://127.0.0.1:8765";
-const assets = path.join(__dirname, "../assets");
+const {dashboardAsset} = require("./dashboard-assets.cjs");
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../../docs/screenshots");
-const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const csp = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'";
 const node = {id: "11111111-1111-4111-8111-111111111111", name: "测试出口"};
@@ -43,10 +43,10 @@ async function open(browser, viewport, {verified = true} = {}) {
     assert.equal(url.origin, origin, "all traffic must stay on the mocked origin");
     const send = (body, status = 200, contentType = "application/json", headers = {}) =>
       route.fulfill({status, contentType, headers, body: typeof body === "string" ? body : JSON.stringify(body)});
-    if (url.pathname === "/") return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html", {"Content-Security-Policy": csp});
+    if (url.pathname === "/manage") return send(dashboardAsset("index.html"), 200, "text/html", {"Content-Security-Policy": csp});
     if (url.pathname === "/static/app.js") return send(app, 200, "application/javascript");
     for (const [name, type] of [["style.css", "text/css"], ["theme.js", "application/javascript"], ["favicon.svg", "image/svg+xml"]]) {
-      if (url.pathname === `/static/${name}`) return send(fs.readFileSync(path.join(assets, name), "utf8"), 200, type);
+      if (url.pathname === `/static/${name}`) return send(dashboardAsset(name), 200, type);
     }
     if (url.pathname === "/admin/state") return send({user: {id: "owner"}, recent_verification_required: true, recently_verified: world.verified, login_methods: {password: true}});
     if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
@@ -97,7 +97,7 @@ async function open(browser, viewport, {verified = true} = {}) {
     }
     throw new Error(`Unexpected mocked request: ${request.method()} ${url.pathname}`);
   });
-  await page.goto(`${origin}/#upstream-accounts`);
+  await page.goto(`${origin}/manage#upstream-accounts`);
   await page.evaluate((value) => { window.open = () => null; bindUI(); initializeDateFilters(); renderState(value); },
     {user: {id: "owner", username: "owner", display_name: "团队管理员", role: "owner", status: "active"}, recently_verified: verified,
       recent_verification_required: true, login_methods: {password: true}, projects: [], api_keys: [], passkeys: []});
@@ -260,12 +260,12 @@ const credentialFile = (name, value) => ({name, mimeType: "application/json", bu
     const phone = await browser.newPage({viewport: {width: 390, height: 844}, locale: "zh-CN"});
     await phone.route("**/*", (route) => {
       const url = new URL(route.request().url());
-      if (url.pathname === "/") return route.fulfill({status: 200, contentType: "text/html", headers: {"Content-Security-Policy": csp}, body: fs.readFileSync(path.join(assets, "index.html"), "utf8")});
+      if (url.pathname === "/manage") return route.fulfill({status: 200, contentType: "text/html", headers: {"Content-Security-Policy": csp}, body: dashboardAsset("index.html")});
       if (url.pathname === "/static/app.js") return route.fulfill({status: 200, contentType: "application/javascript", body: app});
-      if (url.pathname.startsWith("/static/")) return route.fulfill({status: 200, contentType: url.pathname.endsWith(".css") ? "text/css" : "application/javascript", body: fs.readFileSync(path.join(assets, url.pathname.slice(8)), "utf8")});
+      if (url.pathname.startsWith("/static/")) return route.fulfill({status: 200, contentType: url.pathname.endsWith(".css") ? "text/css" : "application/javascript", body: dashboardAsset(url.pathname.slice(8))});
       return route.fulfill({status: 204});
     });
-    await phone.goto(`${origin}/#upstream-accounts`);
+    await phone.goto(`${origin}/manage#upstream-accounts`);
     await phone.evaluate(() => bindUI());
     assert.equal(await phone.locator("#upstream-add-details").evaluate((node) => node.open), false, "a phone loads the add section folded");
     await phone.close();

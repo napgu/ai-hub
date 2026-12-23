@@ -6,7 +6,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const assets = path.join(__dirname, "../assets");
-const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+const {dashboardAsset} = require("./dashboard-assets.cjs");
+const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const origin = "http://127.0.0.1:8767";
 const output = process.env.SCREENSHOT_DIR || "/tmp/gateway-plan-scope-screenshots";
@@ -67,10 +68,10 @@ async function dashboard(browser, viewport, user, hash, handler) {
     const request = route.request(), url = new URL(request.url());
     assert.equal(url.origin, origin);
     const send = (body, status = 200, contentType = "application/json") => route.fulfill({status, contentType, body: typeof body === "string" ? body : JSON.stringify(body)});
-    if (url.pathname === "/") return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
+    if (["/", "/manage", "/balance", "/subscriptions", "/purchase"].includes(url.pathname)) return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
     if (url.pathname === "/static/app.js") return send(app, 200, "application/javascript");
     for (const [name, contentType] of [["style.css", "text/css"], ["theme.js", "application/javascript"], ["favicon.svg", "image/svg+xml"]]) {
-      if (url.pathname === `/static/${name}`) return send(fs.readFileSync(path.join(assets, name), "utf8"), 200, contentType);
+      if (url.pathname === `/static/${name}`) return send(dashboardAsset(name), 200, contentType);
     }
     if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
     const answer = handler(request, url);
@@ -81,7 +82,7 @@ async function dashboard(browser, viewport, user, hash, handler) {
     }
     return send({error: {message: "不在本测试夹具中", code: "fixture_missing"}}, 404);
   });
-  await page.goto(`${origin}/#${hash}`);
+  await page.goto(origin + (user.role === "owner" ? "/manage" : "/") + "#" + hash);
   await page.evaluate(value => {window.open = () => null; bindUI(); initializeDateFilters(); renderState(value);},
     {user, recently_verified: true, marketplace, projects: [], api_keys: [], passkeys: []});
   return {page, errors};
@@ -137,11 +138,12 @@ async function dashboard(browser, viewport, user, hash, handler) {
       // The harness renders state without loadDashboard, which loads billing.
       await page.evaluate(() => loadBillingDashboard());
       await page.locator("#billing-self-use").waitFor({state: "visible"});
-      await page.locator(".subscription-card", {hasText: "供应商范围：指定账号（当前可用 Codex 2 个）"}).waitFor();
       await page.locator("#billing-ledger-rows", {hasText: "自用：使用自己的供应商，不扣费"}).waitFor();
       assert.equal(await page.locator("#billing-self-use-toggle").isChecked(), true);
       await page.screenshot({path: path.join(output, `plan-scope-member-billing-${name}.png`), fullPage: true});
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.evaluate(() => { location.hash = "subscriptions"; });
+      await page.locator(".subscription-card", {hasText: "供应商范围：指定账号（当前可用 Codex 2 个）"}).waitFor();
       // Consent to the seller's API key suppliers belongs to the subscription.
       const consent = page.locator(".subscription-card[data-subscription-id=s2] .subscription-third-party");
       await consent.waitFor();
@@ -153,6 +155,7 @@ async function dashboard(browser, viewport, user, hash, handler) {
       assert.ok(writes.some((write) => write.path === "/admin/billing/me/subscriptions/s2/third-party-consent" && write.body.acknowledged === true));
       writes.length = 0;
       if (name === "desktop") {
+        await page.evaluate(() => { location.hash = "billing"; });
         await page.locator("#billing-self-use-toggle").uncheck();
         await page.locator("#billing-self-use-message", {hasText: "已关闭自用"}).waitFor();
         assert.deepEqual(writes[0], {path: "/admin/billing/me/self-use", method: "PUT", body: {enabled: false}});

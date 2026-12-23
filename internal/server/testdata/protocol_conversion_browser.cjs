@@ -5,8 +5,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
-const assets = path.join(__dirname, "../assets");
-const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+const {dashboardAsset} = require("./dashboard-assets.cjs");
+const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const models = ["gpt-alpha", "gpt-beta", "gpt-gamma"];
 const users = [
@@ -31,9 +31,9 @@ async function main() {
       const request = route.request(), url = new URL(request.url());
       assert.equal(url.origin, "http://127.0.0.1:8765");
       const send = (body, status = 200, contentType = "application/json") => route.fulfill({status, contentType, body: typeof body === "string" ? body : JSON.stringify(body)});
-      if (url.pathname === "/") return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
+      if (url.pathname === "/manage") return send(dashboardAsset("index.html"), 200, "text/html");
       for (const [name, contentType] of [["style.css", "text/css"], ["theme.js", "application/javascript"], ["favicon.svg", "image/svg+xml"]]) {
-        if (url.pathname === `/static/${name}`) return send(fs.readFileSync(path.join(assets, name), "utf8"), 200, contentType);
+        if (url.pathname === `/static/${name}`) return send(dashboardAsset(name), 200, contentType);
       }
       if (url.pathname === "/static/app.js") return send(app, 200, "application/javascript");
       if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
@@ -50,7 +50,7 @@ async function main() {
       }
       throw new Error(`Unexpected request: ${request.method()} ${url.pathname}`);
     });
-    await page.goto("http://127.0.0.1:8765/#model-access");
+    await page.goto("http://127.0.0.1:8765/manage#model-access");
     await page.evaluate(async (value) => { bindUI(); initializeDateFilters(); renderState(value); await loadModelAccess(); }, initialState);
     const card = page.locator(".protocol-conversion");
     await card.locator("#protocol-conversion-status", {hasText: "已禁用"}).waitFor();

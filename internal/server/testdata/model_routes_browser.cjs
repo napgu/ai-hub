@@ -1,4 +1,5 @@
 "use strict";
+const {dashboardAsset} = require("./dashboard-assets.cjs");
 
 // All API requests use synthetic fixtures. No real credentials or models are called.
 const assert = require("node:assert/strict");
@@ -6,7 +7,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const assets = path.join(__dirname, "../assets");
-const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const origin = "http://127.0.0.1:8765";
 const output = process.env.SCREENSHOT_DIR || "/tmp/gateway-model-routes-screenshots";
@@ -29,7 +30,7 @@ const catalog = ["claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5", "gp
       if (url.pathname === "/") return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
       if (url.pathname === "/static/app.js") return send(app, 200, "application/javascript");
       for (const [name, contentType] of [["style.css", "text/css"], ["theme.js", "application/javascript"], ["favicon.svg", "image/svg+xml"]]) {
-        if (url.pathname === `/static/${name}`) return send(fs.readFileSync(path.join(assets, name), "utf8"), 200, contentType);
+        if (url.pathname === `/static/${name}`) return send(dashboardAsset(name), 200, contentType);
       }
       if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
       if (url.pathname === "/admin/model-catalog") return send({models: catalog});
