@@ -207,12 +207,16 @@ func (s *Server) routes() {
 	s.cpaAdminRoutes()
 	s.tenantProviderRoutes()
 	s.mux.HandleFunc("GET /", s.page)
+	for _, path := range []string{"/manage", "/purchase", "/balance", "/subscriptions", "/keys", "/usage", "/guide", "/account"} {
+		s.mux.HandleFunc("GET "+path, s.page)
+	}
 	s.mux.HandleFunc("GET /join", s.page)
 	s.mux.HandleFunc("GET /connect/authorize", s.page)
 	s.mux.Handle("GET /api/connect/info", httpx.NoStore(s.requireSession(http.HandlerFunc(s.connectInfo))))
 	s.browserPOST("/api/connect/confirm", s.requireRecentVerification(http.HandlerFunc(s.connectConfirm)))
 	s.mux.Handle("POST /api/connect/exchange", httpx.NoStore(s.limitBrowserAttempts(http.HandlerFunc(s.connectExchange))))
 	s.mux.HandleFunc("GET /recover", s.page)
+	s.mux.HandleFunc("GET /static/covers/{cover}", s.subscriptionCover)
 	s.mux.HandleFunc("GET /static/app.js", s.javascript)
 	s.mux.HandleFunc("GET /static/style.css", s.stylesheet)
 	s.mux.HandleFunc("GET /static/theme.js", s.themeJavascript)

@@ -7,7 +7,8 @@ const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const assets = path.join(__dirname, "../assets");
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../../docs/screenshots/plan-purchase-limits");
-const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+const {dashboardAsset} = require("./dashboard-assets.cjs");
+const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const owner = {id: "synthetic-owner", username: "lin", display_name: "林同学", role: "owner", status: "active"};
 const member = {id: "synthetic-member", username: "chen", display_name: "陈同学", role: "member", status: "active"};
@@ -52,10 +53,10 @@ async function open(browser, user, viewport, memberRules = false) {
   await page.route("**/*", async (route) => {
     const request = route.request(), url = new URL(request.url());
     const send = (value, type = "application/json") => route.fulfill({status: 200, contentType: type, body: typeof value === "string" ? value : JSON.stringify(value)});
-    if (url.pathname === "/") return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), "text/html");
+    if (["/", "/manage", "/balance", "/subscriptions", "/purchase"].includes(url.pathname)) return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), "text/html");
     if (url.pathname.startsWith("/static/")) {
       const name = path.basename(url.pathname);
-      return send(name === "app.js" ? app : fs.readFileSync(path.join(assets, name), "utf8"), name.endsWith("css") ? "text/css" : name.endsWith("svg") ? "image/svg+xml" : "application/javascript");
+      return send(name === "app.js" ? app : dashboardAsset(name), name.endsWith("css") ? "text/css" : name.endsWith("svg") ? "image/svg+xml" : "application/javascript");
     }
     if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
     if (request.method() === "GET") {
@@ -86,7 +87,7 @@ async function open(browser, user, viewport, memberRules = false) {
     }
     return send({ok: true});
   });
-  await page.goto("http://127.0.0.1:8765/#plans");
+  await page.goto("http://127.0.0.1:8765" + (user.role === "owner" ? "/manage#plans" : "/purchase"));
   await page.evaluate(async (value) => {
     bindUI(); initializeDateFilters(); renderState(value);
     await Promise.all([loadBillingPlans(), loadBillingDetail(), value.user.role === "owner" ? loadBillingUsers() : null]);
@@ -117,11 +118,11 @@ async function main() {
     assert.match(await card(page, "plan-limited").textContent(), /已售罄/);
     assert.equal(await card(page, "plan-limited").locator("[data-billing-buy]").count(), 0);
     assert.match(await card(page, "plan-open").textContent(), /已购 7 份 · 不限购/);
-    assert.equal(await card(page, "plan-open").locator("[data-billing-buy]").count(), 1);
+    assert.equal(await card(page, "plan-open").locator("[data-billing-buy]").count(), 0);
     await snapshot(page, "owner-plans-desktop");
     await card(page, "plan-limited").getByRole("button", {name: "重置已购"}).click();
     await page.waitForFunction(() => !billingPlansLoading);
-    await page.waitForSelector('.billing-plan-card[data-plan-i-d="plan-limited"] [data-billing-buy]');
+    await card(page, "plan-limited").getByText(/已购 0 \/ 限购 10 份/).waitFor();
     const resetWrite = ownerView.writes.find((write) => write.path.endsWith("/purchases/reset"));
     assert.deepEqual({path: resetWrite.path, method: resetWrite.method, raw: resetWrite.raw}, {path: "/admin/billing/plans/plan-limited/purchases/reset", method: "POST", raw: "{}"});
     assert.match(await card(page, "plan-limited").textContent(), /已购 0 \/ 限购 10 份/);
@@ -186,7 +187,7 @@ async function main() {
       assert.match(await dialog.locator("#billing-purchase-minimum").innerText(), /每份固定 1 期。每份计入限购 1 份。/);
       await snapshot(page, `member-single-period-purchase-${name}`);
       await dialog.getByRole("button", {name: "关闭"}).click();
-      await page.locator('[data-section="plans"] .section-head a[href="#billing"]').click();
+      await page.locator('[data-section="plans"] .section-head a[href="/subscriptions"]').click();
       const subscriptions = page.locator("#billing-subscriptions");
       await subscriptions.getByText("当前周期尚未开始，请开始后再续费。", {exact: true}).waitFor();
       await subscriptions.getByText("下一期已购买，请在最后一个已购周期内续费。", {exact: true}).waitFor();

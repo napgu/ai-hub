@@ -283,11 +283,13 @@
               <a href="#guide" data-view="guide"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5Q7 2 3 4v15q5-2 9 1 4-3 9-1V4q-4-2-9 1Zm0 0v15"/></svg>使用指导</a>
             </div>
           </div>
-          <div class="nav-group" aria-labelledby="nav-billing">
+          <div class="nav-group" id="group-billing" aria-labelledby="nav-billing">
             <button type="button" id="nav-billing" class="nav-group-title quiet" aria-controls="links-billing" aria-expanded="true">用量与账务</button>
             <div class="nav-links" id="links-billing">
               <a href="#usage" data-view="usage"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3v18h17M8 16v-4m5 4V7m5 9V4"/></svg>使用统计</a>
-              <a href="#billing" data-view="billing"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 9h18m-5 6h2"/></svg>额度与订阅</a>
+              <a href="#billing" data-view="billing"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 9h18m-5 6h2"/></svg>账户余额</a>
+              <a href="/subscriptions" data-view="subscriptions"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v16l-6-3-6 3zM9 8h6m-6 4h4"/></svg>我的订阅</a>
+              <a href="#official-plans" data-view="official-plans" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 17-1-11 5 5 4-8 4 8 5-5-1 11zM5 21h14"/></svg>官方订阅</a>
               <a href="#plans" data-view="plans"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 9h16M9 9v11"/></svg>套餐</a>
             </div>
           </div>
@@ -340,6 +342,8 @@
         <div class="profile">
           <div><strong id="whoami">—</strong><small id="role">—</small></div>
           <a href="#security" data-view="security">账号管理</a>
+          <a href="/manage" class="user-only switch-workspace">管理中心 ↗</a>
+          <a href="/" class="manage-only switch-workspace">← 返回用户中心</a>
           <button id="logout" class="quiet" type="button">退出</button>
         </div>
       </aside>
@@ -348,11 +352,26 @@
         <header class="workspace-header">
           <svg class="workspace-current river-art" viewBox="0 0 440 80" preserveAspectRatio="xMaxYMax meet" aria-hidden="true" focusable="false"><use href="#river-current"/></svg>
           <button id="navigation-toggle" class="secondary navigation-toggle" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="打开导航菜单"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>菜单</button>
+          <a href="/" class="user-only user-brand"><img src="/static/favicon.svg#mark" width="40" height="40" alt="">百川阁</a>
           <div class="workspace-heading">
             <p class="workspace-eyebrow">百川阁 / 控制台</p>
             <h1 id="page-title">概览</h1>
           </div>
+          <nav class="user-only user-navigation" aria-label="用户中心">
+            <a href="/" data-view="overview">概览</a>
+            <a href="/purchase" data-view="plans">选购套餐</a>
+            <a href="/subscriptions" data-view="subscriptions">我的订阅</a>
+            <a href="/keys" data-view="resources">API Keys</a>
+            <a href="/usage" data-view="usage">使用统计</a>
+            <a href="/guide" data-view="guide">使用指导</a>
+          </nav>
           <div class="workspace-tools">
+            <a href="/balance" class="user-only user-wallet" data-view="billing" aria-label="账户余额">
+              <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 8V4L4 6a2 2 0 0 0-1 2v10a2 2 0 0 0 2 2h15V8H3m17 4h-5v4h5"/></svg>
+              <span>余额</span><strong id="user-balance">—</strong>
+            </a>
+            <a href="/manage" class="user-only switch-workspace">管理中心</a>
+            <a href="/" class="manage-only switch-workspace">返回用户中心</a>
             <span id="connection" class="connection" data-state="loading">正在连接</span>
             <div class="page-tools hidden" id="page-tools" role="group" aria-label="页面快捷操作">
               <button id="page-menu" type="button" aria-label="搜索菜单与常用功能" title="搜索菜单与常用功能"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></svg></button>
@@ -363,6 +382,15 @@
               <button type="button" data-theme-choice="dark" aria-label="深色模式" aria-pressed="false">深色</button>
               <button type="button" data-theme-choice="system" aria-label="跟随系统" aria-pressed="true">自动</button>
             </div>
+            <details class="user-only user-profile" id="profile-menu">
+              <summary aria-label="账号菜单"><span id="user-avatar" aria-hidden="true"></span><span id="user-name"></span></summary>
+              <div class="user-popover">
+                <a href="/account" data-view="security">账号管理</a>
+                <a href="/balance">账户余额</a>
+                <a href="/manage">管理中心</a>
+                <button id="profile-logout" class="quiet" type="button">退出登录</button>
+              </div>
+            </details>
           </div>
         </header>
 
@@ -371,6 +399,15 @@
           <p id="webauthn-warning" class="callout hidden" role="alert"></p>
           <section class="view" data-section="overview" aria-labelledby="overview-title">
             <h2 id="overview-title" class="sr-only">概览</h2>
+            <div id="member-management" class="panel hidden">
+              <h2>我的服务</h2>
+              <p id="seller-disabled" class="muted">商城尚未开放。开放后可以在这里接入供应商、配置出口和发布套餐。</p>
+              <div class="seller-entries member-market hidden">
+                <a href="#providers"><strong>我的供应商</strong><span>接入上游账号和第三方 API</span></a>
+                <a href="#egress-servers"><strong>我的出口</strong><span>配置节点并测试连通性</span></a>
+                <a href="#my-plans"><strong>我的套餐</strong><span>发布套餐，查看销售和收入</span></a>
+              </div>
+            </div>
             <div class="overview-welcome">
               <svg class="overview-landscape river-art" viewBox="0 55 760 363" preserveAspectRatio="xMaxYMax meet" aria-hidden="true" focusable="false"><use href="#river-landscape" width="760" height="470"/></svg>
               <div class="overview-welcome-copy">
@@ -397,7 +434,7 @@
             <div class="overview-scope"><p>我的账户与最近 7 天</p><div class="browser-handoff-entry"><span class="muted" data-browser-handoff-status>网页工作台接入未启用</span><button type="button" data-browser-handoff-open disabled>一键使用</button><button id="overview-refresh" type="button" class="text-button">刷新概览</button></div></div>
             <div class="metrics overview-personal-metrics">
               <article><span class="overview-metric-label"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M15 10h6m-6 4h6m-6-4a2 2 0 0 0 0 4m1-2h.01"/></svg>现金余额</span><strong id="overview-cash">—</strong><div class="quota-freshness"><small id="overview-billing-updated">正在加载本人账务…</small><button class="text-button quota-refresh" type="button" data-overview-billing-refresh aria-label="刷新现金余额与订阅额度">刷新</button></div><button class="text-button" type="button" data-overview-billing>查看账务</button></article>
-              <article class="overview-subscription-metric"><span class="overview-metric-label"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></svg>各订阅剩余</span><div id="overview-subscriptions" class="overview-subscription-list" aria-live="polite">—</div><small id="overview-next-expiry">—</small><div class="quota-freshness"><small id="overview-subscriptions-updated">正在加载订阅额度…</small><button class="text-button quota-refresh" type="button" data-overview-billing-refresh aria-label="刷新现金余额与订阅额度">刷新</button></div><button class="text-button" type="button" data-overview-billing>查看订阅</button></article>
+              <article class="overview-subscription-metric"><span class="overview-metric-label"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></svg>各订阅剩余</span><div id="overview-subscriptions" class="overview-subscription-list" aria-live="polite">—</div><small id="overview-next-expiry">—</small><div class="quota-freshness"><small id="overview-subscriptions-updated">正在加载订阅额度…</small><button class="text-button quota-refresh" type="button" data-overview-billing-refresh aria-label="刷新现金余额与订阅额度">刷新</button></div><button class="text-button" type="button" data-overview-billing="subscriptions">查看订阅</button></article>
               <article><span class="overview-metric-label"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h9l9 9-9 9-9-9Z"/><circle cx="8" cy="8" r="1.5"/></svg>最近 7 天原价</span><strong id="metric-original">—</strong><small>不含模型和渠道倍率</small></article>
               <article><span class="overview-metric-label"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h3"/></svg>最近 7 天实际扣款</span><strong id="metric-charged">—</strong><small>含适用的模型和渠道倍率</small></article>
               <article><span class="overview-metric-label"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18h18M4 13l5-5 4 3 6-6m-4 0h4v4"/></svg>最近 7 天请求</span><strong id="metric-requests">—</strong><small>本人用量 · <b id="metric-tokens">—</b> Token</small><button class="text-button" type="button" data-overview-usage>查看使用记录</button></article>
@@ -409,7 +446,7 @@
               <div id="overview-recent-requests" class="overview-recent-list" aria-live="polite" aria-busy="true">正在加载请求…</div>
             </article>
             <section class="overview-management owner-only hidden" aria-labelledby="overview-management-title">
-              <div class="panel-heading"><h2 id="overview-management-title">管理概况</h2><button id="overview-global-usage" class="text-button" type="button">查看全员本月用量</button></div>
+              <div class="panel-heading"><h2 id="overview-management-title">管理概况</h2><button id="overview-admin-refresh" type="button" class="text-button">刷新概览</button><button id="overview-global-usage" class="text-button" type="button">查看全员本月用量</button></div>
               <div class="metrics overview-management-metrics">
                 <article><span>本月全员 Token</span><strong id="metric-global-tokens">—</strong><small id="overview-global-updated">所有用户聚合</small></article>
                 <article><span>本月全员原价</span><strong id="metric-global-original">—</strong><small>不含模型和渠道倍率</small></article>
@@ -911,9 +948,20 @@ cli_auth_credentials_store = "file"</code></pre>
           </section>
 
           <section class="view hidden" data-section="plans" aria-labelledby="plans-title">
-            <div class="section-head"><div><h2 id="plans-title">套餐</h2><p class="page-slogan" data-page-role="buyer">一处接入，百家模型</p><p>选购独立订阅。已有订阅可在额度与订阅页面续费。</p></div><a href="#billing" class="button secondary">额度与订阅</a></div>
-            <article id="official-discount-panel" class="panel official-discount-panel owner-only hidden" aria-labelledby="official-discount-title">
-              <div class="panel-heading"><div><h3 id="official-discount-title">官方折扣</h3><p>只作用于官方套餐的购买和续费，成员套餐按原价；从下一笔交易起生效，已完成的交易不变。</p></div><span id="official-discount-status" class="status-badge" data-status="idle">未加载</span></div>
+            <div class="section-head plan-catalog-head">
+              <div>
+                <h2 id="plans-title">选购套餐</h2>
+                <p class="page-slogan user-only" data-page-role="buyer">一处接入，百家模型</p>
+                <p class="manage-only">上架后用户即可购买。下架会停止新购，已购订阅仍可使用和续费。</p>
+              </div>
+              <div class="actions">
+                <a href="/subscriptions" class="button secondary" id="plans-subscriptions-link">我的订阅</a>
+                <button id="billing-plans-refresh" type="button" class="secondary">刷新套餐</button>
+              </div>
+            </div>
+            <details id="official-discount-panel" class="panel official-discount-panel owner-only hidden">
+              <summary><strong id="official-discount-title">官方折扣</strong><span id="official-discount-status" class="status-badge" data-status="idle">未加载</span></summary>
+              <p>适用于官方订阅和平台发布的普通套餐，自下一次购买或续费生效。成员套餐按原价出售。</p>
               <form id="official-discount-form" class="official-discount-form" autocomplete="off">
                 <label class="check-label official-discount-toggle"><input name="enabled" type="checkbox"><span>开启官方折扣</span></label>
                 <label class="official-discount-ratio">折扣比<input name="ratio" type="text" inputmode="decimal" placeholder="0.8" maxlength="8" spellcheck="false" aria-describedby="official-discount-preview"></label>
@@ -921,55 +969,65 @@ cli_auth_credentials_store = "file"</code></pre>
                 <div class="actions"><button id="official-discount-save" type="submit" disabled>保存折扣</button></div>
                 <p id="official-discount-message" class="form-message hidden" role="status" aria-live="polite"></p>
               </form>
-            </article>
+            </details>
             <article id="billing-plans-panel" class="panel billing-plans-panel" aria-labelledby="billing-plans-title">
-              <div class="panel-heading"><div><h3 id="billing-plans-title">套餐目录</h3><p>使用现金余额购买。周期为日／周／月或自定义 1–3650 天，每周期额度不结转。购买始终新增独立订阅。</p></div><div class="actions"><button id="billing-plans-refresh" type="button" class="secondary">刷新套餐</button><button id="billing-plan-create" type="button" class="owner-only hidden">创建套餐</button></div></div>
+              <div id="plan-catalog-picker" class="plan-catalog-picker hidden" role="group" aria-label="套餐分类">
+                <button type="button" data-catalog-tab="official" aria-pressed="false" aria-controls="billing-plans">官方订阅</button>
+                <button type="button" data-catalog-tab="regular" aria-pressed="false" aria-controls="billing-plans">普通套餐</button>
+              </div>
+              <div class="panel-heading plan-catalog-caption">
+                <div><h3 id="billing-plans-title">套餐目录</h3><p id="plan-catalog-help">使用现金余额购买，每次购买新增独立订阅。每期剩余额度不结转。</p></div>
+                <button id="billing-plan-create" type="button" class="owner-only hidden">创建套餐</button>
+              </div>
               <p id="billing-plan-message" class="form-message hidden" role="status" aria-live="polite"></p>
               <p id="billing-plan-pending" class="billing-plan-pending hidden" role="status">有一笔操作结果待确认。请保留本页，仅重试原操作。<button id="billing-plan-resume" type="button" class="secondary">查看原操作</button></p>
               <p id="billing-plan-readonly" class="muted hidden">正在查看其他用户，购买和续费仅供本人操作。</p>
-              <p id="plans-recharge-hint" class="muted hidden">现金余额不足？<a href="#billing">前往额度与订阅页查看充值方式</a></p>
-              <form id="billing-plan-filters" class="billing-plan-filters" aria-label="筛选套餐">
-                <fieldset>
-                  <legend>周期</legend>
-                  <div class="billing-plan-filter-options">
-                    <label><input id="plan-filter-period-day" type="checkbox"> 日</label>
-                    <label><input id="plan-filter-period-week" type="checkbox"> 周</label>
-                    <label><input id="plan-filter-period-month" type="checkbox"> 月</label>
-                    <label><input id="plan-filter-period-custom" type="checkbox"> 自定义</label>
+              <p id="plans-recharge-hint" class="muted hidden">现金余额不足？<a href="/balance">查看充值方式</a></p>
+              <details id="plan-filter-drawer">
+                <summary>筛选套餐 <span id="plan-filter-count"></span></summary>
+                <form id="billing-plan-filters" class="billing-plan-filters" aria-label="筛选套餐">
+                  <fieldset>
+                    <legend>周期</legend>
+                    <div class="billing-plan-filter-options">
+                      <label><input id="plan-filter-period-day" type="checkbox"> 日</label>
+                      <label><input id="plan-filter-period-week" type="checkbox"> 周</label>
+                      <label><input id="plan-filter-period-month" type="checkbox"> 月</label>
+                      <label><input id="plan-filter-period-custom" type="checkbox"> 自定义</label>
+                    </div>
+                    <div class="billing-plan-filter-range">
+                      <label>周期天数从<input id="plan-filter-days-min" type="text" inputmode="numeric" maxlength="4" placeholder="不限"></label>
+                      <label>到<input id="plan-filter-days-max" type="text" inputmode="numeric" maxlength="4" placeholder="不限"></label>
+                    </div>
+                  </fieldset>
+                  <fieldset>
+                    <legend>每期价格（US$）</legend>
+                    <div class="billing-plan-filter-range">
+                      <label>最低<input id="plan-filter-price-min" type="text" inputmode="decimal" maxlength="31" placeholder="不限"></label>
+                      <label>最高<input id="plan-filter-price-max" type="text" inputmode="decimal" maxlength="31" placeholder="不限"></label>
+                    </div>
+                  </fieldset>
+                  <fieldset>
+                    <legend>每期额度（US$）</legend>
+                    <div class="billing-plan-filter-range">
+                      <label>最低<input id="plan-filter-allowance-min" type="text" inputmode="decimal" maxlength="31" placeholder="不限"></label>
+                      <label>最高<input id="plan-filter-allowance-max" type="text" inputmode="decimal" maxlength="31" placeholder="不限"></label>
+                    </div>
+                  </fieldset>
+                  <fieldset>
+                    <legend>模型厂商</legend>
+                    <div class="billing-plan-filter-options">
+                      <label><input id="plan-filter-family-gpt" type="checkbox"> GPT</label>
+                      <label><input id="plan-filter-family-gemini" type="checkbox"> Gemini</label>
+                      <label><input id="plan-filter-family-claude" type="checkbox"> Claude</label>
+                    </div>
+                  </fieldset>
+                  <div class="billing-plan-filter-footer">
+                    <small>自选金额套餐会保留在价格和额度区间筛选结果中。</small>
+                    <button id="billing-plan-filter-clear" type="button" class="secondary">清除筛选</button>
                   </div>
-                  <div class="billing-plan-filter-range">
-                    <label>周期天数从<input id="plan-filter-days-min" type="text" inputmode="numeric" maxlength="4" placeholder="不限"></label>
-                    <label>到<input id="plan-filter-days-max" type="text" inputmode="numeric" maxlength="4" placeholder="不限"></label>
-                  </div>
-                </fieldset>
-                <fieldset>
-                  <legend>每期价格（US$）</legend>
-                  <div class="billing-plan-filter-range">
-                    <label>最低<input id="plan-filter-price-min" type="text" inputmode="decimal" maxlength="31" placeholder="不限"></label>
-                    <label>最高<input id="plan-filter-price-max" type="text" inputmode="decimal" maxlength="31" placeholder="不限"></label>
-                  </div>
-                </fieldset>
-                <fieldset>
-                  <legend>每期额度（US$）</legend>
-                  <div class="billing-plan-filter-range">
-                    <label>最低<input id="plan-filter-allowance-min" type="text" inputmode="decimal" maxlength="31" placeholder="不限"></label>
-                    <label>最高<input id="plan-filter-allowance-max" type="text" inputmode="decimal" maxlength="31" placeholder="不限"></label>
-                  </div>
-                </fieldset>
-                <fieldset>
-                  <legend>模型厂商</legend>
-                  <div class="billing-plan-filter-options">
-                    <label><input id="plan-filter-family-gpt" type="checkbox"> GPT</label>
-                    <label><input id="plan-filter-family-gemini" type="checkbox"> Gemini</label>
-                    <label><input id="plan-filter-family-claude" type="checkbox"> Claude</label>
-                  </div>
-                </fieldset>
-                <div class="billing-plan-filter-footer">
-                  <small>自选金额套餐会保留在价格和额度区间筛选结果中。</small>
-                  <button id="billing-plan-filter-clear" type="button" class="secondary">清除筛选</button>
-                </div>
-                <p id="billing-plan-filter-message" class="form-message hidden" role="status" aria-live="polite"></p>
-              </form>
+                  <p id="billing-plan-filter-message" class="form-message hidden" role="status" aria-live="polite"></p>
+                </form>
+              </details>
               <div id="billing-plans" class="billing-plan-list" aria-live="polite">正在加载套餐…</div>
             </article>
 
@@ -987,9 +1045,10 @@ cli_auth_credentials_store = "file"</code></pre>
 
           <section class="view hidden" data-section="billing" aria-labelledby="billing-title">
             <div class="section-head">
-              <div><h2 id="billing-title">额度与订阅</h2><p>查看现金余额、订阅状态和实际结算流水。</p></div>
+              <div><h2 id="billing-title">账户余额</h2><p id="billing-description">管理余额扣费方式，查看充值和结算流水。</p></div>
+              <a href="/subscriptions" class="button secondary user-only" id="billing-related">我的订阅</a>
             </div>
-            <div id="billing-loading" class="inline-loading" role="status">正在加载额度与订阅…</div>
+            <div id="billing-loading" class="inline-loading" role="status">正在加载账务数据…</div>
             <div id="billing-owner-scope" class="scope-banner owner-only hidden">
               <div class="user-search">
                 <label for="billing-user-search">搜索并管理用户</label>
@@ -1022,7 +1081,7 @@ cli_auth_credentials_store = "file"</code></pre>
               <p id="billing-self-use-message" class="form-message hidden" role="status" aria-live="polite"></p>
             </article>
             <article id="billing-group" class="panel hidden" aria-live="polite"></article>
-            <p class="billing-source-help">仅影响新请求；订阅期限照常运行。恢复扣费不会重开周期或补发额度；优先级数字越小越先扣费；同优先级订阅优先于余额，再按周期天数、剩余额度降序排列。剩余周期额度不结转。</p>
+            <details class="billing-source-help"><summary>扣费优先级如何生效？</summary><p>数字越小越先扣费。优先级相同时，订阅先于余额，再按周期天数、剩余额度从高到低排列。修改只影响新请求，停用扣费不会暂停订阅，恢复后不重开周期或补发额度。剩余周期额度不结转。</p></details>
             <p id="billing-source-readonly" class="billing-source-help hidden">正在查看其他用户，仅本人可修改扣费来源。</p>
             <p id="billing-source-message" class="form-message billing-source-message hidden" role="status" aria-live="polite"></p>
             <article class="panel billing-period-panel">
@@ -1579,7 +1638,7 @@ cli_auth_credentials_store = "file"</code></pre>
                   <form id="group-account-usage-form" class="group-account-usage-form">
                     <label class="switch-control" for="group-account-usage-enabled">
                       <input id="group-account-usage-enabled" name="enabled" type="checkbox">
-                      <span><strong>允许成员查看用量</strong><small>成员可在“额度与订阅”页查看本群组指定账号的 5 小时与每周用量，仅显示账号别名。只对选择“指定账号”的 Codex、Claude 账号池生效；“全部账号”和 Antigravity 不展示。</small></span>
+                      <span><strong>允许成员查看用量</strong><small>成员可在“账户余额”页查看本群组指定账号的 5 小时与每周用量，仅显示账号别名。只对选择“指定账号”的 Codex、Claude 账号池生效；“全部账号”和 Antigravity 不展示。</small></span>
                     </label>
                     <p id="group-account-usage-effect" class="group-account-usage-effect" role="status" aria-live="polite">正在读取账号池…</p>
                     <div class="group-account-usage-actions">
@@ -2073,7 +2132,7 @@ cli_auth_credentials_store = "file"</code></pre>
               <p id="gateway-settings-meta" class="gateway-settings-meta"></p>
               <p class="form-message hidden" role="alert"></p>
             </article>
-            <p class="callout" role="note"><strong>充值不会自动到账。</strong>用户付款后，请先核对付款备注中的用户名与金额，再到额度与订阅页为该用户充值。</p>
+            <p class="callout" role="note"><strong>充值不会自动到账。</strong>用户付款后，请先核对付款备注中的用户名与金额，再到“账务管理”为该用户充值。</p>
             <p id="site-settings-status" class="muted" aria-live="polite">打开页面后加载站点设置。</p>
             <section id="site-settings-review" class="panel site-review hidden" aria-labelledby="site-review-title" tabindex="-1">
               <h3 id="site-review-title">核对未保存的文字设置</h3>
@@ -2097,7 +2156,7 @@ cli_auth_credentials_store = "file"</code></pre>
               </fieldset>
               <fieldset class="panel site-settings-group" disabled>
                 <legend>充值</legend>
-                <label class="check-label"><input name="recharge_enabled" type="checkbox">在额度与订阅页显示充值卡片</label>
+                <label class="check-label"><input name="recharge_enabled" type="checkbox">在账户余额页显示充值卡片</label>
                 <p class="muted">卡片固定提示三点：付款备注填写用户名；管理员确认后到账；建议先在交流群联系客服确认。收款码仅向已登录用户显示。</p>
                 <label>客服联系方式（可选）<input name="recharge_contact" maxlength="80" placeholder="例如：群主 @百川阁"></label>
                 <label>补充说明（可选）<textarea name="recharge_note" maxlength="1000" rows="4" placeholder="例如：最低充值 10 元，通常 24 小时内到账"></textarea></label>
@@ -2452,7 +2511,7 @@ cli_auth_credentials_store = "file"</code></pre>
       <p id="billing-purchase-rules" class="muted hidden"></p>
       <div id="billing-purchase-summary" class="billing-purchase-summary" aria-live="polite"></div>
       <p id="billing-purchase-warning" class="billing-purchase-warning"></p>
-      <label id="billing-purchase-third-party" class="billing-purchase-confirm hidden"><input name="acknowledge_third_party" type="checkbox"><span>该套餐可能由卖家添加的第三方 API 供应商服务。我了解对方能看到经它处理的提示词和回复。可以随时在“额度与订阅”的订阅卡片上撤回。</span></label>
+      <label id="billing-purchase-third-party" class="billing-purchase-confirm hidden"><input name="acknowledge_third_party" type="checkbox"><span>该套餐可能由卖家添加的第三方 API 供应商服务。我了解对方能看到经它处理的提示词和回复。可以随时在“我的订阅”中撤回。</span></label>
       <label class="billing-purchase-confirm"><input name="confirmed" type="checkbox" required><span>我已核对份数、周期、额度和总价，确认从本人现金余额扣款。</span></label>
       <p class="form-message hidden" role="alert"></p>
       <div class="actions"><button type="button" class="secondary" data-close>关闭</button><button id="billing-purchase-submit" type="submit">确认购买订阅</button></div>
@@ -2489,9 +2548,15 @@ cli_auth_credentials_store = "file"</code></pre>
   <dialog id="billing-plan-dialog" aria-labelledby="billing-plan-dialog-title">
     <form id="billing-plan-form">
       <div class="dialog-heading"><p class="eyebrow">PLAN</p><h2 id="billing-plan-dialog-title">创建套餐</h2></div>
+      <fieldset id="plan-cover-picker" class="plan-cover-picker hidden" disabled>
+        <legend>选择卡面</legend>
+        <div id="plan-cover-options"></div>
+        <small>商城按等级从低到高展示，等级相同的订阅可手动排序。卡面不影响价格和权益。</small>
+      </fieldset>
+      <aside id="plan-cover-preview" class="hidden" aria-label="订阅卡面预览"></aside>
       <label>套餐名称<input name="name" required maxlength="120" autocomplete="off"></label>
       <label>周期<select name="tier"><option value="day">日 · 24 小时</option><option value="week">周 · 7 天</option><option value="month">月 · 31 天</option><option value="custom">自定义天数</option></select></label>
-      <label>自定义周期天数<input name="period_days" type="number" min="1" max="3650" step="1" value="1"></label>
+      <label id="billing-plan-custom-days" class="hidden">自定义周期天数<input name="period_days" type="number" min="1" max="3650" step="1" value="1" disabled></label>
       <label>定价方式<select name="pricing_mode"><option value="fixed">固定价格与额度</option><option value="amount">自选金额，按档计算额度</option></select></label>
       <fieldset id="billing-plan-fixed-pricing" class="billing-plan-pricing">
         <legend class="sr-only">固定价格与额度</legend>

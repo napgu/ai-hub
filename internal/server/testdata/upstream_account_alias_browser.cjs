@@ -5,9 +5,9 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
-const assets = path.join(__dirname, "../assets");
+const {dashboardAsset} = require("./dashboard-assets.cjs");
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../../docs/screenshots");
-const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const initialState = {user: {id: "owner", username: "owner", display_name: "团队管理员", role: "owner", status: "active"},
   recently_verified: true, login_methods: {password: true}, projects: [], api_keys: [], passkeys: []};
@@ -29,11 +29,11 @@ async function serve(page, writes) {
     const request = route.request(), url = new URL(request.url());
     assert.equal(url.origin, "http://127.0.0.1:8765", "all traffic must stay on the mocked origin");
     const send = (body, contentType = "application/json") => route.fulfill({status: 200, contentType, body: typeof body === "string" ? body : JSON.stringify(body)});
-    if (url.pathname === "/") return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), "text/html");
+    if (url.pathname === "/manage") return send(dashboardAsset("index.html"), "text/html");
     const staticFiles = {"/static/app.js": [app, "application/javascript"],
-      "/static/style.css": [fs.readFileSync(path.join(assets, "style.css"), "utf8"), "text/css"],
-      "/static/theme.js": [fs.readFileSync(path.join(assets, "theme.js"), "utf8"), "application/javascript"],
-      "/static/favicon.svg": [fs.readFileSync(path.join(assets, "favicon.svg"), "utf8"), "image/svg+xml"]};
+      "/static/style.css": [dashboardAsset("style.css"), "text/css"],
+      "/static/theme.js": [dashboardAsset("theme.js"), "application/javascript"],
+      "/static/favicon.svg": [dashboardAsset("favicon.svg"), "image/svg+xml"]};
     if (staticFiles[url.pathname]) return send(...staticFiles[url.pathname]);
     if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
     if (url.pathname === "/admin/egress-servers") return send({servers: [], version: 1, runtime: {ready: true, applied_version: 1}});
@@ -69,7 +69,7 @@ async function main() {
     const errors = [], writes = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await serve(page, writes);
-    await page.goto("http://127.0.0.1:8765/#upstream-accounts");
+    await page.goto("http://127.0.0.1:8765/manage#upstream-accounts");
     await page.evaluate(async (value) => {
       bindUI(); initializeDateFilters(); renderState(value);
       byId("upstream-account-filter").elements.range.value = "all"; syncUpstreamAccountRange();
@@ -117,7 +117,7 @@ async function main() {
     picker.on("pageerror", (error) => errors.push(error.message));
     await serve(picker, writes);
     await picker.setViewportSize({width: 1440, height: 1080});
-    await picker.goto("http://127.0.0.1:8765/#user-upstream-access");
+    await picker.goto("http://127.0.0.1:8765/manage#user-upstream-access");
     await picker.evaluate((value) => { bindUI(); initializeDateFilters(); renderState(value); setConnection("已连接", "ok"); }, initialState);
     await picker.waitForFunction(() => userUpstreamReady && !userUpstreamLoading);
     const names = await picker.locator(".user-upstream-account strong").allTextContents();

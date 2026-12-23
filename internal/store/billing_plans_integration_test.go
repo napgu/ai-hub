@@ -835,3 +835,101 @@ func TestBillingPlanCustomCatalogPostgresIntegration(t *testing.T) {
 		t.Fatalf("replayed different custom pricing: %v", err)
 	}
 }
+
+func TestSubscriptionCoverOrderAndOwnershipPostgresIntegration(t *testing.T) {
+	f := newBillingPlanFixture(t)
+	create := func(level int) BillingPlan {
+		t.Helper()
+		p, err := f.s.CreateBillingPlan(f.ctx, CreateBillingPlanParams{
+			BillingWriteParams: billingIntegrationWrite(t, f.actor.ID, "subscription cover", f.now),
+			ModelIDs:           billingIntegrationSubscriptionModels(t, f.ctx, f.s),
+			Name:               "Official", Tier: BillingTierDay, PriceUSD: "2", AllowanceUSD: "10",
+			Active: true, CoverLevel: &level,
+		})
+		if err != nil || p.CoverLevel != level {
+			t.Fatalf("create level %d: %+v %v", level, p, err)
+		}
+		return p
+	}
+	ordinary := f.plan(t, BillingTierDay, 1)
+	high := create(6)
+	low := create(1)
+	_, seller := memberPeriodTestPlan(t, f, "1", 2)
+	other := create(1)
+	if ordinary.CoverLevel != 0 || seller.CoverLevel != 0 {
+		t.Fatal("ordinary or member plans should not be featured by default")
+	}
+	if _, err := f.s.db.ExecContext(f.ctx, "UPDATE billing_plans SET cover_level=1 WHERE id=$1", seller.ID); err == nil {
+		t.Fatal("database allowed member plan to become an official subscription")
+	}
+	move := func(previous, next string) error {
+		return f.s.MoveBillingPlan(f.ctx, MoveBillingPlanParams{
+			BillingWriteParams: BillingWriteParams{ActorUserID: f.actor.ID, At: f.now},
+			PlanID:             previous, NeighborPlanID: next, Direction: "down",
+		})
+	}
+	if err := move(other.ID, high.ID); !errors.Is(err, ErrConflict) {
+		t.Fatalf("cross-level move error: %v", err)
+	}
+	if err := move(ordinary.ID, seller.ID); err != nil {
+		t.Fatalf("ordinary plans must remain adjacent: %v", err)
+	}
+	if err := move(low.ID, other.ID); err != nil {
+		t.Fatalf("same-level move: %v", err)
+	}
+	plans, err := f.s.ListBillingPlans(f.ctx, false)
+	if err != nil || len(plans) != 4 || plans[0].ID != ordinary.ID || plans[1].ID != other.ID ||
+		plans[2].ID != low.ID || plans[3].ID != high.ID || plans[3].CoverLevel != 6 {
+		t.Fatalf("platform order: %+v %v", plans, err)
+	}
+	market, err := f.s.MarketPlans(f.ctx, f.user.ID)
+	if err != nil || len(market) != 5 {
+		t.Fatalf("market: %+v %v", market, err)
+	}
+	for i, want := range []BillingPlan{seller.BillingPlan, ordinary, other, low, high} {
+		if market[i].ID != want.ID || market[i].CoverLevel != want.CoverLevel {
+			t.Fatalf("market[%d]=%+v, want %s level %d", i, market[i], want.ID, want.CoverLevel)
+		}
+	}
+}
+
+func TestSubscriptionCoverVersionAndSnapshotPostgresIntegration(t *testing.T) {
+	f := newBillingPlanFixture(t)
+	f.fund(t, "10")
+	ordinary := f.plan(t, BillingTierDay, 1)
+	edit := f.edit(t, ordinary)
+	edit.CoverLevel = new(2)
+	plan, err := f.s.UpdateBillingPlan(f.ctx, edit)
+	if err != nil || plan.CoverLevel != 2 || plan.Version != ordinary.Version+1 {
+		t.Fatalf("cover edit: %+v %v", plan, err)
+	}
+	edit.CoverLevel = new(3)
+	if _, err := f.s.UpdateBillingPlan(f.ctx, edit); !errors.Is(err, ErrConflict) {
+		t.Fatalf("different cover accepted with reused operation ID: %v", err)
+	}
+	legacy := f.edit(t, plan)
+	saved, err := f.s.UpdateBillingPlan(f.ctx, legacy)
+	if err != nil || saved.CoverLevel != 2 || saved.Version != plan.Version {
+		t.Fatalf("older client changed cover: %+v %v", saved, err)
+	}
+	order := f.purchase(t, saved, 0, 1)
+	bought, err := f.s.PurchaseBillingPlan(f.ctx, order)
+	if err != nil || bought.Plan.CoverLevel != 2 || !equalAllocationDecimal(bought.TotalUSD, "2") {
+		t.Fatalf("purchase: %+v %v", bought, err)
+	}
+	edit = f.edit(t, saved)
+	edit.CoverLevel = new(5)
+	if _, err = f.s.UpdateBillingPlan(f.ctx, edit); err != nil {
+		t.Fatal(err)
+	}
+	current := f.state(t, BillingTierDay)
+	if current.Plan == nil || current.Plan.CoverLevel != 5 || len(current.Entitlements) != 1 ||
+		current.Entitlements[0].Plan == nil || current.Entitlements[0].Plan.CoverLevel != 2 ||
+		!equalAllocationDecimal(current.RemainingUSD, "10") {
+		t.Fatalf("current plan and purchased rights: %+v", current)
+	}
+	replayed, err := f.s.PurchaseBillingPlan(f.ctx, order)
+	if err != nil || replayed.Plan.CoverLevel != 2 || replayed.Subscription.ID != bought.Subscription.ID {
+		t.Fatalf("purchase replay: %+v %v", replayed, err)
+	}
+}

@@ -8,7 +8,8 @@ const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const assets = path.join(__dirname, "../assets");
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../../docs/screenshots");
-const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+const {dashboardAsset} = require("./dashboard-assets.cjs");
+const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const origin = "http://127.0.0.1:8765";
 const owner = {id: "synthetic-owner", username: "lin", display_name: "林同学", role: "owner", status: "active"};
@@ -61,10 +62,10 @@ async function main() {
         assert.equal(url.origin, origin);
         const send = (value, status = 200, contentType = "application/json") =>
           route.fulfill({status, contentType, body: typeof value === "string" ? value : JSON.stringify(value)});
-        if (url.pathname === "/") return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
+        if (["/", "/manage", "/balance", "/subscriptions", "/purchase"].includes(url.pathname)) return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
         if (url.pathname.startsWith("/static/")) {
           const name = path.basename(url.pathname);
-          return send(name === "app.js" ? app : fs.readFileSync(path.join(assets, name), "utf8"), 200,
+          return send(name === "app.js" ? app : dashboardAsset(name), 200,
             name.endsWith(".css") ? "text/css" : name.endsWith(".svg") ? "image/svg+xml" : "application/javascript");
         }
         if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
@@ -109,7 +110,7 @@ async function main() {
         }
         return send({ok: true});
       });
-      await page.goto(`${origin}/#plans`);
+      await page.goto(origin + (user.role === "owner" ? "/manage#plans" : "/purchase"));
       const session = {user, recently_verified: true, login_methods: {password: true}, projects: [], api_keys: [], passkeys: [],
         marketplace, promotions: {official_discount: discount, default_channel: standard}};
       await page.evaluate(async (value) => {
@@ -147,10 +148,12 @@ async function main() {
     const ownerPage = ownerView.page;
     const banner = ownerPage.locator("#promotion-banner");
     const form = ownerPage.locator("#official-discount-form");
-    await banner.waitFor({state: "visible"});
+    // The banner is only displayed in the buyer workspace.
+    assert.equal(await banner.isVisible(), false);
     assert.match(await banner.textContent(), /购买或续费官方套餐享 8\.5 折/);
     assert.match(await banner.textContent(), /默认渠道降价：GPT 0\.8×（8 折）、Claude 0\.9×（9 折），绑定默认渠道的官方套餐额度消耗更少。/);
     assert.equal(await ownerPage.locator("#official-discount-panel").isVisible(), true);
+    await ownerPage.locator("#official-discount-panel > summary").click();
     assert.equal(await form.locator('[name="enabled"]').isChecked(), true);
     assert.equal(await form.locator('[name="ratio"]').inputValue(), "0.85");
     assert.equal(await ownerPage.locator("#official-discount-status").textContent(), "已开启 · 官方 8.5 折");
@@ -191,13 +194,6 @@ async function main() {
     await capture(ownerPage, "official-discount-desktop", true);
     await ownerPage.setViewportSize({width: 390, height: 844});
     await capture(ownerPage, "official-discount-owner-mobile", true, true);
-    // Dismissing hides the banner until its content changes.
-    await banner.locator(".promotion-banner-close").focus();
-    await ownerPage.keyboard.press("Enter");
-    assert.equal(await banner.isVisible(), false);
-    assert.equal(await ownerPage.evaluate(() => document.activeElement?.id), "content");
-    await ownerPage.evaluate(() => adoptPromotions({official_discount: officialDiscountView, default_channel: defaultChannelView}));
-    assert.equal(await banner.isVisible(), false);
     assert.deepEqual(ownerView.errors, []);
     await ownerPage.close();
 
@@ -205,7 +201,16 @@ async function main() {
     const memberView = await open(member, {width: 1440, height: 1000}, {enabled: true, max_accounts_per_user: 2, max_egress_servers_per_user: 1});
     const memberPage = memberView.page;
     assert.equal(await memberPage.locator("#official-discount-panel").isVisible(), false);
-    assert.match(await memberPage.locator("#promotion-banner").textContent(), /购买或续费官方套餐享 8 折/);
+    const memberBanner = memberPage.locator("#promotion-banner");
+    await memberBanner.waitFor({state: "visible"});
+    assert.match(await memberBanner.textContent(), /购买或续费官方套餐享 8 折/);
+    // Dismissing hides the banner until its content changes.
+    await memberBanner.locator(".promotion-banner-close").focus();
+    await memberPage.keyboard.press("Enter");
+    assert.equal(await memberBanner.isVisible(), false);
+    assert.equal(await memberPage.evaluate(() => document.activeElement?.id), "content");
+    await memberPage.evaluate(() => adoptPromotions({official_discount: officialDiscountView, default_channel: defaultChannelView}));
+    assert.equal(await memberBanner.isVisible(), false);
     assert.equal(await card(memberPage, "seller-plan").locator("del").count(), 0);
     assert.match(await card(memberPage, "seller-plan").textContent(), /US\$12\.00 \/ 期/);
     await memberPage.locator('[data-billing-buy="plan-month"]').click();
@@ -217,6 +222,7 @@ async function main() {
     const summary = await memberPage.locator("#billing-purchase-summary").textContent();
     assert.match(summary, /本次金额：US\$16\.00 × 3 期 × 2 份 = US\$96\.00/);
     assert.match(summary, /原价US\$120\.00· 官方 8 折 · 节省 US\$24\.00/);
+    assert.match(summary, /按额度省 84% · 约 ¥3,528\.00/);
     await dialog.locator('[name="confirmed"]').check();
     await capture(memberPage, "official-discount-purchase", false);
     await dialog.locator("#billing-purchase-submit").click();

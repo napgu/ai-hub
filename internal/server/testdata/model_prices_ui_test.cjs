@@ -71,6 +71,7 @@ function dashboard() {
   for (const suffix of ["save", "reload", "status"]) nodes.set("images-price-" + suffix, new Element());
   let operationSequence = 0;
   const context = vm.createContext({
+    location: {pathname: "/manage", hash: ""},
     document: {getElementById: (id) => nodes.get(id), createElement: (tag) => new Element(tag),
       querySelectorAll: (selector) => [...nodes.values()].flatMap((node) => node.querySelectorAll(selector))},
     window: {setTimeout: () => 0, clearTimeout() {}},

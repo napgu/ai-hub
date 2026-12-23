@@ -74,7 +74,7 @@ function dashboard(role = "owner", handler = fixture) {
     return nodes.get(id);
   };
   const calls = [];
-  const context = vm.createContext({URLSearchParams, role, document: {getElementById: node, createElement: (tag) => new Element(tag), querySelectorAll: () => []},
+  const context = vm.createContext({URLSearchParams, role, location: {pathname: "/"}, document: {getElementById: node, createElement: (tag) => new Element(tag), querySelectorAll: () => []},
     request: async (pathname, options, current) => {
       calls.push({pathname, options, current});
       return handler(pathname, options, current);
@@ -87,10 +87,25 @@ function dashboard(role = "owner", handler = fixture) {
   return {run, node, calls, context};
 }
 
+// Each entry point has its own startup reads. Exercise both against the same
+// synthetic identity and assert no management request occurs on the user page.
+async function loadBoth(ui) {
+  ui.context.location.pathname = "/";
+  const start = ui.calls.length;
+  await ui.run("loadOverview()");
+  assert.equal(ui.calls.length - start, 2);
+  assert.match(ui.calls.at(-1).pathname, /usage[?]scope=self/);
+  assert.ok(ui.calls.slice(start).every(({current}) => current()));
+  ui.context.location.pathname = "/manage";
+  await ui.run("loadOverview()");
+  assert.equal(ui.calls.length - start, 7);
+  assert.ok(ui.calls.slice(start + 2).every(({current}) => current()));
+}
+
 test("overview uses independent self and monthly snapshots despite other-user filters and provider selection", async () => {
   const ui = dashboard();
   ui.run(`billingUserID = "another-user"; billingDetail = {user: {id: "another-user"}, cash_balance_usd: "999999"}; upstreamAccountProvider = "antigravity"; upstreamAccounts = [{id: "editing-account"}];`);
-  await ui.run("loadOverview()");
+  await loadBoth(ui);
   assert.equal(ui.node("overview-cash").textContent, "≈US$123.00");
   assert.match(ui.node("overview-cash").children[0].attributes.title, /US\$123\.000000000123/);
   assert.match(ui.node("overview-subscriptions").textContent, /≈US\$9\.00/);
@@ -114,7 +129,6 @@ test("overview uses independent self and monthly snapshots despite other-user fi
   assert.match(ui.node("overview-anthropic-accounts").textContent, /1 可用 \/ 1 个账号/);
   for (const {pathname, current} of ui.calls) {
     assert.equal(typeof current, "function");
-    assert.equal(current(), true);
     const url = new URL(pathname, "http://dashboard.test");
     assert.equal(url.searchParams.has("user_id"), false);
     assert.equal(url.searchParams.has("model"), false);
@@ -146,7 +160,7 @@ test("a failed provider and billing identity mismatch do not overwrite successfu
     if (pathname === "/admin/antigravity-accounts") throw new Error("AGY unreachable");
     return fixture(pathname);
   });
-  await ui.run("loadOverview()");
+  await loadBoth(ui);
   assert.equal(ui.node("overview-cash").textContent, "加载失败");
   assert.match(ui.node("overview-billing-updated").textContent, /身份/);
   assert.match(ui.node("overview-codex-accounts").textContent, /1 可用/);
@@ -161,9 +175,9 @@ test("a failed usage refresh clears both original prices and charges on the over
     if (fail && pathname.startsWith("/admin/usage")) throw new Error("unavailable");
     return fixture(pathname);
   });
-  await ui.run("loadOverview()");
+  await loadBoth(ui);
   fail = true;
-  await ui.run("loadOverview()");
+  await loadBoth(ui);
   for (const id of ["metric-original", "metric-charged", "metric-global-original", "metric-global-charged"]) {
     assert.equal(ui.node(id).textContent, "—");
   }
@@ -171,7 +185,7 @@ test("a failed usage refresh clears both original prices and charges on the over
 
 test("sync failures expose unknown availability instead of claiming cached accounts available", async () => {
   const ui = dashboard("owner", (pathname) => pathname === "/admin/upstream-accounts" ? {sync_warning: "upstream_account_sync_unavailable", accounts: [available]} : fixture(pathname));
-  await ui.run("loadOverview()");
+  await loadBoth(ui);
   assert.match(ui.node("overview-codex-accounts").textContent, /同步失败.*未知/);
   assert.doesNotMatch(ui.node("overview-codex-accounts").textContent, /1 可用/);
   assert.match(ui.node("overview-antigravity-accounts").textContent, /1 不可用/);

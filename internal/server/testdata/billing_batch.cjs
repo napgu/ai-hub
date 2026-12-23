@@ -137,6 +137,7 @@ function app(respond = () => ({}), readRespond = null) {
   const notices = [];
   let nextID = 0;
   const context = vm.createContext({
+    location: {pathname: "/manage", hash: ""},
     document: {
       getElementById: getNode,
       createElement: (tag) => new Node(tag),

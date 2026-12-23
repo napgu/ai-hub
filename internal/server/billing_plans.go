@@ -134,6 +134,7 @@ func (s *Server) moveBillingPlan(w http.ResponseWriter, r *http.Request) {
 
 type billingPlanInput struct {
 	billingOperationInput
+	CoverLevel            *int
 	Name                  string
 	ChannelID             string
 	PriceUSD              string
@@ -159,7 +160,7 @@ func (s *Server) decodeBillingPlan(w http.ResponseWriter, r *http.Request, updat
 		"amount_tiers": &rawTiers,
 		"period_days":  &input.PeriodDays, "model_ids": &input.ModelIDs,
 		"min_period_count": &input.MinPeriodCount, "active": &input.Active,
-		"purchase_limit": &input.PurchaseLimit,
+		"purchase_limit": &input.PurchaseLimit, "cover_level": &input.CoverLevel,
 	}
 	if updating {
 		fields["version"] = &input.Version
@@ -170,6 +171,7 @@ func (s *Server) decodeBillingPlan(w http.ResponseWriter, r *http.Request, updat
 	}
 	if validateBillingOperation(input.OperationID, input.Reason) != nil || !validBillingResourceID(input.ChannelID) ||
 		!validPlanPurchaseLimit(input.PurchaseLimit, input.ExpectedPurchaseLimit) ||
+		(input.CoverLevel != nil && (*input.CoverLevel < 0 || *input.CoverLevel > store.MaxPlanCoverLevel)) ||
 		(input.MinPeriodCount != nil && (*input.MinPeriodCount < 1 || *input.MinPeriodCount > 99)) ||
 		(updating && (input.Version == nil || *input.Version < 1 || input.MinPeriodCount == nil || input.Active == nil)) {
 		s.billingInputError(w, r)
@@ -214,7 +216,7 @@ func (s *Server) createBillingPlan(w http.ResponseWriter, r *http.Request) {
 		BillingWriteParams: s.billingWriteParams(r, input.OperationID, input.Reason),
 		Name:               input.Name, PriceUSD: input.PriceUSD, Tier: input.Tier, AllowanceUSD: input.AllowanceUSD,
 		PeriodDays: input.PeriodDays, ModelIDs: input.ModelIDs, ChannelID: input.ChannelID, AmountTiers: input.AmountTiers,
-		MinPeriodCount: minPeriodCount, Active: active, PurchaseLimit: input.PurchaseLimit,
+		MinPeriodCount: minPeriodCount, Active: active, PurchaseLimit: input.PurchaseLimit, CoverLevel: input.CoverLevel,
 	})
 	if err != nil {
 		s.billingStoreError(w, r, "create billing plan", err)
@@ -233,7 +235,7 @@ func (s *Server) updateBillingPlan(w http.ResponseWriter, r *http.Request) {
 		PlanID:             r.PathValue("plan_id"), Version: *input.Version,
 		Name: input.Name, PriceUSD: input.PriceUSD, Tier: input.Tier, AllowanceUSD: input.AllowanceUSD,
 		PeriodDays: input.PeriodDays, ModelIDs: input.ModelIDs, ChannelID: input.ChannelID, AmountTiers: input.AmountTiers,
-		MinPeriodCount: *input.MinPeriodCount, Active: *input.Active, PurchaseLimit: input.PurchaseLimit,
+		MinPeriodCount: *input.MinPeriodCount, Active: *input.Active, PurchaseLimit: input.PurchaseLimit, CoverLevel: input.CoverLevel,
 		ExpectedPurchaseLimit: input.ExpectedPurchaseLimit,
 	})
 	if err != nil {

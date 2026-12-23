@@ -1,4 +1,5 @@
 "use strict";
+const {dashboardAsset} = require("./dashboard-assets.cjs");
 
 // Synthetic, intercepted owner session. No billing request leaves the browser.
 const assert = require("node:assert/strict");
@@ -7,7 +8,7 @@ const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const assets = path.join(__dirname, "../assets");
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../../docs/screenshots/billing-cash");
-const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const owner = {id: "owner", username: "lin", display_name: "林同学", role: "owner", status: "active"};
 const member = {id: "member", username: "chen", display_name: "陈同学", role: "member", status: "active"};
@@ -25,10 +26,10 @@ async function main() {
     await page.route("**/*", async (route) => {
       const request = route.request(), url = new URL(request.url());
       const send = (value, contentType = "application/json") => route.fulfill({contentType, body: typeof value === "string" ? value : JSON.stringify(value)});
-      if (url.pathname === "/") return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), "text/html");
+      if (url.pathname === "/manage") return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), "text/html");
       if (url.pathname.startsWith("/static/")) {
         const name = path.basename(url.pathname);
-        return send(name === "app.js" ? app : fs.readFileSync(path.join(assets, name), "utf8"),
+        return send(name === "app.js" ? app : dashboardAsset(name),
           name.endsWith("css") ? "text/css" : name.endsWith("svg") ? "image/svg+xml" : "application/javascript");
       }
       if (request.method() === "GET") {
@@ -53,7 +54,7 @@ async function main() {
       return send(ledger.get(id));
     });
 
-    await page.goto("http://127.0.0.1:8765/#billing");
+    await page.goto("http://127.0.0.1:8765/manage#billing");
     await page.evaluate(async (state) => {
       bindUI(); initializeDateFilters(); renderState(state);
       await Promise.all([loadBillingDetail(), loadBillingUsers(), loadBillingSettings()]);

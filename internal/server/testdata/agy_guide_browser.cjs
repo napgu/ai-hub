@@ -1,4 +1,5 @@
 "use strict";
+const {dashboardAsset} = require("./dashboard-assets.cjs");
 
 // Optional browser verification using synthetic state and locally served assets.
 const assert = require("node:assert/strict");
@@ -8,7 +9,7 @@ const vm = require("node:vm");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const assets = path.join(__dirname, "../assets");
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../../docs/screenshots");
-const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const origin = "https://ai.xxx.xx";
 const initialState = {
@@ -86,7 +87,7 @@ async function main() {
       const url = new URL(route.request().url());
       assert.equal(url.origin, origin);
       if (url.pathname === "/") return route.fulfill({contentType: "text/html", body: fs.readFileSync(path.join(assets, "index.html"), "utf8")});
-      if (url.pathname === "/static/style.css") return route.fulfill({contentType: "text/css", body: fs.readFileSync(path.join(assets, "style.css"), "utf8")});
+      if (url.pathname === "/static/style.css") return route.fulfill({contentType: "text/css", body: dashboardAsset("style.css")});
       if (url.pathname === "/static/theme.js") return route.fulfill({contentType: "application/javascript", body: fs.readFileSync(path.join(assets, "theme.js"), "utf8")});
       if (url.pathname === "/static/favicon.svg") return route.fulfill({contentType: "image/svg+xml", body: fs.readFileSync(path.join(assets, "favicon.svg"), "utf8")});
       if (url.pathname === "/static/app.js") return route.fulfill({contentType: "application/javascript", body: app});

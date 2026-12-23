@@ -3,6 +3,7 @@
 // same-origin requests. No external service, account or credential is used.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const {dashboardAsset} = require("./dashboard-assets.cjs");
 const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const assets = path.join(__dirname, "../assets");
@@ -48,7 +49,7 @@ async function fixture(browser, options = {}) {
       "/static/style.css": ["style.css", "text/css"], "/static/favicon.svg": ["favicon.svg", "image/svg+xml"]};
     if (files[url.pathname]) {
       const [name, type] = files[url.pathname];
-      return send(fs.readFileSync(path.join(assets, name), "utf8"), 200, type);
+      return send(dashboardAsset(name), 200, type);
     }
     if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
     if (url.pathname === "/auth/oidc/config") return send({enabled: true});
@@ -142,6 +143,8 @@ const capture = async (page, name) => {
   await page.screenshot({path: path.join(screenshots, name), fullPage: true, animations: "disabled"});
 };
 const select = async (page, value, expected = value) => {
+  const openMenu = await page.locator("#profile-menu").isVisible();
+  if (openMenu) await page.click("#profile-menu summary");
   const button = choice(page, value);
   assert.equal(await button.evaluate((node) => node.tagName), "BUTTON", "theme choices are keyboard-operable native buttons");
   await button.click();
@@ -150,6 +153,7 @@ const select = async (page, value, expected = value) => {
   for (const other of ["light", "dark", "system"].filter((name) => name !== value)) {
     assert.equal(await choice(page, other).getAttribute("aria-pressed"), "false");
   }
+  if (openMenu) await page.keyboard.press("Escape");
 };
 
 async function main() {
@@ -249,7 +253,7 @@ async function main() {
       for (const width of [1440, 1024, 851, 850, 390, 320]) {
         await page.setViewportSize({width, height: width < 600 ? 844 : 1080});
         await noOverflow(page, `${width} ${theme} overview fits`);
-        if (width === 1440) await checkBrandImage(page, "#sidebar .brand img", "mark");
+        if (width === 1440) await checkBrandImage(page, ".user-brand img", "mark");
         if (width === 1440 || width === 390) await capture(page, `dashboard-${theme}-${width === 1440 ? "desktop" : "mobile"}.png`);
       }
       for (const section of ["resources", "guide", "billing", "security", "usage"]) {
@@ -266,6 +270,7 @@ async function main() {
     await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
     await page.reload();
     await page.locator("#dashboard").waitFor({state: "visible"});
+    await page.click("#profile-menu summary");
     assert.equal(await choice(page, "system").getAttribute("aria-pressed"), "true");
     assert.equal(await currentTheme(page), "dark");
     await page.goto(`${origin}/recover`);

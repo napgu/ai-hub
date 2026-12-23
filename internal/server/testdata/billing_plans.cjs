@@ -1,11 +1,10 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const {readFileSync} = require("node:fs");
-const path = require("node:path");
+const {dashboardAsset} = require("./dashboard-assets.cjs");
 const test = require("node:test");
 const vm = require("node:vm");
-const source = readFileSync(path.join(__dirname, "../assets/app.js"), "utf8");
+const source = dashboardAsset("app.js");
 const application = source.slice(0, source.lastIndexOf("\nstart().catch("));
 
 class Element {
@@ -87,6 +86,7 @@ function dashboard(role = "member", sub = subscription) {
   const discountForm = createForm("official-discount-form", ["enabled", "ratio"]);
   discountForm.elements.enabled.type = "checkbox";
   const context = vm.createContext({
+    location: {pathname: role === "owner" ? "/manage" : "/", hash: ""},
     initialPlan: structuredClone(plan), initialSub: sub ? structuredClone(sub) : null, role,
     document: {getElementById: node, createElement: (tag) => new Element(tag), querySelectorAll: (selector) => root.querySelectorAll(selector)},
     crypto: {randomUUID: (() => { let counter = 0; return () => `operation-${++counter}`; })()}, URLSearchParams,
@@ -1045,7 +1045,7 @@ test("the promotion banner shows active offers, stays dismissed for the same con
   assert.match(banner.textContent, /官方 8 折\s+购买或续费官方套餐享 8 折，结算自动生效。\s+查看套餐 →/);
   assert.match(banner.textContent, /默认渠道降价：\s*GPT 0\.8×（8 折）\s*、\s*Claude 0\.9×（9 折）\s*，绑定默认渠道的官方套餐额度消耗更少。/);
   assert.doesNotMatch(banner.textContent, /Gemini/);
-  assert.equal(banner.querySelector("a").attributes.href, "#plans");
+  assert.equal(banner.querySelector("a").attributes.href, "/purchase");
   const close = banner.querySelector(".promotion-banner-close");
   assert.equal(close.attributes["aria-label"], "关闭优惠提示");
   const focused = [];
@@ -1284,4 +1284,82 @@ test("the Owner sees the purchased count, sets a limit and resets the count", as
   assert.equal(page.writes.at(-1).method, "PUT");
   assert.equal(body.purchase_limit, 20);
   assert.equal(body.expected_purchase_limit, 5);
+});
+
+test("subscription covers sort by level then display order and are exclusive to platform plans", () => {
+  const page = dashboard();
+  page.run(`
+    let offers;
+    renderSubscriptionGallery = (host, plans) => { offers = plans.map(plan => plan.id); };
+    billingPlans = [
+      {...initialPlan, id: "last", cover_level: 6, sort_order: 1},
+      {...initialPlan, id: "second", cover_level: 1, sort_order: 7},
+      {...initialPlan, id: "first", cover_level: 1, sort_order: 2},
+      {...initialPlan, id: "inactive", cover_level: 2, active: false},
+      {...initialPlan, id: "seller", cover_level: 3, member_plan: true},
+      {...initialPlan, id: "unsupported", cover_level: 7},
+      initialPlan
+    ];
+    renderBillingPlans();
+  `);
+  assert.deepEqual(page.snapshot("offers"), ["first", "second", "last"]);
+  assert.equal(page.node("plan-filter-drawer").classList.contains("hidden"), true);
+  page.run("selectPlanCatalog('regular')");
+  const host = page.node("billing-plans");
+  assert.deepEqual(host.children.map(card => card.dataset.planID), ["seller", "unsupported", plan.id]);
+  assert.equal(page.node("plan-filter-drawer").classList.contains("hidden"), false);
+  page.run("selectPlanCatalog('official'); billingPlans = [initialPlan]; renderBillingPlans();");
+  assert.equal(page.node("plan-catalog-picker").classList.contains("hidden"), true);
+  assert.deepEqual(host.children.map(card => card.dataset.planID), [plan.id]);
+});
+
+test("administrators can only reorder within a cover level and buy from their personal account", async () => {
+  const page = dashboard("owner");
+  page.run(`
+    billingPlans = [
+      {...initialPlan, id: "five", cover_level: 5, sort_order: 2},
+      {...initialPlan, id: "two", cover_level: 2, sort_order: 1},
+      {...initialPlan, id: "two-b", cover_level: 2, sort_order: 5},
+      initialPlan
+    ];
+    selectPlanCatalog("official");
+  `);
+  const actions = page.controls("[data-billing-plan-order]");
+  assert.deepEqual(actions.filter(action => !action.disabled).map(action => action.dataset.neighborPlanId), ["two-b", "two"]);
+  assert.equal(page.controls("[data-billing-buy]").length, 0);
+  page.context.location.pathname = "/purchase";
+  await page.run("loadBillingPlans()");
+  assert.deepEqual(page.reads, ["/admin/billing/plans"]);
+  assert.equal(page.controls("[data-billing-plan-edit]").length, 0);
+  assert.equal(page.controls("[data-billing-buy]").length, 1);
+});
+
+test("savings use seven CNY per dollar of allowance, and paid plans never show a 100% saving", () => {
+  const page = dashboard();
+  assert.deepEqual(page.snapshot('subscriptionSavings(initialPlan, "24", "100")'), {
+    percent: "76", valueCNY: "¥700.00", savedCNY: "¥532.00", unitCNY: "¥1.68",
+  });
+  assert.equal(page.run('subscriptionSavings(initialPlan, "0.01", "100").percent'), ">99");
+  assert.equal(page.run('subscriptionSavings(initialPlan, "99.99", "100").percent'), "<1");
+  assert.equal(page.run('subscriptionSavings(initialPlan, "20", "20")'), null);
+  assert.equal(page.run('subscriptionSavings(initialPlan, "21", "20")'), null);
+  assert.equal(page.run('subscriptionSavings(initialPlan, "1", "0")'), null);
+});
+
+test("custom amount and quantity update savings against the frozen quote without changing payment", () => {
+  const page = dashboard();
+  page.run(`
+    initialPlan.cover_level = 4;
+    initialPlan.amount_tiers = [{threshold_usd: "20", multiplier: "2"}];
+    adoptOfficialDiscount({enabled: true, ratio: "0.8", revision: 2});
+    openBillingPurchase(initialPlan);
+    adoptOfficialDiscount({enabled: false, ratio: "1", revision: 3});
+  `);
+  page.purchase.elements.quantity.value = "2";
+  page.purchase.elements.amount_usd.value = "20";
+  page.purchase.elements.period_count.value = "3";
+  page.run("updateBillingPurchaseSummary()");
+  const summary = page.node("billing-purchase-summary");
+  assert.match(summary.textContent, /本次应付\s*US\$96\.00/);
+  assert.match(summary.textContent, /按额度省 60% · 约 ¥1,008\.00/);
 });

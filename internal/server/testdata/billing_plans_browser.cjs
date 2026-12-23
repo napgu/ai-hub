@@ -6,7 +6,8 @@ const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const assets = path.join(__dirname, "../assets");
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../../docs/screenshots/multi-subscriptions");
-const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+const {dashboardAsset} = require("./dashboard-assets.cjs");
+const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const owner = {id: "synthetic-owner", username: "lin", display_name: "林同学", role: "owner", status: "active"};
 const other = {id: "synthetic-other", username: "chen", display_name: "陈同学", role: "member", status: "active"};
@@ -50,10 +51,10 @@ async function main() {
     await page.route("**/*", async (route) => {
       const request = route.request(), url = new URL(request.url());
       const send = (value, type = "application/json") => route.fulfill({status: 200, contentType: type, body: typeof value === "string" ? value : JSON.stringify(value)});
-      if (url.pathname === "/") return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), "text/html");
+      if (["/", "/manage", "/balance", "/subscriptions", "/purchase"].includes(url.pathname)) return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), "text/html");
       if (url.pathname.startsWith("/static/")) {
         const name = path.basename(url.pathname);
-        return send(name === "app.js" ? app : fs.readFileSync(path.join(assets, name), "utf8"), name.endsWith("css") ? "text/css" : name.endsWith("svg") ? "image/svg+xml" : "application/javascript");
+        return send(name === "app.js" ? app : dashboardAsset(name), name.endsWith("css") ? "text/css" : name.endsWith("svg") ? "image/svg+xml" : "application/javascript");
       }
       if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
       if (request.method() === "GET") {
@@ -117,8 +118,15 @@ async function main() {
       if (url.pathname === "/admin/api-keys") return send({api_key: "synthetic-key", prefix: "test"});
       return send({ok: true});
     });
-    await page.goto("http://127.0.0.1:8765/#billing");
-    await page.evaluate(async (value) => { bindUI(); initializeDateFilters(); renderState(value); await Promise.all([loadBillingPlans(), loadBillingDetail(), loadBillingUsers()]); setConnection("已连接", "ok"); }, session);
+    const visit = async (path) => {
+      await page.goto("http://127.0.0.1:8765" + path);
+      await page.evaluate(async (value) => {
+        bindUI(); initializeDateFilters(); renderState(value);
+        await Promise.all([loadBillingPlans(), loadBillingDetail(), isManagementOwner() ? loadBillingUsers() : null]);
+        setConnection("已连接", "ok");
+      }, session);
+    };
+    await visit("/manage#billing");
     const settled = () => page.waitForFunction(() => !billingPlanOperation?.busy && !billingDetailLoading && !billingPlansLoading && !billingSourceOperation);
     const snapshot = async (name) => {
       await page.evaluate(() => hide("notice"));
@@ -129,9 +137,11 @@ async function main() {
     };
     await page.evaluate(() => { location.hash = "plans"; });
     await page.waitForSelector('[data-section="plans"]:visible');
+    await page.locator("#plan-filter-drawer > summary").click();
     await page.waitForSelector("#billing-plan-filters:visible");
     assert.equal(await page.locator("#billing-plans .billing-plan-card").count(), 2);
     assert.equal(await page.locator("#billing-plans [data-billing-plan-order]").count(), 4);
+    assert.equal(await page.locator("#billing-plans [data-billing-buy]").count(), 0);
     const catalogRates = page.locator("#billing-plans .billing-plan-channel");
     const customCard = page.locator("#billing-plans .billing-plan-card").filter({hasText: "十日自选金额"});
     const channelToggle = customCard.locator(".billing-plan-channel > summary");
@@ -228,10 +238,12 @@ async function main() {
     await receipt.waitFor();
     assert.match(await receipt.innerText(), /已购月卡.*续费成功.*已扣款 US\$20\.000000000001.*现金余额 US\$8\.00.*新到期时间：2099\/05\/05/);
     assert.equal(await page.locator(".renewal-receipt:visible").count(), 1);
-    assert.equal(await page.locator("#page-title").innerText(), "额度与订阅");
+    assert.equal(await page.locator("#page-title").innerText(), "账务管理");
     await snapshot("renewal-receipt-desktop");
     await page.evaluate(() => { location.hash = "plans"; }); await page.waitForSelector('[data-section="plans"]:visible'); await settled();
     await snapshot("plans-desktop");
+    await visit("/purchase");
+    assert.equal(await page.locator("#billing-plans [data-billing-plan-edit]").count(), 0);
     await page.locator('[data-billing-buy="plan-custom"]').click();
     const purchase = page.locator("#billing-purchase-form");
     assert.equal(await quoteRates.locator("dl").isVisible(), false);
@@ -270,6 +282,7 @@ async function main() {
     assert.equal(writes.at(-1).body.amount_usd, "20");
     assert.equal(subscriptions.length, 6);
 
+    await visit("/manage#plans");
     // Catalog metadata, partial checkbox state, keyboard, search and exact ranges.
     await page.locator('[data-billing-plan-edit="plan-one"]').first().click();
     await pickerReady("#billing-plan-models");

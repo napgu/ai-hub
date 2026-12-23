@@ -1,0 +1,175 @@
+/* The same catalog supplies both the storefront and the management lists. */
+.plan-catalog-picker {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: .25rem;
+  padding: .25rem;
+  border-radius: 100px;
+  background: var(--surface-soft);
+  margin: 0 0 1.25rem;
+}
+.plan-catalog-picker button {
+  border: 1px solid transparent;
+  border-radius: inherit;
+  min-width: 0;
+  min-height: 44px;
+  color: var(--muted);
+  background: transparent;
+  box-shadow: none;
+  font-weight: 500;
+  transition: color .18s, background-color .18s, box-shadow .18s;
+}
+.plan-catalog-picker button:hover { color: var(--text); background: var(--hover); }
+.plan-catalog-picker button[aria-pressed="true"] {
+  border-color: var(--line);
+  color: var(--text);
+  background: var(--surface);
+  font-weight: 650;
+  box-shadow: 0 3px 12px rgb(0 0 0 / 8%);
+}
+.plan-catalog-head .actions {
+  gap: .5rem;
+  flex-wrap: wrap;
+}
+.plan-catalog-head .actions > * {
+  min-height: 2.4rem;
+  border-radius: 100px;
+  padding: .4rem .9rem;
+  font-size: .87rem;
+}
+#billing-plans-panel[data-mode="admin"] .plan-catalog-picker { max-width: 24rem; }
+[data-section="plans"]:has([data-mode="admin"]) :is(.page-slogan, #plans-recharge-hint) { display: none; }
+#billing-plans-panel[data-mode="buyer"] {
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  padding: 0;
+}
+#billing-plans-panel[data-mode="buyer"][data-catalog="official"] .plan-catalog-caption {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+#billing-plans-panel[data-mode="buyer"] .billing-plan-card {
+  border-radius: var(--radius-lg);
+  padding: clamp(1rem, 1.6vw, 1.6rem);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+#billing-plans-panel[data-mode="buyer"] .billing-plan-card header { justify-content: flex-start; }
+#billing-plans-panel[data-mode="buyer"] .billing-plan-card h4 { margin-inline-end: auto; }
+#billing-plans-panel[data-mode="buyer"] .billing-plan-price { font-size: 1.55rem; }
+#billing-plans-panel[data-mode="buyer"] .billing-plan-card button[data-billing-buy] {
+  width: 100%;
+  border-radius: 100px;
+}
+#billing-plan-message a { margin-inline-start: .4rem; white-space: nowrap; }
+.plan-cover-thumb { width: 3.5rem; aspect-ratio: 1; border-radius: var(--radius-sm); }
+#billing-plan-form, #billing-purchase-form { grid-template-columns: minmax(0, 1fr); }
+#billing-plan-form > * { min-width: 0; }
+#billing-plan-fixed-pricing { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
+#billing-plan-fixed-pricing label, #billing-plan-fixed-pricing input { min-width: 0; }
+.plan-cover-picker { border: 0; margin: 0; padding: 0; }
+.plan-cover-picker legend { padding: 0; font-weight: 600; }
+.plan-cover-picker small { display: block; color: var(--muted); margin-top: .7rem; }
+#plan-cover-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .65rem;
+  margin: .6rem 0;
+}
+#plan-cover-options label {
+  display: flex;
+  position: relative;
+  flex-direction: column;
+  gap: .1rem;
+  border-radius: .8rem;
+  overflow: hidden;
+  padding: .2rem;
+  border: 2px solid transparent;
+  color: var(--muted);
+  font-size: .8rem;
+  text-align: center;
+  font-weight: 500;
+  cursor: pointer;
+}
+#plan-cover-options img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: .5rem;
+}
+#plan-cover-options label:has(:checked) {
+  color: var(--accent-text);
+  background: var(--selected);
+  border-color: currentColor;
+  font-weight: 700;
+}
+#plan-cover-options label:has(:focus-visible) { outline: 2px solid var(--accent-text); outline-offset: 3px; }
+#plan-cover-options label:hover { background: var(--hover); }
+#plan-cover-options input {
+  position: absolute;
+  width: 1rem;
+  height: 1rem;
+  min-height: 0;
+  margin: 0;
+  top: .6rem;
+  right: .6rem;
+  cursor: pointer;
+}
+#plan-cover-preview { width: min(100%, 21rem); justify-self: center; }
+.purchase-estimate { display: grid; gap: .2rem; }
+.purchase-estimate strong { color: var(--accent-text); }
+.purchase-estimate small { color: var(--muted); }
+@media (min-width: 850px) {
+  #billing-plan-dialog:has(#plan-cover-picker:not(.hidden)) { width: min(60rem, 94vw); }
+  #billing-plan-form:has(#plan-cover-picker:not(.hidden)) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, .79fr);
+    column-gap: 2rem;
+  }
+  #billing-plan-form > :not(#plan-cover-preview) { grid-column: 1; }
+  #plan-cover-preview {
+    grid-column: 2;
+    grid-row: 2 / span 12;
+    position: sticky;
+    top: 0;
+    align-self: start;
+  }
+}
+@media (max-width: 850px) {
+  .view > .plan-catalog-head { flex-direction: row; align-items: center; flex-wrap: wrap; gap: .35rem; }
+  .plan-catalog-head .actions > * { min-height: 44px; }
+  #plan-cover-options { gap: .3rem; }
+}
+@media (forced-colors: active) {
+  .plan-catalog-picker button[aria-pressed="true"], #plan-cover-options label:has(:checked) { border-color: Highlight; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .plan-catalog-picker button { transition: none; }
+}
+#official-discount-panel { padding: .75rem 1.2rem; }
+#official-discount-panel > summary, #plan-filter-drawer > summary {
+  display: flex;
+  align-items: center;
+  gap: .7rem;
+  min-height: 2.4rem;
+  cursor: pointer;
+}
+#official-discount-panel p { color: var(--muted); }
+#plan-filter-drawer {
+  margin: .8rem 0 1rem;
+  border-block: 1px solid var(--line);
+  padding: .25rem 0;
+}
+#plan-filter-drawer > summary { font-size: .9rem; font-weight: 600; }
+#plan-filter-count { color: var(--muted); font-weight: 400; }
+#billing-plan-filters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 1240px) {
+  #billing-plan-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  #billing-plan-filters { grid-template-columns: 1fr; }
+  #official-discount-panel > summary, #plan-filter-drawer > summary { min-height: 44px; }
+}

@@ -36,7 +36,7 @@ function dashboard(role = "member", marketplace = {enabled: true, max_accounts_p
   const opened = [];
   const context = vm.createContext({
     document: {getElementById: node, createElement: (tag) => new Element(tag), querySelectorAll: (selector) => root.querySelectorAll(selector)},
-    location: {hash: "#providers"}, URLSearchParams, URL, TextEncoder, DOMException, AbortController,
+    location: {pathname: "/manage", hash: "#providers"}, URLSearchParams, URL, TextEncoder, DOMException, AbortController,
     window: {setTimeout: () => 0, clearTimeout: () => {}, open: (...args) => opened.push(args)},
   });
   const source = readFileSync(path.join(__dirname, "../assets/app.js"), "utf8");

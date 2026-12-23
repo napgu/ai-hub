@@ -76,7 +76,7 @@ function dashboard() {
     document: {visibilityState: "visible", getElementById: (id) => nodes.get(id),
       createElement: (tag) => new Element(tag), querySelectorAll: () => []},
     window: {setTimeout: (callback, delay) => { timeouts.push({callback, delay}); return timeouts.length; }, clearTimeout: () => {}},
-    location: {hash: "#model-identification"},
+    location: {pathname: "/manage", hash: "#model-identification"},
     Intl, URLSearchParams,
   });
   const source = readFileSync(path.join(__dirname, "../assets/app.js"), "utf8");

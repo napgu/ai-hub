@@ -1,7 +1,9 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -72,5 +74,29 @@ func TestSummarizeUsageExcludesDegradedFromErrorRate(t *testing.T) {
 	})
 	if summary.Requests != 6 || summary.ErrorRate != float64(4)/6 {
 		t.Fatalf("summary = %+v, want four errors out of six", summary)
+	}
+}
+
+func TestUsageWorkspaceScope(t *testing.T) {
+	for _, tc := range []struct {
+		role, scope, expectedUser string
+		includeUpstream           bool
+	}{
+		{store.UserRoleOwner, "", "other", true},
+		{store.UserRoleOwner, "self", "me", false},
+		{store.UserRoleMember, "self", "me", false},
+		{store.UserRoleMember, "manage", "me", false},
+	} {
+		r := httptest.NewRequest("GET", "/admin/usage.csv?user_id=other&scope="+tc.scope, nil)
+		r = r.WithContext(context.WithValue(r.Context(), userContextKey, store.User{ID: "me", Role: tc.role}))
+		filter, err := (&Server{}).usageFilter(r)
+		if err != nil || filter.UserID != tc.expectedUser || managementUsage(r) != tc.includeUpstream {
+			t.Fatalf("role %s scope %s: filter=%+v upstream=%v err=%v", tc.role, tc.scope, filter, managementUsage(r), err)
+		}
+		w := httptest.NewRecorder()
+		writeUsageCSV(w, nil, managementUsage(r), nil)
+		if strings.Contains(w.Body.String(), "upstream_account_id") != tc.includeUpstream {
+			t.Fatalf("unexpected CSV columns for %s scope %s", tc.role, tc.scope)
+		}
 	}
 }

@@ -41,7 +41,7 @@ function dashboard() {
   form.elements = {retention_days: new Element("input")}; form.elements.retention_days.value = "90";
   const context = vm.createContext({
     document: {getElementById: node, createElement: (tag) => new Element(tag), querySelectorAll: (selector) => root.querySelectorAll(selector)},
-    location: {hash: "#information"}, URLSearchParams, DOMException, AbortController,
+    location: {pathname: "/manage", hash: "#information"}, URLSearchParams, DOMException, AbortController,
     crypto: {randomUUID: () => `operation-${++operationID}`},
     window: {setTimeout: (fn, delay) => { timers.set(++timerID, {fn, delay}); return timerID; }, clearTimeout: (id) => timers.delete(id), confirm: (message) => { confirms.push(message); return true; }}, report, job,
   });

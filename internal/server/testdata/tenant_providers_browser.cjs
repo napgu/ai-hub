@@ -5,8 +5,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
-const assets = path.join(__dirname, "../assets");
-const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+const {dashboardAsset} = require("./dashboard-assets.cjs");
+const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const origin = "http://127.0.0.1:8766";
 const output = process.env.SCREENSHOT_DIR || "/tmp/gateway-tenant-provider-screenshots";
@@ -42,10 +42,10 @@ async function dashboard(browser, viewport, user, hash, handler) {
     const request = route.request(), url = new URL(request.url());
     assert.equal(url.origin, origin);
     const send = (body, status = 200, contentType = "application/json") => route.fulfill({status, contentType, body: typeof body === "string" ? body : JSON.stringify(body)});
-    if (url.pathname === "/") return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
+    if (url.pathname === "/manage") return send(dashboardAsset("index.html"), 200, "text/html");
     if (url.pathname === "/static/app.js") return send(app, 200, "application/javascript");
     for (const [name, contentType] of [["style.css", "text/css"], ["theme.js", "application/javascript"], ["favicon.svg", "image/svg+xml"]]) {
-      if (url.pathname === `/static/${name}`) return send(fs.readFileSync(path.join(assets, name), "utf8"), 200, contentType);
+      if (url.pathname === `/static/${name}`) return send(dashboardAsset(name), 200, contentType);
     }
     if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
     const answer = handler(request, url);
@@ -56,7 +56,7 @@ async function dashboard(browser, viewport, user, hash, handler) {
     }
     return send({error: {message: "不在本测试夹具中", code: "fixture_missing"}}, 404);
   });
-  await page.goto(`${origin}/#${hash}`);
+  await page.goto(`${origin}/manage#${hash}`);
   await page.evaluate(value => {window.open = () => null; bindUI(); initializeDateFilters(); renderState(value);},
     {user, recently_verified: true, marketplace: user.role === "member" ? marketplace : {enabled: false}, projects: [], api_keys: [], passkeys: []});
   return {page, errors};
@@ -145,7 +145,7 @@ function memberAPI(writes) {
       if (name === "desktop") await page.screenshot({path: path.join(output, "tenant-providers-member-egress-desktop.png"), fullPage: true});
       // The Owner's sections stay closed to a member.
       await page.evaluate(() => {location.hash = "tenant-providers";});
-      await page.waitForFunction(() => location.hash === "#overview");
+      await page.waitForFunction(() => location.pathname === "/manage" && !location.hash);
       assert.deepEqual(errors, []);
       await page.close();
     }

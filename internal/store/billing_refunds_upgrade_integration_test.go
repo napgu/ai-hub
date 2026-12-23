@@ -49,11 +49,12 @@ func TestBillingRefundMigrationBackfillsHistoricalSalesPostgresIntegration(t *te
 	if _, err := s.db.ExecContext(ctx, trust.SQL); err != nil {
 		t.Fatalf("apply %s: %v", trust.Name, err)
 	}
-	// Current plan writers require the display_order column. Apply this later,
-	// independent schema migration while keeping the refund migration pending.
+	// Current plan writers require display_order and cover_level. Apply the
+	// independent schema migrations while keeping the refund migration pending.
 	if _, err := s.db.ExecContext(ctx, displayOrder.SQL); err != nil {
 		t.Fatalf("apply %s: %v", displayOrder.Name, err)
 	}
+	billingIntegrationHelperMigration(t, ctx, s, "0079_subscription_covers.sql")
 
 	billingIntegrationModelScopes(t, ctx, s, "billing-priced-model")
 	now := time.Now().UTC().Truncate(time.Microsecond)

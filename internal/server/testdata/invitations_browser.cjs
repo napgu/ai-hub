@@ -5,9 +5,9 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
-const assets = path.join(__dirname, "../assets");
+const {dashboardAsset} = require("./dashboard-assets.cjs");
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../../docs/screenshots");
-const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const owner = {user: {id: "owner", username: "owner", display_name: "团队管理员", role: "owner", status: "active"}, recent_verification_required: false, recently_verified: false, login_methods: {password: true}, projects: [], api_keys: [], passkeys: []};
 const member = {...owner, user: {id: "member", username: "alice", display_name: "林舟", role: "member", status: "active"}};
@@ -35,13 +35,13 @@ async function main() {
       assert.equal(url.origin, "http://127.0.0.1:8765");
       const send = (body, status = 200, contentType = "application/json") => route.fulfill({status, contentType, body: typeof body === "string" ? body : JSON.stringify(body)});
       assert.ok(!url.search.includes("cgi_v1_"), "invitation codes never appear in query parameters");
-      if (["/", "/join", "/recover"].includes(url.pathname)) return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
+      if (["/", "/manage", "/join", "/recover"].includes(url.pathname)) return send(dashboardAsset("index.html"), 200, "text/html");
       if (url.pathname === "/auth/oidc/config") return send({enabled: true});
       if (url.pathname === "/site/community") return send({community: null});
       if (url.pathname === "/public/gateway-status") return send({enabled: true});
-      if (url.pathname === "/static/style.css") return send(fs.readFileSync(path.join(assets, "style.css"), "utf8"), 200, "text/css");
-      if (url.pathname === "/static/theme.js") return send(fs.readFileSync(path.join(assets, "theme.js"), "utf8"), 200, "application/javascript");
-      if (url.pathname === "/static/favicon.svg") return send(fs.readFileSync(path.join(assets, "favicon.svg"), "utf8"), 200, "image/svg+xml");
+      if (url.pathname === "/static/style.css") return send(dashboardAsset("style.css"), 200, "text/css");
+      if (url.pathname === "/static/theme.js") return send(dashboardAsset("theme.js"), 200, "application/javascript");
+      if (url.pathname === "/static/favicon.svg") return send(dashboardAsset("favicon.svg"), 200, "image/svg+xml");
       if (url.pathname === "/static/app.js") return send(app, 200, "application/javascript");
       if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
       if (url.pathname === "/admin/state") return authenticated ? send(member) : send({error: {code: "session_required", message: "请登录"}}, 401);
@@ -117,7 +117,7 @@ async function main() {
       throw new Error(`Unexpected mocked request: ${request.method()} ${url.pathname}`);
     });
 
-    await page.goto("http://127.0.0.1:8765/#invitations");
+    await page.goto("http://127.0.0.1:8765/manage#invitations");
     await page.evaluate((value) => { bindUI(); initializeDateFilters(); renderState(value); }, owner);
     await page.waitForFunction(() => invitationList.length === 2 && !invitationListLoading);
     const expired = page.getByLabel("显示已过期邀请");

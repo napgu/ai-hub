@@ -1,4 +1,5 @@
 "use strict";
+const {dashboardAsset} = require("./dashboard-assets.cjs");
 
 // Optional Chromium regression; all HTTP responses and screenshot data are synthetic.
 const assert = require("node:assert/strict");
@@ -7,7 +8,7 @@ const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const assets = path.join(__dirname, "../assets");
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../../docs/screenshots");
-const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+const source = dashboardAsset("app.js");
 const application = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const initial = {user: {id: "owner", username: "owner", display_name: "管理员示例", role: "owner", status: "active"},
   recently_verified: true, login_methods: {password: true}, projects: [],
@@ -83,8 +84,8 @@ async function main() {
       const url = new URL(route.request().url());
       assert.equal(url.origin, "http://127.0.0.1:8765");
       const send = (body, status = 200, contentType = "application/json") => route.fulfill({status, contentType, body: typeof body === "string" ? body : JSON.stringify(body)});
-      if (url.pathname === "/") return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
-      if (url.pathname === "/static/style.css") return send(fs.readFileSync(path.join(assets, "style.css"), "utf8"), 200, "text/css");
+      if (["/", "/manage", "/keys", "/subscriptions", "/balance"].includes(url.pathname)) return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
+      if (url.pathname === "/static/style.css") return send(dashboardAsset("style.css"), 200, "text/css");
       if (url.pathname === "/static/theme.js") return send(fs.readFileSync(path.join(assets, "theme.js"), "utf8"), 200, "application/javascript");
       if (url.pathname === "/static/favicon.svg") return send(fs.readFileSync(path.join(assets, "favicon.svg"), "utf8"), 200, "image/svg+xml");
       if (url.pathname === "/static/app.js") return send(application, 200, "application/javascript");
@@ -114,20 +115,33 @@ async function main() {
       if (url.pathname === "/admin/alerts") return send({alerts: [{Severity: "warning"}]});
       throw new Error(`Unexpected request ${url.pathname}`);
     });
-    await page.goto("http://127.0.0.1:8765/#overview");
-    await page.evaluate((value) => { bindUI(); initializeDateFilters(); renderState(value); setConnection("已连接", "ok"); }, initial);
-    await page.waitForFunction(() => Object.values(overviewSnapshots).filter(Boolean).length === 7);
+    const load = async path => {
+      await page.goto("http://127.0.0.1:8765" + path);
+      await page.evaluate((value) => { bindUI(); initializeDateFilters(); renderState(value); setConnection("已连接", "ok"); }, initial);
+    };
+    await load("/manage");
+    await page.waitForFunction(() => Object.values(overviewSnapshots).filter(Boolean).length === 5);
+    assert.equal(await page.locator(".overview-personal-metrics").isVisible(), false);
+
+    assert.equal(await page.locator("#metric-global-original").textContent(), "≈US$109.43");
+    assert.equal(await page.locator("#metric-global-charged").textContent(), "≈US$127.12");
+    assert.match(await page.locator("#overview-codex-accounts").textContent(), /1 可用.*1 不可用/);
+    assert.match(await page.locator("#overview-antigravity-accounts").textContent(), /1 可用/);
+    failAGY = true;
+    await page.evaluate(() => loadOverview());
+    assert.match(await page.locator("#overview-antigravity-accounts").textContent(), /加载失败/);
+    assert.match(await page.locator("#overview-codex-accounts").textContent(), /1 可用/);
+    failAGY = false;
+    await load("/");
+    await page.waitForFunction(() => Object.values(overviewSnapshots).filter(Boolean).length === 2);
+    assert.equal(await page.locator(".overview-management").isVisible(), false);
     assert.equal(await page.locator("#overview-cash").textContent(), "≈US$123.46");
     assert.match(await page.locator("#overview-cash button").getAttribute("title"), /US\$123\.456789123456/);
     assert.equal(await page.locator("#metric-original").textContent(), "US$0.0012");
     assert.equal(await page.locator("#metric-charged").textContent(), "< US$0.0001");
-    assert.equal(await page.locator("#metric-global-original").textContent(), "≈US$109.43");
-    assert.equal(await page.locator("#metric-global-charged").textContent(), "≈US$127.12");
     await checkMoneyDialog(page);
     assert.equal(await page.locator("#overview-recent-requests .overview-request-row").count(), 5);
     assert.equal(await page.locator("#onboarding-complete").isVisible(), true);
-    assert.match(await page.locator("#overview-codex-accounts").textContent(), /1 可用.*1 不可用/);
-    assert.match(await page.locator("#overview-antigravity-accounts").textContent(), /1 可用/);
     await page.evaluate(() => { billingUserID = "other"; billingDetail = {user: {id: "other"}, cash_balance_usd: "99999"}; upstreamAccountProvider = "antigravity"; });
     await page.locator("#overview-refresh").click();
     await page.waitForFunction(() => document.getElementById("overview-refresh").disabled === false);
@@ -139,10 +153,6 @@ async function main() {
       await page.screenshot({path: path.join(screenshots, `overview-owner-${width}.png`), fullPage: true});
     }
     assert.deepEqual(errors, []);
-    failAGY = true;
-    await page.evaluate(() => loadOverview());
-    assert.match(await page.locator("#overview-antigravity-accounts").textContent(), /加载失败/);
-    assert.match(await page.locator("#overview-codex-accounts").textContent(), /1 可用/);
     assert.equal(await page.locator("#metric-requests").textContent(), "128");
     failAGY = false;
     delayNextBilling = true;
@@ -163,7 +173,7 @@ async function main() {
     await page.screenshot({path: path.join(screenshots, "overview-member-390.png"), fullPage: true});
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await page.locator("[data-overview-usage]").first().click();
-    await page.waitForURL("**/#usage");
+    await page.waitForURL("**/usage");
     assert.equal(await page.locator("#usage-filter [name=user_id]").inputValue(), "");
     actor = "new";
     recent = {summary: {requests: 0}, requests: []};

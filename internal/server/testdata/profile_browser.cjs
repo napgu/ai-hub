@@ -1,4 +1,5 @@
 "use strict";
+const {dashboardAsset} = require("./dashboard-assets.cjs");
 // All requests and identities are synthetic. No service or account is required.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -6,7 +7,7 @@ const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const assets = path.join(__dirname, "../assets");
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../../docs/screenshots/profile");
-const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+const source = dashboardAsset("app.js");
 const application = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const origin = "http://127.0.0.1:8765";
 const owner = {id: "owner", username: "owner", display_name: "团队管理员", role: "owner", status: "active"};
@@ -35,9 +36,9 @@ async function main() {
       assert.equal(url.origin, origin);
       const send = (value, status = 200, contentType = "application/json") => route.fulfill({status, contentType,
         body: typeof value === "string" ? value : JSON.stringify(value)});
-      if (url.pathname === "/") return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
+      if (["/", "/manage", "/account"].includes(url.pathname)) return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
       if (url.pathname === "/static/app.js") return send(application, 200, "application/javascript");
-      if (url.pathname === "/static/style.css") return send(fs.readFileSync(path.join(assets, "style.css"), "utf8"), 200, "text/css");
+      if (url.pathname === "/static/style.css") return send(dashboardAsset("style.css"), 200, "text/css");
       if (url.pathname === "/static/theme.js") return send(fs.readFileSync(path.join(assets, "theme.js"), "utf8"), 200, "application/javascript");
       if (url.pathname === "/static/favicon.svg") return send(fs.readFileSync(path.join(assets, "favicon.svg"), "utf8"), 200, "image/svg+xml");
       if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
@@ -72,8 +73,11 @@ async function main() {
       }
       throw new Error(`Unexpected fixture request ${req.method()} ${url.pathname}`);
     });
-    await page.goto(`${origin}/#security`);
-    await page.evaluate(async (value) => { bindUI(); initializeDateFilters(); renderState(value); await loadBillingUsers(); }, data);
+    const open = async (route) => {
+      await page.goto(origin + route);
+      await page.evaluate((value) => { bindUI(); initializeDateFilters(); renderState(value); }, data);
+    };
+    await open("/#security");
     const username = page.locator('#profile-form input[name="username"]');
     const display = page.locator('#profile-form input[name="display_name"]');
     const submit = page.locator('#profile-form button[type="submit"]');
@@ -148,6 +152,9 @@ async function main() {
     assert.equal(await page.locator("#reauth-dialog").isVisible(), false);
 
     // Recovery targets must be selected, and editing even back to the same text clears selection.
+    assert.equal(await page.locator("#owner-tools").isVisible(), false);
+    await open("/manage#security");
+    await page.evaluate(() => loadBillingUsers());
     const search = page.locator("#recovery-user-search");
     await search.fill("water5_");
     await page.locator('#recovery-user-search-results [role="option"]').click();
@@ -164,6 +171,7 @@ async function main() {
     await page.locator("#save-secret").click();
 
     // A delayed write cannot restore another account after an identity switch.
+    await open("/account");
     holdWrite = true;
     await display.fill("旧账号迟到结果"); await submit.click();
     await waitUntil(() => releaseWrite);

@@ -4,9 +4,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const assets = path.join(__dirname, '../assets');
+const {dashboardAsset} = require('./dashboard-assets.cjs');
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, '../../../docs/screenshots');
-const source = fs.readFileSync(path.join(assets, 'app.js'), 'utf8');
+const source = dashboardAsset('app.js');
 const app = source.slice(0, source.lastIndexOf('\nstart().catch('));
 const origin = 'https://ai.xxx.xx';
 const initial = {user: {id: 'owner', username: 'owner', display_name: '团队管理员', role: 'owner', status: 'active'}, recently_verified: true,
@@ -26,9 +26,9 @@ async function main() {
       const request = route.request(), url = new URL(request.url()); assert.equal(url.origin, origin);
       const send = (body, type = 'application/json') => route.fulfill({status: 200, contentType: type, body: typeof body === 'string' ? body : JSON.stringify(body)});
       if (url.pathname === "/admin/egress-servers") return send({servers: [], version: 1, runtime: {ready: true, applied_version: 1}});
-      if (url.pathname === '/') return send(fs.readFileSync(path.join(assets, 'index.html'), 'utf8'), 'text/html');
+      if (['/manage', '/guide'].includes(url.pathname)) return send(dashboardAsset('index.html'), 'text/html');
       const filename = {'/static/app.js': ['application/javascript', null], '/static/style.css': ['text/css', 'style.css'], '/static/theme.js': ['application/javascript', 'theme.js'], '/static/favicon.svg': ['image/svg+xml', 'favicon.svg']}[url.pathname];
-      if (filename) return send(filename[1] ? fs.readFileSync(path.join(assets, filename[1]), 'utf8') : app, filename[0]);
+      if (filename) return send(filename[1] ? dashboardAsset(filename[1]) : app, filename[0]);
       if (url.pathname === '/favicon.ico') return route.fulfill({status: 204});
       if (url.pathname === '/admin/anthropic-accounts') return send({all: true, accounts: structuredClone(accounts), until: new Date().toISOString()});
       if (url.pathname === '/admin/anthropic-accounts/concurrency') return send({sampled_at: new Date().toISOString(), accounts: [{id: 'claude-alpha', active_requests: 1}]});
@@ -47,7 +47,7 @@ async function main() {
       }
       throw new Error('Unexpected request ' + request.method() + ' ' + url.pathname);
     });
-    await page.goto(origin + '/#anthropic-accounts');
+    await page.goto(origin + '/manage#anthropic-accounts');
     await page.evaluate(value => {bindUI(); initializeDateFilters(); renderState(value); setConnection('已连接', 'ok');}, initial);
     await page.waitForFunction(() => !upstreamAccountListLoading);
     const card = page.locator('[data-account-id="claude-alpha"]');
@@ -74,7 +74,8 @@ async function main() {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
     await page.evaluate(() => {document.activeElement?.blur(); window.scrollTo(0, 0);});
     await page.screenshot({path: path.join(screenshots, 'anthropic-accounts-mobile.png'), fullPage: true});
-    await page.evaluate(() => {stopUpstreamConcurrency(); location.hash = '#guide';});
+    await page.goto(origin + '/guide');
+    await page.evaluate(value => {bindUI(); initializeDateFilters(); renderState(value);}, initial);
     await page.locator('#guide-tab-claude').click();
     await page.locator('#guide-claude').waitFor({state: 'visible'});
     await page.evaluate(() => document.activeElement?.blur());

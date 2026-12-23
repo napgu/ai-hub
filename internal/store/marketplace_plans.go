@@ -365,11 +365,11 @@ func (s *Store) planProviderSummaries(ctx context.Context, planIDs []string) (ma
 func (s *Store) MarketPlans(ctx context.Context, viewerUserID string) ([]MarketPlan, error) {
 	// #nosec G202 -- planOnSaleSQL is a fixed SQL constant.
 	rows, err := s.db.QueryContext(ctx, `SELECT p.id,p.name,COALESCE(p.price_usd::text,''),p.tier,COALESCE(p.allowance_usd::text,''),p.min_period_count,p.active,
-			p.version,p.created_at,p.updated_at,p.period_days,p.model_ids,p.deleted_at,p.amount_tiers,p.display_order,
+			p.version,p.created_at,p.updated_at,p.period_days,p.model_ids,p.deleted_at,p.amount_tiers,p.display_order,p.cover_level,
 			p.seller_user_id IS NULL, COALESCE(NULLIF(u.display_name,''),u.username,''), p.description,
 			p.seller_user_id IS NOT DISTINCT FROM $1::uuid`+billingPlanChannelProjection+`
 		FROM billing_plans p LEFT JOIN users u ON u.id = p.seller_user_id
-		WHERE `+planOnSaleSQL+` ORDER BY p.display_order, p.id`, valueOrNil(viewerUserID))
+		WHERE `+planOnSaleSQL+` ORDER BY p.cover_level, p.display_order, p.id`, valueOrNil(viewerUserID))
 	if err != nil {
 		return nil, mapDBError("list market plans", err)
 	}
@@ -380,7 +380,7 @@ func (s *Store) MarketPlans(ctx context.Context, viewerUserID string) ([]MarketP
 		var plan MarketPlan
 		var models, tiers, channel []byte
 		if err := rows.Scan(&plan.ID, &plan.Name, &plan.PriceUSD, &plan.Tier, &plan.AllowanceUSD, &plan.MinPeriodCount, &plan.Active,
-			&plan.Version, &plan.CreatedAt, &plan.UpdatedAt, &plan.PeriodDays, &models, &plan.DeletedAt, &tiers, &plan.DisplayOrder,
+			&plan.Version, &plan.CreatedAt, &plan.UpdatedAt, &plan.PeriodDays, &models, &plan.DeletedAt, &tiers, &plan.DisplayOrder, &plan.CoverLevel,
 			&plan.Platform, &plan.SellerName, &plan.Description, &plan.Own, &channel); err != nil {
 			return nil, fmt.Errorf("scan market plan: %w", err)
 		}
@@ -473,7 +473,8 @@ func (s *Store) CreateSellerPlan(ctx context.Context, params SellerPlanParams) (
 		params.MinPeriodCount = 1
 	}
 	params.PlanID, params.Version = "", 0
-	plan, err := s.writeBillingPlan(ctx, params.BillingWriteParams, params.plan(), params.PurchaseLimit, params.ExpectedPurchaseLimit, true,
+	plan, err := s.writeBillingPlan(ctx, params.BillingWriteParams, params.plan(),
+		billingPlanOptions{purchaseLimit: params.PurchaseLimit, expectedPurchaseLimit: params.ExpectedPurchaseLimit}, true,
 		&sellerPlanWrite{SellerUserID: params.ActorUserID, Description: params.Description, UseOwnQuota: params.UseOwnQuota})
 	if err != nil {
 		return SellerPlan{}, err
@@ -487,7 +488,8 @@ func (s *Store) UpdateSellerPlan(ctx context.Context, params SellerPlanParams) (
 	if !validUUIDText(params.PlanID) || params.Version < 1 {
 		return SellerPlan{}, fmt.Errorf("%w: plan and version are required", ErrInvalid)
 	}
-	plan, err := s.writeBillingPlan(ctx, params.BillingWriteParams, params.plan(), params.PurchaseLimit, params.ExpectedPurchaseLimit, false,
+	plan, err := s.writeBillingPlan(ctx, params.BillingWriteParams, params.plan(),
+		billingPlanOptions{purchaseLimit: params.PurchaseLimit, expectedPurchaseLimit: params.ExpectedPurchaseLimit}, false,
 		&sellerPlanWrite{SellerUserID: params.ActorUserID, Description: params.Description, UseOwnQuota: params.UseOwnQuota})
 	if err != nil {
 		return SellerPlan{}, err

@@ -595,3 +595,49 @@ func TestBillingPlanTransactionsPassConfirmedDiscountRatio(t *testing.T) {
 		}
 	}
 }
+
+func TestBillingPlanCoverLevelIsOptionalAndOwnerOnly(t *testing.T) {
+	now := time.Now()
+	s, _ := newBillingSourceTestServer(t, store.UserRoleOwner, &now)
+	repo := &billingPlanTestRepository{}
+	s.billingPlanRepo = repo
+	submit := func(method, path, body string) {
+		t.Helper()
+		r := billingPlanTestRequest(method, path, body)
+		addBillingSourceTestSession(t, r)
+		w := httptest.NewRecorder()
+		s.mux.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s %s: %d %s", method, body, w.Code, w.Body)
+		}
+	}
+	const catalog = "/admin/billing/plans"
+	create := strings.TrimSuffix(planTestCreate, "}")
+	update := create + `,"version":2,"min_period_count":1,"active":true`
+	submit(http.MethodPost, catalog, planTestCreate)
+	submit(http.MethodPost, catalog, create+`,"cover_level":6}`)
+	submit(http.MethodPut, catalog+"/"+planPurchaseTestPlanID, update+`}`)
+	submit(http.MethodPut, catalog+"/"+planPurchaseTestPlanID, update+`,"cover_level":1}`)
+	submit(http.MethodPut, catalog+"/"+planPurchaseTestPlanID, update+`,"cover_level":0}`)
+	if len(repo.creates) != 2 || repo.creates[0].CoverLevel != nil || repo.creates[1].CoverLevel == nil || *repo.creates[1].CoverLevel != 6 ||
+		len(repo.updates) != 3 || repo.updates[0].CoverLevel != nil || repo.updates[1].CoverLevel == nil || *repo.updates[1].CoverLevel != 1 ||
+		repo.updates[2].CoverLevel == nil || *repo.updates[2].CoverLevel != 0 {
+		t.Fatalf("plan covers: %+v / %+v", repo.creates, repo.updates)
+	}
+
+	for _, bad := range []string{`-1`, `7`, `1.5`, `"3"`, `null`, `1,"cover_level":2`} {
+		body := create + `,"cover_level":` + bad + `}`
+		w := httptest.NewRecorder()
+		if _, ok := s.decodeBillingPlan(w, billingPlanTestRequest(http.MethodPost, catalog, body), false); ok || w.Code != http.StatusBadRequest {
+			t.Errorf("invalid cover accepted: %s", body)
+		}
+	}
+	seller := `{"operation_id":"` + planTestOperationID + `","name":"Mine","price_usd":"1","tier":"day","period_days":1,"allowance_usd":"2","model_ids":["gpt-test"],"min_period_count":1,"active":true`
+	for _, suffix := range []string{"", `,"cover_level":6`} {
+		w := httptest.NewRecorder()
+		_, ok := s.decodeSellerPlan(w, billingPlanTestRequest(http.MethodPost, "/admin/me/plans", seller+suffix+"}"), false)
+		if ok != (suffix == "") || (!ok && w.Code != http.StatusBadRequest) {
+			t.Fatalf("seller cover %q accepted=%t response=%d %s", suffix, ok, w.Code, w.Body)
+		}
+	}
+}

@@ -249,3 +249,42 @@ func TestBillingPlanOverflowRollbackPostgresIntegration(t *testing.T) {
 		})
 	}
 }
+
+func TestSubscriptionCoverMigrationKeepsExistingCatalogPostgresIntegration(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	s := newInformationIntegrationStore(t, ctx)
+	migrations, err := EmbeddedMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const upgrade = "0079_subscription_covers.sql"
+	for _, migration := range migrations {
+		if migration.Name == upgrade {
+			break
+		}
+		if _, err := s.db.ExecContext(ctx, migration.SQL); err != nil {
+			t.Fatalf("apply %s: %v", migration.Name, err)
+		}
+	}
+	actor := legacyIntegrationUser(t, ctx, s, "legacy-plan-seller", UserRoleMember)
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO billing_plans
+		(name,price_usd,tier,allowance_usd,active,seller_user_id,updated_by_user_id,period_days,model_ids,channel_id)
+		VALUES ('Platform',2,'day',10,true,NULL,$1,1,'["family:gpt"]',(SELECT id FROM billing_channels WHERE is_default)),
+		       ('Seller',2,'day',10,true,$1,$1,1,'["family:gpt"]',NULL)`, actor.ID); err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.ListBillingPlans(ctx, true)
+	if err != nil || len(before) != 1 || before[0].CoverLevel != 0 {
+		t.Fatalf("legacy platform catalog: %+v %v", before, err)
+	}
+	billingIntegrationHelperMigration(t, ctx, s, upgrade)
+	after, err := s.ListBillingPlans(ctx, true)
+	if err != nil || !reflect.DeepEqual(before, after) {
+		t.Fatalf("platform catalog changed during upgrade: %+v %v", after, err)
+	}
+	var ordinary int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM billing_plans WHERE cover_level=0 AND version=1").Scan(&ordinary); err != nil || ordinary != 2 {
+		t.Fatalf("expected both existing plans at level 0, got %d: %v", ordinary, err)
+	}
+}

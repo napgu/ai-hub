@@ -5,8 +5,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
-const assets = path.join(__dirname, "../assets");
-const source = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+const {dashboardAsset} = require("./dashboard-assets.cjs");
+const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const origin = "http://127.0.0.1:8765";
 const output = process.env.SCREENSHOT_DIR || "/tmp/gateway-egress-screenshots";
@@ -24,10 +24,10 @@ const output = process.env.SCREENSHOT_DIR || "/tmp/gateway-egress-screenshots";
       const request = route.request(), url = new URL(request.url());
       assert.equal(url.origin, origin);
       const send = (body, status = 200, contentType = "application/json") => route.fulfill({status, contentType, body: typeof body === "string" ? body : JSON.stringify(body)});
-      if (url.pathname === "/") return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
+      if (url.pathname === "/manage") return send(dashboardAsset("index.html"), 200, "text/html");
       if (url.pathname === "/static/app.js") return send(app, 200, "application/javascript");
       for (const [name, contentType] of [["style.css", "text/css"], ["theme.js", "application/javascript"], ["favicon.svg", "image/svg+xml"]]) {
-        if (url.pathname === `/static/${name}`) return send(fs.readFileSync(path.join(assets, name), "utf8"), 200, contentType);
+        if (url.pathname === `/static/${name}`) return send(dashboardAsset(name), 200, contentType);
       }
       if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
       if (request.method() !== "GET") writes.push({path: url.pathname, method: request.method(), body: request.postData() ? request.postDataJSON() : null});
@@ -65,7 +65,7 @@ const output = process.env.SCREENSHOT_DIR || "/tmp/gateway-egress-screenshots";
       if (url.pathname === "/admin/upstream-accounts/0123456789abcdef/egress") { binding = request.postDataJSON().egress_server_id; return send({id: "0123456789abcdef", egress_server_id: binding}); }
       throw new Error(`Unexpected fixture request ${request.method()} ${url.pathname}`);
     });
-    await page.goto(origin + "/#egress-servers");
+    await page.goto(origin + "/manage#egress-servers");
     await page.evaluate(value => {bindUI(); initializeDateFilters(); renderState(value);}, {user: {id: "owner", role: "owner", display_name: "管理员"}, recently_verified: true, projects: [], api_keys: [], passkeys: []});
     await page.getByRole("button", {name: "新增节点", exact: true}).click();
     const dialog = page.locator("#egress-dialog");

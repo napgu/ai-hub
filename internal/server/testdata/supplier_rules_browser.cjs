@@ -7,7 +7,7 @@ const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const origin = "http://127.0.0.1:8771";
 const screenshots = process.env.SCREENSHOT_DIR;
-const read = (name) => fs.readFileSync(path.join(__dirname, "../assets", name), "utf8");
+const {dashboardAsset: read} = require("./dashboard-assets.cjs");
 const source = read("app.js");
 const script = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const catalog = [
@@ -36,7 +36,7 @@ async function checkRules(browser, role, viewport) {
     const request = route.request(), url = new URL(request.url());
     assert.equal(url.origin, origin);
     const send = (data, status = 200) => route.fulfill({status, json: data});
-    if (url.pathname === "/") return route.fulfill({body: read("index.html"), contentType: "text/html"});
+    if (url.pathname === "/manage") return route.fulfill({body: read("index.html"), contentType: "text/html"});
     if (url.pathname === "/static/app.js") return route.fulfill({body: script, contentType: "application/javascript"});
     if (url.pathname === "/static/style.css") return route.fulfill({body: read("style.css"), contentType: "text/css"});
     if (url.pathname === "/static/theme.js") return route.fulfill({body: read("theme.js"), contentType: "application/javascript"});
@@ -58,7 +58,7 @@ async function checkRules(browser, role, viewport) {
     suppliers[1].rule = request.postDataJSON().rule;
     return send({status: "ok", account_id: premium.id, revision: 8, rule: suppliers[1].rule});
   });
-  await page.goto(origin + (owner ? "/#upstream-accounts" : "/#providers"));
+  await page.goto(origin + (owner ? "/manage#upstream-accounts" : "/manage#providers"));
   await page.evaluate((role) => {
     bindUI();
     initializeDateFilters();

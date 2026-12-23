@@ -77,6 +77,7 @@ function dashboard(role = "member", initial = detail()) {
   const calls = [];
   let snapshot = initial;
   const context = vm.createContext({
+    location: {pathname: role === "owner" ? "/manage" : "/", hash: ""},
     document: {getElementById: getNode, createElement: (tag) => new Element(tag), querySelectorAll: (selector) => root.querySelectorAll(selector)},
     URLSearchParams, initial, role, crypto: {randomUUID: () => "operation-id"},
     request: async (pathname, options) => {

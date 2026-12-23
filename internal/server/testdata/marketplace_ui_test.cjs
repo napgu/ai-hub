@@ -1,8 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const {readFileSync} = require("node:fs");
-const path = require("node:path");
+const {dashboardAsset} = require("./dashboard-assets.cjs");
 const test = require("node:test");
 const vm = require("node:vm");
 
@@ -40,11 +39,11 @@ function dashboard(role = "member", marketplace = {enabled: true, max_accounts_p
   let operationCount = 0;
   const context = vm.createContext({
     document: {getElementById: node, createElement: (tag) => new Element(tag), querySelectorAll: (selector) => root.querySelectorAll(selector)},
-    location: {hash: "#billing"}, URLSearchParams, URL, TextEncoder, DOMException, AbortController,
+    location: {pathname: "/manage", hash: "#billing"}, URLSearchParams, URL, TextEncoder, DOMException, AbortController,
     window: {setTimeout: () => 0, clearTimeout: () => {}, open: (...args) => opened.push(args), confirm: () => true},
     crypto: {randomUUID: () => `op-${++operationCount}`},
   });
-  const source = readFileSync(path.join(__dirname, "../assets/app.js"), "utf8");
+  const source = dashboardAsset("app.js");
   vm.runInContext(source.slice(0, source.lastIndexOf("\nstart().catch")), context);
   const run = (code) => vm.runInContext(code, context);
   context.initialState = {user: {id: role === "owner" ? "owner-id" : "member-id", role}, recently_verified: true, marketplace};

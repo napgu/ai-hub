@@ -65,6 +65,7 @@ function app(respond = reply) {
     reset() { this.resets++; this.values = {}; },
   };
   const context = vm.createContext({
+    location: {pathname: "/manage", hash: ""},
     document: {getElementById: getNode, querySelectorAll: () => [], createElement: node},
     URLSearchParams, crypto: {randomUUID: () => "9fb20881-d775-4f61-b9b3-bd7fdc0361f8"},
     FormData: class {
