@@ -89,4 +89,101 @@ func TestBillingLedgerFoldsBeforePagination(t *testing.T) {
 		*raw.Ledger[3].RequestID != "billing-request-b-30" || *raw.Ledger[64].RequestID != "billing-request-old-1" {
 		t.Fatalf("unexpected raw ledger: %d entries", len(raw.Ledger))
 	}
+	for _, funding := range []*UsageFunding{raw.Ledger[0].Funding, first.Ledger[0].Summary.Funding} {
+		if funding == nil || funding.SelfUseUSD != "10.000000000000" || funding.WalletGuga != "0.000000000000" {
+			t.Fatalf("self-use split: %+v", funding)
+		}
+	}
+	if sum.Funding == nil || sum.Funding.GroupUSD != sum.GroupUSD || sum.Funding.WalletUSD != sum.CashUSD ||
+		sum.Funding.WalletGuga != sum.CashUSD || sum.Funding.SubscriptionUSD != sum.SubscriptionUSD ||
+		sum.Funding.UncoveredUSD != sum.UncoveredUSD || sum.Funding.SelfUseUSD != "0.000000000000" {
+		t.Fatalf("folded split: %+v", sum.Funding)
+	}
+	item := raw.Ledger[3]
+	if item.OriginalCostUSD == nil || *item.OriginalCostUSD != "3.250000000001" || raw.Ledger[1].OriginalCostUSD != nil {
+		t.Fatalf("unexpected historical price on a charge or adjustment: %+v, %+v", item.OriginalCostUSD, raw.Ledger[1].OriginalCostUSD)
+	}
+	if item.Funding == nil || item.Funding.GroupUSD != "0.500000000000" ||
+		item.Funding.SubscriptionUSD != "1.500000000000" || item.Funding.WalletGuga != "1.000000000001" ||
+		item.Funding.UncoveredUSD != "0.250000000000" || item.CashDeltaGuga != "-1.000000000001" {
+		t.Fatalf("historical split: %+v", item.Funding)
+	}
+}
+
+func TestUsageFundingPostgresIntegration(t *testing.T) {
+	f := newBillingPlanFixture(t)
+	f.fund(t, "50")
+	settle := func(requestID string, tokens int64, offset time.Duration) {
+		t.Helper()
+		at := f.now.Add(offset)
+		billingIntegrationReserveAndComplete(t, f.ctx, f.s, f.user, f.key, requestID, at, tokens, "1", "billing-priced-model")
+		if _, err := f.s.SettleBilling(f.ctx, requestID, at.Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settle("funding-wallet-only", 5_000_000, 0)
+	if _, err := f.s.PurchaseBillingPlan(f.ctx, f.purchase(t, f.plan(t, BillingTierDay, 1), 0, 1)); err != nil {
+		t.Fatal(err)
+	}
+	settle("funding-plan-only", 8_000_000, 2*time.Second)
+	settle("funding-plan-wallet", 5_000_000, 4*time.Second)
+
+	want := map[string]struct{ charged, subscription, wallet string }{
+		"funding-wallet-only": {"5.000000000000", "0.000000000000", "5.000000000000"},
+		"funding-plan-only":   {"8.000000000000", "8.000000000000", "0.000000000000"},
+		"funding-plan-wallet": {"5.000000000000", "2.000000000000", "3.000000000000"},
+	}
+	filter := UsageFilter{UserID: f.user.ID}
+	rows, err := f.s.ListUsageRequests(f.ctx, filter)
+	if err != nil || len(rows) != len(want) {
+		t.Fatalf("usage rows = %d, %v", len(rows), err)
+	}
+	for _, row := range rows {
+		w := want[row.RequestID]
+		if row.ChargedUSD == nil || *row.ChargedUSD != w.charged || row.Funding == nil ||
+			row.Funding.SubscriptionUSD != w.subscription || row.Funding.WalletGuga != w.wallet || row.Funding.WalletUSD != w.wallet {
+			t.Fatalf("funding for %s: %+v", row.RequestID, row.Funding)
+		}
+	}
+	filter.Limit = 1
+	summary, err := f.s.SummarizeUsageRequests(f.ctx, filter)
+	if err != nil || summary.ChargedUSD != "18.000000000000" || summary.Funding == nil ||
+		summary.Funding.SubscriptionUSD != "10.000000000000" || summary.Funding.WalletGuga != "8.000000000000" ||
+		summary.Funding.WalletUSD != "8.000000000000" {
+		t.Fatalf("funding across pages: %+v, %v", summary.Funding, err)
+	}
+	// Buying the plan costs 2 Guga in addition to the 8 Guga paid per request.
+	state, err := f.s.GetBillingStateWithLedger(f.ctx, f.user.ID, 10, 0, false)
+	if err != nil || state.BalanceUSD != "40.000000000000" || len(state.Ledger) == 0 {
+		t.Fatalf("balance = %s, %v", state.BalanceUSD, err)
+	}
+	row := state.Ledger[0]
+	if row.OriginalCostUSD == nil || *row.OriginalCostUSD != "5.000000000000" || row.CashDeltaGuga != "-3.000000000000" ||
+		row.CashDeltaGuga != row.CashDeltaUSD || row.Funding == nil || *row.Funding != *rows[0].Funding {
+		t.Fatalf("wallet debit for mixed charge: %+v", row.BillingLedgerEntry)
+	}
+}
+
+func TestUsageFundingMissingOrMismatchedLedgerPostgresIntegration(t *testing.T) {
+	f := newBillingPlanFixture(t)
+	billingIntegrationComplete(t, f.ctx, f.s, f.user, f.key, "wrong-user-ledger", f.now, 100, "billing-priced-model")
+	if _, err := f.s.db.ExecContext(f.ctx, `INSERT INTO billing_ledger_entries
+		(user_id, entry_type, request_id, amount_usd, actual_cost_usd, charged_usd,
+		 personal_charged_usd, group_charged_usd, cash_delta_usd, uncovered_usd, original_cost_usd)
+		VALUES ($1, 'usage_charge', 'wrong-user-ledger', 7, 7, 7, 7, 0, -7, 0, 7)`, f.actor.ID); err != nil {
+		t.Fatal(err)
+	}
+	filter := UsageFilter{UserID: f.user.ID}
+	rows, err := f.s.ListUsageRequests(f.ctx, filter)
+	if err != nil || len(rows) != 1 || rows[0].Funding != nil || rows[0].OriginalCostUSD != nil || rows[0].ChargedUSD != nil {
+		t.Fatalf("mismatched usage rows: %+v, %v", rows, err)
+	}
+	summary, err := f.s.SummarizeUsageRequests(f.ctx, filter)
+	if err != nil || summary.Funding != nil || summary.OriginalCostUSD != "0" || summary.ChargedUSD != "0" {
+		t.Fatalf("mismatched summary: %+v, %v", summary, err)
+	}
+	models, err := f.s.SummarizeUsageByModel(f.ctx, filter)
+	if err != nil || models.TotalOriginalCostUSD != "0.000000000000" || models.TotalChargedUSD != "0.000000000000" {
+		t.Fatalf("mismatched model summary: %+v, %v", models, err)
+	}
 }

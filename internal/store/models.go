@@ -186,8 +186,9 @@ func (APIKeySecret) MarshalJSON() ([]byte, error) {
 
 type UsageRequest struct {
 	// Only the usage report joins settled ledger amounts. Nil means no settlement.
-	OriginalCostUSD         *string `json:"-"`
-	ChargedUSD              *string `json:"-"`
+	OriginalCostUSD         *string       `json:"-"`
+	ChargedUSD              *string       `json:"-"`
+	Funding                 *UsageFunding `json:"-"`
 	ID                      int64
 	RequestID               string
 	ConversationHash        *string `json:"-"`
@@ -307,6 +308,7 @@ type UsageSummary struct {
 	P95DurationMillis  int64
 	OriginalCostUSD    string
 	ChargedUSD         string
+	Funding            *UsageFunding
 }
 
 type GlobalUsageRow struct {

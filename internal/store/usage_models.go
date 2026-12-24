@@ -52,7 +52,7 @@ func (s *Store) SummarizeUsageByModel(ctx context.Context, filter UsageFilter) (
 		COALESCE(sum(l.charged_usd), 0::numeric)::text
 		FROM usage_requests u
 		LEFT JOIN billing_ledger_entries l
-			ON l.request_id = u.request_id AND l.entry_type = 'usage_charge'
+			ON l.request_id = u.request_id AND l.user_id = u.user_id AND l.entry_type = 'usage_charge'
 		WHERE ` + strings.Join(where, " AND ") + `
 		GROUP BY u.model
 		ORDER BY COALESCE(sum(l.charged_usd), 0) DESC, count(*) DESC, u.model`

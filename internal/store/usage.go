@@ -45,10 +45,14 @@ func scanUsageRow(row rowScanner, withCosts bool) (UsageRequest, error) {
 		&request.ContextClass, &request.PricingFallbackReason,
 		&features, &request.RouteReason,
 	}
+	var actual, group, personal, cashDelta, uncovered *string
 	if withCosts {
-		fields = append(fields, &request.OriginalCostUSD, &request.ChargedUSD)
+		fields = append(fields, &request.OriginalCostUSD, &request.ChargedUSD, &actual, &group, &personal, &cashDelta, &uncovered)
 	}
 	err := row.Scan(fields...)
+	if err == nil && withCosts {
+		request.Funding = usageChargeFunding(actual, request.ChargedUSD, group, personal, cashDelta, uncovered)
+	}
 	if err == nil {
 		err = unmarshalStringArray(features, &request.RouteFeatures)
 	}
@@ -391,11 +395,13 @@ func (s *Store) ListUsageRequests(ctx context.Context, filter UsageFilter) ([]Us
 	}
 	args = append(args, filter.Limit, filter.Offset)
 	// #nosec G202 -- Column names and predicates are fixed; only placeholder numbers are formatted and all filter values are bound.
-	query := `SELECT page.*, billing_original_cost_usd(l)::text, l.charged_usd::text
+	query := `SELECT page.*, billing_original_cost_usd(l)::text, l.charged_usd::text,
+			l.actual_cost_usd::text, l.group_charged_usd::text, l.personal_charged_usd::text,
+			l.cash_delta_usd::text, l.uncovered_usd::text
 		FROM (SELECT ` + usageRequestColumns + ` FROM usage_requests u WHERE ` +
 		strings.Join(where, " AND ") + fmt.Sprintf(
 		` ORDER BY requested_at DESC, id DESC LIMIT $%d OFFSET $%d) page
-		LEFT JOIN billing_ledger_entries l ON l.request_id = page.request_id AND l.entry_type = 'usage_charge'
+		LEFT JOIN billing_ledger_entries l ON l.request_id = page.request_id AND l.user_id = page.user_id AND l.entry_type = 'usage_charge'
 		ORDER BY page.requested_at DESC, page.id DESC`, len(args)-1, len(args),
 	)
 	rows, err := s.db.QueryContext(ctx, query, args...)
@@ -437,19 +443,25 @@ func (s *Store) SummarizeUsageRequests(ctx context.Context, filter UsageFilter) 
 		COALESCE(ROUND(percentile_cont(0.95) WITHIN GROUP (ORDER BY u.duration_ms)
 			FILTER (WHERE u.duration_ms IS NOT NULL)), 0)::bigint,
 		COALESCE(sum(billing_original_cost_usd(l)), 0::numeric)::text,
-		COALESCE(sum(l.charged_usd), 0::numeric)::text
+		COALESCE(sum(l.charged_usd), 0::numeric)::text,` + usageFundingTotalsSQL + `
 		FROM usage_requests u
 		LEFT JOIN billing_ledger_entries l
-			ON l.request_id = u.request_id AND l.entry_type = 'usage_charge'
+			ON l.request_id = u.request_id AND l.user_id = u.user_id AND l.entry_type = 'usage_charge'
 		WHERE ` + strings.Join(where, " AND ")
 	var summary UsageSummary
+	var subscription, wallet, group, uncovered, selfUse string
+	var fundingKnown bool
 	err := s.db.QueryRowContext(ctx, query, args...).Scan(
 		&summary.RequestCount, &summary.ErrorCount, &summary.InputTokens,
 		&summary.CachedInputTokens, &summary.CacheWriteTokens, &summary.CacheWrite5mTokens, &summary.CacheWrite1hTokens,
 		&summary.OutputTokens, &summary.ReasoningTokens,
 		&summary.RequestBytes, &summary.ResponseBytes,
 		&summary.P95TTFTMillis, &summary.P95DurationMillis, &summary.OriginalCostUSD, &summary.ChargedUSD,
+		&subscription, &wallet, &group, &uncovered, &selfUse, &fundingKnown,
 	)
+	if err == nil && fundingKnown {
+		summary.Funding = newUsageFunding(group, subscription, wallet, uncovered, selfUse)
+	}
 	return summary, mapDBError("summarize usage requests", err)
 }
 

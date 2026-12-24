@@ -105,6 +105,7 @@ type BillingLedgerEntry struct {
 	EntryType                        string          `json:"entry_type"`
 	AmountUSD                        string          `json:"amount_usd"`
 	CashDeltaUSD                     string          `json:"cash_delta_usd"`
+	CashDeltaGuga                    string          `json:"cash_delta_guga,omitempty"`
 	BalanceAfterUSD                  *string         `json:"balance_after_usd,omitempty"`
 	CNYAmount                        *string         `json:"cny_amount,omitempty"`
 	USDPerCNYSnapshot                *string         `json:"usd_per_cny_snapshot,omitempty"`
@@ -137,6 +138,8 @@ type BillingLedgerEntry struct {
 	AppliedOutputUSDPerMillion       *string         `json:"applied_output_usd_per_million,omitempty"`
 	PricingFallbackReason            *string         `json:"pricing_fallback_reason,omitempty"`
 	UsageRequestedAt                 *time.Time      `json:"usage_requested_at,omitempty"`
+	OriginalCostUSD                  *string         `json:"original_cost_usd,omitempty"`
+	Funding                          *UsageFunding   `json:"funding,omitempty"`
 	ActualCostUSD                    *string         `json:"actual_cost_usd,omitempty"`
 	ChargedUSD                       *string         `json:"charged_usd,omitempty"`
 	GroupChargedUSD                  *string         `json:"group_charged_usd,omitempty"`
@@ -1061,7 +1064,12 @@ func scanBillingLedgerEntry(row rowScanner, extra ...any) (BillingLedgerEntry, e
 	value.PricingFallbackReason = nullableString(fallbackReason)
 	value.ActualCostUSD, value.ChargedUSD, value.UncoveredUSD = nullableString(cost), nullableString(charged), nullableString(uncovered)
 	value.GroupChargedUSD, value.PersonalChargedUSD = nullableString(groupCharged), nullableString(personalCharged)
-	value.SelfUse = value.EntryType == "usage_charge" && settledAsSelfUse(value.ActualCostUSD, value.ChargedUSD, value.UncoveredUSD)
+	value.CashDeltaGuga = value.CashDeltaUSD
+	if value.EntryType == "usage_charge" {
+		value.SelfUse = settledAsSelfUse(value.ActualCostUSD, value.ChargedUSD, value.UncoveredUSD)
+		value.Funding = usageChargeFunding(value.ActualCostUSD, value.ChargedUSD, value.GroupChargedUSD,
+			value.PersonalChargedUSD, &value.CashDeltaUSD, value.UncoveredUSD)
+	}
 	return value, err
 }
 
@@ -2067,23 +2075,34 @@ func (s *Store) GetBillingStateWithLedger(ctx context.Context, userID string, li
 			state.Ledger, state.LedgerTotal, err = foldedBillingLedgerTx(ctx, tx, userID, limit, offset)
 			return err
 		}
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM billing_ledger_entries
-			WHERE user_id = $1`, userID).Scan(&state.LedgerTotal); err != nil {
+		// During upgrades, billing state may be read before migration 0074.
+		// Probe for the historical pricing function in the existing count query.
+		var hasOriginalCost bool
+		if err := tx.QueryRowContext(ctx, `SELECT count(*),
+			to_regprocedure('billing_original_cost_usd(billing_ledger_entries)') IS NOT NULL
+			FROM billing_ledger_entries WHERE user_id = $1`, userID).Scan(&state.LedgerTotal, &hasOriginalCost); err != nil {
 			return mapDBError("count billing ledger", err)
 		}
-		ledgerRows, err := tx.QueryContext(ctx, `SELECT `+billingLedgerColumns+`
-			FROM billing_ledger_entries WHERE user_id = $1
-			ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3`, userID, limit, offset)
+		const ledgerPage = ` FROM billing_ledger_entries l WHERE user_id = $1
+			ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3`
+		query := `SELECT ` + billingLedgerColumns + `, NULL::text` + ledgerPage
+		if hasOriginalCost {
+			query = `SELECT ` + billingLedgerColumns + `,
+				CASE WHEN entry_type = 'usage_charge' THEN billing_original_cost_usd(l)::text END` + ledgerPage
+		}
+		ledgerRows, err := tx.QueryContext(ctx, query, userID, limit, offset)
 		if err != nil {
 			return mapDBError("list billing ledger", err)
 		}
 		state.Ledger = make([]BillingLedgerRow, 0)
 		for ledgerRows.Next() {
-			entry, err := scanBillingLedgerEntry(ledgerRows)
+			var originalCost *string
+			entry, err := scanBillingLedgerEntry(ledgerRows, &originalCost)
 			if err != nil {
 				_ = ledgerRows.Close()
 				return fmt.Errorf("scan billing ledger: %w", err)
 			}
+			entry.OriginalCostUSD = originalCost
 			state.Ledger = append(state.Ledger, BillingLedgerRow{BillingLedgerEntry: &entry})
 		}
 		if err := ledgerRows.Close(); err != nil {
