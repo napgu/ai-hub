@@ -76,8 +76,13 @@ async function main() {
     assert.equal(await page.locator(".overview-management").isVisible(), false);
     assert.equal(await page.locator("#sidebar").isVisible(), false);
     assert.deepEqual(reads.sort(), ["/admin/billing/me", "/admin/usage"]);
+    const balanceTab = page.locator(".user-navigation").getByRole("link", {name: "账户余额"});
+    await balanceTab.click();
+    await page.waitForURL(origin + "/balance");
+    assert.equal(await balanceTab.getAttribute("aria-current"), "page");
     await page.click(".user-navigation [data-view=usage]");
     await page.waitForURL(origin + "/usage");
+    assert.equal(await balanceTab.getAttribute("aria-current"), null);
     await page.click("#usage-details-toggle");
     await page.waitForFunction(() => !!document.getElementById("csv-link").href);
     assert.equal(new URL(await page.locator("#csv-link").evaluate((a) => a.href)).searchParams.get("scope"), "self");
@@ -212,6 +217,9 @@ async function main() {
     await page.click("#sidebar .switch-workspace.manage-only");
     await page.waitForURL(origin + "/"); await initialize(); await overviewSettled();
     assert.match(await page.locator("#overview-cash button").getAttribute("title"), /9\.876543/);
+    assert.equal(await balanceTab.getAttribute("href"), "/balance");
+    assert.ok(await page.evaluate(() => document.querySelector(".workspace-heading").getBoundingClientRect().right <=
+      document.querySelector(".user-navigation a").getBoundingClientRect().left), "851px user navigation fits beside the heading");
     await page.setViewportSize({width: 390, height: 844});
     await noOverflow("member overview mobile");
     await capture({path: path.join(screenshots, "overview-member-mobile.png"), fullPage: true});
@@ -238,7 +246,10 @@ async function main() {
     await page.click('[data-shortcut="resources"]');
     await page.locator("#resources-keys").waitFor();
     assert.ok(await page.evaluate(() => window.scrollY > 0));
-    await navigate("billing"); await page.evaluate(async () => { billingUserID = state.user.id; await loadBillingDetail(); });
+    await page.click("#navigation-toggle");
+    await page.locator("#nav-sections").getByRole("link", {name: "账户余额"}).click();
+    await page.waitForURL(origin + "/balance");
+    await page.evaluate(async () => { billingUserID = state.user.id; await loadBillingDetail(); });
     await capture({path: path.join(screenshots, "billing-mobile.png"), fullPage: true});
     assert.equal(await page.locator(".billing-period-panel").isVisible(), false);
     await page.click("#billing-related");
