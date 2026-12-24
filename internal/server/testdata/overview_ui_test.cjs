@@ -108,14 +108,14 @@ test("overview uses independent self and monthly snapshots despite other-user fi
   await loadBoth(ui);
   assert.equal(ui.node("overview-cash").textContent, "≈Guga\u00a0123.00");
   assert.match(ui.node("overview-cash").children[0].attributes.title, /Guga\u00a0123\.000000000123/);
-  assert.match(ui.node("overview-subscriptions").textContent, /≈Guga\u00a09\.00/);
-  assert.match(ui.node("overview-subscriptions").children[0].children[1].children[0].attributes.title, /Guga\u00a09\.000000000001/);
+  assert.match(ui.node("overview-subscriptions").textContent, /≈US\$9\.00/);
+  assert.match(ui.node("overview-subscriptions").children[0].children[1].children[0].attributes.title, /US\$9\.000000000001/);
   assert.doesNotMatch(ui.node("overview-subscriptions").textContent, /周订阅/);
   assert.match(ui.node("overview-next-expiry").textContent, /2099\/10\/01/);
   assert.equal(ui.node("metric-requests").textContent, "7");
   assert.equal(ui.node("metric-global-tokens").textContent, "17,000");
   assert.equal(ui.node("metric-original").textContent, "US$4.00");
-  assert.equal(ui.node("metric-charged").textContent, "Guga\u00a02.50");
+  assert.equal(ui.node("metric-charged").textContent, "US$2.50");
   assert.equal(ui.node("metric-global-original").textContent, "≈US$10.12");
   assert.equal(ui.node("metric-global-charged").textContent, "US$12.75");
   assert.match(ui.node("metric-global-original").children[0].attributes.title, /US\$10\.123456789123/);
@@ -151,7 +151,7 @@ test("member overview requests only their billing and usage", async () => {
   assert.equal(ui.node("metric-global-original").textContent, "");
   assert.equal(ui.node("metric-global-charged").textContent, "");
   assert.equal(ui.node("metric-original").textContent, "US$4.00");
-  assert.equal(ui.node("metric-charged").textContent, "Guga\u00a02.50");
+  assert.equal(ui.node("metric-charged").textContent, "US$2.50");
 });
 
 test("a failed provider and billing identity mismatch do not overwrite successful independent snapshots", async () => {

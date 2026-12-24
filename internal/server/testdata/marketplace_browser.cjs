@@ -154,14 +154,16 @@ async function sellerRecovery(page, name) {
   });
   await plan.getByRole("button", {name: "编辑"}).click();
   await page.waitForSelector("#seller-plan-models .model-picker-choice", {state: "attached"});
-  await page.locator('#seller-plan-form [name="price_usd"]').fill("7");
+  await page.locator('#seller-plan-form .guga-input [name="price_usd"]').fill("7");
+  assert.equal(await page.locator('#seller-plan-form .usd-input [name="allowance_usd"]').count(), 1);
   await page.locator("#seller-plan-submit").click();
   await page.locator("#seller-plan-submit", {hasText: "重试原操作"}).waitFor();
-  assert.equal(await page.locator('#seller-plan-form [name="price_usd"]').isDisabled(), true);
+  assert.equal(await page.locator('#seller-plan-form .guga-input [name="price_usd"]').isDisabled(), true);
   await page.keyboard.press("Escape");
   await pending.waitFor();
   assert.equal(JSON.parse(edits[0]).price_usd, "7");
-  assert.equal(await pending.locator("#seller-plan-pending-summary .guga-mark").count(), 2);
+  assert.equal(await pending.locator("#seller-plan-pending-summary .guga-mark").count(), 1);
+  assert.match(await pending.locator("#seller-plan-pending-summary").textContent(), /每期 Guga\u00a07\.00 · 额度 US\$15\.00/);
   await page.locator("#seller-plan-retry").click();
   await page.locator("#seller-plan-pending-status", {hasText: "套餐版本已变化"}).waitFor();
   assert.deepEqual(edits, [edits[0], edits[0]]);
@@ -244,10 +246,13 @@ async function sellerRecovery(page, name) {
       await page.locator("#my-sales-body", {hasText: "买家 #2"}).waitFor();
       await page.locator(".billing-plan-card", {hasText: "Alice 的 Claude 周卡"}).getByRole("button", {name: "查看用量"}).click();
       await page.locator("#my-plan-usage-body", {hasText: "Claude Max 主号"}).waitFor();
-      assert.equal(await page.locator("#my-plan-usage-summary .guga-mark").count(), 1);
+      assert.match(await page.locator("#my-plan-usage-summary").textContent(), /已消耗额度 US\$9\.30/);
+      assert.match(await page.locator("#my-plan-usage-body").textContent(), /US\$9\.30/);
       assert.equal(await page.locator("#my-sales-summary .guga-mark").count(), 3);
       assert.equal(await page.locator("#my-sales-body .guga-mark").count(), 6);
-      assert.equal(await page.locator("#my-sold-summary .guga-amount").textContent(), "Guga\u00a037.30");
+      assert.match(await page.locator("#my-sold-summary").textContent(), /累计消耗 US\$37\.30/);
+      assert.equal(await page.locator("#my-sold-list .subscription-remaining").first().textContent(), "US$7.70");
+      assert.equal(await page.locator("#my-sold-list .guga-mark").count(), 0);
       assert.equal(await page.locator("#my-sales-body", {hasText: "Carol"}).count(), 0);
       // Sold subscriptions: two in use, the used-up one archived; buyers by number only.
       await page.locator("#my-sold-list .sold-subscription", {hasText: "买家 #2"}).waitFor();

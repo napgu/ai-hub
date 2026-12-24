@@ -356,6 +356,9 @@ test("a concurrent rate change at commit shows a new quote before the next CNY s
 
 test("single cash previews use exact signed Guga, half-up CNY rounding and debt", () => {
   const {run} = app();
+  assert.equal(run('billingCashQuote({cny_amount: "100", expected_usd_per_cny: "2"}, "0").summary'), "实收 ¥100.00 · 预计到账 Guga\u00a0200.00");
+  assert.equal(run('rechargeReceiptText({cny_amount: "100"}, "200")'), "实收 ¥100.00 · 已到账 Guga\u00a0200.00");
+  assert.equal(run('rechargeReceiptText({guga_amount: "100"}, "100")'), "管理员已发放 Guga\u00a0100.00");
   assert.equal(run('billingCashQuote({guga_amount: "20"}, "-1.25").after'), "Guga\u00a018.75");
   assert.equal(run('billingCashQuote({cny_amount: "0.5", expected_usd_per_cny: "0.000000000001"}, "0.000000000002").after'), "Guga\u00a00.000000000003");
   assert.equal(run('billingCashQuote({cny_amount: "9007199254740993.000001", expected_usd_per_cny: "1"}, "0.000000000001").after'),
@@ -363,8 +366,8 @@ test("single cash previews use exact signed Guga, half-up CNY rounding and debt"
   assert.equal(run('billingCashQuote({usd_amount: "+0.123456"}, "-0.123456000001").after'), "-Guga\u00a00.000000000001");
   assert.equal(run('billingCashQuote({usd_amount: "-1.5"}, "1.49").debt'), true);
   for (const amount of ["0", "-1", "+1", "1.0000001", "01", "8e3", "1000000000000000000"]) {
-    assert.throws(() => run(`billingCashQuote({guga_amount: "${amount}"}, "1")`), /充值金额/);
-    assert.throws(() => run(`billingCashQuote({cny_amount: "${amount}", expected_usd_per_cny: "1"}, "1")`), /充值金额/);
+    assert.throws(() => run(`billingCashQuote({guga_amount: "${amount}"}, "1")`), /发放数量/);
+    assert.throws(() => run(`billingCashQuote({cny_amount: "${amount}", expected_usd_per_cny: "1"}, "1")`), /实收金额/);
   }
   assert.throws(() => run('billingCashQuote({cny_amount: "0.1", expected_usd_per_cny: "0.000000000001"}, "0")'), /最小入账/);
   assert.throws(() => run('billingCashQuote({cny_amount: "10", expected_usd_per_cny: ""}, "0")'), /比例不可用/);

@@ -594,7 +594,7 @@ func TestAPIKeyLifecycleAndPersonalUsageDashboard(t *testing.T) {
 		`/reveal`, `/status`, `method: "DELETE"`, `async function revealKey(key)`,
 		`async function changeKeyStatus(key, status)`, `async function deleteKey(key)`,
 		`state.api_keys = state.api_keys.filter`, `sensitiveAction(() => api(`,
-		`moneySummary(summary.original_cost_usd, "USD")`, `moneySummary(summary.charged_usd, "Guga")`, `resetPersonalUsageSummary()`,
+		`moneySummary(summary.original_cost_usd, "USD")`, `moneySummary(summary.charged_usd, "USD")`, `resetPersonalUsageSummary()`,
 		`clearSensitiveDOM();`, `secretDismissible`,
 	} {
 		if !strings.Contains(javascript, required) {

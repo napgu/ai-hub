@@ -249,5 +249,6 @@ details.billing-source-help { margin-bottom: 1rem; }
 }
 
 .site-recharge-card .panel-heading { align-items: center; flex-wrap: wrap; gap: .25rem .75rem; margin-bottom: .25rem; }
-#billing-recharge-rate { margin: 0 0 1rem; color: var(--muted); }
+#billing-recharge-rate { margin: 0; color: var(--text); font-variant-numeric: tabular-nums; }
 #billing-recharge-rate .guga-amount { color: var(--accent-text); font-weight: 650; }
+.site-recharge-rule { margin: .25rem 0 1rem; color: var(--muted); font-size: .88rem; }

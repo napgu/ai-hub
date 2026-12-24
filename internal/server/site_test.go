@@ -428,7 +428,8 @@ func TestSiteDashboardShowsFixedRechargeGuidance(t *testing.T) {
 	html := string(indexHTML)
 	for _, required := range []string{
 		`id="auth-community"`, `id="overview-community"`, `id="billing-recharge"`, `data-section="site-settings"`, `href="#site-settings"`,
-		"付款时务必在备注中填写你的用户名", "充值需要管理员确认后才会到账", "建议付款前先在交流群联系客服确认",
+		"人民币充值", "充值比例决定咕嘎币到账数量，不影响余额抵扣 API 费用的比例",
+		"在备注中填写你的用户名", "充值需要管理员确认后才会到账", "建议付款前先在交流群联系客服确认",
 		`accept="image/png,image/jpeg"`,
 	} {
 		if !strings.Contains(html, required) {

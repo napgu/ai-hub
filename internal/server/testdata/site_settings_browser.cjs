@@ -260,7 +260,10 @@ async function snapshot(page, name, fullPage = true) {
     const recharge = memberPage.locator("#billing-recharge");
     await recharge.locator("#billing-recharge-username").getByText("lin", {exact: true}).waitFor();
     assert.equal(await recharge.locator("img").count(), 2);
-    assert.match(await recharge.textContent(), /充值咕嘎币（Guga）[\s\S]*¥1\.00 可充 Guga\u00a02\.00/);
+    assert.match(await recharge.textContent(), /人民币充值[\s\S]*实付 ¥1\.00 · 预计到账 Guga\u00a02\.00/);
+    assert.match(await recharge.textContent(), /充值比例决定咕嘎币到账数量/);
+    assert.doesNotMatch(await recharge.textContent(), /管理员发放/);
+    assert.match(await memberPage.locator("#billing-wallet-rate").textContent(), /Guga\u00a01\.00 可抵扣 US\$1\.00 的 API 费用/);
     assert.equal(await recharge.locator(".guga-mark").count(), 1);
     assert.match(await recharge.textContent(), /充值需要管理员确认后才会到账/);
     assert.match(await recharge.textContent(), /客服：群主 @水源喵。交流群号：123456789。/);
@@ -273,6 +276,7 @@ async function snapshot(page, name, fullPage = true) {
     rechargeRate = "3";
     await recharge.getByRole("button", {name: "刷新充值比例"}).click();
     await memberPage.waitForFunction(() => document.getElementById("billing-recharge-rate").textContent.includes("Guga\u00a03.00"));
+    assert.match(await memberPage.locator("#billing-wallet-rate").textContent(), /Guga\u00a01\.00 可抵扣 US\$1\.00 的 API 费用/);
     assert.equal(await memberPage.locator("#plans-recharge-hint").evaluate((node) => node.classList.contains("hidden")), false);
     assert.deepEqual(memberErrors, []);
 

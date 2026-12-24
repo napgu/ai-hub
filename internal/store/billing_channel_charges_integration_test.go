@@ -73,6 +73,11 @@ func TestBillingChannelChargesPostgresIntegration(t *testing.T) {
 		t.Fatalf("settlement replay = %+v, %v", replayed, err)
 	}
 	assertOriginalCostTotals(t, f, "billing-priced-model", "2.5", "7")
+	summary, err := f.s.SummarizeUsageRequests(f.ctx, UsageFilter{UserID: f.user.ID})
+	if err != nil || summary.Funding == nil || summary.Funding.SubscriptionUSD != "4.000000000000" ||
+		summary.Funding.WalletUSD != "3.000000000000" || summary.Funding.WalletGuga != "3.000000000000" {
+		t.Fatalf("channel-adjusted split: %+v, %v", summary.Funding, err)
+	}
 	// Reconstruct both pre-upgrade cases: the normal reservation snapshot
 	// and an imported entry where only channel allocations remain.
 	var historical, imported string

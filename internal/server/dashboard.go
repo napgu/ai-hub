@@ -29,6 +29,9 @@ type usageSummary struct {
 	ErrorRate          float64 `json:"error_rate"`
 	P95TTFTMillis      int64   `json:"p95_ttft_ms"`
 	P95DurationMillis  int64   `json:"p95_duration_ms"`
+
+	// Funding covers settled charges across all pages of the current filter.
+	Funding *store.UsageFunding `json:"funding,omitempty"`
 }
 
 // scope=self narrows an authenticated owner's session to the personal
@@ -237,6 +240,7 @@ func summarizeUsage(requests []store.UsageRequest) usageSummary {
 func summaryFromStore(value store.UsageSummary) usageSummary {
 	summary := usageSummary{
 		Requests: value.RequestCount, OriginalCostUSD: value.OriginalCostUSD, ChargedUSD: value.ChargedUSD,
+		Funding:           value.Funding,
 		InputTokens:       value.InputTokens,
 		CachedInputTokens: value.CachedInputTokens, OutputTokens: value.OutputTokens,
 		CacheWriteTokens: value.CacheWriteTokens, CacheWrite5mTokens: value.CacheWrite5mTokens, CacheWrite1hTokens: value.CacheWrite1hTokens,

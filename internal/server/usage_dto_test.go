@@ -92,7 +92,13 @@ func TestUsageDTOIncludesRoutingForBothRoles(t *testing.T) {
 
 func TestUsageRequestAmountsDistinguishFreeFromUnsettled(t *testing.T) {
 	price, zero := "1.123456789012", "0.000000000000"
-	rows := []store.UsageRequest{{OriginalCostUSD: &price, ChargedUSD: &zero}, {State: "in_progress"}}
+	funding := &store.UsageFunding{
+		GroupUSD: zero, SubscriptionUSD: zero, WalletGuga: zero, WalletUSD: zero, UncoveredUSD: zero, SelfUseUSD: price,
+	}
+	rows := []store.UsageRequest{{OriginalCostUSD: &price, ChargedUSD: &zero, Funding: funding}, {State: "in_progress"}}
+	if summaryFromStore(store.UsageSummary{Funding: funding}).Funding != funding {
+		t.Fatal("usage summary omitted the funding split")
+	}
 	for _, owner := range []bool{false, true} {
 		body, err := json.Marshal(usageResponseDTO(rows, owner, nil))
 		if err != nil {
@@ -102,11 +108,20 @@ func TestUsageRequestAmountsDistinguishFreeFromUnsettled(t *testing.T) {
 		if err := json.Unmarshal(body, &decoded); err != nil {
 			t.Fatal(err)
 		}
+		split, ok := decoded[0]["funding"].(map[string]any)
+		if !ok || split["wallet_guga"] != zero || split["wallet_usd"] != zero || split["self_use_usd"] != price ||
+			split["subscription_usd"] != zero || split["group_usd"] != zero || split["uncovered_usd"] != zero ||
+			len(split) != 6 || decoded[1]["funding"] != nil {
+			t.Fatalf("owner=%v funding in JSON: %s", owner, body)
+		}
 		csvResponse := httptest.NewRecorder()
 		writeUsageCSV(csvResponse, rows, owner, nil)
 		records, err := csv.NewReader(csvResponse.Body).ReadAll()
 		if err != nil {
 			t.Fatal(err)
+		}
+		if slices.Contains(records[0], "funding") || slices.Contains(records[0], "wallet_guga") {
+			t.Fatalf("unexpected funding columns in CSV: %v", records[0])
 		}
 		for field, value := range map[string]string{"original_cost_usd": price, "charged_usd": zero} {
 			if decoded[0][field] != value || decoded[1][field] != nil {

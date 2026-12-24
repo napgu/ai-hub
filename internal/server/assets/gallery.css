@@ -13,7 +13,7 @@
   color: #fff;
   box-shadow: 0 16px 32px -14px rgb(25 32 32 / 32%), 0 3px 5px rgb(20 25 22 / 5%);
 }
-.subscription-art-card img, .subscription-art-card::before, .subscription-art-card::after {
+.subscription-art-card img {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -22,36 +22,25 @@
   z-index: -2;
   pointer-events: none;
 }
-.subscription-art-card::after {
+/* Follow the caption when a long price or allowance wraps onto extra lines. */
+.art-inscription::before {
   content: "";
-  background: linear-gradient(0deg, rgb(7 13 19 / 83%), rgb(7 13 19 / 53%) 33%, transparent 59%);
-  z-index: -1;
-}
-/* Keep the white figure legible against bright skies without dimming the landscape. */
-.subscription-art-card:has(.art-ratio)::before {
-  content: "";
-  background: radial-gradient(ellipse 60% 34% at 89% 6%, rgb(7 13 21 / 65%) 6%, rgb(7 13 21 / 47%) 48%, transparent);
-  z-index: -1;
-}
-.art-ratio {
   position: absolute;
-  inset: 5% 5.5% auto auto;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: .4cqi;
-  color: #fff;
-  white-space: nowrap;
-  text-shadow: 0 .35cqi 1.2cqi rgb(0 0 0 / 45%);
+  inset: -16cqi -8cqi -7cqi;
+  background: linear-gradient(0deg, rgb(7 13 19 / 83%), rgb(7 13 19 / 53%) calc(100% - 18cqi), transparent);
+  z-index: -1;
   pointer-events: none;
 }
-.art-ratio span { font-size: max(12px, 4.6cqi); font-weight: 650; }
-.art-ratio strong {
+.art-discount {
+  position: absolute;
+  inset: 6.5% 7.5% auto auto;
+  padding: 1.3cqi 3.4cqi;
+  border: 1px solid rgb(255 255 255 / 35%);
+  border-radius: 999px;
+  background: rgb(7 13 19 / 62%);
   color: inherit;
-  font-size: 11.5cqi;
-  font-weight: 800;
-  line-height: 1.1;
-  letter-spacing: -.045em;
+  font: 600 max(12px, 4.1cqi)/1.35 var(--serif);
+  pointer-events: none;
 }
 .art-inscription {
   position: absolute;
@@ -79,7 +68,7 @@
   font: 600 7.45cqi/1.28 var(--serif);
   letter-spacing: .025em;
 }
-.art-inscription .art-price { white-space: normal; font: 500 5.35cqi/1.3 var(--serif); }
+.art-inscription .art-price { white-space: normal; overflow: visible; overflow-wrap: anywhere; font: 500 5.35cqi/1.3 var(--serif); }
 .art-inscription .art-price small { display: inline; color: inherit; font: 400 3.8cqi/1.35 var(--serif); }
 .art-benefits {
   margin-top: 2cqi;
@@ -219,7 +208,7 @@ body[data-workspace="user"][data-page="plans"] { --content-width: 98rem; }
   overflow-wrap: anywhere;
 }
 .offer-title { color: var(--muted); text-align: center; font: 500 1.1rem/1.5 var(--serif); }
-.offer-price, .offer-comparison {
+.offer-price {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
@@ -228,10 +217,9 @@ body[data-workspace="user"][data-page="plans"] { --content-width: 98rem; }
   text-align: center;
   margin: .55rem 0;
 }
-.offer-price strong { font: 500 clamp(2rem, 4vw, 3.35rem)/1.15 var(--serif); letter-spacing: -.025em; }
+.offer-price strong { font: 500 min(8.7vw, clamp(2rem, 4vw, 3.35rem))/1.15 var(--serif); letter-spacing: -.025em; }
 .offer-price small, .offer-price del { font-size: 1rem; color: var(--muted); }
-.offer-comparison { color: var(--clay); font-weight: 600; align-items: center; }
-.offer-comparison strong { font-size: 1.18rem; }
+.offer-saving { color: var(--clay); font-weight: 600; text-align: center; }
 .offer-sheet .offer-terms {
   display: block;
   text-align: center;
@@ -280,14 +268,14 @@ body[data-workspace="user"][data-page="plans"] { --content-width: 98rem; }
   .offer-sheet { margin-top: .65rem; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .offer-price strong, .offer-comparison strong { animation: offer-in .42s cubic-bezier(.2,.78,.22,1); }
+  .offer-price strong { animation: offer-in .42s cubic-bezier(.2,.78,.22,1); }
   @keyframes offer-in { from { opacity: .2; transform: translateY(.4em); } }
 }
 @media (prefers-reduced-motion: reduce) {
   .offer-gallery *, .offer-gallery *::after, .offer-buy::after { transition: none !important; }
 }
 @media (forced-colors: active) {
-  .art-inscription, .art-ratio { background: Canvas; color: CanvasText; text-shadow: none; }
+  .art-inscription, .art-discount { background: Canvas; color: CanvasText; text-shadow: none; }
   .offer-position button::after { background: ButtonText; forced-color-adjust: none; }
   .offer-position button[aria-current=true]::after { background: Highlight; }
 }

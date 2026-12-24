@@ -34,13 +34,13 @@ async function main() {
       }
       if (request.method() === "GET") {
         if (url.pathname === "/admin/billing/settings") return send({usd_per_cny: rate, model_ids: []});
-        if (url.pathname === "/admin/billing/users") return send({users: [owner, member]});
+        if (url.pathname === "/admin/billing/users") return send({users: [{...owner, cash_balance_usd: "10.123456789012"}, {...member, cash_balance_usd: balance}]});
         if (["/admin/billing/me", "/admin/billing/users/member"].includes(url.pathname)) {
           return send({user: url.pathname.endsWith("/me") ? owner : member, cash_balance_usd: balance,
             subscriptions: [], ledger_entries: [], pagination: {offset: 0, limit: 50, has_more: false}});
         }
         if (url.pathname === "/admin/billing/plans") return send({plans: []});
-        if (url.pathname === "/admin/model-catalog") return send({models: []});
+        if (url.pathname === "/admin/model-catalog") return send({models: [{id: "gpt-example", group: "GPT"}]});
         return send({});
       }
       const data = request.postDataJSON(), id = data.operation_id;
@@ -57,7 +57,8 @@ async function main() {
     await page.goto("http://127.0.0.1:8765/manage#billing");
     await page.evaluate(async (state) => {
       bindUI(); initializeDateFilters(); renderState(state);
-      await Promise.all([loadBillingDetail(), loadBillingUsers(), loadBillingSettings()]);
+      await Promise.all([loadBillingDetail(), loadBillingUsers(), loadBillingSettings(),
+        loadFormModelPicker("billing-batch-models", "manageable", null, {families: true})]);
       setConnection("已连接", "ok");
     }, session);
     const select = async (user) => {
@@ -78,11 +79,21 @@ async function main() {
     await page.locator("summary", {hasText: "为所选用户充值"}).click();
     await page.locator("summary", {hasText: "调整所选用户余额"}).click();
     const mode = recharge.locator('[name="recharge_mode"]');
-    assert.equal(await mode.inputValue(), "guga");
+    const prefix = (input) => input.evaluate((node) => getComputedStyle(node.parentElement, "::before").content);
+    assert.equal(await mode.inputValue(), "cny");
+    assert.equal(await mode.locator("option:checked").textContent(), "按实际收款折算");
+    assert.equal(await prefix(recharge.locator('[name="cny_amount"]')), '"¥"');
+    await fill(recharge, "cny_amount", "20");
+    assert.ok(await recharge.locator('[type="submit"]').isDisabled(), "a missing rate blocks CNY credits");
+    await mode.selectOption("guga");
+    assert.equal(await mode.locator("option:checked").textContent(), "管理员发放咕嘎币");
+    assert.equal(await recharge.locator('[name="cny_amount"]').inputValue(), "");
     await fill(recharge, "guga_amount", "20");
     assert.ok(await recharge.locator('[type="submit"]').isEnabled());
     assert.ok(await recharge.locator('[name="cny_amount"]').isDisabled());
-    assert.match(await recharge.locator(".billing-cash-preview").textContent(), /直接发放 · 预计到账 Guga\u00a020\.00/);
+    assert.match(await recharge.locator(".billing-cash-preview").textContent(), /管理员发放咕嘎币 · 预计到账 Guga\u00a020\.00/);
+    assert.doesNotMatch(await recharge.locator(".billing-cash-preview").textContent(), /实收|¥|US\$/);
+    assert.equal(await recharge.locator('[type="submit"]').textContent(), "确认发放");
     await snapshot(recharge, "recharge-direct-desktop");
     await mode.selectOption("cny");
     assert.equal(await recharge.locator('[name="guga_amount"]').inputValue(), "");
@@ -98,20 +109,29 @@ async function main() {
     assert.match(await recharge.locator(".billing-cash-preview").textContent(), /实收 ¥20\.00.*预计到账 Guga\u00a040\.00/);
     assert.match(await recharge.locator(".billing-cash-preview").textContent(), /预计余额 Guga\u00a050\.123456789012/);
     await snapshot(recharge, "recharge-converted-desktop");
+    await page.locator("summary", {hasText: "充值比例"}).click();
+    const rateForm = page.locator("#billing-rate-form");
+    assert.match(await rateForm.locator("#billing-current-rate").textContent(), /¥1\.00 可充 Guga\u00a02\.00/);
+    assert.match(await rateForm.locator("#billing-rate-deduction").textContent(), /Guga\u00a01\.00 可抵扣 US\$1\.00/);
+    await snapshot(rateForm, "recharge-settings-desktop");
+    await page.setViewportSize({width: 390, height: 844});
+    await snapshot(recharge, "recharge-converted-mobile");
+    await page.setViewportSize({width: 1440, height: 1024});
+    await mode.selectOption("guga");
     await select(member);
     for (const form of [recharge, adjust]) {
       assert.ok(await form.locator("input").evaluateAll((inputs) => inputs.every((input) => !input.value)));
       assert.ok(await form.locator('[type="submit"]').isDisabled());
       assert.match(await form.locator(".billing-cash-preview").innerText(), /陈同学（chen）/);
     }
-    assert.equal(await mode.inputValue(), "guga");
-    await mode.selectOption("cny");
+    assert.equal(await mode.inputValue(), "cny");
     await fill(recharge, "cny_amount", "100");
     rate = "0.2";
     await recharge.getByRole("button", {name: "确认充值"}).click();
     await recharge.getByText(/充值比例已变化/).waitFor();
     assert.equal(writes.length, 0);
     assert.match(await recharge.locator(".billing-cash-preview").textContent(), /预计余额 Guga\u00a030\.123456789012/);
+    assert.match(await rateForm.locator("#billing-rate-deduction").textContent(), /Guga\u00a01\.00 可抵扣 US\$1\.00/);
     await snapshot(recharge, "recharge-rate-desktop");
 
     for (const [form, kind] of [[recharge, "recharges"], [adjust, "adjustments"]]) {
@@ -156,6 +176,13 @@ async function main() {
     const beforeBatch = writes.length;
     await page.locator("#billing-batch-title").click();
     const batch = page.locator("#billing-batch-panel");
+    const form = batch.locator("#billing-batch-recharge-form");
+    const batchMode = form.locator('[name="recharge_mode"]');
+    assert.equal(await batchMode.inputValue(), "cny");
+    assert.equal(await prefix(form.locator('[name="cny_amount"]')), '"¥"');
+    const subscription = batch.locator("#billing-batch-subscription-form");
+    assert.equal(await prefix(subscription.locator('[name="quota_usd"]')), '"US$"');
+    assert.equal(await subscription.locator(".guga-input").count(), 0);
     for (const [name, width] of [["mobile", 390], ["desktop", 1440]]) {
       await page.setViewportSize({width, height: 970});
       await batch.locator("#billing-batch-search").fill("");
@@ -166,22 +193,32 @@ async function main() {
       await batch.locator("#billing-batch-selected summary").click();
       assert.match(await batch.locator("#billing-batch-selected-users").textContent(), /林同学（lin）.*已隐藏/);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-      await batch.screenshot({path: path.join(screenshots, `billing-batch-selection-${name}.png`), style: "#notice { visibility: hidden; }"});
-      const form = batch.locator("#billing-batch-recharge-form");
-      const converted = name === "desktop";
-      if (converted) {
-        await form.locator('[name="recharge_mode"]').selectOption("cny");
-        assert.equal(await form.locator('[name="guga_amount"]').inputValue(), "");
+      await batch.screenshot({path: path.join(screenshots, `billing-batch-selection-${name}.png`), style: "#notice, .workspace-header { visibility: hidden; }"});
+      const converted = name === "mobile";
+      if (!converted) {
+        await batchMode.selectOption("guga");
+        assert.equal(await form.locator('[name="cny_amount"]').inputValue(), "");
+        assert.ok(await form.locator('[name="cny_amount"]').isDisabled());
       }
       await fill(form, converted ? "cny_amount" : "guga_amount", "16.25");
       await form.locator('button[type="submit"]').click();
       await batch.locator("#billing-batch-result").waitFor();
       assert.match(await batch.locator("#billing-batch-summary").textContent(), converted
         ? /2 位用户.*隐藏的 1 人[\s\S]*合计 ¥32\.50.*每人预计到账 Guga\u00a04\.0625，合计 Guga\u00a08\.125/
-        : /2 位用户.*隐藏的 1 人[\s\S]*直接发放.*每人预计到账 Guga\u00a016\.25，合计 Guga\u00a032\.50/);
+        : /2 位用户.*隐藏的 1 人[\s\S]*管理员发放咕嘎币，不记录人民币收款.*每人预计到账 Guga\u00a016\.25，合计 Guga\u00a032\.50/);
+      await batch.locator("#billing-batch-result").screenshot({path: path.join(screenshots, `billing-batch-preview-${name}.png`)});
       assert.equal(await batch.locator("#billing-batch-result-rows tr").count(), 2);
       assert.match(await batch.locator("#billing-batch-result-rows tr", {hasText: "林同学"}).innerText(), /预览时已隐藏/);
       assert.ok(await batch.locator("#billing-batch-clear-hidden").isDisabled());
+      await batch.locator("#billing-batch-reset").click();
+      await subscription.locator('[name="name"]').fill("日订阅");
+      await fill(subscription, "quota_usd", "25");
+      await subscription.locator(".model-picker-toolbar input[type=checkbox]").check();
+      await subscription.locator('button[type="submit"]').click();
+      await batch.locator("#billing-batch-result").waitFor();
+      assert.match(await batch.locator("#billing-batch-summary").textContent(), /每人每周期额度 US\$25\.00/);
+      assert.equal(await batch.locator("#billing-batch-summary .guga-amount").count(), 0);
+      await batch.locator("#billing-batch-result").screenshot({path: path.join(screenshots, `billing-batch-subscription-${name}.png`)});
       await batch.locator("#billing-batch-reset").click();
       await batch.locator("#billing-batch-clear-hidden").click();
       assert.match(await batch.locator("#billing-batch-selected-count").innerText(), /已选 1 人.*隐藏 0 人/);

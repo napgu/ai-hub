@@ -163,7 +163,7 @@ async function main() {
     await page.evaluate(async (value) => { bindUI(); initializeDateFilters(); renderState(value); await loadGroups(); }, initialState);
     assert.match(await page.locator("#group-detail-period").textContent(), /第 2\/3 期 · 生效中.*最终到期：/);
     assert.match(await page.locator("#group-list").textContent(), /研发历史团队.*已到期.*第 1\/1 期/);
-    assert.match(await page.locator("#group-member-list").textContent(), /本期群组已用 Guga\u00a012\.50.*上限剩余 Guga\u00a087\.50/);
+    assert.match(await page.locator("#group-member-list").textContent(), /本期群组已用 US\$12\.50.*上限剩余 US\$87\.50/);
     await page.getByLabel("选择用户 alice", {exact: true}).check();
     await page.locator("#group-member-search").fill("bob");
     await page.getByLabel("选择用户 bob", {exact: true}).check();
@@ -218,7 +218,7 @@ async function main() {
     assert.equal(groups[0].current_period_number, 2);
     assert.equal(groups[0].period_ends_at, "2026-10-02T08:00:00Z");
     await page.waitForFunction(() => managedGroup?.id === "design" && managedGroup.member_limit_usd === "50");
-    assert.match(await page.locator("#group-member-list").textContent(), /本期群组已用 Guga\u00a012\.50.*上限剩余 Guga\u00a037\.50/);
+    assert.match(await page.locator("#group-member-list").textContent(), /本期群组已用 US\$12\.50.*上限剩余 US\$37\.50/);
     assert.match(await page.locator("#group-detail-period").textContent(), /第 2\/5 期/);
 
     await page.locator("#group-edit").click();
@@ -231,7 +231,7 @@ async function main() {
     assert.equal(writes.at(-1).body.custom_days, 14);
     assert.equal(writes.at(-1).body.member_limit_usd, null);
     await page.waitForFunction(() => managedGroup?.period === "custom" && managedGroup.member_limit_usd === null);
-    assert.match(await page.locator("#group-member-list").textContent(), /本期群组已用 Guga\u00a00\.00.*上限剩余 不限/);
+    assert.match(await page.locator("#group-member-list").textContent(), /本期群组已用 US\$0\.00.*上限剩余 不限/);
 
     failCreateOnce = true;
     await page.locator("#group-create").click();
@@ -289,12 +289,12 @@ async function main() {
 
     await page.setViewportSize({width: 1440, height: 1080});
     await page.locator("#group-edit").click();
-    assert.equal(await page.getByLabel("单个成员周期用量上限（咕嘎币）").inputValue(), "100");
+    assert.equal(await page.getByLabel("单个成员周期用量上限（USD）").inputValue(), "100");
     assert.equal(await page.getByLabel("总周期数（0 表示无限期）").inputValue(), "5");
     await page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== "running" || animation.effect?.getTiming().iterations === Infinity), null, {timeout: 2000}).catch(() => {});
     await page.screenshot({path: path.join(screenshots, "groups-form-desktop.png")});
     await page.setViewportSize({width: 390, height: 844});
-    assert.equal(await page.getByLabel("单个成员周期用量上限（咕嘎币）").isVisible(), true);
+    assert.equal(await page.getByLabel("单个成员周期用量上限（USD）").isVisible(), true);
     assert.equal(await page.getByLabel("总周期数（0 表示无限期）").isVisible(), true);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== "running" || animation.effect?.getTiming().iterations === Infinity), null, {timeout: 2000}).catch(() => {});
@@ -417,12 +417,12 @@ async function main() {
           {entry_type: "cash_adjustment", amount_usd: "10", group_charged_usd: null, personal_charged_usd: null},
         ]});
     });
-    assert.match(await page.locator("#billing-group").textContent(), /本用户本期群组已用Guga\u00a095\.00.*本用户本期上限剩余Guga\u00a05\.00/);
+    assert.match(await page.locator("#billing-group").textContent(), /本用户本期群组已用US\$95\.00.*本用户本期上限剩余US\$5\.00/);
     assert.match(await page.locator("#billing-group").textContent(), /第 1\/5 期.*最终到期：/);
     assert.match(await page.locator(".billing-order-card").textContent(), /群组 → 个人来源优先级/);
     await page.locator("#billing-ledger-rows .record-details > summary").first().click();
-    assert.match(await page.locator("#billing-ledger-rows tr").first().textContent(), /群组支付：Guga\u00a05\.00.*个人支付：Guga\u00a013\.00.*未覆盖：Guga\u00a02\.00/);
-    assert.match(await page.locator("#billing-ledger-rows tr").nth(1).textContent(), /个人支付：Guga\u00a00\.00/);
+    assert.match(await page.locator("#billing-ledger-rows tr").first().textContent(), /群组支付：US\$5\.00.*个人支付：US\$13\.00.*未覆盖：US\$2\.00/);
+    assert.match(await page.locator("#billing-ledger-rows tr").nth(1).textContent(), /个人支付：US\$0\.00/);
     assert.doesNotMatch(await page.locator("#billing-ledger-rows tr").nth(2).textContent(), /群组支付|个人支付/);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await page.screenshot({path: path.join(screenshots, "groups-billing-mobile.png"), fullPage: true});

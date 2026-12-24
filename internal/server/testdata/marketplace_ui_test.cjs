@@ -204,9 +204,10 @@ test("sellers see sold subscriptions like the buyer, with used-up ones archived"
   assert.match(text, /买家 #1/);
   assert.match(text, /使用中/);
   assert.match(text, /本周期剩余额度/);
-  assert.match(text, /Guga\u00a05\.00/);
+  assert.match(text, /US\$5\.00/);
+  assert.doesNotMatch(text, /Guga/);
   assert.match(text, /第 1 \/ 3 期/);
-  assert.match(text, /累计消耗 Guga\u00a05\.00 · 3 次请求/);
+  assert.match(text, /累计消耗 US\$5\.00 · 3 次请求/);
   assert.match(text, /gpt-test/);
   assert.match(text, /主号/);
   assert.equal(ui.node("my-sold-archive").classList.contains("hidden"), false);

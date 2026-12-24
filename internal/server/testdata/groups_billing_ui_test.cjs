@@ -206,9 +206,9 @@ test("personal group summary uses the selected user's independent counters", () 
   const ui = dashboard();
   ui.run(`renderBillingGroup(${JSON.stringify({...ui.group, members: [{display_name: "其他成员秘密", used_usd: "77"}]})}, {group_member_used_usd: "95", group_member_remaining_usd: "5"})`);
   const text = ui.node("billing-group").textContent;
-  assert.match(text, /群组已用Guga\u00a0400/);
-  assert.match(text, /本用户本期群组已用Guga\u00a095/);
-  assert.match(text, /本用户本期上限剩余Guga\u00a05/);
+  assert.match(text, /群组已用US\$400/);
+  assert.match(text, /本用户本期群组已用US\$95/);
+  assert.match(text, /本用户本期上限剩余US\$5/);
   assert.doesNotMatch(text, /其他成员秘密/);
   assert.match(text, /群组优先支付/);
   ui.run(`renderBillingGroup(${JSON.stringify({...ui.group, member_limit_usd: null})}, {group_member_used_usd: "95", group_member_remaining_usd: null})`);
@@ -224,8 +224,8 @@ test("group members show their own group payment and cap remaining", () => {
   ui.run(`managedGroup = ${JSON.stringify({...ui.group, members: [{user_id: "alice", used_usd: "95", remaining_usd: "5"}, {user_id: "bob", used_usd: "2", remaining_usd: "98"}]})};
     groupUsers = [{id: "alice", username: "alice", group_id: "group"}, {id: "bob", username: "bob", group_id: "group"}]; renderGroupMembers();`);
   const rows = ui.node("group-member-list").children;
-  assert.match(rows[0].textContent, /本期群组已用 Guga\u00a095.*上限剩余 Guga\u00a05/);
-  assert.match(rows[1].textContent, /本期群组已用 Guga\u00a02.*上限剩余 Guga\u00a098/);
+  assert.match(rows[0].textContent, /本期群组已用 US\$95.*上限剩余 US\$5/);
+  assert.match(rows[1].textContent, /本期群组已用 US\$2.*上限剩余 US\$98/);
 });
 
 test("usage ledger displays group and personal splits including zero funding", () => {
@@ -236,8 +236,8 @@ test("usage ledger displays group and personal splits including zero funding", (
     {entry_type: "cash_adjustment", amount_usd: "10", group_charged_usd: null, personal_charged_usd: null}
   ]})`);
   const rows = ui.node("billing-ledger-rows").children;
-  assert.match(rows[0].textContent, /计费成本：Guga\u00a020.*群组支付：Guga\u00a05.*个人支付：Guga\u00a013.*未覆盖：Guga\u00a02/);
-  assert.match(rows[1].textContent, /群组支付：Guga\u00a020.*个人支付：Guga\u00a00/);
+  assert.match(rows[0].textContent, /计费成本：US\$20.*群组支付：US\$5.*个人支付：US\$13.*未覆盖：US\$2/);
+  assert.match(rows[1].textContent, /群组支付：US\$20.*个人支付：US\$0/);
   assert.doesNotMatch(rows[2].textContent, /群组支付|个人支付/);
 });
 
@@ -425,10 +425,42 @@ test("ledger distinguishes direct credits, CNY receipts and actual signed Guga d
     {entry_type: "usage_charge", amount_usd: "7", actual_cost_usd: "7", charged_usd: "6", uncovered_usd: "1"}
   ]})`);
   const rows = ui.node("billing-ledger-rows").children;
-  assert.match(rows[0].textContent, /咕嘎币余额：Guga\u00a018\.00.*咕嘎币直充/);
+  assert.match(rows[0].textContent, /咕嘎币余额：Guga\u00a018\.00.*管理员发放咕嘎币/);
   assert.doesNotMatch(rows[0].textContent, /¥|实收/);
   assert.match(rows[1].textContent, /实收 ¥20\.00 · ¥1\.00 = Guga\u00a02\.00/);
   const amounts = Array.from(rows, row => row.children[2].children[0].textContent);
-  assert.deepEqual(amounts, ["+20", "+40", "-8", "+5", "-4", "0", "-6"].map(value =>
-    value.replace(/^(\D?)(\d+)$/, "$1Guga\u00a0$2.00")));
+  assert.deepEqual(amounts, [
+    "+Guga\u00a020.00", "+Guga\u00a040.00", "-Guga\u00a08.00", "+Guga\u00a05.00", "-Guga\u00a04.00", "US$0.00", "US$6.00",
+  ]);
+});
+
+test("API fees are USD, and only the wallet share reduces Guga even with a marked-up channel", () => {
+  const ui = dashboard();
+  ui.run(`renderBillingLedger({ledger_entries: [
+    {entry_type:"usage_charge", original_cost_usd:"2.50", charged_usd:"7", cash_delta_usd:"-3", balance_after_usd:"73",
+      funding:{subscription_usd:"4", wallet_guga:"3", wallet_usd:"3", group_usd:"0"}},
+    {entry_type:"usage_charge", charged_usd:"5", funding:{subscription_usd:"5", wallet_guga:"0", wallet_usd:"0"}},
+    {entry_type:"usage_charge", charged_usd:"5", funding:{subscription_usd:"0", wallet_guga:"5", wallet_usd:"5"}},
+    {entry_type:"subscription_set", amount_usd:"100"},
+    {entry_type:"recharge_rate", amount_usd:"0", usd_per_cny_snapshot:"2"},
+    {entry_type:"usage_charge", amount_usd:"12", personal_charged_usd:"7"},
+    {summary:{charged_usd:"7", subscription_usd:"4", cash_usd:"3", group_usd:"0", requests:1}},
+    {summary:{charged_usd:"7", subscription_usd:"0", cash_usd:"0", group_usd:"0", requests:1}},
+    {entry_type:"subscription_preferences", amount_usd:"0"},
+    {entry_type:"cash_preferences", amount_usd:"0"}
+  ]})`);
+  const rows = ui.node("billing-ledger-rows").children;
+  const amount = index => rows[index].children[2].textContent;
+  assert.match(amount(0), /^US\$7\.00.*咕嘎币余额：Guga\u00a073\.00.*原价：US\$2\.50.*订阅消耗 US\$4\.00.*余额扣款 Guga\u00a03\.00（抵扣 US\$3\.00）/);
+  assert.equal(amount(1), "US$5.00订阅消耗 US$5.00余额扣款 Guga\u00a00.00");
+  assert.equal(amount(2), "US$5.00余额扣款 Guga\u00a05.00（抵扣 US$5.00）");
+  assert.equal(amount(3), "US$100.00");
+  assert.equal(amount(4), "—");
+  assert.equal(amount(5), "—个人支付：US$7.00");
+  assert.match(amount(6), /实际扣费 US\$7\.00订阅消耗 US\$4\.00余额扣款 Guga\u00a03\.00（抵扣 US\$3\.00）/);
+  assert.equal(amount(7), "实际扣费 US$7.00");
+  assert.equal(amount(8), "—");
+  assert.equal(amount(9), "—");
+  assert.match(rows[8].textContent, /订阅扣费偏好调整/);
+  assert.match(rows[9].textContent, /余额扣费偏好调整/);
 });

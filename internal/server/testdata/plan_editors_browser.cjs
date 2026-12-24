@@ -157,7 +157,9 @@ async function exercise(browser, seller) {
     const preview = page.locator("#plan-cover-preview");
     assert.equal(await preview.locator("img").getAttribute("src"), "/static/covers/4.webp");
     assert.match(await preview.textContent(), /星河月度订阅[\s\S]*Guga\u00a016\.00/);
-    assert.equal(await preview.locator(".art-ratio strong").innerText(), "20%");
+    assert.equal(await preview.locator(".art-benefits span").innerText(), "每期额度 US$80.00");
+    assert.equal(await dialog.locator('.guga-input [name="price_usd"]').count(), 1);
+    assert.equal(await dialog.locator('.usd-input [name="allowance_usd"]').count(), 1);
     await dialog.evaluate(node => { node.scrollTop = 0; });
     await dialog.locator("img").evaluateAll(images => Promise.all(images.map(image => image.decode())));
     for (const width of [1320, 390, 320]) {

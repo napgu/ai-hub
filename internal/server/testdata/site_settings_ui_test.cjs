@@ -167,7 +167,7 @@ test("member recharge rates refresh from the signed-in site card only, without a
   }});
   const text = () => page.node("billing-recharge-rate").textContent;
   await page.run('billingSettings = {usd_per_cny: "88"}; loadSiteContent()');
-  assert.match(text(), /¥1\.00 可充 Guga\u00a02\.000000000001/);
+  assert.match(text(), /实付 ¥1\.00 · 预计到账 Guga\u00a02\.000000000001/);
   rate = "offline";
   await assert.rejects(page.run("loadSiteContent()"), /offline/);
   assert.match(text(), /请联系管理员确认到账数量/);
@@ -177,7 +177,7 @@ test("member recharge rates refresh from the signed-in site card only, without a
   }
   rate = "3.000000000000";
   await page.run("loadSiteContent()");
-  assert.match(text(), /¥1\.00 可充 Guga\u00a03\.00/);
+  assert.match(text(), /实付 ¥1\.00 · 预计到账 Guga\u00a03\.00/);
   assert.ok(page.calls.every(({url}) => url === "/admin/site"));
 });
 

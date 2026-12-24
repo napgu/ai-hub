@@ -11,8 +11,9 @@ import (
 // usageRequestDTO is an explicit allowlist. Adding a store field never exposes
 // upstream credentials or other internal metadata to a personal usage response.
 type usageRequestDTO struct {
-	OriginalCostUSD         *string `json:"original_cost_usd"`
-	ChargedUSD              *string `json:"charged_usd"`
+	OriginalCostUSD         *string             `json:"original_cost_usd"`
+	ChargedUSD              *string             `json:"charged_usd"`
+	Funding                 *store.UsageFunding `json:"funding,omitempty"`
 	ID                      int64
 	RequestID               string
 	UserID                  string
@@ -73,6 +74,7 @@ func personalUsageDTO(row store.UsageRequest) usageRequestDTO {
 	return usageRequestDTO{
 		OriginalCostUSD:         row.OriginalCostUSD,
 		ChargedUSD:              row.ChargedUSD,
+		Funding:                 row.Funding,
 		ID:                      row.ID,
 		RequestID:               row.RequestID,
 		UserID:                  row.UserID,
