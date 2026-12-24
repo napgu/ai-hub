@@ -7485,7 +7485,7 @@ function renderBillingPlans() {
         element("h4", {text: plan.name}),
         cover ? element("span", {className: "status-badge", text: `Lv.${cover} · ${planCoverNames[cover]}`}) : null,
         saving ? element("span", {className: "status-badge", text: `按额度省 ${saving.percent}%`,
-          attributes: {title: "按用满每期额度估算，实际价值随模型及渠道倍率而变。"}}) : null,
+          attributes: {title: `用满每期额度时，${subscriptionComparisonBasis}。实际消耗受模型及渠道倍率影响。`}}) : null,
         seller ? element("span", {className: "status-badge", text: "成员套餐", dataset: {status: "pending"}}) : null,
         discounted ? element("span", {className: "status-badge", text: `官方 ${zhe}`, dataset: {status: "discount"}}) : null,
         owner ? element("span", {className: "status-badge", text: plan.active ? "已上架" : "已下架", dataset: {status: plan.active ? "active" : "disabled"}}) : null,
@@ -8384,7 +8384,7 @@ function updateBillingPurchaseSummary() {
     const estimate = subscriptionSavings(plan, total, value);
     if (estimate) nodes.push(element("p", {className: "purchase-estimate"},
       element("strong", {text: `按额度省 ${estimate.percent}% · 约 ${estimate.savedCNY}`}),
-      element("small", {text: "按用满本次购买额度估算，1 美元折合 7 元。实际消耗受模型及渠道倍率影响。"})));
+      element("small", {text: `用满本次购买额度时，${subscriptionComparisonBasis}。实际消耗受模型及渠道倍率影响。`})));
     if (discount) {
       nodes.splice(1, 0, element("p", {className: "billing-purchase-discount"},
         element("span", {text: "原价"}),
