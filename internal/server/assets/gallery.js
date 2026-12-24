@@ -1,18 +1,7 @@
 "use strict";
 
-// A balance dollar costs ¥1 to recharge. Only the allowance is valued at
-// ¥7 per dollar. These comparison figures never enter a server quote.
-const allowanceYuanPerUSD = 7n;
-const subscriptionComparisonBasis = `按 ¥1 充值 US$1 余额、US$1 额度折合 ¥${allowanceYuanPerUSD} 估算`;
-
 function subscriptionArt(level) {
   return Number.isInteger(level) && level >= 1 && level <= 6 ? `/static/covers/${level}.webp` : "";
-}
-
-function galleryYuan(numerator, denominator = decimalOne) {
-  const cents = (numerator * 100n + denominator / 2n) / denominator;
-  if (numerator > 0n && cents === 0n) return "<¥0.01";
-  return `¥${(cents / 100n).toLocaleString("en-US")}.${String(cents % 100n).padStart(2, "0")}`;
 }
 
 function subscriptionQuote(plan) {
@@ -21,61 +10,55 @@ function subscriptionQuote(plan) {
   catch (_) { return null; } // Invalid discounts must not hide other offers.
 }
 
-function subscriptionSavings(plan, unit = subscriptionQuote(plan)?.unit, allowance = plan.allowance_usd) {
-  const costCNY = decimalUnits(unit), allowanceUSD = decimalUnits(allowance);
-  if (!(costCNY > 0n && allowanceUSD > 0n)) return null;
-  const valueCNY = allowanceUSD * allowanceYuanPerUSD;
-  const difference = valueCNY - costCNY;
-  if (difference <= 0n) return null;
-  // Rounding must never imply that a paid plan is free.
-  const rounded = (difference * 100n + valueCNY / 2n) / valueCNY;
-  const percent = rounded === 100n ? ">99" : rounded === 0n ? "<1" : String(rounded);
-  return {
-    percent, savedCNY: galleryYuan(difference),
-    valueCNY: galleryYuan(valueCNY),
-    unitCNY: galleryYuan(costCNY, allowanceUSD),
-  };
+// Compare amounts in Guga over the same periods and copies. Only the ratio is
+// rounded. The difference is restricted subscription quota, never a cash rebate.
+function subscriptionComparison(paid, allowance) {
+  const cost = decimalUnits(paid), quota = decimalUnits(allowance);
+  if (!(cost > 0n && quota > cost)) return null;
+  const rounded = (cost * 100n + quota / 2n) / quota;
+  const share = rounded === 0n ? "<1%" : rounded === 100n ? ">99%"
+    : `${rounded * quota === cost * 100n ? "" : "≈"}${rounded}%`;
+  return {share, difference: decimalString(quota - cost)};
 }
 
 function subscriptionCard(plan) {
   const level = plan.cover_level;
   const quote = subscriptionQuote(plan);
-  const saving = subscriptionSavings(plan, quote?.unit);
+  const comparison = subscriptionComparison(quote?.unit, plan.allowance_usd);
   const custom = Boolean(plan.amount_tiers?.length);
   const period = billingPeriodDays(plan);
-  const price = custom ? "自选金额" : quote ? formatUSD(quote.unit) : "—";
+  const price = custom ? "自选金额" : formatGuga(quote?.unit);
   const sold = planSoldOut(plan);
   return element("article", {className: "subscription-art-card"},
     element("img", {attributes: {src: subscriptionArt(level), draggable: "false", alt: ""}}),
-    saving && !sold ? element("div", {className: "art-saving"},
-      element("span", {text: "省"}),
-      element("strong", {text: `${saving.percent}%`})) : null,
+    comparison && !sold ? element("div", {className: "art-ratio"},
+      element("span", {text: "实付占额度"}),
+      element("strong", {text: comparison.share})) : null,
     element("div", {className: "art-inscription"},
       element("span", {className: "art-volume", text: `卷 0${level}   /   ${planCoverNames[level]}`}),
       element("strong", {className: "art-name", text: plan.name || "官方订阅"}),
-      element("span", {className: "art-price", text: price},
+      element("span", {className: "art-price", moneyText: price},
         element("small", {text: period ? ` / ${period} 天` : " / 期"})),
       element("div", {className: "art-benefits"},
-        element("span", {text: custom ? "按金额分档计算额度" : `每期额度 ${formatUSD(plan.allowance_usd)}`}),
+        element("span", {moneyText: custom ? "按金额分档计算额度" : `每期额度 ${formatGuga(plan.allowance_usd)}`}),
         sold ? element("strong", {text: "已售罄"}) : null)));
 }
 
 function galleryDetails(plan) {
   const quote = subscriptionQuote(plan);
-  const saving = subscriptionSavings(plan, quote?.unit);
+  const comparison = subscriptionComparison(quote?.unit, plan.allowance_usd);
   const custom = Boolean(plan.amount_tiers?.length);
   const sold = planSoldOut(plan);
   const limit = planPurchaseLimitText(plan);
   const heading = element("div", {className: "offer-price"},
-    element("strong", {text: custom ? "自选金额" : formatUSD(quote?.unit)}),
+    element("strong", {moneyText: custom ? "自选金额" : formatGuga(quote?.unit)}),
     element("small", {text: ` / ${billingPeriodDays(plan)} 天`}),
-    quote?.discount ? element("del", {text: formatUSD(quote.list)}) : null);
+    quote?.discount ? element("del", {moneyText: formatGuga(quote.list)}) : null);
   const facts = element("dl", {className: "offer-facts"});
   function row(label, value) {
-    facts.append(element("div", {}, element("dt", {text: label}), element("dd", {text: value})));
+    facts.append(element("div", {}, element("dt", {text: label}), element("dd", {moneyText: value})));
   }
-  if (!custom) row("每期额度", formatUSD(plan.allowance_usd));
-  if (saving) row("额度面值约合", saving.valueCNY);
+  if (!custom) row("每期可用额度", formatGuga(plan.allowance_usd));
   row("购买周期", billingPlanSinglePeriod(plan) ? "每份 1 期" : `${plan.min_period_count || 1} 期起购，单次最多 99 期`);
   if (limit) row("限购", limit);
   const action = element("button", {type: "button", className: "offer-buy",
@@ -86,20 +69,17 @@ function galleryDetails(plan) {
   return element("div", {className: "offer-sheet"},
     element("h3", {className: "offer-title", text: plan.name}),
     heading,
-    saving ? element("div", {className: "offer-saving"},
-      element("span", {text: "用满额度预计省"}),
-      element("strong", {text: `${saving.percent}%`}),
-      element("span", {text: `约 ${saving.savedCNY}`})) : null,
-    saving ? element("p", {className: "offer-comparison",
-      text: `每 US$1 额度约 ${saving.unitCNY} · ${subscriptionComparisonBasis}`}) : null,
+    comparison ? element("div", {className: "offer-comparison"},
+      element("span", {text: "每期额度比实付多"}),
+      element("strong", {moneyText: formatGuga(comparison.difference)})) : null,
     plan.description ? element("p", {className: "offer-description", text: plan.description}) : null,
     facts,
-    custom ? element("p", {text: billingAmountTierText(plan)}) : null,
+    custom ? element("p", {moneyText: billingAmountTierText(plan)}) : null,
     custom && activeOfficialDiscount() && billingPlanOfficial(plan) ?
       element("p", {text: `官方 ${discountZheText(activeOfficialDiscount().ratio)}，按填写金额计算额度。`}) : null,
     billingPlanCoverage(plan),
     action,
-    element("small", {className: "offer-terms", text: "现金余额扣款 · 每份独立订阅 · 周期额度不结转"}));
+    element("small", {className: "offer-terms", text: "从咕嘎币余额扣款。每份订阅独立生效，额度仅限适用模型，当期未用完的额度不结转。"}));
 }
 
 // Rotate a small window of real cards. No cloned buttons, timers or global

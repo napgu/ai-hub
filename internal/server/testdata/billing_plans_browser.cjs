@@ -93,7 +93,7 @@ async function main() {
           const plan = plans.find((plan) => plan.id === body.plan_id) || plans[0];
           let issued;
           if (body.plan_id) {
-            // This fixture buys two copies of the 10-day plan at $20 per period.
+            // This fixture buys two copies of the 10-day plan at Guga 20 per period.
             issued = Array.from({length: body.quantity}, (_, index) => ({
               ...subscriptions[0], id: `bought-${committed.size}-${index}`, name: plan.name, plan,
               period_days: plan.period_days, period_count: body.period_count, quota_usd: "40", remaining_usd: "40",
@@ -139,6 +139,7 @@ async function main() {
     await page.waitForSelector('[data-section="plans"]:visible');
     await page.locator("#plan-filter-drawer > summary").click();
     await page.waitForSelector("#billing-plan-filters:visible");
+    assert.equal(await page.locator("#billing-plan-filters .guga-input input").count(), 4);
     assert.equal(await page.locator("#billing-plans .billing-plan-card").count(), 2);
     assert.equal(await page.locator("#billing-plans [data-billing-plan-order]").count(), 4);
     assert.equal(await page.locator("#billing-plans [data-billing-buy]").count(), 0);
@@ -195,7 +196,7 @@ async function main() {
     assert.equal(await quoteRates.locator("summary").isVisible(), true);
     assert.equal(await quoteRates.locator("dl").isVisible(), false);
     assert.match(await page.locator("#billing-purchase-summary").textContent(), /追加权益生效.*2099/);
-    assert.match(await page.locator("#billing-purchase-summary").textContent(), /每期额度：US\$100.*保留本周期和剩余额度/);
+    assert.match(await page.locator("#billing-purchase-summary").textContent(), /每期可用额度：Guga\u00a0100.*保留本周期和剩余额度/);
     await snapshot("renewal-entitlements-desktop");
     loseResponse = true;
     await page.locator('#billing-purchase-form [name="confirmed"]').check(); await page.locator("#billing-purchase-submit").click(); await settled();
@@ -236,7 +237,8 @@ async function main() {
     assert.equal(subscriptions[0].remaining_usd, "61.25");
     const receipt = page.locator('[data-subscription-id="sub-one"] .renewal-receipt');
     await receipt.waitFor();
-    assert.match(await receipt.innerText(), /已购月卡.*续费成功.*已扣款 US\$20\.000000000001.*现金余额 US\$8\.00.*新到期时间：2099\/05\/05/);
+    assert.equal(await receipt.locator(".guga-mark").count(), 2);
+    assert.match(await receipt.textContent(), /已购月卡.*续费成功.*已扣款 Guga\u00a020\.000000000001.*咕嘎币余额 Guga\u00a08\.00.*新到期时间：2099\/05\/05/);
     assert.equal(await page.locator(".renewal-receipt:visible").count(), 1);
     assert.equal(await page.locator("#page-title").innerText(), "账务管理");
     await snapshot("renewal-receipt-desktop");
@@ -246,6 +248,8 @@ async function main() {
     assert.equal(await page.locator("#billing-plans [data-billing-plan-edit]").count(), 0);
     await page.locator('[data-billing-buy="plan-custom"]').click();
     const purchase = page.locator("#billing-purchase-form");
+    assert.equal(await purchase.locator('.guga-input [name="amount_usd"]').isVisible(), true);
+    assert.equal(await purchase.locator("#billing-purchase-rules .guga-mark").count(), 2);
     assert.equal(await quoteRates.locator("dl").isVisible(), false);
     await quoteRates.locator("summary").click();
     await purchase.locator('[name="quantity"]').fill("2");
@@ -254,19 +258,23 @@ async function main() {
     assert.equal(await quoteRates.locator("dl").isVisible(), true);
     await quoteRates.locator("summary").click();
     const preview = purchase.locator(".purchase-balance");
+    assert.equal(await preview.locator(".balance-shortfall .guga-mark").count(), 1);
     assert.match(await preview.textContent(), /余额不足，还差/);
     await purchase.locator('[name="confirmed"]').check();
     await preview.getByRole("button", {name: "更新余额"}).click();
     await settled();
     assert.equal(await purchase.locator('[name="confirmed"]').isChecked(), false);
     await purchase.locator('[name="amount_usd"]').fill("20.01");
-    assert.match(await page.locator("#billing-purchase-summary").textContent(), /US\$40\.02/);
+    assert.match(await page.locator("#billing-purchase-summary").textContent(), /Guga\u00a040\.02/);
     await purchase.locator('[name="amount_usd"]').fill("20");
     const quote = await page.locator("#billing-purchase-summary").textContent();
-    assert.match(quote, /US\$120/);
-    assert.match(quote, /US\$20\.00 × 2 = US\$40\.00/);
+    assert.equal(await preview.locator(".guga-mark").count(), 3);
+    assert.equal(await purchase.locator(".purchase-comparison .guga-mark").count(), 2);
+    assert.doesNotMatch(quote, /美元|¥|US\$|额度省/);
+    assert.match(quote, /Guga\u00a0120/);
+    assert.match(quote, /Guga\u00a020\.00 × 2 = Guga\u00a040\.00/);
     assert.match(quote, /2 个独立订阅.*3 期/);
-    assert.match(quote, /当前现金余额.*本次应付US\$120\.00.*购买后预计余额/);
+    assert.match(quote, /当前咕嘎币余额.*本次从余额扣除Guga\u00a0120\.00.*购买后预计余额/);
     await page.setViewportSize({width: 390, height: 844});
     await snapshot("custom-purchase-mobile");
     await page.setViewportSize({width: 1440, height: 1080});
@@ -304,10 +312,10 @@ async function main() {
     await snapshot("plan-models-desktop");
     await page.locator('#billing-plan-form [name="pricing_mode"]').selectOption("amount");
     const tierRows = page.locator("#billing-plan-amount-tiers .billing-plan-tier-row");
-    await tierRows.first().getByLabel("金额达到（USD）").fill("10");
+    await tierRows.first().getByLabel("金额达到（咕嘎币）").fill("10");
     await tierRows.first().getByLabel("额度倍率").fill("1.5");
     await page.getByRole("button", {name: "添加金额档位"}).click();
-    await tierRows.last().getByLabel("金额达到（USD）").fill("20");
+    await tierRows.last().getByLabel("金额达到（咕嘎币）").fill("20");
     await tierRows.last().getByLabel("额度倍率").fill("2");
     await page.getByRole("button", {name: "添加金额档位"}).click();
     await tierRows.last().getByRole("button", {name: "移除此金额档位"}).click();
@@ -375,12 +383,14 @@ async function main() {
 
     await page.locator('[data-billing-refund="sub-one"]').click();
     await page.waitForSelector('#billing-refund-submit:enabled');
-    assert.match(await page.locator("#billing-refund-summary").textContent(), /第 2–3 期 · 退款 100% · US\$40\.000000000002/);
+    assert.equal(await page.locator("#billing-refund-summary .guga-mark").count(), 2);
+    assert.match(await page.locator("#billing-refund-summary").textContent(), /第 2–3 期 · 退款 100% · Guga\u00a040\.000000000002/);
     await snapshot("subscription-refund-desktop");
     await page.locator('#billing-refund-form [name="confirmed"]').check();
     await page.locator("#billing-refund-submit").click(); await settled();
     await page.waitForSelector("#billing-refund-message:visible");
-    assert.match(await page.locator("#billing-refund-message").textContent(), /退款成功.*US\$40\.000000000002/);
+    assert.equal(await page.locator("#billing-refund-message .guga-mark").count(), 2);
+    assert.match(await page.locator("#billing-refund-message").textContent(), /退款成功.*Guga\u00a040\.000000000002/);
     assert.equal(writes.at(-1).path, refundPath);
     assert.match(await page.locator("#billing-ledger-rows").textContent(), /订阅退款/);
 

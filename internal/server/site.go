@@ -33,6 +33,7 @@ var errInvalidSiteImage = errors.New("invalid site image")
 
 type siteRepository interface {
 	SiteSettings(context.Context) (store.SiteSettings, error)
+	GetRechargeRate(context.Context) (string, error)
 	SiteImage(context.Context, string) (store.SiteImage, error)
 	UpdateSiteSettings(context.Context, store.UpdateSiteSettingsParams) (store.SiteSettings, error)
 	PutSiteImage(context.Context, store.SiteImage, store.SiteActor) (store.SiteSettings, error)
@@ -79,9 +80,10 @@ type siteRechargeMethodDTO struct {
 }
 
 type siteRechargeDTO struct {
-	Contact string                  `json:"contact"`
-	Note    string                  `json:"note"`
-	Methods []siteRechargeMethodDTO `json:"methods"`
+	Contact    string                  `json:"contact"`
+	Note       string                  `json:"note"`
+	Methods    []siteRechargeMethodDTO `json:"methods"`
+	GugaPerCNY string                  `json:"guga_per_cny,omitempty"`
 }
 
 var siteRechargeLabels = []struct{ slot, label string }{
@@ -229,7 +231,17 @@ func (s *Server) siteContentJSON(w http.ResponseWriter, r *http.Request) {
 		internalError(s, w, r, "read site content", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"community": siteCommunityView(settings), "recharge": siteRechargeView(settings)})
+	// Rates change independently of site settings. Keep them out of the
+	// public site cache and leave payment instructions available on failure.
+	recharge := siteRechargeView(settings)
+	if recharge != nil {
+		if rate, err := s.siteStorage().GetRechargeRate(r.Context()); err == nil {
+			recharge.GugaPerCNY = rate
+		} else {
+			s.logger.Warn("site recharge rate unavailable")
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"community": siteCommunityView(settings), "recharge": recharge})
 }
 
 func (s *Server) publicSiteCommunityImage(w http.ResponseWriter, r *http.Request) {

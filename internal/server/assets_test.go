@@ -108,6 +108,12 @@ func TestDashboardAssetsRemainDependencyFreeAndCSPCompatible(t *testing.T) {
 			t.Fatalf("dashboard JavaScript contains forbidden construct %q", forbidden)
 		}
 	}
+	// The one permitted clip path points at the inline Guga symbol in this document.
+	const gugaClip = "clip-path: url(#guga-drop);"
+	if strings.Count(stylesheet, gugaClip) != 1 || strings.Count(html, `<clipPath id="guga-drop" clipPathUnits="objectBoundingBox">`) != 1 {
+		t.Fatal("dashboard must define and reuse the inline Guga symbol")
+	}
+	stylesheet = strings.Replace(stylesheet, gugaClip, "", 1)
 	if strings.Contains(stylesheet, "url(") || strings.Contains(stylesheet, "@import") {
 		t.Fatal("dashboard stylesheet contains an external asset hook")
 	}
@@ -588,7 +594,7 @@ func TestAPIKeyLifecycleAndPersonalUsageDashboard(t *testing.T) {
 		`/reveal`, `/status`, `method: "DELETE"`, `async function revealKey(key)`,
 		`async function changeKeyStatus(key, status)`, `async function deleteKey(key)`,
 		`state.api_keys = state.api_keys.filter`, `sensitiveAction(() => api(`,
-		`moneySummary(summary.original_cost_usd, "USD")`, `moneySummary(summary.charged_usd, "USD")`, `resetPersonalUsageSummary()`,
+		`moneySummary(summary.original_cost_usd, "USD")`, `moneySummary(summary.charged_usd, "Guga")`, `resetPersonalUsageSummary()`,
 		`clearSensitiveDOM();`, `secretDismissible`,
 	} {
 		if !strings.Contains(javascript, required) {

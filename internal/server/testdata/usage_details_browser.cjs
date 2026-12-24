@@ -82,16 +82,16 @@ async function main() {
     for (const label of ["Images 文生图 · 按次", "Images 图片编辑 · 按次"]) {
       const image = rows.locator("tr").filter({hasText: label});
       assert.match(await image.textContent(), /gpt-image-2/);
-      assert.match(await image.locator(".usage-cost-details").first().textContent(), /原价 US\$0\.05实际扣款 US\$0\.05/);
+      assert.match(await image.locator(".usage-cost-details").first().textContent(), /原价 US\$0\.05实际扣款 Guga\u00a00\.05/);
     }
     assert.equal(await rows.locator(".usage-help").count(), 2);
     assert.equal(await page.locator("#usage-original-usd").textContent(), "US$0.005");
-    assert.equal(await page.locator("#usage-charged-usd").textContent(), "≈US$0.01");
+    assert.equal(await page.locator("#usage-charged-usd").textContent(), "≈Guga\u00a00.01");
     const first = rows.locator("tr").first();
     assert.match(await first.locator(".usage-cost-details").first().textContent(), /原价 —实际扣款 —/);
     const costs = rows.locator("tr").last().locator(".usage-cost-details:visible");
     await costs.locator("summary").click();
-    assert.match(await costs.innerText(), /原价 US\$0\.005\s+实际扣款 US\$0\.010001/);
+    assert.match(await costs.innerText(), /原价 US\$0\.005\s+实际扣款 Guga\u00a00\.010001/);
     await first.locator(".usage-help summary").press("Enter");
     assert.equal(await first.getByText("查看额度").getAttribute("href"), "#billing");
     await first.getByText("复制请求编号").click();
@@ -116,7 +116,7 @@ async function main() {
           await details.locator("summary").first().click();
           await costs.locator("summary").click();
         }
-        assert.match(await costs.innerText(), /原价 US\$0\.005\s+实际扣款 US\$0\.010001/);
+        assert.match(await costs.innerText(), /原价 US\$0\.005\s+实际扣款 Guga\u00a00\.010001/);
       }
       await page.screenshot({path: path.join(screenshots, "usage-details-" + width + ".png"), fullPage: true, animations: "disabled"});
     }

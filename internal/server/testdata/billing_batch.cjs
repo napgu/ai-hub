@@ -92,7 +92,7 @@ class Node {
   focus() {}
   showModal() { this.open = true; this.modalOpenings = (this.modalOpenings || 0) + 1; }
   close() { this.open = false; }
-  reset() { for (const input of Object.values(this.elements ?? {})) input.value = ""; }
+  reset() { for (const input of Object.values(this.elements ?? {})) input.value = input.name === "recharge_mode" ? "guga" : ""; }
 }
 
 const users = [
@@ -113,7 +113,7 @@ function app(respond = () => ({}), readRespond = null) {
     form.className = "billing-batch-form";
     form.elements = {};
     for (const [name, value] of Object.entries(values)) {
-      const input = new Node(name === "tier" ? "select" : "input");
+      const input = new Node(["tier", "recharge_mode"].includes(name) ? "select" : "input");
       input.name = name;
       input.value = value;
       form.elements[name] = input;
@@ -124,7 +124,7 @@ function app(respond = () => ({}), readRespond = null) {
     form.append(submit);
     return form;
   };
-  const rechargeForm = makeForm("billing-batch-recharge-form", {cny_amount: " 1000000000.123456 ", reason: " 团队充值 "});
+  const rechargeForm = makeForm("billing-batch-recharge-form", {recharge_mode: "guga", guga_amount: " 1000000000.123456 ", cny_amount: "", reason: " 团队充值 "});
   const subscriptionForm = makeForm("billing-batch-subscription-form", {name: "团队额度", period_days: "1", tier: "day", quota_usd: " 25.123456 ", period_count: "1", reason: " 团队订阅 "});
   const searchInput = getNode("billing-batch-search");
   searchInput.tagName = "INPUT";
@@ -159,7 +159,13 @@ function app(respond = () => ({}), readRespond = null) {
         const userID = pathname.split("?")[0].split("/").pop();
         return {user: {id: userID === "me" ? "owner" : userID}, subscriptions: {}, ledger: []};
       }
-      return respond(pathname, options);
+      const entry = await respond(pathname, options);
+      if (pathname.endsWith("/recharges") && entry && !Object.keys(entry).length) {
+        const data = JSON.parse(options.body);
+        return {operation_id: data.operation_id, user_id: pathname.split("/").at(-2), entry_type: "recharge",
+          amount_usd: data.guga_amount, balance_after_usd: data.guga_amount};
+      }
+      return entry;
     },
     captureNotice: (...values) => notices.push(values),
   });
@@ -324,18 +330,132 @@ test("preview freezes targets, exact parameters and unique per-user operation ID
   const original = harness.snapshot("billingBatch.items");
   assert.deepEqual(original.map((item) => item.user.id), ["alpha", "beta"]);
   assert.equal(new Set(original.map((item) => item.operationID)).size, 2);
-  assert.deepEqual(harness.snapshot("billingBatch.payload"), {cny_amount: "1000000000.123456", reason: "团队充值"});
+  assert.deepEqual(harness.snapshot("billingBatch.payload"), {guga_amount: "1000000000.123456", reason: "团队充值"});
+  assert.match(harness.getNode("billing-batch-summary").textContent, /直接发放咕嘎币。每人预计到账 Guga\u00a01,000,000,000\.123456，合计 Guga\u00a02,000,000,000\.246912/);
   harness.select("gamma");
-  harness.rechargeForm.elements.cny_amount.value = "1";
+  harness.rechargeForm.elements.guga_amount.value = "1";
   harness.rechargeForm.elements.reason.value = "changed";
   harness.run('billingUsers[0].username = "renamed"; billingUserID = "gamma"');
   await harness.run("startBillingBatch()");
   assert.deepEqual(harness.writes().map(({pathname}) => pathname), ["/admin/billing/users/alpha/recharges", "/admin/billing/users/beta/recharges"]);
   for (const [index, {options}] of harness.writes().entries()) {
-    assert.deepEqual(JSON.parse(options.body), {cny_amount: "1000000000.123456", reason: "团队充值", operation_id: original[index].operationID});
+    assert.deepEqual(JSON.parse(options.body), {guga_amount: "1000000000.123456", reason: "团队充值", operation_id: original[index].operationID});
     assert.equal(options.method, "POST");
   }
   assert.equal(harness.run("billingBatch.items[0].user.username"), "alpha");
+});
+
+test("CNY preview rounds per account before summing and requires an available rate", () => {
+  const harness = app();
+  harness.select("alpha", "beta");
+  harness.rechargeForm.elements.recharge_mode.value = "cny";
+  harness.rechargeForm.elements.cny_amount.value = "0.5";
+  assert.throws(() => harness.prepare(), /比例不可用/);
+  harness.run('billingSettings = {usd_per_cny: "0.000000000001"}');
+  harness.prepare();
+  assert.deepEqual(harness.snapshot("billingBatch.payload"), {cny_amount: "0.5", expected_usd_per_cny: "0.000000000001", reason: "团队充值"});
+  assert.match(harness.getNode("billing-batch-summary").textContent, /每人实收 ¥0\.50，合计 ¥1\.00.*每人预计到账 Guga\u00a00\.000000000001，合计 Guga\u00a00\.000000000002/);
+});
+
+test("partial CNY batch pauses on a rate change, reconfirms and retries only outstanding operation IDs", async () => {
+  let reads = 0;
+  const harness = app((path, options) => {
+    const data = JSON.parse(options.body);
+    if (!path.includes("/alpha/") && data.expected_usd_per_cny !== "3") {
+      throw Object.assign(new Error("rate changed"), {status: 409, code: "recharge_rate_changed"});
+    }
+    return {operation_id: data.operation_id, user_id: path.split("/").at(-2), entry_type: "recharge",
+      amount_usd: path.includes("/alpha/") ? "40" : "60", balance_after_usd: "100"};
+  }, (path) => {
+    if (path.endsWith("/settings")) {
+      if (!reads++) throw new Error("offline");
+      return {usd_per_cny: "3"};
+    }
+    if (path.includes("view=summary")) return {users};
+    return {user: {id: "owner"}, subscriptions: [], ledger: []};
+  });
+  harness.select("alpha", "beta", "gamma");
+  harness.rechargeForm.elements.recharge_mode.value = "cny";
+  harness.rechargeForm.elements.cny_amount.value = "20";
+  harness.run('billingSettings = {usd_per_cny: "2"}');
+  harness.prepare();
+  const ids = harness.snapshot("billingBatch.items.map(item => item.operationID)");
+  await harness.run("startBillingBatch()");
+  assert.deepEqual(harness.snapshot("billingBatch.items.map(item => item.status)"), ["success", "pending", "pending"]);
+  assert.equal(harness.getNode("billing-batch-retry").textContent, "重新获取充值比例");
+  await harness.run("retryBillingBatch()");
+  assert.equal(harness.writes().length, 2);
+  assert.equal(harness.getNode("billing-batch-retry").textContent, "确认新比例并重试未成功项");
+  assert.match(harness.getNode("billing-batch-summary").textContent, /已入账 1 人，合计 Guga\u00a040\.00[\s\S]*剩余 2 人.*合计 Guga\u00a0120\.00/);
+  await harness.run("retryBillingBatch()");
+  const payloads = harness.writes().map(({options}) => JSON.parse(options.body));
+  assert.deepEqual(payloads.map((data) => data.operation_id), [ids[0], ids[1], ids[1], ids[2]]);
+  assert.deepEqual(payloads.map((data) => data.expected_usd_per_cny), ["2", "2", "3", "3"]);
+  assert.ok(payloads.every((data) => data.cny_amount === "20" && !("guga_amount" in data)));
+  assert.match(harness.getNode("billing-batch-summary").textContent, /已入账 3 人，合计 Guga\u00a0160\.00/);
+});
+
+test("lost receipts are excluded from repriced batch totals and replay at the original rate", async () => {
+  let committed = false;
+  const harness = app((path, options) => {
+    const data = JSON.parse(options.body);
+    if (path.includes("/alpha/") && !committed) {
+      committed = true;
+      throw Object.assign(new Error("lost"), {network: true});
+    }
+    if (!path.includes("/alpha/") && data.expected_usd_per_cny !== "3") {
+      throw Object.assign(new Error("rate changed"), {status: 409, code: "recharge_rate_changed"});
+    }
+    return {operation_id: data.operation_id, user_id: path.split("/").at(-2), entry_type: "recharge",
+      amount_usd: path.includes("/alpha/") ? "40" : "60", balance_after_usd: "100"};
+  }, (path) => {
+    if (path.endsWith("/settings")) return {usd_per_cny: "3"};
+    if (path.includes("view=summary")) return {users};
+    return {user: {id: "owner"}, subscriptions: [], ledger: []};
+  });
+  harness.select("alpha", "beta", "gamma");
+  harness.rechargeForm.elements.recharge_mode.value = "cny";
+  harness.rechargeForm.elements.cny_amount.value = "20";
+  harness.run('billingSettings = {usd_per_cny: "2"}');
+  harness.prepare();
+  await harness.run("startBillingBatch()");
+  const summary = () => harness.getNode("billing-batch-summary").textContent;
+  assert.match(summary(), /待核对 1 人[\s\S]*剩余 2 人.*合计 Guga\u00a0120\.00/);
+  assert.doesNotMatch(summary(), /180\.00/);
+  await harness.run("retryBillingBatch()");
+  const writes = harness.writes();
+  assert.deepEqual(writes[0], writes[2]);
+  assert.deepEqual(writes.map(({options}) => JSON.parse(options.body).expected_usd_per_cny), ["2", "2", "2", "3", "3"]);
+  assert.match(summary(), /已入账 3 人，合计 Guga\u00a0160\.00/);
+});
+
+test("an invalid new CNY quote never prevents verifying an earlier unknown batch item", async () => {
+  for (const [amount, rate] of [["0.1", "0.000000000001"], ["20", "999999999999999999"]]) {
+    let count = 0;
+    const harness = app((path, options) => {
+      if (!count++) throw Object.assign(new Error("lost"), {network: true});
+      if (path.includes("/beta/")) throw Object.assign(new Error("rate changed"), {status: 409, code: "recharge_rate_changed"});
+      return {operation_id: JSON.parse(options.body).operation_id, user_id: "alpha", entry_type: "recharge",
+        amount_usd: amount, balance_after_usd: "100"};
+    }, (path) => {
+      if (path.endsWith("/settings")) return {usd_per_cny: rate};
+      if (path.includes("view=summary")) return {users};
+      return {user: {id: "owner"}, subscriptions: [], ledger: []};
+    });
+    harness.select("alpha", "beta", "gamma");
+    harness.rechargeForm.elements.recharge_mode.value = "cny";
+    harness.rechargeForm.elements.cny_amount.value = amount;
+    harness.run('billingSettings = {usd_per_cny: "1"}');
+    harness.prepare();
+    await harness.run("startBillingBatch()");
+    assert.equal(harness.getNode("billing-batch-retry").textContent, "核对待确认项");
+    await harness.run("retryBillingBatch()");
+    assert.deepEqual(harness.writes()[0], harness.writes()[2]);
+    assert.deepEqual(harness.snapshot("billingBatch.items.map(item => item.status)"), ["success", "pending", "pending"]);
+    assert.equal(harness.getNode("billing-batch-retry").textContent, "重新获取充值比例");
+    await harness.run("retryBillingBatch()");
+    assert.equal(harness.writes().length, 3);
+  }
 });
 
 test("each subscription tier forwards a shared quota and finite or unlimited period count", async (t) => {
@@ -565,7 +685,7 @@ test("a late response from an invalidated batch cannot clear or execute a new pr
   const executing = harness.run("startBillingBatch()");
   await Promise.resolve();
   harness.run("resetBillingBatchState(); billingBatchUsersReady = true");
-  harness.rechargeForm.elements.cny_amount.value = "2";
+  harness.rechargeForm.elements.guga_amount.value = "2";
   harness.rechargeForm.elements.reason.value = "new batch";
   harness.select("beta");
   harness.prepare();
@@ -636,7 +756,7 @@ test("batch event bindings allow a new owner to act while the old owner's reques
   await start.dispatch("click");
   assert.equal(harness.writes().length, 1);
   harness.run('handleUnauthorized(); state = {user: {id: "new-owner", username: "new-owner", role: "owner"}, recently_verified: true}; billingUsers = ' + JSON.stringify(users) + '; billingBatchUsersReady = true');
-  harness.rechargeForm.elements.cny_amount.value = "10";
+  harness.rechargeForm.elements.guga_amount.value = "10";
   harness.rechargeForm.elements.reason.value = "new owner action";
   harness.select("beta");
   harness.prepare();

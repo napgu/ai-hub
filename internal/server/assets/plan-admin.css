@@ -120,9 +120,9 @@
   cursor: pointer;
 }
 #plan-cover-preview { width: min(100%, 21rem); justify-self: center; }
-.purchase-estimate { display: grid; gap: .2rem; }
-.purchase-estimate strong { color: var(--accent-text); }
-.purchase-estimate small { color: var(--muted); }
+.purchase-comparison { display: grid; gap: .2rem; }
+.purchase-comparison strong { color: var(--accent-text); }
+.purchase-comparison small { color: var(--muted); }
 @media (min-width: 850px) {
   #billing-plan-dialog:has(#plan-cover-picker:not(.hidden)) { width: min(60rem, 94vw); }
   #billing-plan-form:has(#plan-cover-picker:not(.hidden)) {
@@ -166,6 +166,7 @@
 #plan-filter-drawer > summary { font-size: .9rem; font-weight: 600; }
 #plan-filter-count { color: var(--muted); font-weight: 400; }
 #billing-plan-filters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.billing-plan-filter-range label:has(.guga-input) { flex: 1 1 9rem; min-width: 0; }
 @media (max-width: 1240px) {
   #billing-plan-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

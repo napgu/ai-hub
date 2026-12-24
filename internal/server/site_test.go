@@ -22,6 +22,9 @@ import (
 
 type fakeSiteRepository struct {
 	settings   store.SiteSettings
+	rate       string
+	rateErr    error
+	rateReads  int
 	images     map[string]store.SiteImage
 	reads      int
 	imageReads int
@@ -48,6 +51,11 @@ func (f *fakeSiteRepository) snapshot() store.SiteSettings {
 func (f *fakeSiteRepository) SiteSettings(context.Context) (store.SiteSettings, error) {
 	f.reads++
 	return f.snapshot(), f.err
+}
+
+func (f *fakeSiteRepository) GetRechargeRate(context.Context) (string, error) {
+	f.rateReads++
+	return f.rate, f.rateErr
 }
 
 func (f *fakeSiteRepository) SiteImage(_ context.Context, slot string) (store.SiteImage, error) {
@@ -158,6 +166,7 @@ func TestSiteRoutesRequireSessionOwnerAndWriteVerification(t *testing.T) {
 		{name: "public community", method: "GET", path: "/site/community", status: 200},
 		{name: "content anonymous", method: "GET", path: "/admin/site", status: 401, code: "session_required"},
 		{name: "content member", method: "GET", path: "/admin/site", session: true, role: "member", status: 200},
+		{name: "billing settings member", method: "GET", path: "/admin/billing/settings", session: true, role: "member", status: 403, code: "owner_required"},
 		{name: "settings member", method: "GET", path: "/admin/site-settings", session: true, role: "member", status: 403, code: "owner_required"},
 		{name: "settings owner", method: "GET", path: "/admin/site-settings", session: true, role: "owner", status: 200},
 		{name: "write foreign origin", method: "PUT", path: "/admin/site-settings", session: true, role: "owner", verified: true, origin: "https://evil.example", body: settingsBody, status: 403, code: "invalid_origin"},
@@ -231,6 +240,42 @@ func TestSiteContentHidesDisabledSectionsAndPaymentCodesFromAnonymousVisitors(t 
 	}
 	if w := serveSite(s, siteTestRequest(t, "GET", "/admin/site/images/recharge_wechat", nil, false)); w.Code != 401 {
 		t.Fatalf("anonymous payment code status=%d", w.Code)
+	}
+}
+
+func TestSiteRechargeRateOnlyForEnabledMemberCard(t *testing.T) {
+	s, f := newSiteTestServer(t, "member", nil)
+	f.rate = "2.000000000000"
+	get := func(path string, session bool) string {
+		t.Helper()
+		w := serveSite(s, siteTestRequest(t, "GET", path, nil, session))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s returned %d: %s", path, w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+	if body := get("/admin/site", true); !strings.Contains(body, `"recharge":null`) || f.rateReads != 0 {
+		t.Fatalf("disabled card exposed recharge rate: %s", body)
+	}
+	f.settings.RechargeEnabled, f.settings.RechargeContact = true, "客服"
+	s.site = siteCache{}
+	if body := get("/site/community", false); strings.Contains(body, "guga_per_cny") || f.rateReads != 0 {
+		t.Fatalf("public content exposed recharge rate: %s", body)
+	}
+	for _, rate := range []string{"2.000000000000", "3.123456789012"} {
+		f.rate = rate
+		body := get("/admin/site", true)
+		var content struct {
+			Recharge map[string]any `json:"recharge"`
+		}
+		if err := json.Unmarshal([]byte(body), &content); err != nil || content.Recharge["guga_per_cny"] != rate ||
+			len(content.Recharge) != 4 || strings.Contains(body, "usd_per_cny") {
+			t.Fatalf("member card missing current rate or exposed settings: %s", body)
+		}
+	}
+	f.rateErr = store.ErrNotFound
+	if body := get("/admin/site", true); strings.Contains(body, "guga_per_cny") || !strings.Contains(body, `"contact":"客服"`) {
+		t.Fatalf("unavailable rate should not hide the card or use stale data: %s", body)
 	}
 }
 

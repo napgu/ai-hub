@@ -306,9 +306,13 @@ type SetCashModelIDsParams = SetBillingCashModelsParams
 
 type RechargeUserParams struct {
 	BillingWriteParams
-	UserID    string
-	CNYAmount string
+	UserID            string
+	GugaAmount        string
+	CNYAmount         string
+	ExpectedUSDPerCNY string // Optional precondition for CNY recharges only.
 }
+
+var ErrRechargeRateChanged = fmt.Errorf("recharge rate changed: %w", ErrConflict)
 
 type AdjustUserBalanceParams struct {
 	BillingWriteParams
@@ -1219,6 +1223,19 @@ func (s *Store) GetBillingSettings(ctx context.Context) (BillingSettings, error)
 	return value, mapDBError("get billing settings", err)
 }
 
+// GetRechargeRate reads just the current conversion rate for the member card.
+func (s *Store) GetRechargeRate(ctx context.Context) (string, error) {
+	var rate string
+	if err := s.db.QueryRowContext(ctx, `SELECT usd_per_cny::text FROM billing_settings
+		WHERE singleton`).Scan(&rate); err != nil {
+		return "", mapDBError("get recharge rate", err)
+	}
+	if _, err := decimal.ParseRate(rate); err != nil {
+		return "", fmt.Errorf("invalid stored recharge rate: %w", err)
+	}
+	return rate, nil
+}
+
 // InitializeBillingModelScopes must run after SyncModelAccessCatalog and before
 // serving requests. Uninitialized cash and group scopes are initialized exactly
 // once to every family present in the current catalog, so they keep covering
@@ -1447,14 +1464,28 @@ func (s *Store) RechargeUser(ctx context.Context, params RechargeUserParams) (Bi
 		}
 		return entry, fmt.Errorf("%w: recharge user is required", ErrInvalid)
 	}
-	cny, err := decimal.ParseInput(params.CNYAmount, false, false)
+	if (params.CNYAmount == "") == (params.GugaAmount == "") {
+		return entry, fmt.Errorf("%w: exactly one recharge amount is required", ErrInvalid)
+	}
+	// Keep the original CNY fingerprint. A preview rate is a precondition for
+	// new credits only, so a retry after a rate change replays the same entry.
+	input, fingerprintType := params.CNYAmount, "recharge"
+	if params.GugaAmount != "" {
+		input, fingerprintType = params.GugaAmount, "recharge_guga"
+	}
+	amount, err := decimal.ParseInput(input, false, false)
 	if err != nil {
 		return entry, fmt.Errorf("%w: invalid recharge amount", ErrInvalid)
 	}
+	if params.ExpectedUSDPerCNY != "" {
+		if _, err := decimal.ParseRate(params.ExpectedUSDPerCNY); err != nil || params.CNYAmount == "" {
+			return entry, fmt.Errorf("%w: invalid expected recharge rate", ErrInvalid)
+		}
+	}
 	params.At = normalizedBillingTime(params.At, s.now)
 	params.Reason = strings.TrimSpace(params.Reason)
-	fingerprint := billingOperationFingerprint("recharge", params.ActorUserID,
-		params.UserID, params.Reason, cny)
+	fingerprint := billingOperationFingerprint(fingerprintType, params.ActorUserID,
+		params.UserID, params.Reason, amount)
 	err = s.withTx(ctx, nil, func(tx *sql.Tx) error {
 		if err := lockBillingAccountTx(ctx, tx, params.UserID); err != nil {
 			return err
@@ -1468,19 +1499,27 @@ func (s *Store) RechargeUser(ctx context.Context, params RechargeUserParams) (Bi
 			entry, err = replayBillingLedgerTx(ctx, tx, *replayID)
 			return err
 		}
-		var rate string
-		if err := tx.QueryRowContext(ctx, `SELECT usd_per_cny::text FROM billing_settings
-			WHERE singleton FOR SHARE`).Scan(&rate); err != nil {
-			return mapDBError("snapshot recharge rate", err)
+		// One Guga is one existing ledger unit. A direct credit has no CNY
+		// payment or exchange rate and must not depend on billing_settings.
+		credit := amount
+		var cny, rate string
+		if params.CNYAmount != "" {
+			cny = amount
+			var matches bool
+			if err := tx.QueryRowContext(ctx, `SELECT usd_per_cny::text,
+				$1::numeric IS NULL OR usd_per_cny = $1::numeric
+				FROM billing_settings WHERE singleton FOR SHARE`, valueOrNil(params.ExpectedUSDPerCNY)).Scan(&rate, &matches); err != nil {
+				return mapDBError("snapshot recharge rate", err)
+			}
+			if !matches {
+				return ErrRechargeRateChanged
+			}
+			credit, err = decimal.MultiplyToAmount(cny, rate)
+			if err != nil || !billingPositive(credit) {
+				return fmt.Errorf("%w: converted recharge amount out of range", ErrInvalid)
+			}
 		}
-		usd, err := decimal.MultiplyToAmount(cny, rate)
-		if err != nil {
-			return fmt.Errorf("convert recharge amount: %w", err)
-		}
-		if !billingPositive(usd) {
-			return fmt.Errorf("%w: recharge rounds to zero USD", ErrInvalid)
-		}
-		balance, sequence, lotRemaining, err := creditBillingCashTx(ctx, tx, params.UserID, usd, params.At)
+		balance, sequence, lotRemaining, err := creditBillingCashTx(ctx, tx, params.UserID, credit, params.At)
 		if err != nil {
 			return err
 		}
@@ -1492,22 +1531,25 @@ func (s *Store) RechargeUser(ctx context.Context, params RechargeUserParams) (Bi
 			VALUES ($1,$2,'recharge',$3::numeric,$3::numeric,$4::numeric,
 				$5::numeric,$6::numeric,$7,$8,$9)
 			RETURNING `+billingLedgerColumns,
-			params.UserID, params.OperationID, usd, balance, cny, rate,
+			params.UserID, params.OperationID, credit, balance, valueOrNil(cny), valueOrNil(rate),
 			params.Reason, params.ActorUserID, params.At))
 		if err != nil {
 			return mapDBError("record recharge ledger", err)
 		}
-		if err := insertBillingCashLotTx(ctx, tx, params.UserID, sequence, entry.ID, usd, lotRemaining, params.At); err != nil {
+		if err := insertBillingCashLotTx(ctx, tx, params.UserID, sequence, entry.ID, credit, lotRemaining, params.At); err != nil {
 			return err
 		}
 		if err := finishBillingOperationTx(ctx, tx, params.OperationID, entry.ID); err != nil {
 			return err
 		}
+		metadata := map[string]any{"operation_id": params.OperationID, "usd_amount": entry.AmountUSD}
+		if cny != "" {
+			metadata["cny_amount"], metadata["usd_per_cny"] = cny, rate
+		} else {
+			metadata["guga_amount"] = amount
+		}
 		return appendBillingAuditTx(ctx, tx, params.BillingWriteParams,
-			"billing.recharged", "user", params.UserID, map[string]any{
-				"operation_id": params.OperationID, "cny_amount": cny,
-				"usd_amount": usd, "usd_per_cny": rate,
-			})
+			"billing.recharged", "user", params.UserID, metadata)
 	})
 	return entry, err
 }

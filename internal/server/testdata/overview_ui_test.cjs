@@ -106,16 +106,16 @@ test("overview uses independent self and monthly snapshots despite other-user fi
   const ui = dashboard();
   ui.run(`billingUserID = "another-user"; billingDetail = {user: {id: "another-user"}, cash_balance_usd: "999999"}; upstreamAccountProvider = "antigravity"; upstreamAccounts = [{id: "editing-account"}];`);
   await loadBoth(ui);
-  assert.equal(ui.node("overview-cash").textContent, "≈US$123.00");
-  assert.match(ui.node("overview-cash").children[0].attributes.title, /US\$123\.000000000123/);
-  assert.match(ui.node("overview-subscriptions").textContent, /≈US\$9\.00/);
-  assert.match(ui.node("overview-subscriptions").children[0].children[1].children[0].attributes.title, /US\$9\.000000000001/);
+  assert.equal(ui.node("overview-cash").textContent, "≈Guga\u00a0123.00");
+  assert.match(ui.node("overview-cash").children[0].attributes.title, /Guga\u00a0123\.000000000123/);
+  assert.match(ui.node("overview-subscriptions").textContent, /≈Guga\u00a09\.00/);
+  assert.match(ui.node("overview-subscriptions").children[0].children[1].children[0].attributes.title, /Guga\u00a09\.000000000001/);
   assert.doesNotMatch(ui.node("overview-subscriptions").textContent, /周订阅/);
   assert.match(ui.node("overview-next-expiry").textContent, /2099\/10\/01/);
   assert.equal(ui.node("metric-requests").textContent, "7");
   assert.equal(ui.node("metric-global-tokens").textContent, "17,000");
   assert.equal(ui.node("metric-original").textContent, "US$4.00");
-  assert.equal(ui.node("metric-charged").textContent, "US$2.50");
+  assert.equal(ui.node("metric-charged").textContent, "Guga\u00a02.50");
   assert.equal(ui.node("metric-global-original").textContent, "≈US$10.12");
   assert.equal(ui.node("metric-global-charged").textContent, "US$12.75");
   assert.match(ui.node("metric-global-original").children[0].attributes.title, /US\$10\.123456789123/);
@@ -151,7 +151,7 @@ test("member overview requests only their billing and usage", async () => {
   assert.equal(ui.node("metric-global-original").textContent, "");
   assert.equal(ui.node("metric-global-charged").textContent, "");
   assert.equal(ui.node("metric-original").textContent, "US$4.00");
-  assert.equal(ui.node("metric-charged").textContent, "US$2.50");
+  assert.equal(ui.node("metric-charged").textContent, "Guga\u00a02.50");
 });
 
 test("a failed provider and billing identity mismatch do not overwrite successful independent snapshots", async () => {
@@ -219,7 +219,7 @@ test("a newer refresh wins and late failure cannot replace its successful result
   await ui.run("loadOverview()");
   pending.reject(new Error("old request failure"));
   await old;
-  assert.match(ui.node("overview-cash").children[0].attributes.title, /US\$123\.000000000123/);
+  assert.match(ui.node("overview-cash").children[0].attributes.title, /Guga\u00a0123\.000000000123/);
   assert.equal(ui.node("metric-requests").textContent, "7");
   assert.equal(ui.node("overview-recent-requests").attributes["aria-busy"], "false");
 });
@@ -287,4 +287,21 @@ test("counts, failed calls, catalog requests and calls with other keys do not co
   assert.equal(ui.node("overview-start").textContent, "查看调用记录");
   show([failure, {...success, State: "degraded"}]);
   assert.equal(ui.node("onboarding-progress").textContent, "2 / 2");
+});
+
+test("Guga keeps signs before the prefix and full decimal precision in the accessible detail", () => {
+  const ui = dashboard();
+  for (const [raw, exact, preview] of [
+    ["-0.000000000001", "-Guga\u00a00.000000000001", "> -Guga\u00a00.0001"],
+    ["-8.995", "-Guga\u00a08.995", "≈-Guga\u00a09.00"],
+    ["999999999999999999.999999999999", "Guga\u00a0999,999,999,999,999,999.999999999999", "≈Guga\u00a01,000,000,000,000,000,000.00"],
+  ]) {
+    assert.equal(ui.run(`formatGuga("${raw}")`), exact);
+    const control = ui.run(`moneySummary("${raw}", "Guga")`);
+    assert.equal(control.textContent, preview);
+    assert.ok(control.attributes.title.startsWith(exact));
+    assert.ok(control.attributes["aria-label"].startsWith(preview));
+  }
+  assert.equal(ui.run('formatGuga("invalid")'), "—");
+  assert.equal(ui.run('formatGuga(null, "未加载")'), "未加载");
 });

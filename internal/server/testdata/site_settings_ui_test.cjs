@@ -144,17 +144,41 @@ test("recharge card shows the signed-in username only on the user's own billing 
   assert.equal(card.classList.contains("hidden"), false);
   assert.equal(page.node("plans-recharge-hint").classList.contains("hidden"), false);
   assert.equal(page.node("billing-recharge-username").textContent, "lin");
+  assert.match(page.node("billing-recharge-rate").textContent, /请联系管理员确认到账数量/);
   assert.match(page.node("billing-recharge-contact").textContent, /客服：群主。交流群号：123456789。/);
   assert.equal(page.node("billing-recharge-note").textContent, "最低 10 元");
   assert.equal(images(page.node("billing-recharge-methods")).length, 1);
 
   page.run('billingUserID = "someone-else"; renderSiteRecharge();');
   assert.equal(card.classList.contains("hidden"), true);
+  assert.equal(page.node("billing-recharge-rate").textContent, "");
   assert.equal(page.node("plans-recharge-hint").classList.contains("hidden"), true);
 
   page.run('billingUserID = "self"; resetSiteContent();');
   assert.equal(card.classList.contains("hidden"), true);
   assert.equal(page.node("billing-recharge-methods").children.length, 0);
+});
+
+test("member recharge rates refresh from the signed-in site card only, without a fallback conversion", async () => {
+  let rate = "2.000000000001";
+  const page = dashboard({handler: () => {
+    if (rate === "offline") throw new Error("offline");
+    return {recharge: {guga_per_cny: rate, methods: []}};
+  }});
+  const text = () => page.node("billing-recharge-rate").textContent;
+  await page.run('billingSettings = {usd_per_cny: "88"}; loadSiteContent()');
+  assert.match(text(), /¥1\.00 可充 Guga\u00a02\.000000000001/);
+  rate = "offline";
+  await assert.rejects(page.run("loadSiteContent()"), /offline/);
+  assert.match(text(), /请联系管理员确认到账数量/);
+  for (rate of ["", "0", "-1", "5e3", null, undefined]) {
+    await page.run("loadSiteContent()");
+    assert.match(text(), /请联系管理员确认到账数量/);
+  }
+  rate = "3.000000000000";
+  await page.run("loadSiteContent()");
+  assert.match(text(), /¥1\.00 可充 Guga\u00a03\.00/);
+  assert.ok(page.calls.every(({url}) => url === "/admin/site"));
 });
 
 test("a late site content response cannot repopulate another login", async () => {

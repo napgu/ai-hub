@@ -3630,6 +3630,44 @@ dialog form {
 .overview-subscription-list > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .2rem .5rem; margin-bottom: .25rem; font-size: .87rem; font-variant-numeric: tabular-nums; }
 .overview-subscription-list b { color: var(--text); }
 
+/* Guga uses the same local SVG silhouette for receipts and input prefixes.
+   Leave the actual prefix in the DOM for accessible names and plain text. */
+.guga-amount {
+  display: inline-block;
+  max-width: 100%;
+  word-break: break-all;
+  font-variant-numeric: tabular-nums;
+}
+.user-wallet .guga-amount { display: inline; white-space: nowrap; }
+del .guga-amount { text-decoration: line-through; }
+.money-summary .guga-amount { text-decoration: inherit; text-underline-offset: inherit; }
+.guga-input { display: block; position: relative; min-width: 0; }
+.guga-input > input { width: 100%; padding-inline-start: 2.1em; }
+.guga-mark, .guga-input::before {
+  display: inline-block;
+  width: .91em;
+  height: .91em;
+  vertical-align: -.09em;
+  background: currentColor;
+  clip-path: url(#guga-drop);
+  forced-color-adjust: preserve-parent-color;
+}
+.guga-mark {
+  white-space: nowrap;
+  overflow: hidden;
+  text-indent: 100%;
+  margin-inline-end: .07em;
+}
+.guga-input::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: .72em;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  color: var(--muted);
+}
+
 /* Summary numbers open the original, unrounded decimal for viewing and copying. */
 button.money-summary {
   display: inline-block;

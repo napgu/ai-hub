@@ -161,6 +161,7 @@ async function sellerRecovery(page, name) {
   await page.keyboard.press("Escape");
   await pending.waitFor();
   assert.equal(JSON.parse(edits[0]).price_usd, "7");
+  assert.equal(await pending.locator("#seller-plan-pending-summary .guga-mark").count(), 2);
   await page.locator("#seller-plan-retry").click();
   await page.locator("#seller-plan-pending-status", {hasText: "套餐版本已变化"}).waitFor();
   assert.deepEqual(edits, [edits[0], edits[0]]);
@@ -210,6 +211,8 @@ async function sellerRecovery(page, name) {
       await page.locator(".billing-plan-card", {hasText: "Bob 的 GPT 日卡"}).getByRole("button", {name: "购买订阅"}).click();
       await page.locator("#billing-purchase-dialog").waitFor({state: "visible"});
       await page.locator("#billing-purchase-third-party").waitFor({state: "visible"});
+      assert.equal(await page.locator("#billing-purchase-plan .guga-mark").count(), 1);
+      assert.equal(await page.locator(".purchase-balance .guga-mark").count(), 3);
       await page.waitForTimeout(400); // let the dialog finish fading in
       await page.screenshot({path: path.join(output, `marketplace-purchase-consent-${name}.png`)});
       if (name === "desktop") {
@@ -241,6 +244,10 @@ async function sellerRecovery(page, name) {
       await page.locator("#my-sales-body", {hasText: "买家 #2"}).waitFor();
       await page.locator(".billing-plan-card", {hasText: "Alice 的 Claude 周卡"}).getByRole("button", {name: "查看用量"}).click();
       await page.locator("#my-plan-usage-body", {hasText: "Claude Max 主号"}).waitFor();
+      assert.equal(await page.locator("#my-plan-usage-summary .guga-mark").count(), 1);
+      assert.equal(await page.locator("#my-sales-summary .guga-mark").count(), 3);
+      assert.equal(await page.locator("#my-sales-body .guga-mark").count(), 6);
+      assert.equal(await page.locator("#my-sold-summary .guga-amount").textContent(), "Guga\u00a037.30");
       assert.equal(await page.locator("#my-sales-body", {hasText: "Carol"}).count(), 0);
       // Sold subscriptions: two in use, the used-up one archived; buyers by number only.
       await page.locator("#my-sold-list .sold-subscription", {hasText: "买家 #2"}).waitFor();
@@ -313,6 +320,8 @@ async function sellerRecovery(page, name) {
       });
       await page.locator("#market-reviews-list .billing-plan-card", {hasText: "Bob 的 GPT 日卡"}).waitFor();
       await page.locator("#market-sales-body", {hasText: "Carol"}).waitFor();
+      assert.equal(await page.locator("#market-sales-summary .guga-mark").count(), 3);
+      assert.equal(await page.locator("#market-sales-body .guga-mark").count(), 6);
       assert.equal(await page.locator("#market-review-badge").textContent(), "1");
       assert.ok(await page.locator("#market-settings-form input[name=sellers_see_buyer_names]").isChecked());
       const bobRow = page.locator("#market-seller-plans-body tr", {hasText: "Bob 的 GPT 日卡"});

@@ -42,7 +42,7 @@ function reply(pathname, options) {
     const payload = JSON.parse(options.body);
     return {operation_id: payload.operation_id, user_id: pathname.split("/").at(-2),
       entry_type: pathname.endsWith("/recharges") ? "recharge" : "adjustment",
-      amount_usd: payload.usd_amount || payload.cny_amount, balance_after_usd: "6.00"};
+      amount_usd: payload.usd_amount || payload.guga_amount || payload.cny_amount, balance_after_usd: "6.00"};
   }
   if (pathname === "/admin/billing/settings") return {usd_per_cny: "1.000000000000"};
   if (pathname === "/admin/billing/users?view=summary") return {users: [{id: "target-user", username: "target"}]};
@@ -60,7 +60,7 @@ function app(respond = reply) {
   const search = picker();
   const globalSearch = picker();
   const form = {
-    values: {cny_amount: " 1000000000.123456 ", reason: " 指定用户充值 "},
+    values: {recharge_mode: "cny", cny_amount: " 1000000000.123456 ", reason: " 指定用户充值 "},
     resets: 0,
     reset() { this.resets++; this.values = {}; },
   };
@@ -208,7 +208,7 @@ test("search text cannot change the loaded recharge target or exact amount", asy
   assert.equal(writes.length, 1);
   assert.equal(writes[0].pathname, "/admin/billing/users/target-user/recharges");
   assert.deepEqual(JSON.parse(writes[0].options.body), {
-    cny_amount: "1000000000.123456", reason: "指定用户充值",
+    cny_amount: "1000000000.123456", expected_usd_per_cny: "1", reason: "指定用户充值",
     operation_id: "9fb20881-d775-4f61-b9b3-bd7fdc0361f8",
   });
   assert.equal(harness.form.resets, 1);
@@ -307,20 +307,69 @@ test("recharge completion during logout cannot start new reads or refill search"
   assert.equal(harness.search.disabled, true);
 });
 
-test("single cash previews use exact signed USD, half-up CNY rounding and debt", () => {
+test("direct Guga credits need no rate and replay without switching to CNY", async () => {
+  let failed = false;
+  const ui = app((path, options) => {
+    if (!failed && options.method === "POST") {
+      failed = true;
+      throw Object.assign(new Error("offline"), {network: true});
+    }
+    return reply(path, options);
+  });
+  ui.run("billingSettings = null");
+  await ui.run("loadBillingDetail()");
+  Object.assign(ui.form.values, {recharge_mode: "guga", guga_amount: "20"});
+  const action = () => ui.run("rechargeBillingUser({currentTarget: form})");
+  await assert.rejects(action(), /offline/);
+  ui.form.values.recharge_mode = "cny";
+  await action();
+  assert.ok(!ui.requests.some(({pathname}) => pathname.endsWith("/settings")));
+  const writes = ui.requests.filter(({options}) => options.method === "POST");
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes[0], writes[1]);
+  assert.deepEqual(JSON.parse(writes[0].options.body), {
+    guga_amount: "20", reason: "指定用户充值", operation_id: "9fb20881-d775-4f61-b9b3-bd7fdc0361f8",
+  });
+});
+
+test("a concurrent rate change at commit shows a new quote before the next CNY submission", async () => {
+  let rate = "1";
+  const ui = app((path, options) => {
+    if (path.endsWith("/settings")) return {usd_per_cny: rate};
+    if (options.method === "POST" && rate === "1") {
+      rate = "2";
+      throw Object.assign(new Error("rate changed"), {status: 409, code: "recharge_rate_changed"});
+    }
+    return reply(path, options);
+  });
+  ui.form.values.cny_amount = "20";
+  await ui.run("loadBillingDetail()");
+  const action = () => ui.run("rechargeBillingUser({currentTarget: form})");
+  await assert.rejects(action(), /充值比例已变化/);
+  assert.equal(ui.run("billingCashRate()"), "2");
+  assert.equal(ui.requests.filter(({options}) => options.method === "POST").length, 1);
+  assert.equal(ui.run('billingCashQuote(billingCashAmounts(form, "recharge"), "0").after'), "Guga\u00a040.00");
+  await action();
+  assert.deepEqual(ui.requests.filter(({options}) => options.method === "POST")
+    .map(({options}) => JSON.parse(options.body).expected_usd_per_cny), ["1", "2"]);
+});
+
+test("single cash previews use exact signed Guga, half-up CNY rounding and debt", () => {
   const {run} = app();
-  assert.equal(run('billingCashQuote("recharge", "0.5", "0.000000000002", "0.000000000001").after'), "US$0.000000000003");
-  assert.equal(run('billingCashQuote("recharge", "9007199254740993.000001", "0.000000000001", "1").after'),
-    "US$9,007,199,254,740,993.000001000001");
-  assert.equal(run('billingCashQuote("adjustment", "+0.123456", "-0.123456000001").after'), "-US$0.000000000001");
-  assert.equal(run('billingCashQuote("adjustment", "-1.5", "1.49").debt'), true);
+  assert.equal(run('billingCashQuote({guga_amount: "20"}, "-1.25").after'), "Guga\u00a018.75");
+  assert.equal(run('billingCashQuote({cny_amount: "0.5", expected_usd_per_cny: "0.000000000001"}, "0.000000000002").after'), "Guga\u00a00.000000000003");
+  assert.equal(run('billingCashQuote({cny_amount: "9007199254740993.000001", expected_usd_per_cny: "1"}, "0.000000000001").after'),
+    "Guga\u00a09,007,199,254,740,993.000001000001");
+  assert.equal(run('billingCashQuote({usd_amount: "+0.123456"}, "-0.123456000001").after'), "-Guga\u00a00.000000000001");
+  assert.equal(run('billingCashQuote({usd_amount: "-1.5"}, "1.49").debt'), true);
   for (const amount of ["0", "-1", "+1", "1.0000001", "01", "8e3", "1000000000000000000"]) {
-    assert.throws(() => run(`billingCashQuote("recharge", "${amount}", "1", "1")`), /充值金额/);
+    assert.throws(() => run(`billingCashQuote({guga_amount: "${amount}"}, "1")`), /充值金额/);
+    assert.throws(() => run(`billingCashQuote({cny_amount: "${amount}", expected_usd_per_cny: "1"}, "1")`), /充值金额/);
   }
-  assert.throws(() => run('billingCashQuote("recharge", "0.1", "0", "0.000000000001")'), /最小入账/);
-  assert.throws(() => run('billingCashQuote("recharge", "10", "0", "")'), /汇率不可用/);
-  assert.throws(() => run('billingCashQuote("adjustment", "1", null)'), /余额不可用/);
-  assert.throws(() => run('billingCashQuote("adjustment", "-1", "-999999999999999999")'), /超出支持范围/);
+  assert.throws(() => run('billingCashQuote({cny_amount: "0.1", expected_usd_per_cny: "0.000000000001"}, "0")'), /最小入账/);
+  assert.throws(() => run('billingCashQuote({cny_amount: "10", expected_usd_per_cny: ""}, "0")'), /比例不可用/);
+  assert.throws(() => run('billingCashQuote({usd_amount: "1"}, null)'), /余额不可用/);
+  assert.throws(() => run('billingCashQuote({usd_amount: "-1"}, "-999999999999999999")'), /超出支持范围/);
 });
 
 test("selection changes during verification or a rate check cancel the original write, even after returning", async (t) => {
@@ -380,39 +429,47 @@ test("cash retries keep the exact target and original body through further error
   }
 });
 
-test("an uncommitted recharge rechecks every rate change and retries only the original body", async () => {
-  let rate = "1", posts = 0;
+test("recovering a lost CNY receipt never requires a valid quote at the new rate", async () => {
+  for (const [amount, newRate] of [["0.1", "0.000000000001"], ["20", "999999999999999999"], ["1", ""]]) {
+    let posts = 0;
+    const ui = app((path, options) => {
+      if (options.method === "POST" && ++posts === 1) throw Object.assign(new Error("response lost"), {network: true});
+      if (path.endsWith("/settings") && posts) return {usd_per_cny: newRate};
+      return reply(path, options);
+    });
+    ui.form.values.cny_amount = amount;
+    await ui.run("loadBillingDetail()");
+    const action = () => ui.run("rechargeBillingUser({currentTarget: form})");
+    await assert.rejects(action(), /response lost/);
+    ui.form.values.cny_amount = "999";
+    ui.run(`billingSettings = {usd_per_cny: "${newRate}"}`);
+    await action();
+    const writes = ui.requests.filter(({options}) => options.method === "POST");
+    assert.equal(writes.length, 2);
+    assert.deepEqual(writes[1], writes[0]);
+    assert.equal(ui.requests.filter(({pathname}) => pathname.endsWith("/settings")).length, 1);
+    assert.equal(ui.run("billingCashOperations.size"), 0);
+  }
+});
+
+test("a definitive rate rejection after a lost response releases the form for review", async () => {
+  let posts = 0;
   const ui = app((path, options) => {
-    if (path.endsWith("/settings")) {
-      if (rate === null) throw Object.assign(new Error("offline"), {network: true});
-      return {usd_per_cny: rate};
+    if (path.endsWith("/settings")) return {usd_per_cny: posts ? "0.000000000001" : "1"};
+    if (options.method === "POST") {
+      if (!posts++) throw Object.assign(new Error("response lost"), {network: true});
+      throw Object.assign(new Error("rate changed"), {status: 409, code: "recharge_rate_changed"});
     }
-    if (options.method === "POST" && ++posts === 1) throw Object.assign(new Error("response lost"), {network: true});
     return reply(path, options);
   });
-  ui.form.values.cny_amount = "10";
+  ui.form.values.cny_amount = "0.1";
   await ui.run("loadBillingDetail()");
   const action = () => ui.run("rechargeBillingUser({currentTarget: form})");
   await assert.rejects(action(), /response lost/);
-  ui.form.values.cny_amount = "999";
-  rate = "0.5";
-  await assert.rejects(action(), /汇率已变化/);
-  assert.match(ui.run('billingCashOperations.get("recharge").retryQuote.summary'), /10 CNY.*US\$5\.00/);
-  rate = "0.6";
-  await assert.rejects(action(), /汇率已变化/);
-  assert.match(ui.run('billingCashOperations.get("recharge").retryQuote.summary'), /10 CNY.*US\$6\.00/);
-  rate = null;
-  await assert.rejects(action(), /offline/);
-  rate = "";
-  await assert.rejects(action(), /无法核实汇率/);
-  rate = "0.7";
-  await assert.rejects(action(), /汇率已变化/);
-  assert.equal(posts, 1);
-  await action();
-  const writes = ui.requests.filter(({options}) => options.method === "POST");
-  assert.equal(writes.length, 2);
-  assert.deepEqual(writes[0], writes[1]);
+  await assert.rejects(action(), /充值比例已变化/);
   assert.equal(ui.run("billingCashOperations.size"), 0);
+  await assert.rejects(action(), /不足最小入账/);
+  assert.equal(posts, 2);
 });
 
 test("a definitive rejection leaves the form editable, a late failure cannot restore a logged-out operation", async () => {
