@@ -10,9 +10,25 @@ function subscriptionQuote(plan) {
   catch (_) { return null; } // Invalid discounts must not hide other offers.
 }
 
+// Display only. At 1×, paying directly uses one Guga per USD of usage.
+// The 7:1 reference is independent of both wallet debits and recharge rates.
+function subscriptionSavings(plan, quote) {
+  const paid = decimalUnits(quote?.unit);
+  const allowance = decimalUnits(plan.allowance_usd);
+  if (!(paid > 0n && allowance > 0n) || planSoldOut(plan)) return null;
+  function percent(baseline) {
+    if (paid >= baseline) return null;
+    const rounded = ((baseline - paid) * 100n + baseline / 2n) / baseline;
+    return rounded === 100n ? ">99%" : rounded === 0n ? "<1%" : `${rounded}%`;
+  }
+  const reference = percent(allowance * 7n);
+  return reference ? {reference, wallet: percent(allowance)} : null;
+}
+
 function subscriptionCard(plan) {
   const level = plan.cover_level;
   const quote = subscriptionQuote(plan);
+  const savings = subscriptionSavings(plan, quote);
   const custom = Boolean(plan.amount_tiers?.length);
   const period = billingPeriodDays(plan);
   const price = custom ? "自选咕嘎币金额" : formatGuga(quote?.unit);
@@ -21,6 +37,11 @@ function subscriptionCard(plan) {
     element("img", {attributes: {src: subscriptionArt(level), draggable: "false", alt: ""}}),
     quote?.discount && !sold ? element("span", {className: "art-discount",
       text: `官方 ${discountZheText(quote.discount.ratio)}`}) : null,
+    savings ? element("div", {className: "art-saving"},
+      element("span", {text: "省"}),
+      element("strong", {text: savings.reference}),
+      savings.wallet ? element("small", {text: "相比不买套餐更省 "},
+        element("b", {text: savings.wallet})) : null) : null,
     element("div", {className: "art-inscription"},
       element("span", {className: "art-volume", text: `卷 0${level}   /   ${planCoverNames[level]}`}),
       element("strong", {className: "art-name", text: plan.name || "官方订阅"}),
@@ -33,6 +54,7 @@ function subscriptionCard(plan) {
 
 function galleryDetails(plan) {
   const quote = subscriptionQuote(plan);
+  const savings = subscriptionSavings(plan, quote);
   const custom = Boolean(plan.amount_tiers?.length);
   const sold = planSoldOut(plan);
   const limit = planPurchaseLimitText(plan);
@@ -57,6 +79,10 @@ function galleryDetails(plan) {
     heading,
     quote?.discount ? element("div", {className: "offer-saving",
       moneyText: `官方 ${discountZheText(quote.discount.ratio)} · 每期立省 ${formatGuga(quote.saving)}`}) : null,
+    savings ? element("small", {className: "offer-comparison",
+      text: "按 1× 渠道用满额度估算。参考价按 7:1，余额直付按 1:1。"},
+      element("span", {className: "sr-only", text: `比参考价省 ${savings.reference}。` +
+        (savings.wallet ? `相比不买套餐更省 ${savings.wallet}。` : "")})) : null,
     plan.description ? element("p", {className: "offer-description", text: plan.description}) : null,
     facts,
     custom ? element("p", {moneyText: billingAmountTierText(plan)}) : null,

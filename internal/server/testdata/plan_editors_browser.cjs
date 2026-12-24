@@ -158,6 +158,8 @@ async function exercise(browser, seller) {
     assert.equal(await preview.locator("img").getAttribute("src"), "/static/covers/4.webp");
     assert.match(await preview.textContent(), /星河月度订阅[\s\S]*Guga\u00a016\.00/);
     assert.equal(await preview.locator(".art-benefits span").innerText(), "每期额度 US$80.00");
+    assert.equal(await preview.locator(".art-saving strong").innerText(), "97%");
+    assert.equal(await preview.locator(".art-saving small").innerText(), "相比不买套餐更省 80%");
     assert.equal(await dialog.locator('.guga-input [name="price_usd"]').count(), 1);
     assert.equal(await dialog.locator('.usd-input [name="allowance_usd"]').count(), 1);
     await dialog.evaluate(node => { node.scrollTop = 0; });

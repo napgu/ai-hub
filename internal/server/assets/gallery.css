@@ -13,7 +13,7 @@
   color: #fff;
   box-shadow: 0 16px 32px -14px rgb(25 32 32 / 32%), 0 3px 5px rgb(20 25 22 / 5%);
 }
-.subscription-art-card img {
+.subscription-art-card img, .subscription-art-card::before {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -31,9 +31,44 @@
   z-index: -1;
   pointer-events: none;
 }
+/* Local shading keeps both rows readable over the lighter illustrations. */
+.subscription-art-card:has(.art-saving)::before {
+  content: "";
+  background: radial-gradient(ellipse 78% 36% at 84% 12%, rgb(7 13 21 / 64%) 10%, rgb(7 13 21 / 47%) 55%, transparent);
+  z-index: -1;
+}
+.art-saving {
+  position: absolute;
+  inset: 4.5% 5.5% auto auto;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  justify-items: end;
+  column-gap: 1.25cqi;
+  color: #fff;
+  white-space: nowrap;
+  text-shadow: 0 .35cqi 1.2cqi rgb(0 0 0 / 50%);
+  pointer-events: none;
+}
+.art-saving span { font-size: max(12px, 4.6cqi); font-weight: 650; }
+.art-saving strong {
+  color: inherit;
+  font-size: 11.5cqi;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -.045em;
+}
+.art-saving small {
+  grid-column: 1 / -1;
+  color: inherit;
+  font-size: max(12px, 4.55cqi);
+  line-height: 1.3;
+  font-weight: 600;
+}
+.art-saving b { font-size: 1.24em; }
 .art-discount {
   position: absolute;
-  inset: 6.5% 7.5% auto auto;
+  inset: 5.5% auto auto 5.5%;
   padding: 1.3cqi 3.4cqi;
   border: 1px solid rgb(255 255 255 / 35%);
   border-radius: 999px;
@@ -92,6 +127,11 @@
   font-size: max(15px, 6.2cqi);
   line-height: 1.5;
   font-weight: 700;
+}
+/* Leave room for both comparisons even when the price and quota wrap. */
+@container (max-width: 265px) {
+  .art-inscription { bottom: 5%; gap: .5cqi; }
+  .art-benefits > span { line-height: 1.35; }
 }
 .subscription-card header .subscription-thumb {
   width: 3.65rem;
@@ -220,7 +260,7 @@ body[data-workspace="user"][data-page="plans"] { --content-width: 98rem; }
 .offer-price strong { font: 500 min(8.7vw, clamp(2rem, 4vw, 3.35rem))/1.15 var(--serif); letter-spacing: -.025em; }
 .offer-price small, .offer-price del { font-size: 1rem; color: var(--muted); }
 .offer-saving { color: var(--clay); font-weight: 600; text-align: center; }
-.offer-sheet .offer-terms {
+.offer-sheet .offer-comparison, .offer-sheet .offer-terms {
   display: block;
   text-align: center;
   color: var(--muted);
@@ -275,7 +315,7 @@ body[data-workspace="user"][data-page="plans"] { --content-width: 98rem; }
   .offer-gallery *, .offer-gallery *::after, .offer-buy::after { transition: none !important; }
 }
 @media (forced-colors: active) {
-  .art-inscription, .art-discount { background: Canvas; color: CanvasText; text-shadow: none; }
+  .art-inscription, .art-discount, .art-saving { background: Canvas; color: CanvasText; text-shadow: none; }
   .offer-position button::after { background: ButtonText; forced-color-adjust: none; }
   .offer-position button[aria-current=true]::after { background: Highlight; }
 }
