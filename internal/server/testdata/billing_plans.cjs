@@ -1335,6 +1335,24 @@ test("administrators can only reorder within a cover level and buy from their pe
   assert.equal(page.controls("[data-billing-buy]").length, 1);
 });
 
+test("subscription cards compare discounted cost with the 7:1 reference and 1× wallet separately", () => {
+  const page = dashboard();
+  const compare = (price, allowance = "100") => {
+    Object.assign(page.context.initialPlan, {cover_level: 2, price_usd: price, allowance_usd: allowance});
+    return page.snapshot("subscriptionSavings(initialPlan, subscriptionQuote(initialPlan))");
+  };
+  assert.deepEqual(compare("24"), {reference: "97%", wallet: "76%"});
+  assert.deepEqual(compare("100"), {reference: "86%", wallet: null});
+  assert.equal(compare("110").wallet, null);
+  assert.equal(compare("700"), null);
+  assert.equal(compare("0"), null);
+  assert.equal(compare("24", "0"), null);
+  assert.deepEqual(compare("0.000000000001"), {reference: ">99%", wallet: ">99%"});
+  assert.equal(compare("99.999999999999").wallet, "<1%");
+  page.run('adoptOfficialDiscount({enabled: true, ratio: "0.8", revision: 1})');
+  assert.deepEqual(compare("24"), {reference: "97%", wallet: "81%"});
+});
+
 test("fixed plans keep Guga prices and USD allowances independent at every scale", () => {
   const page = dashboard();
   for (const [price, allowance, label] of [
