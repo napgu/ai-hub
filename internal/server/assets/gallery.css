@@ -57,15 +57,27 @@
 .art-inscription .art-price small { display: inline; color: inherit; font: 400 3.8cqi/1.35 var(--serif); }
 .art-benefits {
   margin-top: 2cqi;
-  padding-top: 3cqi;
+  padding-top: 2cqi;
   border-top: 1px solid rgb(255 255 255 / 38%);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: .5rem;
-  font-size: 3.65cqi;
+  font-size: max(12px, 4.7cqi);
+  font-weight: 550;
 }
-.art-benefits strong { color: inherit; font-size: 4.05cqi; }
+.art-benefits span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.art-benefits strong {
+  flex: none;
+  color: inherit;
+  font-size: max(15px, 6.2cqi);
+  line-height: 1.5;
+  font-weight: 700;
+}
 .subscription-card header .subscription-thumb {
   width: 3.65rem;
   height: 3.65rem;
@@ -237,7 +249,6 @@ body[data-workspace="user"][data-page="plans"] { --content-width: 98rem; }
   .offer-gallery { --art-width: min(71vw, 370px); }
   .offer-gallery button.offer-arrow { width: 44px; height: 44px; left: .2rem; }
   .offer-gallery button.offer-arrow[data-step="1"] { right: .2rem; }
-  .art-benefits { font-size: max(11px, 3.65cqi); }
   .art-inscription .art-volume { font-size: max(10px, 3.25cqi); }
   .offer-stage { padding-block: 1rem 1.4rem; }
   .offer-sheet { margin-top: .65rem; }

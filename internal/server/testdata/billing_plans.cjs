@@ -1334,15 +1334,18 @@ test("administrators can only reorder within a cover level and buy from their pe
   assert.equal(page.controls("[data-billing-buy]").length, 1);
 });
 
-test("savings use seven CNY per dollar of allowance, and paid plans never show a 100% saving", () => {
+test("savings compare ¥1 per balance dollar with ¥7 per allowance dollar", () => {
   const page = dashboard();
   assert.deepEqual(page.snapshot('subscriptionSavings(initialPlan, "24", "100")'), {
-    percent: "76", valueCNY: "¥700.00", savedCNY: "¥532.00", unitCNY: "¥1.68",
+    percent: "97", valueCNY: "¥700.00", savedCNY: "¥676.00", unitCNY: "¥0.24",
+  });
+  assert.deepEqual(page.snapshot('subscriptionSavings(initialPlan, "20", "20")'), {
+    percent: "86", valueCNY: "¥140.00", savedCNY: "¥120.00", unitCNY: "¥1.00",
   });
   assert.equal(page.run('subscriptionSavings(initialPlan, "0.01", "100").percent'), ">99");
-  assert.equal(page.run('subscriptionSavings(initialPlan, "99.99", "100").percent'), "<1");
-  assert.equal(page.run('subscriptionSavings(initialPlan, "20", "20")'), null);
-  assert.equal(page.run('subscriptionSavings(initialPlan, "21", "20")'), null);
+  assert.equal(page.run('subscriptionSavings(initialPlan, "699.99", "100").percent'), "<1");
+  assert.equal(page.run('subscriptionSavings(initialPlan, "140", "20")'), null);
+  assert.equal(page.run('subscriptionSavings(initialPlan, "141", "20")'), null);
   assert.equal(page.run('subscriptionSavings(initialPlan, "1", "0")'), null);
 });
 
@@ -1361,5 +1364,5 @@ test("custom amount and quantity update savings against the frozen quote without
   page.run("updateBillingPurchaseSummary()");
   const summary = page.node("billing-purchase-summary");
   assert.match(summary.textContent, /本次应付\s*US\$96\.00/);
-  assert.match(summary.textContent, /按额度省 60% · 约 ¥1,008\.00/);
+  assert.match(summary.textContent, /按额度省 94% · 约 ¥1,584\.00/);
 });

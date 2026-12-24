@@ -86,8 +86,11 @@ async function main() {
     assert.equal(await selected(), plans[0].name);
     await page.getByRole("button", {name: "下一款"}).click();
     assert.equal(await selected(), plans[1].name);
-    assert.equal(await page.locator(".offer-saving strong").innerText(), "76%");
-    assert.match(await page.locator(".offer-sheet").innerText(), /¥532\.00/);
+    const benefits = deck.locator('[data-slot="0"] .art-benefits');
+    assert.equal(await benefits.locator("strong").innerText(), "省 97%");
+    assert.equal(await page.locator(".offer-saving strong").innerText(), "97%");
+    assert.match(await page.locator(".offer-sheet").innerText(), /¥676\.00/);
+    assert.match(await page.locator(".offer-comparison").innerText(), /¥0\.24.*¥1 充值 US\$1 余额.*US\$1 额度折合 ¥7/);
     await capture(page, "gallery", true);
     await deck.press("ArrowRight");
     assert.equal(await selected(), plans[2].name);
@@ -104,6 +107,7 @@ async function main() {
     await page.locator(".offer-buy").click();
     await page.locator("#billing-purchase-dialog").waitFor();
     assert.match(await page.locator("#billing-purchase-plan").innerText(), /碧川标准/);
+    assert.match(await page.locator(".purchase-estimate").innerText(), /按额度省 97% · 约 ¥676\.00/);
     await capture(page, "confirmation");
     await page.locator('#billing-purchase-form [name="confirmed"]').check();
     await page.locator("#billing-purchase-submit").click();
@@ -136,6 +140,18 @@ async function main() {
     for (const width of [1920, 851, 850, 390, 320]) {
       await page.setViewportSize({width, height: 920});
       await noOverflow();
+      await deck.press("End");
+      const metrics = await benefits.evaluate(row => {
+        const [quota, badge] = row.children;
+        return {
+          quotaSize: parseFloat(getComputedStyle(quota).fontSize),
+          badgeSize: parseFloat(getComputedStyle(badge).fontSize),
+          fits: [row, quota, badge].every(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight),
+        };
+      });
+      assert.ok(metrics.quotaSize >= 12 && metrics.badgeSize >= 15 && metrics.fits, JSON.stringify({width, metrics}));
+      await deck.press("Home");
+      await deck.press("ArrowRight");
       if (width === 390) {
         await page.locator(".offer-arrow[data-step='1']").tap();
         assert.equal(await selected(), plans[2].name);

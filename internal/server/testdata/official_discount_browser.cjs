@@ -222,7 +222,7 @@ async function main() {
     const summary = await memberPage.locator("#billing-purchase-summary").textContent();
     assert.match(summary, /本次金额：US\$16\.00 × 3 期 × 2 份 = US\$96\.00/);
     assert.match(summary, /原价US\$120\.00· 官方 8 折 · 节省 US\$24\.00/);
-    assert.match(summary, /按额度省 84% · 约 ¥3,528\.00/);
+    assert.match(summary, /按额度省 98% · 约 ¥4,104\.00/);
     await dialog.locator('[name="confirmed"]').check();
     await capture(memberPage, "official-discount-purchase", false);
     await dialog.locator("#billing-purchase-submit").click();

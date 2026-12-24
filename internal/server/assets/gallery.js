@@ -1,9 +1,9 @@
 "use strict";
 
-// These figures compare the price to the face value of the entire allowance.
-// Both are USD amounts. This display-only conversion never enters a payment,
-// a recharge, or a server quote. Keep all calculations in integer units.
-const galleryYuanPerUSD = 7n;
+// A balance dollar costs ¥1 to recharge. Only the allowance is valued at
+// ¥7 per dollar. These comparison figures never enter a server quote.
+const allowanceYuanPerUSD = 7n;
+const subscriptionComparisonBasis = `按 ¥1 充值 US$1 余额、US$1 额度折合 ¥${allowanceYuanPerUSD} 估算`;
 
 function subscriptionArt(level) {
   return Number.isInteger(level) && level >= 1 && level <= 6 ? `/static/covers/${level}.webp` : "";
@@ -22,16 +22,18 @@ function subscriptionQuote(plan) {
 }
 
 function subscriptionSavings(plan, unit = subscriptionQuote(plan)?.unit, allowance = plan.allowance_usd) {
-  const price = decimalUnits(unit), value = decimalUnits(allowance);
-  if (!(price > 0n && value > price)) return null;
-  const difference = value - price;
+  const costCNY = decimalUnits(unit), allowanceUSD = decimalUnits(allowance);
+  if (!(costCNY > 0n && allowanceUSD > 0n)) return null;
+  const valueCNY = allowanceUSD * allowanceYuanPerUSD;
+  const difference = valueCNY - costCNY;
+  if (difference <= 0n) return null;
   // Rounding must never imply that a paid plan is free.
-  const rounded = (difference * 100n + value / 2n) / value;
+  const rounded = (difference * 100n + valueCNY / 2n) / valueCNY;
   const percent = rounded === 100n ? ">99" : rounded === 0n ? "<1" : String(rounded);
   return {
-    percent, savedCNY: galleryYuan(difference * galleryYuanPerUSD),
-    valueCNY: galleryYuan(value * galleryYuanPerUSD),
-    unitCNY: galleryYuan(price * galleryYuanPerUSD, value),
+    percent, savedCNY: galleryYuan(difference),
+    valueCNY: galleryYuan(valueCNY),
+    unitCNY: galleryYuan(costCNY, allowanceUSD),
   };
 }
 
@@ -86,7 +88,7 @@ function galleryDetails(plan) {
       element("strong", {text: `${saving.percent}%`}),
       element("span", {text: `约 ${saving.savedCNY}`})) : null,
     saving ? element("p", {className: "offer-comparison",
-      text: `每 US$1 额度约 ${saving.unitCNY} · 按额度面值计算，US$1 ≈ ¥7`}) : null,
+      text: `每 US$1 额度约 ${saving.unitCNY} · ${subscriptionComparisonBasis}`}) : null,
     plan.description ? element("p", {className: "offer-description", text: plan.description}) : null,
     facts,
     custom ? element("p", {text: billingAmountTierText(plan)}) : null,
