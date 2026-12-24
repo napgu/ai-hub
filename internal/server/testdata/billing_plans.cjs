@@ -227,7 +227,7 @@ test("manual, same-plan and other-plan purchases create independent subscription
     const page = dashboard("member", {...subscription, plan: existing, can_renew: Boolean(existing)});
     page.open();
     assert.match(page.node("billing-purchase-warning").textContent, /新增独立订阅.*重复购买/);
-    assert.match(page.node("billing-purchase-summary").textContent, /第 1 期.*补满 US\$20\.00/);
+    assert.match(page.node("billing-purchase-summary").textContent, /第 1 期.*补满 Guga\u00a020\.00/);
     await assert.rejects(page.run("submitBillingPurchase()"), /先核对/);
     assert.equal(page.writes.length, 0);
     page.confirm(); await page.run("submitBillingPurchase()");
@@ -241,13 +241,13 @@ test("purchase balance preview uses exact current-user amounts, including debt a
   const page = dashboard();
   page.open();
   const result = () => page.node("billing-purchase-summary").textContent;
-  assert.match(result(), /当前现金余额 US\$100.00.*本次应付 US\$0\.200000000002.*购买后预计余额 US\$99\.799999999998/);
+  assert.match(result(), /当前咕嘎币余额 Guga\u00a0100.00.*本次从余额扣除 Guga\u00a00\.200000000002.*购买后预计余额 Guga\u00a099\.799999999998/);
   page.run('billingDetail.cash_balance_usd = "0.200000000001"; updateBillingPurchaseSummary()');
-  assert.match(result(), /余额不足，还差 US\$0\.000000000001/);
+  assert.match(result(), /余额不足，还差 Guga\u00a00\.000000000001/);
   page.run('billingDetail.cash_balance_usd = "-1"; updateBillingPurchaseSummary()');
-  assert.match(result(), /余额不足，还差 US\$1\.200000000002/);
+  assert.match(result(), /余额不足，还差 Guga\u00a01\.200000000002/);
   page.run('billingDetail.cash_balance_usd = "0.200000000002"; updateBillingPurchaseSummary()');
-  assert.match(result(), /预计余额 US\$0\.00/);
+  assert.match(result(), /预计余额 Guga\u00a00\.00/);
   page.run('billingDetail.user = {id:"other"}; billingDetail.cash_balance_usd = "500"; updateBillingPurchaseSummary()');
   assert.match(result(), /余额 暂不可用/);
   assert.doesNotMatch(result(), /500/);
@@ -261,7 +261,7 @@ test("two copies of a three-period fixed plan are quoted and submitted separatel
   page.purchase.elements.period_count.value = "3";
   page.run("updateBillingPurchaseSummary()");
   const summary = page.node("billing-purchase-summary").textContent;
-  assert.match(summary, /3 期 × 2 份 = US\$0\.600000000006/);
+  assert.match(summary, /3 期 × 2 份 = Guga\u00a00\.600000000006/);
   assert.match(summary, /2 个独立订阅.*共 3 期/);
   page.confirm();
   page.context.response = async () => ({plan, subscription, subscriptions: [subscription, {...subscription, id: "sub-two"}], total_usd: "0.600000000006", balance_usd: "90"});
@@ -276,10 +276,10 @@ test("custom plan quota uses the highest threshold reached per copy and period",
   page.run(`Object.assign(initialPlan, {tier: "custom", period_days: 10, amount_tiers: [
     {threshold_usd: "20", multiplier: "2"}, {threshold_usd: "10", multiplier: "1.5"}]});
     renderBillingPlans();`);
-  assert.match(page.node("billing-plans").textContent, /自选每期金额.*达到 US\$10\.00 为 1\.5 倍/);
-  assert.match(page.run('planComparisonValues(initialPlan, false)["定价与额度"]'), /达到 20 USD 为 2 倍/);
+  assert.match(page.node("billing-plans").textContent, /自选每期金额.*达到 Guga\u00a010\.00 为 1\.5 倍/);
+  assert.match(page.run('planComparisonValues(initialPlan, false)["定价与额度"]'), /达到 Guga\u00a020\.00 为 2 倍/);
   page.open();
-  assert.match(page.node("billing-purchase-rules").textContent, /达到 US\$20\.00 为 2 倍/);
+  assert.match(page.node("billing-purchase-rules").textContent, /达到 Guga\u00a020\.00 为 2 倍/);
   page.purchase.elements.quantity.value = "2";
   page.purchase.elements.period_count.value = "3";
   const amount = page.purchase.elements.amount_usd;
@@ -304,7 +304,7 @@ test("custom plan quota uses the highest threshold reached per copy and period",
   assert.equal(page.writes.length, 0);
   page.purchase.elements.quantity.value = "2";
   page.run("updateBillingPurchaseSummary()");
-  assert.match(page.node("billing-purchase-summary").textContent, /US\$93\.00.*US\$15\.50 × 1\.5 = US\$23\.25/);
+  assert.match(page.node("billing-purchase-summary").textContent, /Guga\u00a093\.00.*Guga\u00a015\.50 × 1\.5 = Guga\u00a023\.25/);
   page.context.response = async () => ({plan, subscription, subscriptions: [subscription, {...subscription, id: "sub-two"}], total_usd: "93", balance_usd: "7"});
   await page.run("submitBillingPurchase()");
   assert.deepEqual(JSON.parse(page.writes[0].body), {plan_id: plan.id, plan_version: 4, period_count: 3, quantity: 2, amount_usd: "15.5", operation_id: "operation-1"});
@@ -318,7 +318,7 @@ test("custom renewal quotes a new amount for the existing subscription", async (
   assert.ok(page.purchase.elements.amount_usd.required);
   page.purchase.elements.amount_usd.value = "0.000000000001";
   page.run("updateBillingPurchaseSummary()");
-  assert.match(page.node("billing-purchase-summary").textContent, /1\.5 = US\$0\.000000000002/);
+  assert.match(page.node("billing-purchase-summary").textContent, /1\.5 = Guga\u00a00\.000000000002/);
   page.confirm();
   await page.run("submitBillingPurchase()");
   assert.deepEqual(JSON.parse(page.writes[0].body), {plan_version: 4, period_count: 2, amount_usd: "0.000000000001", subscription_config_version: 8, operation_id: "operation-1"});
@@ -334,7 +334,7 @@ test("a new subscription omits the old overwrite configuration version", async (
 test("renewal confirms added periods and extended expiry while preserving current quota", async () => {
   const page = dashboard(); page.open("renewal");
   const summary = page.node("billing-purchase-summary").textContent;
-  assert.match(summary, /追加 2 期/); assert.match(summary, /剩余额度 US\$7\.25/);
+  assert.match(summary, /追加 2 期/); assert.match(summary, /剩余额度 Guga\u00a07\.25/);
   assert.match(summary, /保留本周期和剩余额度/);
   assert.equal(page.run('billingRenewalExpiry(initialSub, "day", 2)'), "2099-04-12T00:00:00.000Z");
   assert.equal(page.run('billingRenewalExpiry(initialSub, "month", 2)'), "2099-06-11T00:00:00.000Z");
@@ -529,7 +529,7 @@ test("refund confirms the quoted periods and retries the original operation ID",
   await page.run("openBillingRefund(initialSub)");
   assert.deepEqual(page.reads, ["/admin/billing/me/subscriptions/sub-one/refunds"]);
   assert.match(page.node("billing-refund-summary").textContent, /第 4 期 · 退款 80%.*第 5–6 期 · 退款 100%/s);
-  assert.match(page.node("billing-refund-summary").textContent, /US\$28\.000000000001/);
+  assert.match(page.node("billing-refund-summary").textContent, /Guga\u00a028\.000000000001/);
   await assert.rejects(page.run("submitBillingRefund()"), /先核对/);
   page.refund.elements.confirmed.checked = true;
   page.context.response = async () => { throw Object.assign(new Error("lost response"), {network: true}); };
@@ -542,7 +542,7 @@ test("refund confirms the quoted periods and retries the original operation ID",
   page.context.response = async () => ({...refundQuote, balance_usd: "-0.123456789123", subscription: {...subscription, enabled: false}});
   await page.run("submitBillingRefund()");
   assert.deepEqual(page.writes[0], page.writes[1]);
-  assert.match(page.node("billing-refund-message").textContent, /退款成功.*-US\$0\.123456789123/);
+  assert.match(page.node("billing-refund-message").textContent, /退款成功.*-Guga\u00a00\.123456789123/);
   assert.equal(page.run("refreshes"), 1);
 });
 
@@ -870,20 +870,20 @@ test("official plans show the struck list price and discounted price; member pla
     adoptOfficialDiscount(${discountView("0.8", 3)}); renderBillingPlans();`);
   const official = cardFor(page, "plan-one"), member = cardFor(page, "seller-plan");
   assert.equal(official.dataset.discount, "0.8");
-  assert.equal(official.querySelector("del").textContent, "US$10.00");
-  assert.equal(official.querySelector(".price-current").textContent, "US$8.00");
-  assert.equal(official.querySelector(".price-saving").textContent, "每期立省 US$2.00");
+  assert.equal(official.querySelector("del").textContent, "Guga\u00a010.00");
+  assert.equal(official.querySelector(".price-current").textContent, "Guga\u00a08.00");
+  assert.equal(official.querySelector(".price-saving").textContent, "每期立省 Guga\u00a02.00");
   assert.match(official.querySelector("header").textContent, /官方 8 折/);
   assert.equal(member.dataset.discount, undefined);
   assert.equal(member.querySelector("del"), null);
-  assert.match(member.textContent, /US\$0\.100000000001 \/ 期/);
+  assert.match(member.textContent, /Guga\u00a00\.100000000001 \/ 期/);
   // An older revision never replaces a newer one; a disabled or 1.0 ratio lists at full price.
   assert.equal(page.run(`adoptOfficialDiscount(${discountView("0.5", 2)})`), false);
   assert.equal(page.run("officialDiscountView.ratio"), "0.8");
   for (const view of [discountView("0.8", 4, false), discountView("1.000000", 5)]) {
     page.run(`adoptOfficialDiscount(${view}); renderBillingPlans();`);
     assert.equal(cardFor(page, "plan-one").querySelector("del"), null);
-    assert.match(cardFor(page, "plan-one").textContent, /US\$10\.00 \/ 期/);
+    assert.match(cardFor(page, "plan-one").textContent, /Guga\u00a010\.00 \/ 期/);
   }
   // One unusable quote falls back to the list price without hiding the catalog.
   page.run(`initialPlan.price_usd = "0.000000000001"; adoptOfficialDiscount(${discountView("0.4", 6)}); renderBillingPlans();`);
@@ -897,18 +897,18 @@ test("purchase and renewal confirm the frozen discounted quote and send its rati
     page.run(`initialPlan.price_usd = "10.000000000000"; adoptOfficialDiscount(${discountView("0.8", 3)});`);
     page.open(kind);
     // Screen readers hear which price is the list price and which is charged.
-    assert.match(page.node("billing-purchase-plan").textContent, /日常套餐 · 每期\s+原价\s+US\$10\.00\s+折后价\s+US\$8\.00\s+（官方 8 折）/);
+    assert.match(page.node("billing-purchase-plan").textContent, /日常套餐 · 每期\s+原价\s+Guga\u00a010\.00\s+折后价\s+Guga\u00a08\.00\s+（官方 8 折）/);
     assert.deepEqual(page.node("billing-purchase-plan").querySelectorAll(".sr-only").map((label) => label.textContent), ["原价", "折后价"]);
     let summary = page.node("billing-purchase-summary").textContent;
-    assert.match(summary, /本次金额：US\$8\.00 × 2 期(?: × 1 份)? = US\$16\.00/);
-    assert.match(summary, /原价\s+US\$20\.00\s+· 官方 8 折 · 节省 US\$4\.00/);
+    assert.match(summary, /本次金额：Guga\u00a08\.00 × 2 期(?: × 1 份)? = Guga\u00a016\.00/);
+    assert.match(summary, /原价\s+Guga\u00a020\.00\s+· 官方 8 折 · 节省 Guga\u00a04\.00/);
     if (kind === "renewal") assert.match(summary, /追加 2 期/);
     // A newer discount arriving while the dialog is open does not change the confirmed quote.
     page.run(`adoptOfficialDiscount(${discountView("0.5", 4)})`);
     page.purchase.elements.period_count.value = "3"; page.run("updateBillingPurchaseSummary()");
     summary = page.node("billing-purchase-summary").textContent;
-    assert.match(summary, /本次金额：US\$8\.00 × 3 期(?: × 1 份)? = US\$24\.00/);
-    assert.match(summary, /原价\s+US\$30\.00\s+· 官方 8 折 · 节省 US\$6\.00/);
+    assert.match(summary, /本次金额：Guga\u00a08\.00 × 3 期(?: × 1 份)? = Guga\u00a024\.00/);
+    assert.match(summary, /原价\s+Guga\u00a030\.00\s+· 官方 8 折 · 节省 Guga\u00a06\.00/);
     page.context.response = async () => ({plan: structuredClone(plan), subscription: structuredClone(subscription), total_usd: "24.000000000000", balance_usd: "76",
       discount: {ratio: "0.8", revision: 3, unit_price_usd: "8.000000000000", list_total_usd: "30.000000000000"}});
     page.confirm(); await page.run("submitBillingPurchase()");
@@ -916,7 +916,7 @@ test("purchase and renewal confirm the frozen discounted quote and send its rati
     assert.equal(body.discount_ratio, "0.8");
     assert.equal(body.period_count, 3);
     assert.equal(page.writes[0].url, kind === "purchase" ? "/admin/billing/me/purchases" : "/admin/billing/me/subscriptions/sub-one/renewals");
-    assert.match(page.node(kind === "renewal" ? "billing-renewal-message" : "billing-plan-message").textContent, /(?:续费成功|已购买 1 个独立订阅)，已扣款 US\$24\.00（原价 US\$30\.00，官方 8 折），现金余额 US\$76\.00。/);
+    assert.match(page.node(kind === "renewal" ? "billing-renewal-message" : "billing-plan-message").textContent, /(?:续费成功|已购买 1 个独立订阅)，已扣款 Guga\u00a024\.00（原价 Guga\u00a030\.00，官方 8 折），咕嘎币余额 Guga\u00a076\.00。/);
   }
 });
 
@@ -937,9 +937,9 @@ test("the frozen discount applies to every copy and period of a custom amount bu
   page.purchase.elements.amount_usd.value = "15.5";
   page.run("updateBillingPurchaseSummary()");
   const summary = page.node("billing-purchase-summary").textContent;
-  assert.match(summary, /本次金额：US\$12\.40 × 3 期 × 2 份 = US\$74\.40/);
-  assert.match(summary, /原价\s+US\$93\.00\s+· 官方 8 折 · 节省 US\$18\.60/);
-  assert.match(summary, /US\$15\.50 × 1\.5 = US\$23\.25/);
+  assert.match(summary, /本次金额：Guga\u00a012\.40 × 3 期 × 2 份 = Guga\u00a074\.40/);
+  assert.match(summary, /原价\s+Guga\u00a093\.00\s+· 官方 8 折 · 节省 Guga\u00a018\.60/);
+  assert.match(summary, /Guga\u00a015\.50 × 1\.5 = Guga\u00a023\.25/);
   // A list amount whose discounted price rounds to zero is refused before sending.
   page.purchase.elements.amount_usd.value = "0.000000000001";
   page.run(`adoptOfficialDiscount(${discountView("0.4", 4)})`);
@@ -953,14 +953,14 @@ test("the frozen discount applies to every copy and period of a custom amount bu
     discount: {ratio: "0.8", revision: 3, unit_price_usd: "12.400000000000", list_total_usd: "93.000000000000"}});
   await page.run("submitBillingPurchase()");
   assert.deepEqual(JSON.parse(page.writes[0].body), {plan_id: plan.id, plan_version: 4, period_count: 3, quantity: 2, amount_usd: "15.5", discount_ratio: "0.8", operation_id: "operation-1"});
-  assert.match(page.node("billing-plan-message").textContent, /已购买 2 个独立订阅，已扣款 US\$74\.40（原价 US\$93\.00，官方 8 折）/);
+  assert.match(page.node("billing-plan-message").textContent, /已购买 2 个独立订阅，已扣款 Guga\u00a074\.40（原价 Guga\u00a093\.00，官方 8 折）/);
 });
 
 test("member plans and manual drafts never send a discount ratio", async () => {
   const page = dashboard();
   page.run(`adoptOfficialDiscount(${discountView("0.8", 3)}); openBillingPurchase(${JSON.stringify(sellerPlan)})`);
   assert.equal(page.run("billingPurchaseDraft.discount"), null);
-  assert.match(page.node("billing-purchase-summary").textContent, /本次金额：US\$0\.100000000001 × 1 期/);
+  assert.match(page.node("billing-purchase-summary").textContent, /本次金额：Guga\u00a00\.100000000001 × 1 期/);
   assert.doesNotMatch(page.node("billing-purchase-summary").textContent, /原价/);
   page.confirm(); await page.run("submitBillingPurchase()");
   assert.equal(Object.hasOwn(JSON.parse(page.writes[0].body), "discount_ratio"), false);
@@ -991,7 +991,7 @@ test("a changed official discount closes the dialog, refreshes and asks for a ne
   assert.match(page.node("promotion-banner").textContent, /购买或续费官方套餐享 5 折/);
   page.context.response = null; page.open();
   assert.equal(page.purchase.elements.confirmed.checked, false);
-  assert.match(page.node("billing-purchase-summary").textContent, /本次金额：US\$5\.00 × 2 期 × 1 份 = US\$10\.00/);
+  assert.match(page.node("billing-purchase-summary").textContent, /本次金额：Guga\u00a05\.00 × 2 期 × 1 份 = Guga\u00a010\.00/);
   page.confirm(); await page.run("submitBillingPurchase()");
   assert.equal(JSON.parse(page.writes[1].body).discount_ratio, "0.5");
   assert.notEqual(JSON.parse(page.writes[0].body).operation_id, JSON.parse(page.writes[1].body).operation_id);
@@ -1102,9 +1102,9 @@ test("Owner discount form validates, previews, protects edits and retries with a
   }
   assert.equal(page.writes.length, 0);
   ratio.value = "0.8"; page.run("updateOfficialDiscountPreview()");
-  assert.equal(page.node("official-discount-preview").textContent, "8 折 · 例：US$10.00 → US$8.00");
+  assert.equal(page.node("official-discount-preview").textContent, "8 折 · 例：Guga\u00a010.00 → Guga\u00a08.00");
   ratio.value = "0.85"; page.run("updateOfficialDiscountPreview()");
-  assert.equal(page.node("official-discount-preview").textContent, "8.5 折 · 例：US$10.00 → US$8.50");
+  assert.equal(page.node("official-discount-preview").textContent, "8.5 折 · 例：Guga\u00a010.00 → Guga\u00a08.50");
   // Another page saves while this form holds an edit: the edit stays and a warning shows.
   page.run(`adoptPromotions({official_discount: ${discountView("0.9", 2)}})`);
   assert.equal(enabled.checked, true); assert.equal(ratio.value, "0.85");
@@ -1334,22 +1334,23 @@ test("administrators can only reorder within a cover level and buy from their pe
   assert.equal(page.controls("[data-billing-buy]").length, 1);
 });
 
-test("savings compare ¥1 per balance dollar with ¥7 per allowance dollar", () => {
+test("Guga comparison uses the actual price and quota without a fiat conversion", () => {
   const page = dashboard();
-  assert.deepEqual(page.snapshot('subscriptionSavings(initialPlan, "24", "100")'), {
-    percent: "97", valueCNY: "¥700.00", savedCNY: "¥676.00", unitCNY: "¥0.24",
+  assert.deepEqual(page.snapshot('subscriptionComparison("24", "100")'), {
+    share: "24%", difference: "76.000000000000",
   });
-  assert.deepEqual(page.snapshot('subscriptionSavings(initialPlan, "20", "20")'), {
-    percent: "86", valueCNY: "¥140.00", savedCNY: "¥120.00", unitCNY: "¥1.00",
+  assert.deepEqual(page.snapshot('subscriptionComparison("0.000000000002", "0.000000000003")'), {
+    share: "≈67%", difference: "0.000000000001",
   });
-  assert.equal(page.run('subscriptionSavings(initialPlan, "0.01", "100").percent'), ">99");
-  assert.equal(page.run('subscriptionSavings(initialPlan, "699.99", "100").percent'), "<1");
-  assert.equal(page.run('subscriptionSavings(initialPlan, "140", "20")'), null);
-  assert.equal(page.run('subscriptionSavings(initialPlan, "141", "20")'), null);
-  assert.equal(page.run('subscriptionSavings(initialPlan, "1", "0")'), null);
+  assert.equal(page.run('subscriptionComparison("0.01", "100").share'), "<1%");
+  assert.equal(page.run('subscriptionComparison("99.99", "100").share'), ">99%");
+  for (const cost of ["20", "21", "0", "invalid"]) {
+    assert.equal(page.run(`subscriptionComparison("${cost}", "20")`), null);
+  }
+  assert.equal(page.run('subscriptionComparison("1", "0")'), null);
 });
 
-test("custom amount and quantity update savings against the frozen quote without changing payment", () => {
+test("custom amount and quantity compare total quota against the frozen quote without changing payment", () => {
   const page = dashboard();
   page.run(`
     initialPlan.cover_level = 4;
@@ -1363,6 +1364,6 @@ test("custom amount and quantity update savings against the frozen quote without
   page.purchase.elements.period_count.value = "3";
   page.run("updateBillingPurchaseSummary()");
   const summary = page.node("billing-purchase-summary");
-  assert.match(summary.textContent, /本次应付\s*US\$96\.00/);
-  assert.match(summary.textContent, /按额度省 94% · 约 ¥1,584\.00/);
+  assert.match(summary.textContent, /本次从余额扣除\s*Guga\u00a096\.00/);
+  assert.match(summary.textContent, /本次订阅总额度 Guga\u00a0240\.00，比实付多 Guga\u00a0144\.00/);
 });

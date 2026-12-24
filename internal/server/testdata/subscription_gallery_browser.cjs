@@ -87,11 +87,13 @@ async function main() {
     await page.getByRole("button", {name: "下一款"}).click();
     assert.equal(await selected(), plans[1].name);
     const activeCard = deck.locator('[data-slot="0"]');
-    assert.equal(await activeCard.locator(".art-saving span").innerText(), "省");
-    assert.equal(await activeCard.locator(".art-saving strong").innerText(), "97%");
-    assert.equal(await page.locator(".offer-saving strong").innerText(), "97%");
-    assert.match(await page.locator(".offer-sheet").innerText(), /¥676\.00/);
-    assert.match(await page.locator(".offer-comparison").innerText(), /¥0\.24.*¥1 充值 US\$1 余额.*US\$1 额度折合 ¥7/);
+    assert.equal(await activeCard.locator(".art-ratio span").innerText(), "实付占额度");
+    assert.equal(await activeCard.locator(".art-ratio strong").innerText(), "24%");
+    assert.equal(await activeCard.locator(".art-price .guga-amount").textContent(), "Guga\u00a024.00");
+    assert.equal(await page.locator(".offer-price .guga-mark").count(), 1);
+    assert.equal(await page.locator(".offer-comparison strong").textContent(), "Guga\u00a076.00");
+    assert.match(await page.locator(".offer-facts").textContent(), /每期可用额度Guga\u00a0100\.00/);
+    assert.doesNotMatch(await page.locator("#billing-plans").textContent(), /人民币|美元|¥|US\$|额度省/);
     await capture(page, "gallery", true);
     await deck.press("ArrowRight");
     assert.equal(await selected(), plans[2].name);
@@ -108,7 +110,7 @@ async function main() {
     await page.locator(".offer-buy").click();
     await page.locator("#billing-purchase-dialog").waitFor();
     assert.match(await page.locator("#billing-purchase-plan").innerText(), /碧川标准/);
-    assert.match(await page.locator(".purchase-estimate").innerText(), /按额度省 97% · 约 ¥676\.00/);
+    assert.match(await page.locator(".purchase-comparison").textContent(), /总额度 Guga\u00a0100\.00，比实付多 Guga\u00a076\.00/);
     await capture(page, "confirmation");
     await page.locator('#billing-purchase-form [name="confirmed"]').check();
     await page.locator("#billing-purchase-submit").click();
@@ -141,11 +143,11 @@ async function main() {
     for (const width of [1920, 851, 850, 390, 320]) {
       await page.setViewportSize({width, height: 920});
       await noOverflow();
-      for (const [i, percent] of ["94%", "97%", "97%", "98%", "98%", "98%"].entries()) {
+      for (const [i, percent] of ["40%", "24%", "20%", "17%", "15%", "≈13%"].entries()) {
         await deck.press(i ? "ArrowRight" : "Home");
         const metrics = await activeCard.evaluate(card => {
           const quota = card.querySelector(".art-benefits span");
-          const number = card.querySelector(".art-saving strong");
+          const number = card.querySelector(".art-ratio strong");
           const size = el => parseFloat(getComputedStyle(el).fontSize);
           const box = card.getBoundingClientRect(), badge = number.getBoundingClientRect();
           return {
@@ -173,8 +175,17 @@ async function main() {
     await go();
     assert.equal(await page.locator(".offer-arrow").count(), 0);
     assert.ok(await page.locator(".offer-buy").isDisabled());
-    assert.equal(await activeCard.locator(".art-saving").count(), 0);
+    assert.equal(await activeCard.locator(".art-ratio").count(), 0);
     assert.equal(await activeCard.locator(".art-benefits strong").innerText(), "已售罄");
+    // Even at 320px the icon and full quote should fit inside the card.
+    offers = [{...plans[0], price_usd: "999999999999999998.999999999999", allowance_usd: "999999999999999999.999999999999"}];
+    await go();
+    await noOverflow();
+    assert.equal(await activeCard.locator(".art-ratio strong").textContent(), ">99%");
+    assert.equal(await activeCard.locator(".art-price .guga-amount").textContent(), "Guga\u00a0999,999,999,999,999,998.999999999999");
+    assert.ok(await activeCard.locator(".guga-amount").evaluateAll(amounts =>
+      amounts.length === 2 && amounts.every(amount => amount.scrollWidth <= amount.clientWidth)));
+    await capture(page, "large-amount-mobile", true);
     await page.setViewportSize({width: 1440, height: 940});
     await page.emulateMedia({colorScheme: "light", reducedMotion: "reduce"});
     offers = plans.slice(0, 2);

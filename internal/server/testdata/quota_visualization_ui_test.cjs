@@ -134,7 +134,7 @@ test("the billing cards share one data time that tracks loading, success and fai
   await loading;
   assert.match(ui.node("billing-cash-time").textContent, /^数据时间：\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}$/);
   assert.equal(ui.node("billing-subscriptions-time").textContent, ui.node("billing-cash-time").textContent);
-  assert.equal(ui.node("billing-cash-balance").textContent, "US$12.50");
+  assert.equal(ui.node("billing-cash-balance").textContent, "Guga\u00a012.50");
 
   ui.context.respond = async () => { throw new Error("网络中断"); };
   await assert.rejects(ui.run(`refreshBillingQuota()`), /网络中断/);
@@ -162,7 +162,7 @@ test("the overview balance cards refresh alone and show when the balance was rea
   ui.context.respond = async (url) => url.startsWith("/admin/billing/me") ? billing() : {};
   await ui.run(`loadOverviewBilling()`);
   assert.deepEqual(ui.calls.map(({url}) => url), ["/admin/billing/me?limit=1&offset=0"]);
-  assert.equal(ui.node("overview-cash").textContent, "US$12.50");
+  assert.equal(ui.node("overview-cash").textContent, "Guga\u00a012.50");
   assert.match(ui.node("overview-billing-updated").textContent, /^数据时间：\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}$/);
   assert.equal(ui.node("overview-subscriptions-updated").textContent, ui.node("overview-billing-updated").textContent);
 
@@ -263,19 +263,19 @@ test("the usage page opens on 24-hour per-model charges and keeps the request li
   await ui.run(`loadUsageModels()`);
   assert.deepEqual(ui.calls.map(({url}) => url), ["/admin/usage/models?scope=self"]);
   assert.equal(ui.node("usage-models-original").textContent, "≈US$7.00");
-  assert.equal(ui.node("usage-models-charged").textContent, "≈US$3.75");
-  assert.match(ui.node("usage-models-charged").querySelector("button").attributes.title, /US\$3\.750000000001/);
+  assert.equal(ui.node("usage-models-charged").textContent, "≈Guga\u00a03.75");
+  assert.match(ui.node("usage-models-charged").querySelector("button").attributes.title, /Guga\u00a03\.750000000001/);
   assert.equal(ui.node("usage-models-requests").textContent, "9");
   assert.equal(ui.node("usage-models-count").textContent, "3 个模型");
   assert.match(ui.node("usage-models-time").textContent, /^数据时间：\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}$/);
   assert.match(ui.node("usage-models-period").textContent, /^统计区间：2026\/11\/0\d \d{2}:00:00 — 2026\/11\/0\d \d{2}:00:01$/);
   const segments = ui.node("usage-models-share").querySelectorAll(".share-bar-segment");
-  assert.deepEqual(segments.map((node) => node.attributes.title), ["gpt-5.6：US$3.000000000001（80.0%）", "claude-sonnet-5：US$0.75（20.0%）"]);
+  assert.deepEqual(segments.map((node) => node.attributes.title), ["gpt-5.6：Guga\u00a03.000000000001（80.0%）", "claude-sonnet-5：Guga\u00a00.75（20.0%）"]);
   const rows = ui.node("usage-model-rows").children;
   assert.equal(rows.length, 3);
-  assert.equal(rows[0].textContent, "gpt-5.6US$4.000000000001US$3.00000000000180.0%61 个失败3,000");
-  assert.equal(rows[1].textContent, "claude-sonnet-5US$1.00US$0.7520.0%21 个进行中1,200");
-  assert.equal(rows[2].textContent, "gpt-5.6-miniUS$2.00US$0.000.0%10");
+  assert.equal(rows[0].textContent, "gpt-5.6US$4.000000000001Guga\u00a03.00000000000180.0%61 个失败3,000");
+  assert.equal(rows[1].textContent, "claude-sonnet-5US$1.00Guga\u00a00.7520.0%21 个进行中1,200");
+  assert.equal(rows[2].textContent, "gpt-5.6-miniUS$2.00Guga\u00a00.000.0%10");
   assert.equal(rows[2].querySelector(".usage-model-swatch").dataset.tone, "other", "models without charges have no slot");
 
   assert.equal(ui.run("usageDetailsOpen"), false);
@@ -342,7 +342,7 @@ test("personal and global summaries show original prices and settled charges sep
   ui.context.usage = usage;
   ui.run("renderPersonalUsage({summary: usage, requests: []})");
   assert.equal(ui.node("usage-original-usd").textContent, "US$4.25");
-  assert.equal(ui.node("usage-charged-usd").textContent, "US$6.50");
+  assert.equal(ui.node("usage-charged-usd").textContent, "Guga\u00a06.50");
   ui.run("resetPersonalUsageSummary()");
   assert.equal(ui.node("usage-original-usd").textContent, "—");
   assert.equal(ui.node("usage-charged-usd").textContent, "—");
@@ -441,7 +441,7 @@ test("model usage only reconstructs a missing total when the supplied rows are c
   ui.context.summary = usageModels({total: {}});
   ui.run("renderUsageModels(summary)");
   assert.equal(ui.node("usage-models-original").textContent, "≈US$7.00");
-  assert.equal(ui.node("usage-models-charged").textContent, "≈US$3.75");
+  assert.equal(ui.node("usage-models-charged").textContent, "≈Guga\u00a03.75");
   ui.run("renderUsageModels({...summary, truncated: true})");
   assert.equal(ui.node("usage-models-original").textContent, "—");
   assert.equal(ui.node("usage-models-charged").textContent, "—");
@@ -475,13 +475,13 @@ test("the group usage card splits the quota by member and each account by member
   const [quota, accounts] = body.querySelectorAll(".share-bar");
   const quotaSegments = quota.querySelectorAll(".share-bar-segment");
   assert.deepEqual(quotaSegments.map((node) => node.attributes.title), [
-    "Alice：US$30.00（30.0%）", "bob：US$12.00（12.0%）", "陈卡罗（已移出）：US$5.00（5.0%）", "未归属成员：US$3.00（3.0%）",
+    "Alice：Guga\u00a030.00（30.0%）", "bob：Guga\u00a012.00（12.0%）", "陈卡罗（已移出）：Guga\u00a05.00（5.0%）", "未归属成员：Guga\u00a03.00（3.0%）",
   ]);
   assert.deepEqual(quotaSegments.map((node) => node.dataset.width), ["30.000", "12.000", "5.000", "3.000"]);
-  assert.match(quota.querySelector(".share-bar-legend").textContent, /剩余额度US\$50\.0050\.0%$/);
+  assert.match(quota.querySelector(".share-bar-legend").textContent, /剩余额度Guga\u00a050\.0050\.0%$/);
   quotaSegments[0].dispatch("click");
-  assert.equal(quota.querySelector(".share-bar-detail").textContent, "Alice：本期群组支付 US$30.00，占群组额度 30.0%，占已用 60.0%");
-  assert.match(body.textContent, /已用 US\$50\.00 \/ 额度 US\$100\.00（50\.0%） · 剩余 US\$50\.00/);
+  assert.equal(quota.querySelector(".share-bar-detail").textContent, "Alice：本期群组支付 Guga\u00a030.00，占群组额度 30.0%，占已用 60.0%");
+  assert.match(body.textContent, /已用 Guga\u00a050\.00 \/ 额度 Guga\u00a0100\.00（50\.0%） · 剩余 Guga\u00a050\.00/);
 
   const accountSegments = accounts.querySelectorAll(".share-bar-segment");
   assert.deepEqual(accountSegments.map((node) => node.attributes.title), ["Alice：US$30.00（60.0%）", "bob：US$12.00（24.0%）", "非群组用户：US$8.00（16.0%）"]);
@@ -491,12 +491,12 @@ test("the group usage card splits the quota by member and each account by member
   assert.equal(accountSegments[1].dataset.tone, quotaSegments[1].dataset.tone);
   assert.notEqual(quotaSegments[0].dataset.tone, quotaSegments[1].dataset.tone);
   const cards = body.querySelectorAll(".group-usage-account");
-  assert.match(cards[0].textContent, /^Codex 主力Codex账号池原价合计 US\$50\.00 · 群组成员 84\.0% · 非群组用户 16\.0% · 群组支付 US\$37\.00/);
+  assert.match(cards[0].textContent, /^Codex 主力Codex账号池原价合计 US\$50\.00 · 群组成员 84\.0% · 非群组用户 16\.0% · 群组支付 Guga\u00a037\.00/);
   assert.match(cards[1].textContent, /^c\*\*\*@example\.testClaude不在账号池 · 本周期群组曾支付本周期暂无用量/);
 
   const limits = body.querySelectorAll(".group-usage-member-limit");
   assert.deepEqual(limits.map((row) => row.textContent), [
-    "AliceUS$30.00 / US$40.00", "bobUS$12.00 / US$40.00", "陈卡罗（已移出）US$5.00 / US$40.00", "DaveUS$0.00 / US$40.00",
+    "AliceGuga\u00a030.00 / Guga\u00a040.00", "bobGuga\u00a012.00 / Guga\u00a040.00", "陈卡罗（已移出）Guga\u00a05.00 / Guga\u00a040.00", "DaveGuga\u00a00.00 / Guga\u00a040.00",
   ]);
   assert.equal(limits[0].querySelector("progress").attributes.value, "75.00");
 
@@ -527,7 +527,7 @@ test("users beyond the color slots share one exact 其他成员 segment", () => 
   ui.run(`renderGroupUsageBreakdown(result)`);
   const segments = ui.node("group-usage-body").querySelectorAll(".share-bar")[0].querySelectorAll(".share-bar-segment");
   assert.equal(segments.length, 7);
-  assert.equal(segments[6].attributes.title, "其他成员（3 人）：US$6.000000000003（6.0%）");
+  assert.equal(segments[6].attributes.title, "其他成员（3 人）：Guga\u00a06.000000000003（6.0%）");
   assert.equal(segments[6].dataset.tone, "other");
   assert.equal(new Set(segments.slice(0, 6).map((node) => node.dataset.tone)).size, 6, "six distinct slots");
 });

@@ -220,7 +220,7 @@ test("ledger displays model and channel snapshots with a legacy fallback", () =>
   const ui = dashboard();
   ui.run('renderBillingLedger({ledger_entries: [{entry_type:"usage", request_id:"request", model:"gpt-example", pricing_multiplier:"0.750000000000", amount_usd:"0.000000000001", transaction_snapshot:{channel_charges:[{channel_id:"default", channel_name:"默认渠道", multiplier:"1.250000000000", amount_usd:"0.000000000001"}, {channel_id:"", channel_name:"现金余额", multiplier:"1", amount_usd:"0.01"}]}}]})');
   assert.match(ui.nodes.get("billing-ledger-rows").textContent, /模型倍率 0\.75×/);
-  assert.match(ui.nodes.get("billing-ledger-rows").textContent, /渠道 默认渠道 · 1\.25× · US\$0\.000000000001/);
+  assert.match(ui.nodes.get("billing-ledger-rows").textContent, /渠道 默认渠道 · 1\.25× · Guga\u00a00\.000000000001/);
   assert.doesNotMatch(ui.nodes.get("billing-ledger-rows").textContent, /渠道 现金余额/);
   ui.run('renderBillingLedger({ledger_entries: [{entry_type:"usage", request_id:"legacy", model:"gpt-example", amount_usd:"1"}]})');
   assert.match(ui.nodes.get("billing-ledger-rows").textContent, /模型倍率 1\.0×/);
@@ -237,8 +237,8 @@ test("ledger shows the list total behind a discounted plan purchase", () => {
   const rows = ui.nodes.get("billing-ledger-rows").children;
   assert.equal(rows.length, 3);
   assert.match(rows[0].textContent, /购买订阅/);
-  assert.match(rows[0].textContent, /原价 US\$30\.00 · 官方 8 折 · 节省 US\$6\.00/);
-  assert.equal(rows[0].querySelector("del").textContent, "US$30.00");
+  assert.match(rows[0].textContent, /原价 Guga\u00a030\.00 · 官方 8 折 · 节省 Guga\u00a06\.00/);
+  assert.equal(rows[0].querySelector("del").textContent, "Guga\u00a030.00");
   assert.doesNotMatch(rows[1].textContent, /原价|官方/);
   assert.match(rows[2].textContent, /官方折扣调整/);
   assert.match(rows[2].textContent, /已开启 · 官方 8\.5 折 · 版本 4/);

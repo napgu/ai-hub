@@ -247,3 +247,7 @@ details.billing-source-help { margin-bottom: 1rem; }
 @media (max-width: 360px) {
   .user-wallet .nav-icon { display: none; }
 }
+
+.site-recharge-card .panel-heading { align-items: center; flex-wrap: wrap; gap: .25rem .75rem; margin-bottom: .25rem; }
+#billing-recharge-rate { margin: 0 0 1rem; color: var(--muted); }
+#billing-recharge-rate .guga-amount { color: var(--accent-text); font-weight: 650; }

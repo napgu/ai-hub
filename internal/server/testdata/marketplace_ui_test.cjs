@@ -94,7 +94,7 @@ test("texts describe providers, review states and sales", () => {
   assert.equal(ui.run('sellerPlanStatusText({review_status: "approved", admin_suspended: true})'), "已被 Owner 下架");
   assert.equal(ui.run('marketSalesSummaryText({count: 0})'), "还没有成交记录。");
   assert.equal(ui.run('marketSalesSummaryText({count: 2, buyers: 1, gross_usd: "4", commission_usd: "0.4", net_usd: "3.6"})'),
-    "共 2 笔 · 1 位买家 · 成交 US$4.00 · 抽成 US$0.40 · 到账 US$3.60");
+    "共 2 笔 · 1 位买家 · 成交 Guga\u00a04.00 · 抽成 Guga\u00a00.40 · 到账 Guga\u00a03.60");
   assert.equal(ui.run('formatCommissionRate("0.125")'), "12.5%");
 });
 
@@ -175,7 +175,7 @@ test("members manage their plans and read anonymous sales", async () => {
   assert.match(cards[2].textContent, /驳回原因：价格不清楚/);
   assert.match(cards[1].textContent, /供应商：指定 1 个账号/);
   assert.match(ui.node("my-sales-body").textContent, /买家 #1/);
-  assert.match(ui.node("my-sales-summary").textContent, /到账 US\$1\.60/);
+  assert.match(ui.node("my-sales-summary").textContent, /到账 Guga\u00a01\.60/);
   // The Owner never loads seller routes.
   const owner = dashboard("owner");
   await owner.run("loadMySellerPlans()");
@@ -189,8 +189,8 @@ test("sales display buyer refunds, seller deductions and the resulting proceeds"
     sales: [{...mySalesResponse.sales[0], ...refund, refunded_period_count: 1}]};
   ui.responses.push(myPlans, sales, mySoldResponse);
   await ui.run("loadMySellerPlans()");
-  assert.match(ui.node("my-sales-summary").textContent, /买家退款 US\$1\.60.*卖家扣回 US\$1\.80.*卖家实收 US\$0\.20/);
-  assert.match(ui.node("my-sales-body").textContent, /买家 #1.*退 1 期 · US\$1\.60.*卖家扣回 US\$1\.80.*US\$0\.20/s);
+  assert.match(ui.node("my-sales-summary").textContent, /买家退款 Guga\u00a01\.60.*卖家扣回 Guga\u00a01\.80.*卖家实收 Guga\u00a00\.20/);
+  assert.match(ui.node("my-sales-body").textContent, /买家 #1.*退 1 期 · Guga\u00a01\.60.*卖家扣回 Guga\u00a01\.80.*Guga\u00a00\.20/s);
 });
 
 test("sellers see sold subscriptions like the buyer, with used-up ones archived", async () => {
@@ -204,9 +204,9 @@ test("sellers see sold subscriptions like the buyer, with used-up ones archived"
   assert.match(text, /买家 #1/);
   assert.match(text, /使用中/);
   assert.match(text, /本周期剩余额度/);
-  assert.match(text, /US\$5\.00/);
+  assert.match(text, /Guga\u00a05\.00/);
   assert.match(text, /第 1 \/ 3 期/);
-  assert.match(text, /累计消耗 US\$5\.00 · 3 次请求/);
+  assert.match(text, /累计消耗 Guga\u00a05\.00 · 3 次请求/);
   assert.match(text, /gpt-test/);
   assert.match(text, /主号/);
   assert.equal(ui.node("my-sold-archive").classList.contains("hidden"), false);

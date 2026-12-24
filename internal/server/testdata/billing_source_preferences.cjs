@@ -130,10 +130,10 @@ test("members and owners can disable and restore every own source, including mul
           {pathname: source === "cash" ? "/admin/billing/me/cash/preferences" : `/admin/billing/me/subscriptions/${source}/preferences`, body: {operation_id: "operation-id", priority: source === "cash" ? 100 : 1, charge_enabled: true}},
         ]);
       }
-      assert.equal(ui.node("billing-cash-balance").textContent, "US$123.45");
-      assert.equal(ui.card("day").querySelector(".subscription-remaining").textContent, "US$8.50");
+      assert.equal(ui.node("billing-cash-balance").textContent, "Guga\u00a0123.45");
+      assert.equal(ui.card("day").querySelector(".subscription-remaining").textContent, "Guga\u00a08.50");
       assert.equal(ui.card("day").querySelector("progress").attributes.value, "85");
-      assert.equal(ui.card("week").querySelector(".subscription-remaining").textContent, "US$8.50");
+      assert.equal(ui.card("week").querySelector(".subscription-remaining").textContent, "Guga\u00a08.50");
       assert.equal(ui.calls.filter(({options}) => !options).every(({pathname}) => pathname.startsWith("/admin/billing/me?")), true);
     });
   }
@@ -481,8 +481,8 @@ test("subscription cards separate validity from charging permission and preserve
   assert.equal(ui.card("day").querySelector(".status-badge").textContent, "订阅有效");
   assert.equal(ui.label("day").textContent, "已禁用扣费");
   const remaining = ui.card("day").querySelector(".subscription-remaining");
-  assert.equal(remaining.textContent, "≈US$999,999,999,999,999,998.12");
-  assert.match(remaining.querySelector("button").attributes.title, /US\$999,999,999,999,999,998\.123456789012/);
+  assert.equal(remaining.textContent, "≈Guga\u00a0999,999,999,999,999,998.12");
+  assert.match(remaining.querySelector("button").attributes.title, /Guga\u00a0999,999,999,999,999,998\.123456789012/);
   assert.equal(ui.card("day").querySelector("details").open, undefined, "period details start collapsed");
   assert.equal(ui.node("billing-subscriptions").children.length, 3, "one card per independent subscription");
 });

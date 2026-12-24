@@ -206,9 +206,9 @@ test("personal group summary uses the selected user's independent counters", () 
   const ui = dashboard();
   ui.run(`renderBillingGroup(${JSON.stringify({...ui.group, members: [{display_name: "其他成员秘密", used_usd: "77"}]})}, {group_member_used_usd: "95", group_member_remaining_usd: "5"})`);
   const text = ui.node("billing-group").textContent;
-  assert.match(text, /群组已用(?:US)?\$400/);
-  assert.match(text, /本用户本期群组已用(?:US)?\$95/);
-  assert.match(text, /本用户本期上限剩余(?:US)?\$5/);
+  assert.match(text, /群组已用Guga\u00a0400/);
+  assert.match(text, /本用户本期群组已用Guga\u00a095/);
+  assert.match(text, /本用户本期上限剩余Guga\u00a05/);
   assert.doesNotMatch(text, /其他成员秘密/);
   assert.match(text, /群组优先支付/);
   ui.run(`renderBillingGroup(${JSON.stringify({...ui.group, member_limit_usd: null})}, {group_member_used_usd: "95", group_member_remaining_usd: null})`);
@@ -224,8 +224,8 @@ test("group members show their own group payment and cap remaining", () => {
   ui.run(`managedGroup = ${JSON.stringify({...ui.group, members: [{user_id: "alice", used_usd: "95", remaining_usd: "5"}, {user_id: "bob", used_usd: "2", remaining_usd: "98"}]})};
     groupUsers = [{id: "alice", username: "alice", group_id: "group"}, {id: "bob", username: "bob", group_id: "group"}]; renderGroupMembers();`);
   const rows = ui.node("group-member-list").children;
-  assert.match(rows[0].textContent, /本期群组已用 (?:US)?\$95.*上限剩余 (?:US)?\$5/);
-  assert.match(rows[1].textContent, /本期群组已用 (?:US)?\$2.*上限剩余 (?:US)?\$98/);
+  assert.match(rows[0].textContent, /本期群组已用 Guga\u00a095.*上限剩余 Guga\u00a05/);
+  assert.match(rows[1].textContent, /本期群组已用 Guga\u00a02.*上限剩余 Guga\u00a098/);
 });
 
 test("usage ledger displays group and personal splits including zero funding", () => {
@@ -236,8 +236,8 @@ test("usage ledger displays group and personal splits including zero funding", (
     {entry_type: "cash_adjustment", amount_usd: "10", group_charged_usd: null, personal_charged_usd: null}
   ]})`);
   const rows = ui.node("billing-ledger-rows").children;
-  assert.match(rows[0].textContent, /实际成本：(?:US)?\$20.*群组支付：(?:US)?\$5.*个人支付：(?:US)?\$13.*未覆盖：(?:US)?\$2/);
-  assert.match(rows[1].textContent, /群组支付：(?:US)?\$20.*个人支付：(?:US)?\$0/);
+  assert.match(rows[0].textContent, /计费成本：Guga\u00a020.*群组支付：Guga\u00a05.*个人支付：Guga\u00a013.*未覆盖：Guga\u00a02/);
+  assert.match(rows[1].textContent, /群组支付：Guga\u00a020.*个人支付：Guga\u00a00/);
   assert.doesNotMatch(rows[2].textContent, /群组支付|个人支付/);
 });
 
@@ -411,4 +411,24 @@ test("a late remove-all response cannot restore groups after an identity change"
   assert.equal(button.dataset.busy, "false");
   assert.equal(button.textContent, "移除全部成员");
   assert.equal(ui.memberForm.dataset.operationId, undefined);
+});
+
+test("ledger distinguishes direct credits, CNY receipts and actual signed Guga deltas", () => {
+  const ui = dashboard();
+  ui.run(`renderBillingLedger({ledger_entries: [
+    {entry_type: "recharge", amount_usd: "20", cash_balance_after_usd: "18"},
+    {entry_type: "recharge", amount_usd: "40", cny_amount: "20", usd_per_cny: "2"},
+    {entry_type: "plan_purchase", amount_usd: "8", cash_delta_usd: "-8"},
+    {entry_type: "plan_refund", amount_usd: "5", cash_delta_usd: "5"},
+    {entry_type: "plan_sale_refund", amount_usd: "4", cash_delta_usd: "-4"},
+    {entry_type: "usage_charge", amount_usd: "7", actual_cost_usd: "7", charged_usd: "0", self_use: true},
+    {entry_type: "usage_charge", amount_usd: "7", actual_cost_usd: "7", charged_usd: "6", uncovered_usd: "1"}
+  ]})`);
+  const rows = ui.node("billing-ledger-rows").children;
+  assert.match(rows[0].textContent, /咕嘎币余额：Guga\u00a018\.00.*咕嘎币直充/);
+  assert.doesNotMatch(rows[0].textContent, /¥|实收/);
+  assert.match(rows[1].textContent, /实收 ¥20\.00 · ¥1\.00 = Guga\u00a02\.00/);
+  const amounts = Array.from(rows, row => row.children[2].children[0].textContent);
+  assert.deepEqual(amounts, ["+20", "+40", "-8", "+5", "-4", "0", "-6"].map(value =>
+    value.replace(/^(\D?)(\d+)$/, "$1Guga\u00a0$2.00")));
 });

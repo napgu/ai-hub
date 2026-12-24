@@ -60,6 +60,7 @@ const site = {revision: 1, updated_at: "2026-11-03T08:00:00Z", images: {}, setti
 }};
 const imageBytes = new Map(), writes = [];
 let failNextSave = false;
+let rechargeRate = "2.000000000000";
 const labels = {recharge_wechat: "微信支付", recharge_alipay: "支付宝"};
 
 function communityView() {
@@ -71,7 +72,7 @@ function communityView() {
 
 function rechargeView() {
   if (!site.settings.recharge_enabled) return null;
-  return {contact: site.settings.recharge_contact, note: site.settings.recharge_note,
+  return {guga_per_cny: rechargeRate, contact: site.settings.recharge_contact, note: site.settings.recharge_note,
     methods: Object.keys(labels).filter((slot) => site.images[slot]).map((slot) => ({slot, label: labels[slot], image: site.images[slot]}))};
 }
 
@@ -259,11 +260,19 @@ async function snapshot(page, name, fullPage = true) {
     const recharge = memberPage.locator("#billing-recharge");
     await recharge.locator("#billing-recharge-username").getByText("lin", {exact: true}).waitFor();
     assert.equal(await recharge.locator("img").count(), 2);
+    assert.match(await recharge.textContent(), /充值咕嘎币（Guga）[\s\S]*¥1\.00 可充 Guga\u00a02\.00/);
+    assert.equal(await recharge.locator(".guga-mark").count(), 1);
     assert.match(await recharge.textContent(), /充值需要管理员确认后才会到账/);
     assert.match(await recharge.textContent(), /客服：群主 @水源喵。交流群号：123456789。/);
     await snapshot(memberPage, "site-recharge-billing-desktop", false);
     await memberPage.setViewportSize({width: 390, height: 844});
     await snapshot(memberPage, "site-recharge-billing-mobile");
+    rechargeRate = undefined;
+    await recharge.getByRole("button", {name: "刷新充值比例"}).click();
+    await recharge.getByText(/请联系管理员确认到账数量/).waitFor();
+    rechargeRate = "3";
+    await recharge.getByRole("button", {name: "刷新充值比例"}).click();
+    await memberPage.waitForFunction(() => document.getElementById("billing-recharge-rate").textContent.includes("Guga\u00a03.00"));
     assert.equal(await memberPage.locator("#plans-recharge-hint").evaluate((node) => node.classList.contains("hidden")), false);
     assert.deepEqual(memberErrors, []);
 

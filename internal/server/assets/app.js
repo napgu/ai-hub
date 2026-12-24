@@ -801,7 +801,7 @@ function announce(message) {
 function notice(message, kind = "info", persistent = false) {
   const element = byId("notice");
   window.clearTimeout(noticeTimer);
-  element.textContent = message;
+  setMoneyText(element, message);
   element.dataset.kind = kind;
   element.setAttribute("role", kind === "error" ? "alert" : "status");
   show(element);
@@ -819,7 +819,8 @@ function setConnection(label, status) {
 function element(tag, options = {}, ...children) {
   const node = document.createElement(tag);
   if (options.className) node.className = options.className;
-  if (options.text != null) node.textContent = String(options.text);
+  if (options.moneyText != null) setMoneyText(node, options.moneyText);
+  else if (options.text != null) node.textContent = String(options.text);
   if (options.type) node.type = options.type;
   if (options.dataset) Object.assign(node.dataset, options.dataset);
   if (options.attributes) {
@@ -849,20 +850,47 @@ function formatPercent(value, empty = "0.0%") {
   return `${(number * 100).toFixed(Math.abs(number) < .001 && number !== 0 ? 2 : 1)}%`;
 }
 
-function formatMoney(value, currency) {
+function formatMoney(value, currency, fallback) {
   const raw = String(value ?? "0").trim();
   const match = raw.match(/^(-?)(\d+)(?:\.(\d+))?$/);
-  if (!match) return `${currency} ${raw}`;
+  if (!match) return fallback ?? `${currency} ${raw}`;
   const sign = match[1];
   const whole = match[2].replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   let fraction = (match[3] || "").padEnd(2, "0");
   while (fraction.length > 2 && fraction.endsWith("0")) fraction = fraction.slice(0, -1);
-  return `${sign}${currency === "USD" ? "US$" : "¥"}${whole}.${fraction}`;
+  const prefix = currency === "Guga" ? "Guga\u00a0" : currency === "USD" ? "US$" : "¥";
+  return `${sign}${prefix}${whole}.${fraction}`;
 }
 
 function formatUSD(value, fallback = "—") {
   if (value == null || String(value).trim() === "") return fallback;
   return formatMoney(String(value), "USD");
+}
+
+// Wallet and entitlement values share the existing ledger scale. Only an
+// actual CNY receipt goes through the recharge conversion.
+function formatGuga(value, fallback = "—") {
+  if (value == null || String(value).trim() === "") return fallback;
+  return formatMoney(String(value), "Guga", fallback);
+}
+
+// Only decorate explicit money contexts. Keep the plain prefix for screen
+// readers, clipboard text, tooltips and native controls. Never parse markup.
+function setMoneyText(node, value) {
+  const text = String(value ?? "");
+  if (!text.includes("Guga\u00a0") || !node.ownerDocument?.getElementById("guga-drop") || node.tagName === "OPTION") {
+    node.textContent = text;
+    return;
+  }
+  const parts = [];
+  let offset = 0;
+  for (const match of text.matchAll(/(≈?[+−-]?)Guga\u00a0(\d+(?:,\d{3})*(?:\.\d+)?)/g)) {
+    const [amount, sign, digits] = match;
+    parts.push(text.slice(offset, match.index), element("bdi", {className: "guga-amount"},
+      sign, element("i", {className: "guga-mark", text: "Guga\u00a0"}), digits));
+    offset = match.index + amount.length;
+  }
+  node.replaceChildren(...parts, text.slice(offset));
 }
 
 // Only for dashboard summaries. Keep quotes, receipts and ledger amounts exact.
@@ -885,13 +913,16 @@ function moneySummary(value, currency = "USD", fallback = "—") {
   const raw = String(value ?? "").trim();
   const preview = moneyPreview(raw, currency);
   if (!preview) return element("span", {text: fallback});
-  const button = element("button", {type: "button", className: "money-summary", text: preview, attributes: {
+  const button = element("button", {type: "button", className: "money-summary", moneyText: preview, attributes: {
     "aria-haspopup": "dialog", "aria-label": `${preview}，查看并复制完整金额`,
     title: `${formatMoney(raw, currency)} · 查看并复制完整金额`,
   }});
   button.addEventListener("click", () => {
     byId("money-currency").textContent = currency;
-    byId("money-value").textContent = raw;
+    const amount = byId("money-value");
+    amount.dataset.raw = raw;
+    // The dialog shows all original digits, including trailing zeroes.
+    setMoneyText(amount, currency === "Guga" ? raw.replace(/^(-?)/, "$1Guga\u00a0") : raw);
     openDialog("money-dialog");
   });
   return button;
@@ -900,11 +931,11 @@ function moneySummary(value, currency = "USD", fallback = "—") {
 function bindMoneyDialog() {
   const dialog = byId("money-dialog");
   const amount = byId("money-value");
-  dialog.addEventListener("close", () => { amount.textContent = ""; });
+  dialog.addEventListener("close", () => { amount.textContent = ""; delete amount.dataset.raw; });
   byId("money-copy").addEventListener("click", async () => {
-    const raw = amount.textContent;
+    const raw = amount.dataset.raw;
     if (!dialog.open || !raw) return;
-    const current = () => dialog.open && amount.textContent === raw;
+    const current = () => dialog.open && amount.dataset.raw === raw;
     try {
       await copyText(raw);
       if (current()) setLocalMessage(dialog, "已复制完整数值。", "ok");
@@ -1059,9 +1090,9 @@ function shareBar({label, items, scale = null, slots = null, remainder = null, h
     for (const other of entries) {
       for (const node of [other.segment, other.key]) node.setAttribute("aria-pressed", String(other === selected));
     }
-    detail.textContent = selected ? describe(selected.item) : hint;
+    setMoneyText(detail, selected ? describe(selected.item) : hint);
   };
-  const preview = (entry) => { detail.textContent = entry ? describe(entry.item) : selected ? describe(selected.item) : hint; };
+  const preview = (entry) => setMoneyText(detail, entry ? describe(entry.item) : selected ? describe(selected.item) : hint);
   const track = element("div", {className: "share-bar-track"});
   const legend = element("ul", {className: "share-bar-legend"});
   for (const item of items) {
@@ -1075,7 +1106,7 @@ function shareBar({label, items, scale = null, slots = null, remainder = null, h
     const key = element("button", {type: "button", className: "share-bar-key", dataset: {tone}, attributes: {"aria-pressed": "false"}},
       element("span", {className: "share-bar-swatch", attributes: {"aria-hidden": "true"}}),
       element("span", {className: "share-bar-name", text: item.label}),
-      element("strong", {text: item.amount}),
+      element("strong", {moneyText: item.amount}),
       element("small", {text: formatSharePercent(item.value, full)}));
     const entry = {item, segment, key};
     entries.push(entry);
@@ -1093,7 +1124,7 @@ function shareBar({label, items, scale = null, slots = null, remainder = null, h
     legend.append(element("li", {}, element("span", {className: "share-bar-key share-bar-remainder"},
       element("span", {className: "share-bar-swatch", attributes: {"aria-hidden": "true"}}),
       element("span", {className: "share-bar-name", text: remainder.label}),
-      element("strong", {text: remainder.amount}),
+      element("strong", {moneyText: remainder.amount}),
       element("small", {text: formatSharePercent(full - total, full)}))));
   }
   figure.append(track, detail, legend);
@@ -1549,7 +1580,7 @@ function setLocalMessage(host, message = "", kind = "error") {
   if (!scope && host.querySelector) scope = host;
   const target = scope?.querySelector?.(".form-message");
   if (!target) return false;
-  target.textContent = message;
+  setMoneyText(target, message);
   target.dataset.kind = kind;
   target.setAttribute("role", kind === "error" ? "alert" : "status");
   target.classList.toggle("hidden", !message);
@@ -2646,11 +2677,11 @@ function resetOverview() {
 }
 
 function renderOverviewBilling(detail, receivedAt = new Date()) {
-  byId("overview-cash").replaceChildren(moneySummary(detail?.cash_balance_usd ?? detail?.account?.cash_balance_usd));
+  byId("overview-cash").replaceChildren(moneySummary(detail?.cash_balance_usd ?? detail?.account?.cash_balance_usd, "Guga"));
   renderHeaderBalance(detail);
   const active = billingSubscriptions(detail).filter(billingSubscriptionEnabled);
   byId("overview-subscriptions").replaceChildren(...(active.length ? active.map((subscription) =>
-    element("div", {}, element("span", {text: subscription.name || "订阅"}), element("b", {}, moneySummary(subscription.remaining_usd, "USD", "数据不可用")))) : [element("small", {text: "当前没有有效订阅"})]));
+    element("div", {}, element("span", {text: subscription.name || "订阅"}), element("b", {}, moneySummary(subscription.remaining_usd, "Guga", "数据不可用")))) : [element("small", {text: "当前没有有效订阅"})]));
   const expiries = active.map((subscription) => subscription.expires_at).filter(Boolean).sort((a, b) => new Date(a) - new Date(b));
   byId("overview-next-expiry").textContent = expiries.length ? `最近到期：${formatDateTime(expiries[0])}` : active.some((subscription) => subscription.period_count !== 0 && !subscription.expires_at) ? "到期时间：数据不可用" : active.length ? "有效订阅均为无限期" : "可在套餐页面购买订阅";
   const freshness = `数据时间：${formatDataTime(receivedAt)}`;
@@ -2692,7 +2723,7 @@ async function loadOverviewBilling() {
 function renderOverviewUsage(result) {
   const summary = result.summary || {};
   byId("metric-original").replaceChildren(moneySummary(summary.original_cost_usd));
-  byId("metric-charged").replaceChildren(moneySummary(summary.charged_usd));
+  byId("metric-charged").replaceChildren(moneySummary(summary.charged_usd, "Guga"));
   byId("metric-requests").textContent = summary.requests == null ? "数据不可用" : formatInteger(summary.requests);
   byId("metric-tokens").textContent = summary.tokens == null ? "—" : formatInteger(summary.tokens);
   byId("metric-errors").textContent = summary.error_rate == null ? "数据不可用" : formatPercent(summary.error_rate);
@@ -4688,7 +4719,7 @@ function billingSourceReady() {
 }
 
 function billingSourceLabel(source) {
-  return source === "cash" ? "现金余额" : billingSubscription(billingDetail, source)?.name;
+  return source === "cash" ? "咕嘎币余额" : billingSubscription(billingDetail, source)?.name;
 }
 
 function billingSourceControl(source) {
@@ -4809,7 +4840,7 @@ function billingTypeLabel(type) {
     cash_adjustment: "余额调整",
     usage: "用量扣费",
     usage_charge: "用量扣费",
-    recharge_rate: "充值汇率调整",
+    recharge_rate: "充值比例调整",
     model_multiplier: "模型倍率调整",
     model_price: "模型基础定价调整",
     alpha_search_price: "联网搜索单价调整",
@@ -4849,8 +4880,8 @@ function billingSubscriptionDisplay(detail, id) {
   return {
     subscription, enabled, ratio,
     status: !known ? "数据不可用" : enabled ? "订阅有效" : "未启用",
-    remaining: !known ? "数据不可用" : enabled ? decimal(remaining) ? formatUSD(remaining) : "数据不可用" : "未启用",
-    quota: enabled ? decimal(quota) ? formatUSD(quota) : "数据不可用" : "—",
+    remaining: !known ? "数据不可用" : enabled ? decimal(remaining) ? formatGuga(remaining) : "数据不可用" : "未启用",
+    quota: enabled ? decimal(quota) ? formatGuga(quota) : "数据不可用" : "—",
     ends: enabled ? formatDateTime(subscription?.period_ends_at, "数据不可用") : "—",
     expires: !enabled ? "—" : subscription?.expires_at ? formatDateTime(subscription.expires_at, "数据不可用") :
       count != null && Number(count) === 0 ? "无限期" : "数据不可用",
@@ -4869,8 +4900,8 @@ function renderBillingSubscriptions(detail) {
       element("header", {},
         subscription.plan?.cover_level ? element("img", {className: "subscription-thumb", attributes: {src: subscriptionArt(subscription.plan.cover_level), alt: "", loading: "lazy"}}) : null,
         element("strong", {text: name}), element("span", {className: "status-badge", text: "订阅有效", dataset: {status: "active"}})),
-      element("small", {text: "本周期剩余额度"}), element("strong", {className: "subscription-remaining"}, moneySummary(subscription.remaining_usd, "USD", display.remaining)),
-      element("small", {text: `每 ${billingPeriodDays(subscription)} 天 · 周期额度 `}, moneySummary(subscription.quota_usd, "USD", display.quota)),
+      element("small", {text: "本周期剩余额度"}), element("strong", {className: "subscription-remaining"}, moneySummary(subscription.remaining_usd, "Guga", display.remaining)),
+      element("small", {text: `每 ${billingPeriodDays(subscription)} 天 · 周期额度 `}, moneySummary(subscription.quota_usd, "Guga", display.quota)),
       ratio == null ? null : element("progress", {className: "subscription-progress", attributes: {value: ratio, max: 100, "aria-label": `${name}剩余额度比例`}}),
       element("small", {text: `${billingPeriodEndLabel(subscription)}：${display.ends}`}),
       element("small", {text: `最终到期：${display.expires}`}),
@@ -4882,7 +4913,7 @@ function renderBillingSubscriptions(detail) {
       billingPlanBinding(subscription), billingSourceControl(subscription.id),
       element("details", {className: "subscription-period-details"}, element("summary", {text: "已购权益详情"}),
         element("small", {text: `${billingPeriodProgress(subscription)} · 额度不结转`}),
-        ...(subscription.entitlements || []).map((segment) => element("small", {text: `${formatDateTime(segment.starts_at)} → ${segment.ends_at ? formatDateTime(segment.ends_at) : "无限期"} · 每 ${segment.period_days} 天 ${formatUSD(segment.quota_usd ?? segment.allowance_usd)} · ${billingModelText(billingModels(segment))}`}))));
+        ...(subscription.entitlements || []).map((segment) => element("small", {moneyText: `${formatDateTime(segment.starts_at)} → ${segment.ends_at ? formatDateTime(segment.ends_at) : "无限期"} · 每 ${segment.period_days} 天 ${formatGuga(segment.quota_usd ?? segment.allowance_usd)} · ${billingModelText(billingModels(segment))}`}))));
     if (isManagementOwner()) {
       const edit = element("button", {type: "button", className: "secondary", text: "重开或停用", dataset: {subscriptionManage: subscription.id}});
       edit.addEventListener("click", () => openBillingSubscriptionEditor(subscription));
@@ -4899,13 +4930,29 @@ function usageChargeSummaryRow(summary) {
   const time = element("td", {}, element("span", {text: last}));
   if (first !== last) time.append(element("small", {text: `始于 ${first}`}));
   const money = element("td", {className: "billing-ledger-amounts", attributes: {colspan: 3}},
-    element("strong", {text: `总扣费 ${formatUSD(summary.charged_usd)}`}),
-    element("span", {text: `订阅扣费 ${formatUSD(summary.subscription_usd)}`}),
-    element("span", {text: `余额扣费 ${formatUSD(summary.cash_usd)}`}),
-    element("span", {text: `未覆盖 ${formatUSD(summary.uncovered_usd)}`}));
-  if (decimalUnits(summary.group_usd) > 0n) money.append(element("span", {text: `群组支付 ${formatUSD(summary.group_usd)}`}));
+    element("strong", {moneyText: `总扣费 ${formatGuga(summary.charged_usd)}`}),
+    element("span", {moneyText: `订阅扣费 ${formatGuga(summary.subscription_usd)}`}),
+    element("span", {moneyText: `余额扣费 ${formatGuga(summary.cash_usd)}`}),
+    element("span", {moneyText: `未覆盖 ${formatGuga(summary.uncovered_usd)}`}));
+  if (decimalUnits(summary.group_usd) > 0n) money.append(element("span", {moneyText: `群组支付 ${formatGuga(summary.group_usd)}`}));
   return element("tr", {className: "billing-ledger-summary"}, time,
     element("td", {}, element("span", {text: "请求扣费汇总"}), element("small", {text: `${formatInteger(summary.requests)} 笔请求`})), money);
+}
+
+// The usage amount includes uncovered and self-use costs. Only the charged
+// portion is a debit. A plan purchase's unsigned amount still feeds its receipt.
+function ledgerAmount(entry, type, amount) {
+  if (type === "usage" || type === "usage_charge") {
+    if (entry.charged_usd == null) return formatGuga(amount);
+    return formatGuga(decimalUnits(entry.charged_usd) > 0n ? `-${entry.charged_usd}` : entry.charged_usd);
+  }
+  if (["plan_purchase", "plan_renewal", "plan_sale_refund", "subscription_purchase"].includes(type)) {
+    return formatGuga(entry.cash_delta_usd ?? (decimalUnits(amount) > 0n ? `-${amount}` : amount));
+  }
+  if (["recharge", "cash_recharge", "adjustment", "cash_adjustment", "plan_refund", "plan_sale_income"].includes(type)) {
+    return (decimalUnits(amount) > 0n ? "+" : "") + formatGuga(amount);
+  }
+  return formatGuga(amount);
 }
 
 function renderBillingLedger(detail) {
@@ -4918,10 +4965,9 @@ function renderBillingLedger(detail) {
     tbody.replaceChildren(...entries.map((entry) => {
       if (entry.summary) return usageChargeSummaryRow(entry.summary);
       const type = String(field(entry, "entry_type", "kind", "type") || "");
-      const amount = type === "plan_sale_refund" ? field(entry, "cash_delta_usd", "amount_usd")
-        : field(entry, "amount_usd", "charged_usd", "actual_cost_usd");
+      const amount = field(entry, "amount_usd", "charged_usd", "actual_cost_usd");
       const money = element("td", {className: "money-cell"},
-        element("span", {text: formatUSD(amount)}),
+        element("span", {moneyText: ledgerAmount(entry, type, amount)}),
       );
       const balance = field(entry, "balance_after_usd", "cash_balance_after_usd");
       const actual = field(entry, "actual_cost_usd");
@@ -4931,16 +4977,18 @@ function renderBillingLedger(detail) {
       const uncovered = field(entry, "uncovered_usd");
       const amountDetails = [];
       const addAmountDetail = (text) => {
-        money.append(element("small", {className: "record-secondary", text}));
-        amountDetails.push(element("small", {text}));
+        money.append(element("small", {className: "record-secondary", moneyText: text}));
+        amountDetails.push(element("small", {moneyText: text}));
       };
-      if (balance != null) addAmountDetail(`现金余额：${formatUSD(balance)}`);
-      if (actual != null && String(actual) !== String(amount)) addAmountDetail(`实际成本：${formatUSD(actual)}`);
-      if (charged != null && String(charged) !== String(amount)) addAmountDetail(`已覆盖：${formatUSD(charged)}`);
-      if (groupCharged != null) addAmountDetail(`群组支付：${formatUSD(groupCharged)}`);
-      if (personalCharged != null) addAmountDetail(`个人支付：${formatUSD(personalCharged)}`);
+      if (balance != null) addAmountDetail(`咕嘎币余额：${formatGuga(balance)}`);
+      if (actual != null && String(actual) !== String(charged ?? amount)) addAmountDetail(`计费成本：${formatGuga(actual)}`);
+      if (entry.self_use !== true && decimalUnits(entry.cash_delta_usd) < 0n && (type === "usage" || type === "usage_charge")) {
+        addAmountDetail(`余额变动：${formatGuga(entry.cash_delta_usd)}`);
+      }
+      if (groupCharged != null) addAmountDetail(`群组支付：${formatGuga(groupCharged)}`);
+      if (personalCharged != null) addAmountDetail(`个人支付：${formatGuga(personalCharged)}`);
       if (uncovered != null && String(uncovered) !== "0" && String(uncovered) !== "0.000000000000") {
-        addAmountDetail(`未覆盖：${formatUSD(uncovered)}`);
+        addAmountDetail(`未覆盖：${formatGuga(uncovered)}`);
       }
       if (entry?.self_use === true) addAmountDetail("自用：使用自己的供应商，不扣费");
 
@@ -4950,10 +4998,12 @@ function renderBillingLedger(detail) {
       const cnyAmount = field(entry, "cny_amount");
       const rate = field(entry, "usd_per_cny", "usd_per_cny_snapshot", "recharge_rate");
       if (cnyAmount != null) {
-        const rateText = rate == null ? "" : ` × ${String(rate)} USD/CNY`;
-        description.append(element("small", {text: `${formatMoney(cnyAmount, "CNY")}${rateText}`}));
+        const rateText = rate == null ? "" : ` · ¥1.00 = ${formatGuga(rate)}`;
+        description.append(element("small", {moneyText: `实收 ${formatMoney(cnyAmount, "CNY")}${rateText}`}));
       } else if (rate != null) {
-        description.append(element("small", {text: `新汇率：${String(rate)} USD/CNY`}));
+        description.append(element("small", {moneyText: `充值比例：¥1.00 = ${formatGuga(rate)}`}));
+      } else if (type === "recharge") {
+        description.append(element("small", {text: "咕嘎币直充"}));
       }
       const subscriptionTier = field(entry, "subscription_tier");
       if (subscriptionTier != null) {
@@ -5012,7 +5062,7 @@ function renderBillingLedger(detail) {
       if (Array.isArray(channelCharges)) {
         for (const charge of channelCharges) {
           if (!charge.channel_id) continue;
-          request.append(element("small", {text: `渠道 ${charge.channel_name || charge.channel_id} · ${displayModelMultiplier(charge.multiplier)}× · ${formatUSD(charge.amount_usd)}`}));
+          request.append(element("small", {moneyText: `渠道 ${charge.channel_name || charge.channel_id} · ${displayModelMultiplier(charge.multiplier)}× · ${formatGuga(charge.amount_usd)}`}));
         }
       }
       const tokenParts = [];
@@ -5088,8 +5138,8 @@ function renderHeaderBalance(detail) {
   const balance = byId("user-balance");
   if (!balance || !billingViewingSelf()) return;
   const amount = detail?.cash_balance_usd ?? detail?.account?.cash_balance_usd;
-  balance.textContent = moneyPreview(String(amount ?? ""), "USD") || "—";
-  balance.title = formatUSD(amount);
+  setMoneyText(balance, moneyPreview(String(amount ?? ""), "Guga") || "—");
+  balance.title = formatGuga(amount);
 }
 
 function renderBillingDetail(detail, receivedAt = new Date()) {
@@ -5100,7 +5150,7 @@ function renderBillingDetail(detail, receivedAt = new Date()) {
   renderBillingGroup(detail?.group, detail);
   const user = billingUserForDetail(detail);
   const cash = detail?.cash_balance_usd ?? detail?.account?.cash_balance_usd;
-  byId("billing-cash-balance").replaceChildren(moneySummary(cash, "USD", "数据不可用"));
+  byId("billing-cash-balance").replaceChildren(moneySummary(cash, "Guga", "数据不可用"));
   byId("billing-cash-source").replaceChildren(billingSourceControl("cash"));
   if (isManagementOwner()) {
     byId("billing-scope-name").textContent = user.id === state.user.id
@@ -5271,7 +5321,7 @@ class UserPicker {
       }},
       element("span", {className: "user-search-name", text: user.display_name || user.username || user.id}),
       element("small", {className: "user-search-username", text: user.username || user.id}),
-      detail ? element("small", {className: "user-search-detail", text: detail}) : null);
+      detail ? element("small", {className: "user-search-detail", moneyText: detail}) : null);
       item.addEventListener("click", () => this.choose(user));
       return item;
     }));
@@ -6098,11 +6148,7 @@ async function selectBillingUser(user) {
 function renderBillingSettings(result) {
   const previousModels = Array.isArray(billingSettings?.model_ids) ? billingSettings.model_ids : null;
   billingSettings = result?.settings || result || {};
-  syncBillingCashForms();
-  const rate = billingSettings.usd_per_cny;
-  byId("billing-current-rate").textContent = rate == null ? "—" : String(rate);
-  const input = byId("billing-rate-form").elements.usd_per_cny;
-  if (document.activeElement !== input) input.value = rate == null ? "" : String(rate);
+  renderBillingRate();
   const models = Array.isArray(billingSettings.model_ids) ? billingSettings.model_ids : [];
   const host = byId("billing-cash-models");
   if (!host?.modelPicker || JSON.stringify(previousModels) !== JSON.stringify(models)) {
@@ -6963,7 +7009,7 @@ async function loadBillingSettings() {
 function billingPlanMessage(message = "", error = true) {
   const node = byId("billing-plan-message");
   if (!node) return;
-  node.textContent = message;
+  setMoneyText(node, message);
   node.dataset.kind = error ? "error" : "ok";
   node.classList.toggle("hidden", !message);
 }
@@ -6971,7 +7017,7 @@ function billingPlanMessage(message = "", error = true) {
 function billingRefundMessage(message = "", error = true) {
   const node = byId("billing-refund-message");
   if (!node) return;
-  node.textContent = message;
+  setMoneyText(node, message);
   node.dataset.kind = error ? "error" : "ok";
   node.classList.toggle("hidden", !message || selectedBillingUserID() !== state?.user?.id);
 }
@@ -6990,7 +7036,7 @@ function billingRenewalMessage(subscription, message = "", error = true) {
   if (!message || selectedBillingUserID() !== state?.user?.id) return;
   target.dataset.kind = error ? "error" : "ok";
   target.classList.remove("hidden");
-  target.textContent = `「${subscription.name || "当前订阅"}」${message}`;
+  setMoneyText(target, `「${subscription.name || "当前订阅"}」${message}`);
   target.scrollIntoView?.({block: "nearest"});
 }
 
@@ -7183,7 +7229,7 @@ function syncPlanCatalog(host, official, owner, hasOfficial) {
   const title = byId("billing-plans-title");
   if (title) title.textContent = official ? "官方订阅" : "普通套餐";
   const help = byId("plan-catalog-help");
-  if (help) help.textContent = !owner ? "使用现金余额购买，每次购买新增独立订阅。每期剩余额度不结转。"
+  if (help) help.textContent = !owner ? "使用咕嘎币余额购买，每份订阅独立生效。每期剩余额度不结转。"
     : official ? "商城按卡面等级升序展示。同一等级的已上架订阅可以调整顺序。"
       : "管理平台套餐，调整平台和成员套餐的展示顺序。";
   const create = byId("billing-plan-create");
@@ -7221,7 +7267,7 @@ function billingPlanCoverage(plan, prefix = "") {
 }
 
 function billingAmountTierText(plan) {
-  const tiers = plan.amount_tiers.map((tier) => `达到 ${formatUSD(tier.threshold_usd)} 为 ${tier.multiplier} 倍`);
+  const tiers = plan.amount_tiers.map((tier) => `达到 ${formatGuga(tier.threshold_usd)} 为 ${tier.multiplier} 倍`);
   return `每份每期的金额决定额度倍率，基础为 1 倍。${tiers.join("，")}。达到多个门槛时，取门槛最高的一档。`;
 }
 
@@ -7476,7 +7522,7 @@ function renderBillingPlans() {
       const dataset = discounted ? {planID: plan.id, discount: ratio} : {planID: plan.id};
       const merchant = owner && !seller;
       const cover = planCoverLevel(plan);
-      const saving = !owner && !custom ? subscriptionSavings(plan) : null;
+      const comparison = !owner && quote ? subscriptionComparison(quote.unit, plan.allowance_usd) : null;
       const soldOut = planSoldOut(plan);
       const limitText = planPurchaseLimitText(plan, merchant);
       const card = element("article", {className: `billing-plan-card${seller ? " seller-plan" : ""}`, dataset},
@@ -7484,8 +7530,8 @@ function renderBillingPlans() {
         cover ? element("img", {className: "plan-cover-thumb", attributes: {src: subscriptionArt(cover), alt: "", loading: "lazy"}}) : null,
         element("h4", {text: plan.name}),
         cover ? element("span", {className: "status-badge", text: `Lv.${cover} · ${planCoverNames[cover]}`}) : null,
-        saving ? element("span", {className: "status-badge", text: `按额度省 ${saving.percent}%`,
-          attributes: {title: `用满每期额度时，${subscriptionComparisonBasis}。实际消耗受模型及渠道倍率影响。`}}) : null,
+        comparison && !soldOut ? element("span", {className: "status-badge", text: `实付占额度 ${comparison.share}`,
+          attributes: {title: `每期额度比实付多 ${formatGuga(comparison.difference)}。订阅额度仅适用于指定模型。`}}) : null,
         seller ? element("span", {className: "status-badge", text: "成员套餐", dataset: {status: "pending"}}) : null,
         discounted ? element("span", {className: "status-badge", text: `官方 ${zhe}`, dataset: {status: "discount"}}) : null,
         owner ? element("span", {className: "status-badge", text: plan.active ? "已上架" : "已下架", dataset: {status: plan.active ? "active" : "disabled"}}) : null,
@@ -7495,15 +7541,15 @@ function renderBillingPlans() {
       custom ? element("strong", {className: "billing-plan-price", text: "自选每期金额"})
         : discounted ? element("strong", {className: "billing-plan-price discounted"},
           element("span", {className: "sr-only", text: "原价"}),
-          element("del", {className: "price-original", text: formatUSD(quote.list)}),
+          element("del", {className: "price-original", moneyText: formatGuga(quote.list)}),
           element("span", {className: "sr-only", text: "折后价"}),
-          element("span", {className: "price-current", text: formatUSD(quote.unit)}),
+          element("span", {className: "price-current", moneyText: formatGuga(quote.unit)}),
           element("span", {className: "price-period", text: "/ 期"}))
-          : element("strong", {className: "billing-plan-price", text: `${formatUSD(plan.price_usd)} / 期`}),
-      discounted ? element("small", {className: "price-saving", text: custom ? `按所填金额的 ${zhe}扣款，额度按所填金额计算` : `每期立省 ${formatUSD(quote.saving)}`}) : null,
+          : element("strong", {className: "billing-plan-price", moneyText: `${formatGuga(plan.price_usd)} / 期`}),
+      discounted ? element("small", {className: "price-saving", moneyText: custom ? `按所填金额的 ${zhe}扣款，额度按所填金额计算` : `每期立省 ${formatGuga(quote.saving)}`}) : null,
       billingPlanCoverage(plan, `每期 ${billingPeriodDays(plan)} 天 · `),
-      custom ? element("p", {text: billingAmountTierText(plan)}) : null,
-      element("p", {text: `${custom ? "" : `每期额度 ${formatUSD(plan.allowance_usd)} · `}${singlePeriod ? "每份 1 期" : `${plan.min_period_count} 期起购`}`}),
+      custom ? element("p", {moneyText: billingAmountTierText(plan)}) : null,
+      element("p", {moneyText: `${custom ? "" : `每期可用额度 ${formatGuga(plan.allowance_usd)} · `}${singlePeriod ? "每份 1 期" : `${plan.min_period_count} 期起购`}`}),
       limitText ? element("p", {className: "billing-plan-limit", text: limitText}) : null,
       seller ? element("p", {className: "billing-plan-scope", text: marketPlanProviderText(plan)}) : null,
       seller && plan.third_party_api ? element("p", {className: "billing-purchase-warning", text: "含第三方 API 供应商：对方能看到经它处理的请求内容。"}) : null,
@@ -7932,7 +7978,7 @@ function billingDiscountedPrice(price, ratio) {
   const product = BigInt(match[1] + (match[2] || "").padEnd(decimalScale, "0")) * BigInt(whole + fraction.padEnd(discountRatioScale, "0"));
   const divisor = 10n ** BigInt(discountRatioScale);
   const unit = (product + divisor / 2n) / divisor;
-  if (unit <= 0n) throw new Error("折后单价不足 US$0.000000000001，无法按此折扣购买。");
+  if (unit <= 0n) throw new Error(`折后单价不足 ${formatGuga("0.000000000001")}，无法按此折扣购买。`);
   return decimalString(unit);
 }
 
@@ -8094,21 +8140,21 @@ function renderBillingPurchasePlan(draft) {
   try { quote = billingPlanQuote(plan, draft.discount); } catch (_) { quote = null; }
   host.classList?.toggle?.("discounted", Boolean(quote?.discount));
   if (!quote?.discount) {
-    host.textContent = `${plan.name} · 每期 ${formatUSD(plan.price_usd)}`;
+    setMoneyText(host, `${plan.name} · 每期 ${formatGuga(plan.price_usd)}`);
     return;
   }
   host.replaceChildren(element("span", {text: `${plan.name} · 每期`}),
     element("span", {className: "sr-only", text: "原价"}),
-    element("del", {className: "price-original", text: formatUSD(quote.list)}),
+    element("del", {className: "price-original", moneyText: formatGuga(quote.list)}),
     element("span", {className: "sr-only", text: "折后价"}),
-    element("strong", {className: "price-current", text: formatUSD(quote.unit)}),
+    element("strong", {className: "price-current", moneyText: formatGuga(quote.unit)}),
     element("span", {className: "price-discount-note", text: `（官方 ${discountZheText(quote.discount.ratio)}）`}));
 }
 
 function billingDiscountNote(discount) {
   if (!discount || typeof discount.list_total_usd !== "string") return "";
   try {
-    return `（原价 ${formatUSD(discount.list_total_usd)}，官方 ${discountZheText(parseDiscountRatio(discount.ratio))}）`;
+    return `（原价 ${formatGuga(discount.list_total_usd)}，官方 ${discountZheText(parseDiscountRatio(discount.ratio))}）`;
   } catch (_) { return ""; }
 }
 
@@ -8119,10 +8165,10 @@ function billingLedgerDiscountLine(snapshot, amount) {
   let zhe;
   try { zhe = discountZheText(parseDiscountRatio(discount.ratio)); } catch (_) { return null; }
   const list = decimalUnits(discount.list_total_usd), paid = decimalUnits(snapshot.total_usd ?? amount);
-  const saving = list == null || paid == null ? "" : ` · 节省 ${formatUSD(decimalString(list - paid))}`;
+  const saving = list == null || paid == null ? "" : ` · 节省 ${formatGuga(decimalString(list - paid))}`;
   return element("small", {className: "billing-ledger-discount"},
-    element("span", {text: "原价 "}), element("del", {text: formatUSD(discount.list_total_usd)}),
-    element("span", {text: ` · 官方 ${zhe}${saving}`}));
+    element("span", {text: "原价 "}), element("del", {moneyText: formatGuga(discount.list_total_usd)}),
+    element("span", {moneyText: ` · 官方 ${zhe}${saving}`}));
 }
 
 function officialDiscountFormValues(form) {
@@ -8178,7 +8224,7 @@ function updateOfficialDiscountPreview() {
     const canonical = parseDiscountRatio(ratio);
     if (!decimalBelowOne(canonical)) text = "折扣比 1 即原价，官方套餐不打折。";
     else {
-      text = `${discountZheText(canonical)} · 例：US$10.00 → ${formatUSD(billingDiscountedPrice("10", canonical))}`;
+      text = `${discountZheText(canonical)} · 例：${formatGuga("10")} → ${formatGuga(billingDiscountedPrice("10", canonical))}`;
       if (!enabled) text += " · 未开启，官方套餐仍按原价";
     }
     preview.dataset.kind = "ok";
@@ -8186,7 +8232,7 @@ function updateOfficialDiscountPreview() {
     text = ratio ? friendlyError(error) : "请输入折扣比，例如 0.8 表示 8 折。";
     preview.dataset.kind = "error";
   }
-  preview.textContent = text;
+  setMoneyText(preview, text);
 }
 
 function syncOfficialDiscountControls() {
@@ -8295,7 +8341,7 @@ function openBillingPurchase(plan, kind = "purchase", subscription = null) {
   byId("billing-purchase-quantity").classList.toggle("hidden", kind === "renewal");
   byId("billing-purchase-amount").classList.toggle("hidden", !custom);
   const rules = byId("billing-purchase-rules");
-  rules.textContent = custom ? billingAmountTierText(plan) : "";
+  setMoneyText(rules, custom ? billingAmountTierText(plan) : "");
   rules.classList.toggle("hidden", !custom);
   const singlePeriod = billingPlanSinglePeriod(plan);
   byId("billing-purchase-periods").classList.toggle("hidden", singlePeriod);
@@ -8334,7 +8380,7 @@ function billingPurchaseBalance(draft, total) {
   const balance = ready && /^-?\d+(?:\.\d{1,12})?$/.test(cash) ? decimalUnits(cash) : null;
   const after = balance == null ? null : balance - decimalUnits(total);
   const row = (label, value, warning = false) => element("div", {className: warning ? "balance-shortfall" : ""},
-    element("span", {text: label}), element("strong", {text: value}));
+    element("span", {text: label}), element("strong", {moneyText: value}));
   const refresh = element("button", {type: "button", className: "text-button", text: "更新余额"});
   refresh.addEventListener("click", () => runButton(refresh, async () => {
     if (billingPlanOperation || draft !== billingPurchaseDraft || draft.userID !== selectedBillingUserID()) return;
@@ -8354,11 +8400,11 @@ function billingPurchaseBalance(draft, total) {
     updateBillingPurchaseSummary();
   }, "更新中…"));
   return element("div", {className: "purchase-balance"},
-    row("当前现金余额", balance == null ? "暂不可用" : formatUSD(cash)),
-    row("本次应付", formatUSD(total)),
+    row("当前咕嘎币余额", balance == null ? "暂不可用" : formatGuga(cash)),
+    row("本次从余额扣除", formatGuga(total)),
     after == null ? element("span", {text: "更新余额后可查看预计余额。"})
-      : after < 0n ? row("余额不足，还差", formatUSD(decimalString(-after)), true)
-      : row(draft.kind === "renewal" ? "续费后预计余额" : "购买后预计余额", formatUSD(decimalString(after))),
+      : after < 0n ? row("余额不足，还差", formatGuga(decimalString(-after)), true)
+      : row(draft.kind === "renewal" ? "续费后预计余额" : "购买后预计余额", formatGuga(decimalString(after))),
     element("div", {}, element("small", {text: billingDetailReceivedAt
       ? `余额更新于 ${formatDateTime(billingDetailReceivedAt)}，以实际扣款时为准。` : "余额以实际扣款时为准。"}), refresh));
 }
@@ -8372,27 +8418,27 @@ function updateBillingPurchaseSummary() {
     // Every figure comes from the draft's frozen quote, never the live view.
     const {count, quantity, price, allowance, multiplier, total, unit, listTotal, discount} = billingPurchaseQuote(draft, byId("billing-purchase-form"));
     const copies = kind === "purchase" ? ` × ${quantity} 份` : "";
-    const quota = plan.amount_tiers?.length ? `${formatUSD(price)} × ${multiplier} = ${formatUSD(allowance)}` : formatUSD(allowance);
-    const lines = [`本次金额：${formatUSD(unit)} × ${count} 期${copies} = ${formatUSD(total)}`,
-      `每份每期额度：${quota} · 每期 ${billingPeriodDays(plan)} 天`];
+    const quota = plan.amount_tiers?.length ? `${formatGuga(price)} × ${multiplier} = ${formatGuga(allowance)}` : formatGuga(allowance);
+    const lines = [`本次金额：${formatGuga(unit)} × ${count} 期${copies} = ${formatGuga(total)}`,
+      `每份每期可用额度：${quota} · 每期 ${billingPeriodDays(plan)} 天`];
     if (kind === "renewal") {
       lines.push(`追加权益生效：${formatDateTime(subscription.expires_at)}；追加 ${count} 期；新到期时间：${formatDateTime(billingRenewalExpiry(subscription, plan, count))}`);
-      lines.push(`当前第 ${subscription.current_period_number} 期，剩余额度 ${formatUSD(subscription.remaining_usd)}；续费保留本周期和剩余额度。`);
-    } else lines.push(`将获得 ${quantity} 个独立订阅，每个订阅从第 1 期开始，共 ${count} 期，首期补满 ${formatUSD(allowance)}。`);
-    const nodes = lines.map((text) => element("p", {text}));
-    const value = decimalString(decimalUnits(allowance) * BigInt(quantity * count));
-    const estimate = subscriptionSavings(plan, total, value);
-    if (estimate) nodes.push(element("p", {className: "purchase-estimate"},
-      element("strong", {text: `按额度省 ${estimate.percent}% · 约 ${estimate.savedCNY}`}),
-      element("small", {text: `用满本次购买额度时，${subscriptionComparisonBasis}。实际消耗受模型及渠道倍率影响。`})));
+      lines.push(`当前第 ${subscription.current_period_number} 期，剩余额度 ${formatGuga(subscription.remaining_usd)}；续费保留本周期和剩余额度。`);
+    } else lines.push(`将获得 ${quantity} 个独立订阅，每个订阅从第 1 期开始，共 ${count} 期，首期补满 ${formatGuga(allowance)}。`);
+    const nodes = lines.map((moneyText) => element("p", {moneyText}));
+    const totalQuota = decimalString(decimalUnits(allowance) * BigInt(quantity * count));
+    const comparison = subscriptionComparison(total, totalQuota);
+    if (comparison) nodes.push(element("p", {className: "purchase-comparison"},
+      element("strong", {moneyText: `本次订阅总额度 ${formatGuga(totalQuota)}，比实付多 ${formatGuga(comparison.difference)}`}),
+      element("small", {text: "额度按期生效，仅可抵扣适用模型的请求，不能用于购买套餐。"})));
     if (discount) {
       nodes.splice(1, 0, element("p", {className: "billing-purchase-discount"},
         element("span", {text: "原价"}),
-        element("del", {className: "price-original", text: formatUSD(listTotal)}),
-        element("span", {text: `· 官方 ${discountZheText(discount.ratio)} · 节省 ${formatUSD(decimalString(decimalUnits(listTotal) - decimalUnits(total)))}`})));
+        element("del", {className: "price-original", moneyText: formatGuga(listTotal)}),
+        element("span", {moneyText: `· 官方 ${discountZheText(discount.ratio)} · 节省 ${formatGuga(decimalString(decimalUnits(listTotal) - decimalUnits(total)))}`})));
     }
     host.replaceChildren(billingPurchaseBalance(draft, total), ...nodes);
-  } catch (error) { host.replaceChildren(element("p", {text: friendlyError(error)})); }
+  } catch (error) { host.replaceChildren(element("p", {moneyText: friendlyError(error)})); }
   byId("billing-purchase-warning").textContent = kind === "renewal"
     ? billingPlanMember(plan) ? "续费权益从下一期开始。当前周期保持不变，每期额度不结转。"
       : "续费按本次套餐配置，在全部已购权益结束后生效。当前周期及待生效权益保持不变，每期额度不结转。"
@@ -8437,7 +8483,7 @@ function addBillingPlanTier(tier = {}) {
   multiplier.value = tier.multiplier ?? "";
   const remove = element("button", {type: "button", className: "secondary", text: "移除", attributes: {"aria-label": "移除此金额档位"}});
   const row = element("div", {className: "billing-plan-tier-row"},
-    element("label", {text: "金额达到（USD）"}, threshold),
+    element("label", {text: "金额达到（咕嘎币）"}, element("span", {className: "guga-input"}, threshold)),
     element("label", {text: "额度倍率"}, multiplier), remove);
   remove.addEventListener("click", () => {
     row.remove();
@@ -8570,8 +8616,8 @@ function isPlanEditConflict(error) {
 
 function planComparisonValues(plan, seller) {
   const pricing = plan.amount_tiers?.length ? plan.amount_tiers.map((tier) =>
-    `达到 ${editablePlanDecimal(tier.threshold_usd)} USD 为 ${editablePlanDecimal(tier.multiplier)} 倍`).join("，")
-    : `每期 ${editablePlanDecimal(plan.price_usd)} USD，额度 ${editablePlanDecimal(plan.allowance_usd)} USD`;
+    `达到 ${formatGuga(tier.threshold_usd)} 为 ${editablePlanDecimal(tier.multiplier)} 倍`).join("，")
+    : `每期 ${formatGuga(plan.price_usd)}，额度 ${formatGuga(plan.allowance_usd)}`;
   const period = {day: "日 · 24 小时", week: "周 · 7 天", month: "月 · 31 天"}[plan.tier] || `自定义 · ${plan.period_days} 天`;
   const values = {"套餐名称": plan.name, "周期": period, "定价与额度": pricing,
     "适用模型": billingModelText([...billingModels(plan)].sort()), "限购": planPurchaseLimit(plan) ? `${planPurchaseLimit(plan)} 份` : "不限购",
@@ -8614,8 +8660,8 @@ async function showPlanEditConflict(prefix, edit, operation) {
     for (const [label, value] of Object.entries(updated)) {
       if (original[label] === value) continue;
       differences.append(element("dt", {text: label}),
-        element("dd", {}, element("small", {text: "本次提交"}), element("span", {text: original[label]})),
-        element("dd", {}, element("small", {text: "最新版本"}), element("span", {text: value})));
+        element("dd", {}, element("small", {text: "本次提交"}), element("span", {moneyText: original[label]})),
+        element("dd", {}, element("small", {text: "最新版本"}), element("span", {moneyText: value})));
     }
     const reload = element("button", {type: "button", text: "载入最新版本"});
     reload.addEventListener("click", () => {
@@ -8755,11 +8801,11 @@ async function openBillingRefund(subscription) {
       const last = first + period.period_count - 1;
       const term = first === last ? `第 ${first} 期` : `第 ${first}–${last} 期`;
       return element("li", {},
-        element("strong", {text: `${term} · 退款 ${formatCommissionRate(period.ratio)} · ${formatUSD(period.amount_usd)}`}),
+        element("strong", {moneyText: `${term} · 退款 ${formatCommissionRate(period.ratio)} · ${formatGuga(period.amount_usd)}`}),
         element("small", {text: `${formatDateTime(period.starts_at)} → ${formatDateTime(period.ends_at)}`}));
     });
     byId("billing-refund-summary").replaceChildren(
-      element("p", {text: `共退 ${formatInteger(quote.period_count)} 期，退回余额 ${formatUSD(quote.amount_usd)}`}),
+      element("p", {moneyText: `共退 ${formatInteger(quote.period_count)} 期，退回余额 ${formatGuga(quote.amount_usd)}`}),
       element("ul", {className: "billing-refund-periods"}, ...rows),
       element("p", {text: quote.expires_at ? `退款后最终到期：${formatDateTime(quote.expires_at)}` : "退款后订阅停用。"}));
   } catch (error) {
@@ -8904,9 +8950,9 @@ async function executeBillingPlanOperation(operation) {
     if (quantity > 1 && result.subscriptions?.length !== quantity) throw new Error("返回的订阅数量与购买数量不符。");
     billingPlanOperation = null;
     dialog.close();
-    const message = kind === "refund" ? `退款成功，${formatInteger(result.period_count)} 期权益已取消，已退回 ${formatUSD(result.amount_usd)}，现金余额 ${formatUSD(result.balance_usd)}。`
+    const message = kind === "refund" ? `退款成功，${formatInteger(result.period_count)} 期权益已取消，已退回 ${formatGuga(result.amount_usd)}，咕嘎币余额 ${formatGuga(result.balance_usd)}。`
       : kind === "plan" ? "套餐已保存。已有订阅权益保持有效。"
-      : `${operation.kind === "renewal" ? "续费成功" : `已购买 ${quantity} 个独立订阅`}，已扣款 ${formatUSD(result.total_usd)}${billingDiscountNote(result.discount)}，现金余额 ${formatUSD(result.balance_usd)}。`;
+      : `${operation.kind === "renewal" ? "续费成功" : `已购买 ${quantity} 个独立订阅`}，已扣款 ${formatGuga(result.total_usd)}${billingDiscountNote(result.discount)}，咕嘎币余额 ${formatGuga(result.balance_usd)}。`;
     const refreshed = await refreshBillingPlanData();
     const expiry = renewal && result.subscription.expires_at ? `新到期时间：${formatDateTime(result.subscription.expires_at)}。` : "";
     messageForOperation(message + expiry + (refreshed ? "" : " 部分数据刷新失败，请刷新核对，已完成的操作无需重复提交。"), !refreshed);
@@ -9015,7 +9061,7 @@ async function loadBillingDashboard(usersRequest = null) {
   if (isManagementOwner()) {
     tasks.push(
       loadBillingSettings().catch((error) => {
-        setLocalMessage(byId("billing-rate-form"), `充值汇率加载失败：${friendlyError(error)}`);
+        setLocalMessage(byId("billing-rate-form"), `充值比例加载失败：${friendlyError(error)}`);
       }),
       loadBillingUsers(usersRequest).catch((error) => {
         notice(`账务用户列表加载失败：${friendlyError(error)}`, "error");
@@ -9069,6 +9115,7 @@ function syncBillingBatchControls() {
   all("button[type=submit]", panel).forEach((control) => {
     control.disabled = locked || billingBatchSelectedIDs.size === 0;
   });
+  syncRechargeFields(byId("billing-batch-recharge-form"), locked, "billing-batch-rate-refresh");
   selectAll.disabled = locked || matches.length === 0;
   selectAll.checked = matches.length > 0 && selectedMatches === matches.length;
   selectAll.indeterminate = selectedMatches > 0 && selectedMatches < matches.length;
@@ -9082,6 +9129,9 @@ function syncBillingBatchControls() {
   byId("billing-batch-start").disabled = !owner || !billingBatchUsersReady || !preview || running;
   byId("billing-batch-retry").disabled = !owner || !billingBatch || preview || running ||
     !billingBatch.items.some((item) => item.status !== "success");
+  byId("billing-batch-retry").textContent = billingBatch?.ratePending
+    ? (billingBatch.items.some((item) => item.status === "unknown") ? "核对待确认项" : "重新获取充值比例")
+    : billingBatch?.repriced ? "确认新比例并重试未成功项" : "重试未成功项";
   byId("billing-batch-reset").disabled = !owner || !billingBatch || running;
   byId("billing-batch-reset").textContent = preview ? "取消本批次" : "结束本批次";
   byId("billing-batch-start").classList.toggle("hidden", !preview);
@@ -9139,7 +9189,7 @@ function renderBillingBatchUsers(message = "") {
       element("td", {}, checkbox),
       element("td", {}, billingBatchIdentity(user)),
       element("td", {}, element("span", {text: user.role === "owner" ? "Owner" : "Member"}), statusBadge(user.status)),
-      element("td", {text: formatUSD(user.cash_balance_usd)}));
+      element("td", {moneyText: formatGuga(user.cash_balance_usd)}));
   });
   const empty = ready ? "没有匹配的用户。" : (message || "正在加载用户…");
   byId("billing-batch-user-rows").replaceChildren(...(rows.length ? rows : [tableMessage(4, empty)]));
@@ -9194,7 +9244,8 @@ function prepareBillingBatch(event, kind) {
   let payload;
   let tier = "";
   if (kind === "recharge") {
-    payload = {cny_amount: billingBatchAmount(data.get("cny_amount")), reason};
+    payload = {...rechargeAmounts(data), reason};
+    billingCashQuote(payload, "0"); // Validate conversion and ledger limits before freezing the batch.
   } else if (kind === "subscription") {
     tier = String(data.get("tier") || "");
     if (!billingTiers.some((item) => item.id === tier)) throw new Error("订阅档位无效。");
@@ -9218,6 +9269,25 @@ function billingBatchIsCurrent(batch) {
     !loggingOut && state?.user?.role === "owner" && state.user.id === batch.actorUserID);
 }
 
+function billingBatchRechargeSummary(batch) {
+  const {items, payload} = batch;
+  const done = items.filter((item) => item.status === "success");
+  const unknown = items.filter((item) => item.status === "unknown").length;
+  const pending = items.length - done.length - unknown;
+  const lines = [];
+  if (done.length) lines.push(`已入账 ${done.length} 人，合计 ${formatGuga(sumDecimals(done.map((item) => item.credited)))}。`);
+  if (unknown) lines.push(`待核对 ${unknown} 人，重试沿用原操作，已入账的保留原流水。此处不计入预计到账合计。`);
+  if (!pending || batch.ratePending) return lines.join("\n");
+  // Round each credit first, exactly as the server does for one user.
+  const each = billingCashQuote(payload, "0").delta;
+  const total = decimalString(decimalUnits(each) * BigInt(pending));
+  const method = payload.cny_amount
+    ? `按实际收款折算 · 每人实收 ${formatMoney(payload.cny_amount, "CNY")}，合计 ${formatMoney(billingBatchTotal(payload.cny_amount, pending), "CNY")}，${rechargeRateText(payload.expected_usd_per_cny)}`
+    : "直接发放咕嘎币";
+  lines.push(`${lines.length ? `剩余 ${pending} 人 · ` : ""}${method}。每人预计到账 ${formatGuga(each)}，合计 ${formatGuga(total)}。`);
+  return lines.join("\n");
+}
+
 function renderBillingBatchResult() {
   const batch = billingBatch;
   const result = byId("billing-batch-result");
@@ -9234,11 +9304,11 @@ function renderBillingBatchResult() {
   const count = batch.items.length;
   const action = batch.kind === "recharge" ? "批量充值" : "批量开通订阅";
   const specification = batch.kind === "recharge"
-    ? `每人 ${batch.payload.cny_amount} CNY，合计 ${billingBatchTotal(batch.payload.cny_amount, count)} CNY。各笔充值按入账时的汇率换算。`
-    : `${billingTiers.find((tier) => tier.id === batch.tier).label}：每人每周期 ${batch.payload.quota_usd} USD，${batch.payload.period_count === 0 ? "无限期" : `共 ${batch.payload.period_count} 个周期`}。\n为每位用户新增一个独立订阅，已有订阅继续有效。`;
+    ? billingBatchRechargeSummary(batch)
+    : `${billingTiers.find((tier) => tier.id === batch.tier).label}：每人每周期 ${formatGuga(batch.payload.quota_usd)}，${batch.payload.period_count === 0 ? "无限期" : `共 ${batch.payload.period_count} 个周期`}。\n为每位用户新增一个独立订阅，已有订阅继续有效。`;
   const hidden = batch.items.filter((item) => item.hidden).length;
   const scope = hidden ? `，含预览时被搜索隐藏的 ${hidden} 人` : "";
-  byId("billing-batch-summary").textContent = `${action} · ${count} 位用户${scope}\n${specification}\n操作原因：${batch.payload.reason}`;
+  setMoneyText(byId("billing-batch-summary"), `${action} · ${count} 位用户${scope}\n${specification}\n操作原因：${batch.payload.reason}`);
   const counts = {pending: 0, running: 0, success: 0, failed: 0, unknown: 0};
   const labels = {pending: "待处理", running: "处理中", success: "成功", failed: "失败", unknown: "结果待确认"};
   const rows = batch.items.map((item) => {
@@ -9246,13 +9316,13 @@ function renderBillingBatchResult() {
     return element("tr", {},
       element("td", {}, billingBatchIdentity(item.user), item.hidden ? element("small", {text: "预览时已隐藏"}) : null),
       element("td", {}, element("span", {className: "billing-batch-status", text: labels[item.status], dataset: {status: item.status}})),
-      element("td", {text: item.message || (batch.phase === "preview" ? "确认后执行" : "等待处理")}));
+      element("td", {moneyText: item.message || (batch.phase === "preview" ? "确认后执行" : "等待处理")}));
   });
   byId("billing-batch-result-rows").replaceChildren(...rows);
   const progress = batch.phase === "preview" ? "请核对以下用户名单和参数，确认后执行。" :
     `${batch.running ? "处理中" : batch.phase === "paused" ? "已暂停" : "本轮处理完成"}：成功 ${counts.success}，失败 ${counts.failed}，结果待确认 ${counts.unknown}，待处理 ${counts.pending + counts.running} / 共 ${count} 位。`;
   byId("billing-batch-progress").textContent = progress;
-  const uncertainty = counts.unknown ? "结果待确认的操作可能已生效，请使用“重试未成功项”核对，避免重新创建相同操作。" : "";
+  const uncertainty = counts.unknown ? "结果待确认的操作可能已生效，请在本批次内重试，避免重新创建相同操作。" : "";
   setLocalMessage(result, [batch.message, uncertainty].filter(Boolean).join(" "));
   syncBillingBatchControls();
 }
@@ -9267,34 +9337,72 @@ async function startBillingBatch() {
 async function retryBillingBatch() {
   const batch = billingBatch;
   if (!billingBatchIsCurrent(batch) || batch.running || batch.phase === "preview") return;
+  if (batch.ratePending && !batch.items.some((item) => item.status === "unknown")) {
+    batch.running = true;
+    renderBillingBatchResult();
+    try { await repriceBillingBatch(batch); }
+    finally {
+      batch.running = false;
+      if (billingBatchIsCurrent(batch)) renderBillingBatchResult();
+    }
+    return;
+  }
   await executeBillingBatch(batch);
+}
+
+async function repriceBillingBatch(batch) {
+  const current = () => billingBatchIsCurrent(batch);
+  batch.phase = "paused";
+  batch.ratePending = true;
+  try {
+    const rate = await fetchRechargeRate(current);
+    const payload = {...batch.payload, expected_usd_per_cny: rate};
+    billingCashQuote(payload, "0");
+    // Keep the original per-user IDs, including writes whose responses were lost.
+    batch.payload = Object.freeze(payload);
+    batch.ratePending = false;
+    batch.repriced = true;
+    batch.message = "充值比例已变化。请核对未成功项的新到账数量后再确认。已入账的操作保留原流水和原比例。";
+  } catch (error) {
+    if (current()) batch.message = `充值比例已变化，批次已暂停。请重新获取充值比例。\n${friendlyError(error)}`;
+  }
 }
 
 async function executeBillingBatch(batch) {
   if (!billingBatchIsCurrent(batch) || batch.running || !batch.items.some((item) => item.status !== "success")) return;
   batch.running = true;
   batch.phase = "running";
-  batch.message = "";
+  batch.repriced = false;
+  if (!batch.ratePending) batch.message = "";
   renderBillingBatchResult();
   try {
     for (const item of batch.items) {
       if (!billingBatchIsCurrent(batch)) return;
-      if (item.status === "success") continue;
+      if (item.status === "success" || (batch.ratePending && item.status !== "unknown")) continue;
       const previousStatus = item.status;
+      // A missing receipt may conceal a committed write at a previous rate.
+      // Replay that exact request even if a fresh conversion would be invalid.
+      const checking = previousStatus === "unknown";
+      const payload = checking && item.lastRate ? {...batch.payload, expected_usd_per_cny: item.lastRate} : batch.payload;
       let attempted = false;
-      item.status = "running";
-      item.message = "";
+      item.status = checking ? "unknown" : "running";
+      item.message = checking ? "正在核对原操作" : "";
       renderBillingBatchResult();
       const path = `/admin/billing/users/${encodeURIComponent(item.user.id)}/${batch.kind === "recharge" ? "recharges" : "subscriptions"}`;
       try {
-        await billingMutation(path, "POST", batch.payload, item.operationID, () => {
+        const entry = await billingMutation(path, "POST", payload, item.operationID, () => {
           // Recheck after every authentication await, including verification-expiry retries.
           if (!billingBatchIsCurrent(batch)) throw new Error("当前批次已停止。");
+          if (payload.cny_amount) item.lastRate = payload.expected_usd_per_cny;
           attempted = true;
         });
         if (!billingBatchIsCurrent(batch)) return;
+        if (batch.kind === "recharge") {
+          verifyCashEntry(entry, item.operationID, item.user.id, "recharge");
+          item.credited = entry.amount_usd;
+          item.message = `已到账 ${formatGuga(item.credited)}。`;
+        } else item.message = "独立订阅已新增。";
         item.status = "success";
-        item.message = batch.kind === "recharge" ? "充值已入账。" : "独立订阅已新增。";
       } catch (error) {
         if (!billingBatchIsCurrent(batch)) return;
         if (error.code === "owner_required" || error.code === "user_disabled") {
@@ -9303,6 +9411,12 @@ async function executeBillingBatch(batch) {
           return;
         }
         item.message = friendlyError(error);
+        if (batch.payload.cny_amount && error.code === "recharge_rate_changed") {
+          item.status = "pending";
+          item.message = "充值比例已变化，等待重新确认。";
+          await repriceBillingBatch(batch);
+          break;
+        }
         if (!attempted || error.code === "reauth_cancelled") {
           item.status = previousStatus;
           batch.phase = "paused";
@@ -9321,7 +9435,8 @@ async function executeBillingBatch(batch) {
       renderBillingBatchResult();
     }
     if (!billingBatchIsCurrent(batch)) return;
-    if (batch.phase !== "paused") batch.phase = "finished";
+    if (batch.ratePending) batch.phase = "paused";
+    else if (batch.phase !== "paused") batch.phase = "finished";
     renderBillingBatchResult();
     // Refresh once per attempt. A failed read must never turn a committed write into a failed item.
     const refreshed = await Promise.allSettled([
@@ -9443,32 +9558,85 @@ async function updateBillingRate(event) {
   form.elements.reason.value = "";
   let refreshed = true;
   try { await loadBillingSettings(); } catch { refreshed = false; }
-  reportBillingMutation(form, "充值汇率已更新；历史充值汇率快照保持不变。", refreshed);
+  reportBillingMutation(form, "充值比例已更新，历史充值保留原比例。", refreshed);
 }
 
 function billingCashRate(value = billingSettings?.usd_per_cny) {
   return billingPlanDecimalPattern.test(value) && decimalUnits(value) > 0n ? editablePlanDecimal(value) : "";
 }
 
-// Match billing.ParseInput and MultiplyToAmount: positive CNY, signed USD,
-// six input decimals and one rounding step at twelve ledger decimals.
-function billingCashQuote(kind, amount, balance, rate) {
-  const recharge = kind === "recharge";
+function rechargeRateText(rate) {
+  return `¥1.00 可充 ${formatGuga(rate)}`;
+}
+
+function renderBillingRate(updateInput = true) {
+  const rate = billingCashRate();
+  setMoneyText(byId("billing-current-rate"), rate ? rechargeRateText(rate) : "—");
+  const input = byId("billing-rate-form").elements?.usd_per_cny;
+  if (updateInput && input && document.activeElement !== input) input.value = rate;
+  syncBillingCashForms();
+  syncBillingBatchControls();
+}
+
+async function fetchRechargeRate(current) {
+  const settings = await api("/admin/billing/settings", undefined, current);
+  requireCurrentRequest(current);
+  const rate = billingCashRate((settings?.settings || settings)?.usd_per_cny ?? "");
+  const input = byId("billing-rate-form").elements?.usd_per_cny;
+  const unchanged = !input || input.value === billingCashRate();
+  billingSettings = {...billingSettings, usd_per_cny: rate};
+  renderBillingRate(unchanged);
+  return rate;
+}
+
+function syncRechargeFields(form, locked, refreshID) {
+  const mode = form.elements?.recharge_mode;
+  if (!mode) return;
+  const converted = mode.value === "cny";
+  for (const name of ["guga", "cny"]) {
+    const input = form.elements[`${name}_amount`];
+    const hidden = name !== mode.value;
+    input.closest("label")?.classList.toggle("hidden", hidden);
+    input.disabled = locked || hidden;
+  }
+  byId(refreshID).classList.toggle("hidden", locked || !converted || Boolean(billingCashRate()));
+}
+
+function rechargeAmounts(data) {
+  const mode = data.get("recharge_mode");
+  if (mode === "guga") return {guga_amount: String(data.get("guga_amount") || "").trim()};
+  if (mode === "cny") return {cny_amount: String(data.get("cny_amount") || "").trim(), expected_usd_per_cny: billingCashRate()};
+  throw new Error("请选择充值方式。");
+}
+
+function billingCashAmounts(form, kind) {
+  const data = new FormData(form);
+  return kind === "recharge" ? rechargeAmounts(data) : {usd_amount: String(data.get("usd_amount") || "").trim()};
+}
+
+// Match billing.ParseInput and MultiplyToAmount. Only CNY receipts need a
+// conversion. Round once per account at the ledger's twelve decimal places.
+function billingCashQuote(payload, balance) {
+  const recharge = payload.usd_amount == null;
+  const converted = payload.cny_amount != null;
+  const amount = payload.guga_amount ?? payload.cny_amount ?? payload.usd_amount;
+  const rate = payload.expected_usd_per_cny;
   if (!/^[+-]?(0|[1-9]\d{0,17})(\.\d{1,6})?$/.test(amount) || !/[1-9]/.test(amount) || (recharge && /^[+-]/.test(amount))) {
     throw new Error(`${recharge ? "充值金额须大于 0" : "调整金额不能为 0"}，最多 18 位整数和 6 位小数。`);
   }
   if (balance == null || !billingPlanDecimalPattern.test(String(balance).replace(/^-/, ""))) throw new Error("余额不可用，请刷新额度后重试。");
   const change = decimalUnits(amount.replace(/^\+/, ""));
   const scale = 10n ** BigInt(decimalScale);
-  if (recharge && !billingCashRate(rate ?? "")) throw new Error("充值汇率不可用，请重新获取后核对。");
-  const delta = recharge ? (change * decimalUnits(rate) + scale / 2n) / scale : change;
+  if (converted && !billingCashRate(rate ?? "")) throw new Error("充值比例不可用，请重新获取后核对。");
+  const delta = converted ? (change * decimalUnits(rate) + scale / 2n) / scale : change;
   const after = decimalUnits(balance) + delta;
   const limit = 10n ** 30n;
   if (!delta) throw new Error("换算后不足最小入账金额，请调整充值金额。");
   if (delta >= limit || after >= limit || after <= -limit) throw new Error("入账金额或余额超出支持范围。");
-  const summary = recharge ? `充值 ${amount} CNY，预计入账 ${formatUSD(decimalString(delta))}`
-    : `${delta < 0n ? "扣减" : "增加"} ${amount.replace(/^[+-]/, "")} USD`;
-  return {summary, after: formatUSD(decimalString(after)), debt: after < 0n};
+  const summary = converted ? `实收 ${formatMoney(amount, "CNY")} · 预计到账 ${formatGuga(decimalString(delta))}`
+    : recharge ? `直接发放 · 预计到账 ${formatGuga(amount)}`
+    : `${delta < 0n ? "扣减" : "增加"} ${formatGuga(amount.replace(/^[+-]/, ""))}`;
+  return {summary, delta: decimalString(delta), after: formatGuga(decimalString(after)), debt: after < 0n};
 }
 
 function resetBillingCashForms() {
@@ -9489,47 +9657,59 @@ function syncBillingCashForms() {
     const elsewhere = operation && operation.user.id !== selectedBillingUserID();
     const submit = form.querySelector("button[type=submit]");
     const preview = form.querySelector(".billing-cash-preview");
-    const input = form.elements[recharge ? "cny_amount" : "usd_amount"];
+    const converted = recharge && form.elements.recharge_mode.value === "cny";
+    const input = form.elements[recharge ? (converted ? "cny_amount" : "guga_amount") : "usd_amount"];
     const back = form.querySelector("[data-cash-return]");
     back.classList.toggle("hidden", !elsewhere);
     back.disabled = Boolean(operation?.busy);
     submit.classList.toggle("hidden", Boolean(elsewhere));
     form.dataset.cashPending = String(Boolean(operation));
-    all("input", form).forEach((control) => { control.disabled = !ready || Boolean(operation); });
-    if (recharge) byId("billing-cash-rate-refresh").classList.toggle("hidden", !ready || Boolean(operation) || Boolean(rate));
+    all("input, select", form).forEach((control) => { control.disabled = !ready || Boolean(operation); });
+    if (recharge) syncRechargeFields(form, !ready || Boolean(operation), "billing-cash-rate-refresh");
     if (operation) {
       submit.disabled = !ready || Boolean(elsewhere) || operation.busy;
-      submit.textContent = operation.busy ? "正在确认…" : operation.retryQuote ? "确认新汇率并重试原操作" : "重试原操作";
+      submit.textContent = operation.busy ? "正在确认…" : "重试原操作";
       const status = operation.uncertain ? "结果待确认" : "正在处理";
       preview.replaceChildren(...[
         element("strong", {text: `${status} · ${operation.name}`}),
-        element("span", {text: operation.retryQuote ? `首次预估 · ${operation.quote.summary}` : operation.quote.summary}),
-        operation.retryQuote ? element("strong", {text: `若已入账，沿用原流水，不会重复充值。若尚未入账，按 1 CNY = ${operation.retryQuote.rate} USD 估算，${operation.retryQuote.summary}。实际以入账时汇率为准。`}) : null,
+        element("span", {moneyText: operation.quote.summary}),
         element("small", {text: `操作原因：${operation.reason}`}),
-        operation.uncertain && !operation.retryQuote ? element("small", {text: "可能已经入账。请保留本页，使用原操作重试，避免重复记账。"}) : null,
+        operation.uncertain ? element("small", {text: "可能已经入账。请保留本页，使用原操作重试，避免重复记账。"}) : null,
         elsewhere ? element("small", {text: "这笔操作属于其他用户。返回该用户后才能重试。"}) : null].filter(Boolean));
       return;
     }
     const amount = input.value.trim();
     let quote, error = "";
     if (ready && amount) {
-      try { quote = billingCashQuote(kind, amount, balance, rate); }
+      try { quote = billingCashQuote(billingCashAmounts(form, kind), balance); }
       catch (cause) { error = cause.message; }
     }
     submit.disabled = !quote;
     submit.textContent = recharge ? "确认充值" : "确认调整";
     preview.replaceChildren(...[
       element("strong", {text: user ? `操作对象 · ${billingCashName(user)}` : "等待用户额度加载"}),
-      ready && balance != null ? element("span", {text: `当前余额 ${formatUSD(balance)}`}) : null,
-      ready && recharge ? element("small", {text: rate ? `1 CNY = ${rate} USD，实际以入账时汇率为准。` : "暂未获取有效的充值汇率。"}) : null,
+      ready && balance != null ? element("span", {moneyText: `当前余额 ${formatGuga(balance)}`}) : null,
+      ready && converted ? element("small", {moneyText: rate ? rechargeRateText(rate) : "暂未获取有效的充值比例。"}) : null,
       error ? element("span", {className: "cash-warning", text: error}) : null,
-      quote ? element("span", {text: quote.summary}) : null,
-      quote ? element("strong", {className: quote.debt ? "cash-warning" : "", text: `预计余额 ${quote.after}${quote.debt ? "（欠款）" : ""}`}) : null].filter(Boolean));
+      quote ? element("span", {moneyText: quote.summary}) : null,
+      quote ? element("strong", {className: quote.debt ? "cash-warning" : "", moneyText: `预计余额 ${quote.after}${quote.debt ? "（欠款）" : ""}`}) : null].filter(Boolean));
   });
 }
 
 function billingCashName(user) {
   return user.display_name && user.username ? `${user.display_name}（${user.username}）` : user.username || user.id;
+}
+
+function verifyCashEntry(entry, id, userID, kind) {
+  const validMoney = (value) => typeof value === "string" && billingPlanDecimalPattern.test(value.replace(/^-/, ""));
+  if (entry?.operation_id !== id || entry.user_id !== userID || entry.entry_type !== kind ||
+    !validMoney(entry.amount_usd) || !validMoney(entry.balance_after_usd)) {
+    throw new Error("无法核对服务器返回的账务流水。");
+  }
+}
+
+function requireRechargeConfirmation(rate) {
+  throw new Error(rate ? "充值比例已变化，尚未入账。请核对新金额后重新确认。" : "充值比例不可用，尚未入账。请重新获取充值比例。");
 }
 
 async function submitBillingCash(form, kind) {
@@ -9541,14 +9721,13 @@ async function submitBillingCash(form, kind) {
   if (!operation) {
     if (!crypto?.randomUUID) throw new Error("当前浏览器无法生成安全的操作 ID，请升级浏览器后重试。");
     const user = billingUserForDetail();
-    const field = recharge ? "cny_amount" : "usd_amount";
-    const amount = String(new FormData(form).get(field) || "").trim();
+    const amounts = billingCashAmounts(form, kind);
     const balance = billingDetail.cash_balance_usd ?? billingDetail.account?.cash_balance_usd;
-    const rate = billingCashRate(), quote = billingCashQuote(kind, amount, balance, rate);
+    const quote = billingCashQuote(amounts, balance);
     const reason = billingReason(form), id = crypto.randomUUID();
     const path = `/admin/billing/users/${encodeURIComponent(userID)}` + (recharge ? "/recharges" : "/adjustments");
-    operation = {user, name: billingCashName(user), quote, rate, reason, id, path,
-      body: JSON.stringify({[field]: amount, reason, operation_id: id}), uncertain: false};
+    operation = {user, name: billingCashName(user), quote, reason, id, path,
+      payload: Object.freeze({...amounts, reason, operation_id: id}), uncertain: false};
     billingCashOperations.set(kind, operation);
   }
   const identity = modelSelectionIdentityCurrent(), selection = billingSourceGeneration;
@@ -9565,39 +9744,39 @@ async function submitBillingCash(form, kind) {
     entry = await sensitiveAction(async () => {
       sent = false;
       requireCurrentRequest(allowed);
-      if (recharge) {
-        const settings = await api("/admin/billing/settings", undefined, allowed);
+      const payload = operation.payload;
+      // The server checks for a committed operation before applying the rate
+      // precondition. Never block receipt recovery on a new or missing rate.
+      if (payload.cny_amount && !operation.uncertain) {
+        const rate = await fetchRechargeRate(allowed);
         requireCurrentRequest(allowed);
-        const rate = billingCashRate((settings?.settings || settings)?.usd_per_cny ?? "");
-        if (!rate || rate !== (operation.retryQuote?.rate ?? operation.rate) || rate !== billingCashRate()) {
-          billingSettings = {...billingSettings, usd_per_cny: rate};
-          byId("billing-current-rate").textContent = rate || "—";
-          if (operation.uncertain) {
-            // Only the preview changes. A replay must keep the exact original body and ID.
-            operation.retryQuote = null;
-            if (!rate) throw new Error("无法核实汇率，本次未重试。请保留原操作，稍后重试。");
-            const {cny_amount} = JSON.parse(operation.body);
-            const {summary} = billingCashQuote(kind, cny_amount, "0", rate);
-            operation.retryQuote = {rate, summary};
-            throw new Error("充值汇率已变化，本次未重试。请核对新金额后再次确认。");
-          }
-          throw new Error(rate ? "充值汇率已变化，尚未入账。请核对新金额后重新确认。" : "汇率不可用，尚未入账。请重新获取汇率。");
-        }
+        if (rate !== payload.expected_usd_per_cny) requireRechargeConfirmation(rate);
       }
       if (!billingUserReady()) throw new Error("请等待所选用户的额度加载成功后再操作。");
       sent = true;
-      try { return await api(operation.path, {method: "POST", body: operation.body}, current); }
+      try { return await api(operation.path, {method: "POST", body: JSON.stringify(payload)}, current); }
       catch (error) {
         if (error.code === "recent_identity_verification_required") sent = false;
+        if (payload.cny_amount && error.code === "recharge_rate_changed") {
+          // This is a definitive rejection, including after a lost response.
+          // Reopen the original form for review even if the new quote is invalid.
+          sent = false;
+          operation.uncertain = false;
+          requireCurrentRequest(allowed);
+          if (form.elements) {
+            form.elements.recharge_mode.value = "cny";
+            form.elements.cny_amount.value = payload.cny_amount;
+            form.elements.reason.value = payload.reason;
+          }
+          const rate = await fetchRechargeRate(allowed);
+          requireCurrentRequest(allowed);
+          requireRechargeConfirmation(rate);
+        }
         throw error;
       }
     }, allowed);
     if (!current()) return;
-    const validMoney = (value) => typeof value === "string" && billingPlanDecimalPattern.test(value.replace(/^-/, ""));
-    if (entry?.operation_id !== operation.id || entry.user_id !== userID || entry.entry_type !== kind ||
-      !validMoney(entry.amount_usd) || !validMoney(entry.balance_after_usd)) {
-      throw new Error("无法核对服务器返回的账务流水。");
-    }
+    verifyCashEntry(entry, operation.id, userID, kind);
     billingCashOperations.delete(kind);
     if (userID === selectedBillingUserID()) form.reset();
   } catch (error) {
@@ -9612,9 +9791,9 @@ async function submitBillingCash(form, kind) {
   }
   const refreshed = await refreshManagedBilling(userID);
   if (!identity() || !selected()) return;
-  const snapshot = recharge && billingCashRate(entry.usd_per_cny_snapshot ?? "");
-  const note = snapshot && snapshot !== operation.rate ? `实际入账汇率为 1 CNY = ${snapshot} USD。` : "";
-  const message = `${operation.name} 已${recharge ? "充值" : "调整"} ${formatUSD(entry.amount_usd)}，入账后余额 ${formatUSD(entry.balance_after_usd)}。${note}`;
+  const snapshot = operation.payload.cny_amount && billingCashRate(entry.usd_per_cny_snapshot ?? "");
+  const note = snapshot ? `入账比例为 ${rechargeRateText(snapshot)}。` : "";
+  const message = `${operation.name} 已${recharge ? "到账" : "调整"} ${formatGuga(entry.amount_usd)} · 咕嘎币余额 ${formatGuga(entry.balance_after_usd)}。${note}`;
   reportBillingMutation(form, message, refreshed);
 }
 
@@ -9628,6 +9807,17 @@ function adjustBillingUser(event) {
 
 function bindBillingCashForms() {
   bindAsync("billing-cash-rate-refresh", "click", loadBillingSettings, "正在获取…");
+  bindAsync("billing-batch-rate-refresh", "click", loadBillingSettings, "正在获取…");
+  for (const id of ["billing-recharge-form", "billing-batch-recharge-form"]) {
+    const form = byId(id);
+    form.elements.recharge_mode.addEventListener("change", () => {
+      form.elements.guga_amount.value = "";
+      form.elements.cny_amount.value = "";
+      setLocalMessage(form);
+      if (form.dataset.billingCashForm) syncBillingCashForms();
+      else syncBillingBatchControls();
+    });
+  }
   all("[data-billing-cash-form]").forEach((form) => {
     const kind = form.dataset.billingCashForm;
     form.addEventListener("input", (event) => {
@@ -9664,8 +9854,8 @@ function openBillingSubscriptionEditor(subscription = null) {
   for (const [name, value] of Object.entries({name: subscription?.name || "", tier: subscription?.tier || "day",
     period_days: subscription?.period_days || 1, quota_usd: subscription?.quota_usd || "", period_count: "1", reason: ""})) form.elements[name].value = String(value);
   byId("billing-subscription-title").textContent = subscription ? `重开或停用：${subscription.name}` : "新增独立订阅";
-  byId("billing-subscription-replace").textContent = subscription ? `重开将立即替换当前权益（余额 ${formatUSD(subscription.remaining_usd)}，本周期结束 ${formatDateTime(subscription.period_ends_at)}）及全部待生效权益（最终到期 ${subscription.expires_at ? formatDateTime(subscription.expires_at) : "无限期"}）。解除套餐绑定并从第 1 期重新计时。` : "新增订阅不绑定套餐，用户不能续费。周期数 0 表示无限期。";
-  byId("billing-subscription-entitlements").replaceChildren(...(subscription?.entitlements || []).map((segment) => element("p", {text: `${formatDateTime(segment.starts_at)} → ${segment.ends_at ? formatDateTime(segment.ends_at) : "无限期"}：每 ${segment.period_days} 天 ${formatUSD(segment.quota_usd ?? segment.allowance_usd)}，${billingModelText(billingModels(segment))}`})));
+  setMoneyText(byId("billing-subscription-replace"), subscription ? `重开将立即替换当前权益（剩余额度 ${formatGuga(subscription.remaining_usd)}，本周期结束 ${formatDateTime(subscription.period_ends_at)}）及全部待生效权益（最终到期 ${subscription.expires_at ? formatDateTime(subscription.expires_at) : "无限期"}）。解除套餐绑定并从第 1 期重新计时。` : "新增订阅不绑定套餐，用户不能续费。周期数 0 表示无限期。");
+  byId("billing-subscription-entitlements").replaceChildren(...(subscription?.entitlements || []).map((segment) => element("p", {moneyText: `${formatDateTime(segment.starts_at)} → ${segment.ends_at ? formatDateTime(segment.ends_at) : "无限期"}：每 ${segment.period_days} 天 ${formatGuga(segment.quota_usd ?? segment.allowance_usd)}，${billingModelText(billingModels(segment))}`})));
   byId("billing-subscription-disable").classList.toggle("hidden", !subscription);
   byId("billing-subscription-save").textContent = subscription ? "确认重开" : "新增订阅";
   setLocalMessage(form);
@@ -10358,7 +10548,7 @@ function renderPersonalUsage(result, otherUser = false) {
   byId("usage-requests").textContent = formatInteger(summary.requests);
   byId("usage-tokens").textContent = formatInteger(summary.tokens);
   byId("usage-original-usd").replaceChildren(moneySummary(summary.original_cost_usd, "USD"));
-  byId("usage-charged-usd").replaceChildren(moneySummary(summary.charged_usd, "USD"));
+  byId("usage-charged-usd").replaceChildren(moneySummary(summary.charged_usd, "Guga"));
   byId("metric-cache").textContent = formatPercent(summary.cache_rate);
   byId("metric-cache-write").textContent = formatInteger(summary.cache_write_tokens);
   const cacheDetail = byId("metric-cache-write-detail");
@@ -10414,7 +10604,7 @@ function renderPersonalUsage(result, otherUser = false) {
           : "缓存写入 TTL 分项：未知"})] : []),
         element("details", {className: "usage-cost-details"}, element("summary", {text: "费用明细"}),
           element("small", {text: `原价 ${formatUSD(request.original_cost_usd)}`}),
-          element("small", {text: `实际扣款 ${formatUSD(request.charged_usd)}`}))),
+          element("small", {moneyText: `实际扣款 ${formatGuga(request.charged_usd)}`}))),
     );
     if (isManagementOwner()) tr.append(requestUpstreamCell(request));
     return responsiveRecordRow(tr, [0, 3, 4], ["时间", "Key", "项目", "模型", "状态", "HTTP", "Token", "上游账号"]);
@@ -10457,13 +10647,13 @@ function renderUsageModels(result, receivedAt = new Date()) {
   setQuotaFreshness("usage-models-time", receivedAt);
   byId("usage-models-period").textContent = `统计区间：${formatDataTime(result?.from, "—")} — ${formatDataTime(result?.until, "—")}`;
   byId("usage-models-original").replaceChildren(moneySummary(totalAmount("original_cost_usd")));
-  byId("usage-models-charged").replaceChildren(moneySummary(totalCharge));
+  byId("usage-models-charged").replaceChildren(moneySummary(totalCharge, "Guga"));
   byId("usage-models-requests").textContent = formatInteger(total.requests ?? models.reduce((sum, model) => sum + Number(model.requests || 0), 0));
   byId("usage-models-count").textContent = `${formatInteger(models.length)} 个模型${result?.truncated ? "（仅列出前 200 个）" : ""}`;
   byId("usage-models-tokens").textContent = formatInteger(total.tokens ?? models.reduce((sum, model) => sum + Number(model.tokens || 0), 0));
   const charged = models.filter((model) => Number(usageModelCharge(model)) > 0)
-    .map((model) => ({key: model.model, label: model.model || "未知模型", value: Number(usageModelCharge(model)), exact: usageModelCharge(model), amount: formatUSD(usageModelCharge(model))}));
-  const shown = foldShareItems(charged, {otherLabel: "其他模型"});
+    .map((model) => ({key: model.model, label: model.model || "未知模型", value: Number(usageModelCharge(model)), exact: usageModelCharge(model), amount: formatGuga(usageModelCharge(model))}));
+  const shown = foldShareItems(charged, {otherLabel: "其他模型", otherAmount: (rest) => formatGuga(sumDecimals(rest.map((item) => item.exact)))});
   const slots = shareSlots(shown.filter((item) => item.key !== "__other__").map((item) => item.key));
   byId("usage-models-share").replaceChildren(shareBar({label: "各模型实际扣款占比", hint: "悬停或点击色块查看各模型的实际扣款和占比", items: shown, slots, emptyText: models.length ? "最近 24 小时的请求尚无已结算扣款。" : "最近 24 小时没有请求。"}));
   const tbody = byId("usage-model-rows");
@@ -10478,7 +10668,7 @@ function renderUsageModels(result, receivedAt = new Date()) {
     return element("tr", {},
       element("td", {}, element("span", {className: "usage-model-name"}, element("span", {className: "usage-model-swatch", dataset: {tone: slots.get(model.model) || "other"}, attributes: {"aria-hidden": "true"}}), element("code", {text: model.model || "未知模型"}))),
       element("td", {className: "money-cell", text: formatUSD(model.original_cost_usd)}),
-      element("td", {className: "money-cell", text: formatUSD(charge)}),
+      element("td", {className: "money-cell", moneyText: formatGuga(charge)}),
       element("td", {className: "usage-model-share"}, element("span", {text: formatSharePercent(Number(charge), scale)}),
         element("progress", {className: "subscription-progress", attributes: {value: share.toFixed(2), max: 100, "aria-label": `${model.model || "未知模型"}扣款占比`}})),
       element("td", {}, element("span", {text: formatInteger(model.requests)}), notes ? element("small", {text: notes}) : null),
@@ -10960,7 +11150,7 @@ function groupMetrics(group) {
   return [
     ["周期额度", group.limit_usd], ["群组已用", group.used_usd], ["群组剩余", group.remaining_usd],
     ["单个成员周期上限", group.member_limit_usd, "不限"],
-  ].map(([label, value, empty]) => element("article", {}, element("span", {text: label}), element("strong", {}, moneySummary(value, "USD", empty))));
+  ].map(([label, value, empty]) => element("article", {}, element("span", {text: label}), element("strong", {}, moneySummary(value, "Guga", empty))));
 }
 
 function groupModelLabel(group) {
@@ -11036,8 +11226,8 @@ function renderBillingGroup(group, detail = {}) {
       element("p", {className: "muted", text: `${groupPeriodProgress(group)} · ${groupExpiryLabel(group)} · ${groupPeriodLabel(group)}`}),
       element("div", {className: "metrics compact"}, ...groupMetrics(group)),
       element("div", {className: "metrics compact"},
-        element("article", {}, element("span", {text: "本用户本期群组已用"}), element("strong", {}, moneySummary(memberUsed, "USD", "数据不可用"))),
-        element("article", {}, element("span", {text: "本用户本期上限剩余"}), element("strong", {}, group.member_limit_usd == null ? element("span", {text: "不限"}) : moneySummary(memberRemaining, "USD", "数据不可用"))),
+        element("article", {}, element("span", {text: "本用户本期群组已用"}), element("strong", {}, moneySummary(memberUsed, "Guga", "数据不可用"))),
+        element("article", {}, element("span", {text: "本用户本期上限剩余"}), element("strong", {}, group.member_limit_usd == null ? element("span", {text: "不限"}) : moneySummary(memberRemaining, "Guga", "数据不可用"))),
       ), controls,
       element("p", {className: "muted", text: `${formatDateTime(group.period_starts_at)} — ${formatDateTime(group.period_ends_at)}。${groupModelLabel(group)}。群组优先支付；群组额度不可用时回退下一个群组或个人额度。`}),
       element("section", {className: "billing-account-usage hidden", dataset: {groupId: group.id}, attributes: {"aria-live": "polite"}}),
@@ -11191,7 +11381,7 @@ function renderGroupList() {
       element("strong", {text: group.name}),
       element("span", {text: `${group.member_count} 人 · ${groupPeriodLabel(group)} · ${groupPeriodStatus(group)}`}),
       element("small", {text: `${groupPeriodProgress(group)} · ${groupExpiryLabel(group)}`}),
-      element("small", {text: `剩余 ${formatUSD(group.remaining_usd)} / ${formatUSD(group.limit_usd)}`}),
+      element("small", {moneyText: `剩余 ${formatGuga(group.remaining_usd)} / ${formatGuga(group.limit_usd)}`}),
       element("small", {text: groupModelLabel(group)}),
     );
     button.disabled = groupOperation;
@@ -11496,7 +11686,7 @@ async function loadGroupAccountPeriods(group) {
       const checkbox = element("input", {type: "checkbox", attributes: {value: period.id, "aria-label": `选择周期 ${period.id}`} });
       checkbox.checked = groupAccountSelectedPeriods.has(period.id);
       checkbox.addEventListener("change", () => { if (checkbox.checked) groupAccountSelectedPeriods.add(period.id); else groupAccountSelectedPeriods.delete(period.id); void loadGroupAccountStats(group); });
-      return element("label", {className: "group-account-period"}, checkbox, element("span", {text: `${formatDateTime(period.starts_at)} — ${formatDateTime(period.ends_at)} · ${formatUSD(period.used_usd)}`}));
+      return element("label", {className: "group-account-period"}, checkbox, element("span", {moneyText: `${formatDateTime(period.starts_at)} — ${formatDateTime(period.ends_at)} · ${formatGuga(period.used_usd)}`}));
     });
     periodsHost.replaceChildren(...rows);
     await loadGroupAccountStats(group);
@@ -11521,21 +11711,21 @@ function groupUsageSlots(result) {
 
 // Turns [{user_id, amount}] into bar items: users with a slot appear on their
 // own, everyone else is summed exactly into one "其他成员" item.
-function groupUsageItems(entries, slots, names, describe) {
+function groupUsageItems(entries, slots, names, describe, formatAmount = formatGuga) {
   const items = [], rest = [];
   for (const entry of entries) {
     if (!(Number(entry.amount) > 0)) continue;
     const label = names.get(entry.user_id) || "未知用户";
     if (!slots.has(entry.user_id)) { rest.push({...entry, label}); continue; }
-    items.push({key: entry.user_id, label, value: Number(entry.amount), exact: entry.amount, amount: formatUSD(entry.amount),
+    items.push({key: entry.user_id, label, value: Number(entry.amount), exact: entry.amount, amount: formatAmount(entry.amount),
       tone: slots.get(entry.user_id), detail: describe?.(label, entry.amount)});
   }
   items.sort((a, b) => b.value - a.value);
   if (rest.length) {
     const exact = sumDecimals(rest.map((entry) => entry.amount)) || "0";
     const label = `其他成员（${rest.length} 人）`;
-    items.push({key: "__other_members__", label, value: Number(exact), exact, amount: formatUSD(exact), tone: "other",
-      detail: `${describe ? describe(label, exact) : `${label}：${formatUSD(exact)}`}：${rest.map((entry) => `${entry.label} ${formatUSD(entry.amount)}`).join("、")}`});
+    items.push({key: "__other_members__", label, value: Number(exact), exact, amount: formatAmount(exact), tone: "other",
+      detail: `${describe ? describe(label, exact) : `${label}：${formatAmount(exact)}`}：${rest.map((entry) => `${entry.label} ${formatAmount(entry.amount)}`).join("、")}`});
   }
   return items;
 }
@@ -11550,21 +11740,21 @@ function groupUsageQuotaBlock(result, slots, names) {
   const ofLimit = (amount) => formatSharePercent(Number(amount), limit);
   const ofUsed = (amount) => formatSharePercent(Number(amount), Number(used) || 0);
   const items = groupUsageItems(result.members.map((member) => ({user_id: member.user_id, amount: member.group_used_usd})), slots, names,
-    (label, amount) => `${label}：本期群组支付 ${formatUSD(amount)}，占群组额度 ${ofLimit(amount)}，占已用 ${ofUsed(amount)}`);
+    (label, amount) => `${label}：本期群组支付 ${formatGuga(amount)}，占群组额度 ${ofLimit(amount)}，占已用 ${ofUsed(amount)}`);
   // Charges settled before member counters existed have no user; keep them
   // visible so the parts still add up to the group's used amount.
   const attributed = sumDecimals(result.members.map((member) => member.group_used_usd));
   const unattributedUnits = attributed == null ? null : decimalUnits(used) - decimalUnits(attributed);
   if (unattributedUnits != null && unattributedUnits > 0n) {
     const exact = decimalString(unattributedUnits);
-    items.push({key: "__unattributed__", label: "未归属成员", value: Number(exact), exact, amount: formatUSD(exact), tone: "other",
-      detail: `未归属成员：${formatUSD(exact)}，为成员计数启用前结算的群组费用`});
+    items.push({key: "__unattributed__", label: "未归属成员", value: Number(exact), exact, amount: formatGuga(exact), tone: "other",
+      detail: `未归属成员：${formatGuga(exact)}，为成员计数启用前结算的群组费用`});
   }
   return element("div", {className: "group-usage-block"},
     element("div", {className: "group-usage-block-head"}, element("h5", {text: "群组额度构成"}),
-      element("small", {text: `已用 ${formatUSD(used)} / 额度 ${formatUSD(result.limit_usd)}（${ofLimit(used)}） · 剩余 ${formatUSD(result.remaining_usd)}`})),
+      element("small", {moneyText: `已用 ${formatGuga(used)} / 额度 ${formatGuga(result.limit_usd)}（${ofLimit(used)}） · 剩余 ${formatGuga(result.remaining_usd)}`})),
     shareBar({label: "群组额度中各成员的支付占比", items, scale: limit, slots,
-      remainder: {label: "剩余额度", amount: formatUSD(result.remaining_usd)}, emptyText: "本周期尚未使用群组额度。"}));
+      remainder: {label: "剩余额度", amount: formatGuga(result.remaining_usd)}, emptyText: "本周期尚未使用群组额度。"}));
 }
 
 function groupUsageMemberLimits(result, slots) {
@@ -11577,12 +11767,12 @@ function groupUsageMemberLimits(result, slots) {
       element("span", {className: "group-usage-member-name"},
         element("span", {className: "usage-model-swatch", dataset: {tone: slots.get(member.user_id) || "other"}, attributes: {"aria-hidden": "true"}}),
         element("span", {text: groupUsageUserName(member)})),
-      element("strong", {text: `${formatUSD(member.group_used_usd)} / ${formatUSD(result.member_limit_usd)}`}),
+      element("strong", {moneyText: `${formatGuga(member.group_used_usd)} / ${formatGuga(result.member_limit_usd)}`}),
       element("progress", {className: "subscription-progress", attributes: {value: ratio.toFixed(2), max: 100, "aria-label": `${groupUsageUserName(member)}本期成员上限已用比例`}}));
   });
   return element("div", {className: "group-usage-block"},
     element("div", {className: "group-usage-block-head"}, element("h5", {text: "成员上限使用"}),
-      element("small", {text: `每位成员本期最多使用群组额度 ${formatUSD(result.member_limit_usd)}`})),
+      element("small", {moneyText: `每位成员本期最多使用群组额度 ${formatGuga(result.member_limit_usd)}`})),
     rows.length ? element("ul", {className: "group-usage-member-limits"}, ...rows) : element("p", {className: "muted", text: "暂无成员。"}));
 }
 
@@ -11591,7 +11781,7 @@ function groupUsageAccountsBlock(result, slots, names) {
   const cards = accounts.map((account) => {
     const total = Number(account.total_cost_usd) || 0;
     const describe = (label, amount) => `${label}：在此账号本周期原价 ${formatUSD(amount)}，占 ${formatSharePercent(Number(amount), total)}`;
-    const items = groupUsageItems((account.members || []).map((user) => ({user_id: user.user_id, amount: user.cost_usd})), slots, names, describe);
+    const items = groupUsageItems((account.members || []).map((user) => ({user_id: user.user_id, amount: user.cost_usd})), slots, names, describe, formatUSD);
     if (Number(account.non_member_cost_usd) > 0) {
       items.push({key: "__outside__", label: "非群组用户", value: Number(account.non_member_cost_usd), exact: account.non_member_cost_usd,
         amount: formatUSD(account.non_member_cost_usd), tone: "outside", detail: describe("非群组用户", account.non_member_cost_usd)});
@@ -11602,8 +11792,8 @@ function groupUsageAccountsBlock(result, slots, names) {
         element("strong", {text: groupUsageAccountName(account)}),
         element("span", {className: "badge", text: provider}),
         element("small", {text: account.in_pool ? "账号池" : "不在账号池 · 本周期群组曾支付"})),
-      element("small", {className: "group-usage-account-summary", text: total > 0
-        ? `原价合计 ${formatUSD(account.total_cost_usd)} · 群组成员 ${formatSharePercent(Number(account.member_cost_usd), total)} · 非群组用户 ${formatSharePercent(Number(account.non_member_cost_usd), total)} · 群组支付 ${formatUSD(account.group_charged_usd)}`
+      element("small", {className: "group-usage-account-summary", moneyText: total > 0
+        ? `原价合计 ${formatUSD(account.total_cost_usd)} · 群组成员 ${formatSharePercent(Number(account.member_cost_usd), total)} · 非群组用户 ${formatSharePercent(Number(account.non_member_cost_usd), total)} · 群组支付 ${formatGuga(account.group_charged_usd)}`
         : "本周期暂无用量"}),
       shareBar({label: `${groupUsageAccountName(account)}的成员与非群组用户用量占比`, items, slots, emptyText: "本周期暂无用量。"}));
   });
@@ -11759,7 +11949,7 @@ async function loadGroupAccountStats(group) {
     [...groupAccountSelectedPeriods].forEach((id) => query.append("period_id", id));
     const result = await api(`/admin/groups/${encodeURIComponent(group.id)}/account-stats?${query}`);
     const rows = Array.isArray(result?.accounts) ? result.accounts : Array.isArray(result?.stats) ? result.stats : [];
-    const rendered = rows.length ? rows.map((item) => element("div", {className: "group-account-stat-row"}, element("strong", {text: upstreamAccountLabel(item, item.display_name || item.email_masked || item.upstream_account_id || item.account_id)}), element("span", {text: `群组支付 ${formatUSD(item.group_charged_usd)} / 账本总成本（含适用倍率）${formatUSD(item.actual_cost_usd)} · 占比 ${item.share == null ? "—" : formatPercent(item.share)}`}))) : [element("p", {className: "muted", text: "所选周期暂无账号统计。"})];
+    const rendered = rows.length ? rows.map((item) => element("div", {className: "group-account-stat-row"}, element("strong", {text: upstreamAccountLabel(item, item.display_name || item.email_masked || item.upstream_account_id || item.account_id)}), element("span", {moneyText: `群组支付 ${formatGuga(item.group_charged_usd)} / 账本总成本（含适用倍率）${formatUSD(item.actual_cost_usd)} · 占比 ${item.share == null ? "—" : formatPercent(item.share)}`}))) : [element("p", {className: "muted", text: "所选周期暂无账号统计。"})];
     if (result?.data_complete === false) rendered.unshift(element("p", {className: "form-message", text: "部分账单历史已清理，统计数据不完整。"}));
     host.replaceChildren(...rendered);
   } catch (error) { host.replaceChildren(element("p", {className: "muted", text: `统计加载失败：${friendlyError(error)}`})); }
@@ -11818,11 +12008,11 @@ function renderGroupMembers() {
       if (checkbox.checked) groupSelectedUsers.add(user.id); else groupSelectedUsers.delete(user.id);
       syncGroupControls();
     });
-    const remaining = managedGroup?.member_limit_usd == null ? "不限" : formatUSD(member?.remaining_usd, "数据不可用");
+    const remaining = managedGroup?.member_limit_usd == null ? "不限" : formatGuga(member?.remaining_usd, "数据不可用");
     const memberships = Array.isArray(user.group_ids) ? user.group_ids : (user.group_id ? [user.group_id] : []);
-    const description = member ? `当前成员 · 本期群组已用 ${formatUSD(member.used_usd)} · 上限剩余 ${remaining}` : memberships.length ? `其他群组 ${memberships.length} 个` : "未加入群组";
+    const description = member ? `当前成员 · 本期群组已用 ${formatGuga(member.used_usd)} · 上限剩余 ${remaining}` : memberships.length ? `其他群组 ${memberships.length} 个` : "未加入群组";
     return element("label", {className: "user-check-row"}, checkbox,
-      element("span", {}, element("strong", {text: user.display_name || user.username}), element("small", {text: `${user.username} · ${description}`})));
+      element("span", {}, element("strong", {text: user.display_name || user.username}), element("small", {moneyText: `${user.username} · ${description}`})));
   });
   byId("group-member-list").replaceChildren(...(rows.length ? rows : [emptyState("没有匹配的用户。") ]));
   syncGroupControls();
@@ -15228,6 +15418,10 @@ function renderSiteRecharge() {
   const host = byId("billing-recharge");
   if (!host) return;
   host.classList.toggle("hidden", !visible);
+  const rate = visible && billingCashRate(recharge.guga_per_cny ?? "");
+  setMoneyText(byId("billing-recharge-rate"), !visible ? "" : rate
+    ? `${rechargeRateText(rate)}。扫码付款后，由管理员核对入账。`
+    : "暂时无法获取充值比例，请联系管理员确认到账数量。");
   if (!visible) return;
   byId("billing-recharge-username").textContent = state.user.username || "—";
   const contact = recharge.contact ? `客服：${recharge.contact}。` : "";
@@ -15267,7 +15461,15 @@ async function loadSiteContent() {
   const actorID = state.user.id;
   const sequence = ++siteContentSequence;
   const current = () => sequence === siteContentSequence && generation === identityGeneration && !loggingOut && state?.user?.id === actorID;
-  const result = await api("/admin/site", undefined, current);
+  let result;
+  try { result = await api("/admin/site", undefined, current); }
+  catch (error) {
+    if (current() && siteContent?.recharge) {
+      siteContent.recharge.guga_per_cny = null;
+      renderSiteRecharge();
+    }
+    throw error;
+  }
   if (!current()) return;
   siteContent = {community: result?.community || null, recharge: result?.recharge || null};
   renderSiteCommunity(byId("overview-community"), siteContent.community);
@@ -15656,6 +15858,7 @@ function bindSiteSettings() {
       runSiteImageAction(remove, removeSiteImage, "移除中…");
     });
   }
+  bindAsync("billing-recharge-rate-refresh", "click", loadSiteContent, "刷新中…");
   byId("billing-recharge-copy").addEventListener("click", (event) => runButton(event.currentTarget, async () => {
     if (!state?.user?.username) return;
     await copyText(state.user.username);
@@ -17429,6 +17632,7 @@ function routeFromHash(focusContent = true, {deferPlanLoad = false} = {}) {
   }
   // Errors are shown inside the panel, next to its data time.
   if (section === "usage") loadUsageModels().catch(() => {});
+  if (route === "billing" && !manage && focusContent && siteContent) loadSiteContent().catch(() => {});
   if (section === "plans") {
     if (isManagementOwner()) selectPlanCatalog(route === "official-plans" ? "official" : "regular");
     if (selectedBillingUserID() !== state?.user?.id) selectBillingUser(state.user).catch((error) => billingPlanMessage(friendlyError(error)));
@@ -17713,9 +17917,9 @@ function sellerScopeText(scope) {
 
 function marketSalesSummaryText(summary) {
   if (!summary || !Number(summary.count)) return "还没有成交记录。";
-  const totals = `共 ${formatInteger(summary.count)} 笔 · ${formatInteger(summary.buyers)} 位买家 · 成交 ${formatUSD(summary.gross_usd)} · 抽成 ${formatUSD(summary.commission_usd)} · 到账 ${formatUSD(summary.net_usd)}`;
+  const totals = `共 ${formatInteger(summary.count)} 笔 · ${formatInteger(summary.buyers)} 位买家 · 成交 ${formatGuga(summary.gross_usd)} · 抽成 ${formatGuga(summary.commission_usd)} · 到账 ${formatGuga(summary.net_usd)}`;
   return Number(summary.buyer_refund_usd) > 0
-    ? `${totals} · 买家退款 ${formatUSD(summary.buyer_refund_usd)} · 卖家扣回 ${formatUSD(summary.seller_refund_usd)} · 卖家实收 ${formatUSD(summary.actual_net_usd)}`
+    ? `${totals} · 买家退款 ${formatGuga(summary.buyer_refund_usd)} · 卖家扣回 ${formatGuga(summary.seller_refund_usd)} · 卖家实收 ${formatGuga(summary.actual_net_usd)}`
     : totals;
 }
 
@@ -17727,8 +17931,8 @@ function marketSaleRefundCell(sale) {
   const count = Number(sale.refunded_period_count);
   if (!count) return element("td", {text: "—"});
   return element("td", {className: "money-cell"},
-    element("span", {text: `退 ${formatInteger(count)} 期 · ${formatUSD(sale.buyer_refund_usd)}`}),
-    element("small", {text: `卖家扣回 ${formatUSD(sale.seller_refund_usd)}`}));
+    element("span", {moneyText: `退 ${formatInteger(count)} 期 · ${formatGuga(sale.buyer_refund_usd)}`}),
+    element("small", {moneyText: `卖家扣回 ${formatGuga(sale.seller_refund_usd)}`}));
 }
 
 function formatCommissionRate(rate) {
@@ -17842,9 +18046,9 @@ function renderMySellerPlans() {
         element("span", {className: "status-badge", text: sellerPlanStatusText(plan), dataset: {status: sellerPlanStatusKind(plan)}}),
         planSoldOut(plan) ? element("span", {className: "status-badge", text: "已售罄", dataset: {status: "disabled"}}) : null),
       plan.description ? element("p", {className: "seller-plan-description", text: plan.description}) : null,
-      element("strong", {className: "billing-plan-price", text: `${formatUSD(plan.price_usd)} / 期`}),
+      element("strong", {className: "billing-plan-price", moneyText: `${formatGuga(plan.price_usd)} / 期`}),
       element("p", {text: `每期 ${billingPeriodDays(plan)} 天 · ${billingModelText(billingModels(plan))}`}),
-      element("p", {text: `每期额度 ${formatUSD(plan.allowance_usd)} · 每份 1 期 · 有效订阅 ${formatInteger(plan.subscribers)} 个`}),
+      element("p", {moneyText: `每期额度 ${formatGuga(plan.allowance_usd)} · 每份 1 期 · 有效订阅 ${formatInteger(plan.subscribers)} 个`}),
       element("p", {className: "billing-plan-limit", text: planPurchaseLimitText(plan, true)}),
       element("p", {className: "billing-plan-scope", text: sellerScopeText(mySellerPlans.scopes[plan.id])}),
       plan.review_status === "rejected" && plan.review_note ? element("p", {className: "billing-purchase-warning", text: `驳回原因：${plan.review_note}`}) : null,
@@ -17858,13 +18062,13 @@ function renderMySellerPlans() {
 function renderMySales() {
   const body = byId("my-sales-body");
   if (!body || !mySales) return;
-  byId("my-sales-summary").textContent = marketSalesSummaryText(mySales.summary);
+  setMoneyText(byId("my-sales-summary"), marketSalesSummaryText(mySales.summary));
   body.replaceChildren(...(mySales.sales.length ? mySales.sales.map((sale) => element("tr", {},
     element("td", {text: formatDateTime(sale.created_at)}), element("td", {text: sale.plan_name}),
     element("td", {text: sellerBuyerLabel(sale)}), element("td", {text: marketSaleKinds[sale.kind] || sale.kind}),
-    element("td", {text: marketSaleTerm(sale)}), element("td", {text: formatUSD(sale.gross_usd)}),
-    element("td", {text: `${formatUSD(sale.commission_usd)}（${formatCommissionRate(sale.commission_rate)}）`}),
-    marketSaleRefundCell(sale), element("td", {text: formatUSD(sale.actual_net_usd ?? sale.net_usd)})))
+    element("td", {text: marketSaleTerm(sale)}), element("td", {moneyText: formatGuga(sale.gross_usd)}),
+    element("td", {moneyText: `${formatGuga(sale.commission_usd)}（${formatCommissionRate(sale.commission_rate)}）`}),
+    marketSaleRefundCell(sale), element("td", {moneyText: formatGuga(sale.actual_net_usd ?? sale.net_usd)})))
     : [element("tr", {}, element("td", {text: "还没有成交记录。", attributes: {colspan: 9}}))]));
 }
 
@@ -17891,7 +18095,7 @@ function soldSubscriptionUsageTable(rows, kind) {
     element("td", {text: row.label || row.key || (accounts ? "未归因" : "未知模型")}),
     ...(accounts ? [element("td", {text: providerNames[row.provider] || row.provider || "—"})] : []),
     element("td", {text: formatInteger(row.requests)}), element("td", {text: formatInteger(row.input_tokens)}),
-    element("td", {text: formatInteger(row.output_tokens)}), element("td", {text: formatUSD(row.charged_usd)})))
+    element("td", {text: formatInteger(row.output_tokens)}), element("td", {moneyText: formatGuga(row.charged_usd)})))
     : [element("tr", {}, element("td", {text: "还没有请求。", attributes: {colspan: accounts ? 6 : 5}}))];
   return element("div", {className: "table-wrap"}, element("table", {}, element("thead", {}, head), element("tbody", {}, ...body)));
 }
@@ -17910,14 +18114,14 @@ function soldSubscriptionCard(item) {
     element("header", {}, element("strong", {text: buyer}), element("span", {className: "status-badge", text: status.text, dataset: {status: status.kind}})),
     element("small", {text: `套餐：${item.plan_name || item.name || "—"}`}),
     element("small", {text: live ? "本周期剩余额度" : "最后一期剩余额度"}),
-    element("strong", {className: "subscription-remaining", text: formatUSD(item.remaining_usd)}),
-    element("small", {text: `每 ${billingPeriodDays(item)} 天 · 周期额度 ${formatUSD(item.allowance_usd)}${count > 0 ? ` · 第 ${formatInteger(item.current_period_number)} / ${formatInteger(count)} 期` : ""}`}),
+    element("strong", {className: "subscription-remaining", moneyText: formatGuga(item.remaining_usd)}),
+    element("small", {moneyText: `每 ${billingPeriodDays(item)} 天 · 周期额度 ${formatGuga(item.allowance_usd)}${count > 0 ? ` · 第 ${formatInteger(item.current_period_number)} / ${formatInteger(count)} 期` : ""}`}),
     ratio == null ? null : element("progress", {className: "subscription-progress", attributes: {value: ratio, max: 100, "aria-label": `${buyer}剩余额度比例`}}),
     live ? element("small", {text: `本期结束：${formatDateTime(item.period_ends_at, "—")}`}) : null,
     element("small", {text: `最终到期：${item.expires_at ? formatDateTime(item.expires_at) : count === 0 ? "无限期" : "—"}`}),
     element("small", {className: "subscription-models", text: `适用模型：${billingModelText(billingModels(item)) || "无"}`}),
     element("small", {text: `购买时间：${formatDateTime(item.created_at)}`}),
-    element("small", {className: "sold-subscription-consumed", text: `累计消耗 ${formatUSD(item.consumed_usd)} · ${formatInteger(item.requests)} 次请求`}),
+    element("small", {className: "sold-subscription-consumed", moneyText: `累计消耗 ${formatGuga(item.consumed_usd)} · ${formatInteger(item.requests)} 次请求`}),
     element("details", {className: "subscription-period-details"}, element("summary", {text: "按模型"}), soldSubscriptionUsageTable(item.models || [], "models")),
     element("details", {className: "subscription-period-details"}, element("summary", {text: "按账号"}), soldSubscriptionUsageTable(item.accounts || [], "accounts")));
 }
@@ -17930,10 +18134,10 @@ function renderMySoldSubscriptions() {
   const visibility = byId("my-plans-buyer-visibility");
   if (visibility) visibility.textContent = mySoldSubscriptions.buyer_names_visible
     ? "Owner 已允许你看到买家名称。" : "你看不到买家身份，只看到买家编号。";
-  const consumed = all.reduce((sum, item) => sum + (Number(item.consumed_usd) || 0), 0);
-  byId("my-sold-summary").textContent = all.length
-    ? `使用中 ${formatInteger(live.length)} 个 · 已归档 ${formatInteger(archived.length)} 个 · 累计消耗约 ${formatUSD(consumed.toFixed(6))}${mySoldSubscriptions.truncated ? " · 只显示最近 500 个" : ""}`
-    : "还没有人购买你的套餐。";
+  const consumed = sumDecimals(all.map((item) => item.consumed_usd));
+  setMoneyText(byId("my-sold-summary"), all.length
+    ? `使用中 ${formatInteger(live.length)} 个 · 已归档 ${formatInteger(archived.length)} 个 · 累计消耗 ${formatGuga(consumed)}${mySoldSubscriptions.truncated ? " · 只显示最近 500 个" : ""}`
+    : "还没有人购买你的套餐。");
   host.replaceChildren(...(live.length ? live.map(soldSubscriptionCard) : [emptyState(all.length ? "没有使用中的订阅。" : "还没有已售订阅。")]));
   const archive = byId("my-sold-archive");
   archive?.classList.toggle("hidden", !archived.length);
@@ -18003,10 +18207,10 @@ function syncSellerPlanControls() {
   if (!pending) return;
   const visible = operation?.uncertain && sellerOperationCurrent(operation);
   pending.classList.toggle("hidden", !visible);
-  byId("seller-plan-pending-summary").textContent = visible ? operation.summary : "";
+  setMoneyText(byId("seller-plan-pending-summary"), visible ? operation.summary : "");
   byId("seller-plan-operation-id").textContent = visible && operation.id ? `操作 ID：${operation.id}` : "";
   byId("seller-plan-pending-status").textContent = visible ? operation.status : "";
-  byId("seller-plan-pending-check").textContent = visible ? operation.checked || "" : "";
+  setMoneyText(byId("seller-plan-pending-check"), visible ? operation.checked || "" : "");
   const retry = byId("seller-plan-retry"), finish = byId("seller-plan-finish");
   retry.classList.toggle("hidden", !visible || !operation.id);
   finish.classList.toggle("hidden", !visible || !operation.checked);
@@ -18022,7 +18226,7 @@ function startSellerPlanOperation(kind, plan, path, method, payload, success) {
   const id = replayable ? crypto.randomUUID() : "";
   const name = payload.name || plan.name;
   const editor = kind === "create" || kind === "edit";
-  const details = editor ? ` · 每期 ${formatUSD(payload.price_usd)} · 额度 ${formatUSD(payload.allowance_usd)}` : "";
+  const details = editor ? ` · 每期 ${formatGuga(payload.price_usd)} · 额度 ${formatGuga(payload.allowance_usd)}` : "";
   sellerPlanOperation = {kind, planID: plan?.id, name, id, editor, success, path, method,
     summary: `${sellerOperationNames[kind]}「${name}」${details}`,
     body: JSON.stringify(id ? {...payload, operation_id: id} : payload),
@@ -18214,11 +18418,11 @@ async function showMySellerPlanUsage(plan) {
   if (!Array.isArray(usage?.accounts)) throw new Error("套餐用量响应格式异常。");
   const panel = byId("my-plan-usage");
   byId("my-plan-usage-title").textContent = `「${plan.name}」的用量`;
-  byId("my-plan-usage-summary").textContent = `有效订阅 ${formatInteger(usage.subscribers)} 个 · 已消耗额度 ${formatUSD(usage.consumed_usd)}（只按账号汇总，不显示买家）`;
+  setMoneyText(byId("my-plan-usage-summary"), `有效订阅 ${formatInteger(usage.subscribers)} 个 · 已消耗额度 ${formatGuga(usage.consumed_usd)}（只按账号汇总，不显示买家）`);
   byId("my-plan-usage-body").replaceChildren(...(usage.accounts.length ? usage.accounts.map((row) => element("tr", {},
     element("td", {text: row.label || row.account_id}), element("td", {text: providerNames[row.provider] || row.provider || "—"}),
     element("td", {text: formatInteger(row.requests)}), element("td", {text: formatInteger(row.input_tokens)}),
-    element("td", {text: formatInteger(row.output_tokens)}), element("td", {text: formatUSD(row.charged_usd)})))
+    element("td", {text: formatInteger(row.output_tokens)}), element("td", {moneyText: formatGuga(row.charged_usd)})))
     : [element("tr", {}, element("td", {text: "还没有由此套餐付费的请求。", attributes: {colspan: 6}}))]));
   panel.classList.remove("hidden");
 }
@@ -18296,14 +18500,14 @@ function renderMarketAdmin() {
     trustControls.add(plan.seller_user_id);
     return renderMarketSellerPlanRow(plan, showTrust);
   }) : [element("tr", {}, element("td", {text: "成员还没有发布套餐。", attributes: {colspan: 7}}))]));
-  byId("market-sales-summary").textContent = marketSalesSummaryText(sales.summary);
+  setMoneyText(byId("market-sales-summary"), marketSalesSummaryText(sales.summary));
   byId("market-sales-body").replaceChildren(...(sales.sales.length ? sales.sales.map((sale) => element("tr", {},
     element("td", {text: formatDateTime(sale.created_at)}), element("td", {text: sale.plan_name}),
     element("td", {text: sale.seller_name}), element("td", {text: sale.buyer_name}),
     element("td", {text: marketSaleKinds[sale.kind] || sale.kind}), element("td", {text: marketSaleTerm(sale)}),
-    element("td", {text: formatUSD(sale.gross_usd)}),
-    element("td", {text: `${formatUSD(sale.commission_usd)}（${formatCommissionRate(sale.commission_rate)}）`}),
-    marketSaleRefundCell(sale), element("td", {text: formatUSD(sale.actual_net_usd ?? sale.net_usd)})))
+    element("td", {moneyText: formatGuga(sale.gross_usd)}),
+    element("td", {moneyText: `${formatGuga(sale.commission_usd)}（${formatCommissionRate(sale.commission_rate)}）`}),
+    marketSaleRefundCell(sale), element("td", {moneyText: formatGuga(sale.actual_net_usd ?? sale.net_usd)})))
     : [element("tr", {}, element("td", {text: "还没有成交记录。", attributes: {colspan: 10}}))]));
 }
 
@@ -18318,9 +18522,9 @@ function renderMarketReview(plan) {
     element("header", {}, element("h4", {text: plan.name}), element("span", {className: "status-badge", text: "待审核", dataset: {status: "pending"}})),
     element("p", {className: "seller-plan-seller", text: `卖家：${plan.seller_name} · 提交于 ${formatDateTime(plan.submitted_at, "—")}`}),
     plan.description ? element("p", {className: "seller-plan-description", text: plan.description}) : null,
-    element("strong", {className: "billing-plan-price", text: `${formatUSD(plan.price_usd)} / 期`}),
+    element("strong", {className: "billing-plan-price", moneyText: `${formatGuga(plan.price_usd)} / 期`}),
     element("p", {text: `每期 ${billingPeriodDays(plan)} 天 · ${billingModelText(billingModels(plan))}`}),
-    element("p", {text: `每期额度 ${formatUSD(plan.allowance_usd)} · 每份 1 期`}),
+    element("p", {moneyText: `每期额度 ${formatGuga(plan.allowance_usd)} · 每份 1 期`}),
     element("p", {className: "billing-plan-scope", text: providers}),
     note, element("p", {className: "form-message hidden", attributes: {role: "alert"}}),
     element("div", {className: "actions"}, approve, reject));
@@ -18336,7 +18540,7 @@ function renderMarketSellerPlanRow(plan, showTrust = true) {
   return element("tr", {dataset: {planID: plan.id}},
     element("td", {text: plan.name}), element("td", {text: plan.seller_name}),
     element("td", {}, showTrust ? trust : element("span", {className: "muted", text: "同一卖家"})),
-    element("td", {text: sellerPlanStatusText(plan)}), element("td", {text: `${formatUSD(plan.price_usd)} / 期`}),
+    element("td", {text: sellerPlanStatusText(plan)}), element("td", {moneyText: `${formatGuga(plan.price_usd)} / 期`}),
     element("td", {text: formatInteger(plan.subscribers)}), element("td", {}, reason, toggle));
 }
 
@@ -18528,7 +18732,7 @@ function bindUI() {
   bindOfficialDiscountUI();
   bindBillingChannelUI();
   billingUserSearch = createUserSearch("billing-user-search", selectBillingUser,
-    (user) => `现金余额：${formatUSD(user.cash_balance_usd, formatUSD("0"))}`);
+    (user) => `咕嘎币余额：${formatGuga(user.cash_balance_usd, formatGuga("0"))}`);
   globalUserSearch = createUserSearch("global-user-search", drillDownUser);
   recoveryUserSearch = createUserSearch("recovery-user-search", null,
     (user) => `${user.role === "owner" ? "Owner" : "Member"} · ${statusLabel(user.status)}`);

@@ -16,6 +16,10 @@
        controls the ink colors, while the river stays in the unpainted space. -->
   <svg class="river-definitions" xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" focusable="false">
     <defs>
+      <!-- Guga · 水滴, normalized from the 40 × 40 artwork. -->
+      <clipPath id="guga-drop" clipPathUnits="objectBoundingBox">
+        <path transform="scale(.025)" d="M19.98 0C23.5 4.47 30.82 9.27 34.42 15.59L28.97 19.06Q26.01 14.51 20.01 9.39C15.09 13.94 10.53 18.33 10.53 23.82C10.53 29.64 14.71 33.46 20.03 33.46Q27.03 33.46 29.11 27.57H17.15L20.04 21.57H36.08Q36.32 22.74 36.32 24.05C36.32 33.24 29.18 39.79 20 39.79C10.71 39.79 3.59 33.08 3.59 24.01C3.59 13.95 14.32 6.81 19.98 0Z"/>
+      </clipPath>
       <filter id="river-ink-edge" x="-10%" y="-15%" width="120%" height="130%" color-interpolation-filters="sRGB">
         <feTurbulence type="fractalNoise" baseFrequency=".034 .062" numOctaves="3" seed="26" result="grain"/>
         <feDisplacementMap in="SourceGraphic" in2="grain" scale="13" xChannelSelector="R" yChannelSelector="G"/>
@@ -434,8 +438,8 @@
             </article>
             <div class="overview-scope"><p>我的账户与最近 7 天</p><div class="browser-handoff-entry"><span class="muted" data-browser-handoff-status>网页工作台接入未启用</span><button type="button" data-browser-handoff-open disabled>一键使用</button><button id="overview-refresh" type="button" class="text-button">刷新概览</button></div></div>
             <div class="metrics overview-personal-metrics">
-              <article><span class="overview-metric-label"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M15 10h6m-6 4h6m-6-4a2 2 0 0 0 0 4m1-2h.01"/></svg>现金余额</span><strong id="overview-cash">—</strong><div class="quota-freshness"><small id="overview-billing-updated">正在加载本人账务…</small><button class="text-button quota-refresh" type="button" data-overview-billing-refresh aria-label="刷新现金余额与订阅额度">刷新</button></div><button class="text-button" type="button" data-overview-billing>查看账务</button></article>
-              <article class="overview-subscription-metric"><span class="overview-metric-label"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></svg>各订阅剩余</span><div id="overview-subscriptions" class="overview-subscription-list" aria-live="polite">—</div><small id="overview-next-expiry">—</small><div class="quota-freshness"><small id="overview-subscriptions-updated">正在加载订阅额度…</small><button class="text-button quota-refresh" type="button" data-overview-billing-refresh aria-label="刷新现金余额与订阅额度">刷新</button></div><button class="text-button" type="button" data-overview-billing="subscriptions">查看订阅</button></article>
+              <article><span class="overview-metric-label"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M15 10h6m-6 4h6m-6-4a2 2 0 0 0 0 4m1-2h.01"/></svg>咕嘎币余额</span><strong id="overview-cash">—</strong><div class="quota-freshness"><small id="overview-billing-updated">正在加载本人账务…</small><button class="text-button quota-refresh" type="button" data-overview-billing-refresh aria-label="刷新咕嘎币余额与订阅额度">刷新</button></div><button class="text-button" type="button" data-overview-billing>查看账务</button></article>
+              <article class="overview-subscription-metric"><span class="overview-metric-label"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></svg>各订阅剩余</span><div id="overview-subscriptions" class="overview-subscription-list" aria-live="polite">—</div><small id="overview-next-expiry">—</small><div class="quota-freshness"><small id="overview-subscriptions-updated">正在加载订阅额度…</small><button class="text-button quota-refresh" type="button" data-overview-billing-refresh aria-label="刷新咕嘎币余额与订阅额度">刷新</button></div><button class="text-button" type="button" data-overview-billing="subscriptions">查看订阅</button></article>
               <article><span class="overview-metric-label"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h9l9 9-9 9-9-9Z"/><circle cx="8" cy="8" r="1.5"/></svg>最近 7 天原价</span><strong id="metric-original">—</strong><small>不含模型和渠道倍率</small></article>
               <article><span class="overview-metric-label"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h3"/></svg>最近 7 天实际扣款</span><strong id="metric-charged">—</strong><small>含适用的模型和渠道倍率</small></article>
               <article><span class="overview-metric-label"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18h18M4 13l5-5 4 3 6-6m-4 0h4v4"/></svg>最近 7 天请求</span><strong id="metric-requests">—</strong><small>本人用量 · <b id="metric-tokens">—</b> Token</small><button class="text-button" type="button" data-overview-usage>查看使用记录</button></article>
@@ -977,13 +981,13 @@ cli_auth_credentials_store = "file"</code></pre>
                 <button type="button" data-catalog-tab="regular" aria-pressed="false" aria-controls="billing-plans">普通套餐</button>
               </div>
               <div class="panel-heading plan-catalog-caption">
-                <div><h3 id="billing-plans-title">套餐目录</h3><p id="plan-catalog-help">使用现金余额购买，每次购买新增独立订阅。每期剩余额度不结转。</p></div>
+                <div><h3 id="billing-plans-title">套餐目录</h3><p id="plan-catalog-help">使用咕嘎币余额购买，每份订阅独立生效。每期剩余额度不结转。</p></div>
                 <button id="billing-plan-create" type="button" class="owner-only hidden">创建套餐</button>
               </div>
               <p id="billing-plan-message" class="form-message hidden" role="status" aria-live="polite"></p>
               <p id="billing-plan-pending" class="billing-plan-pending hidden" role="status">有一笔操作结果待确认。请保留本页，仅重试原操作。<button id="billing-plan-resume" type="button" class="secondary">查看原操作</button></p>
               <p id="billing-plan-readonly" class="muted hidden">正在查看其他用户，购买和续费仅供本人操作。</p>
-              <p id="plans-recharge-hint" class="muted hidden">现金余额不足？<a href="/balance">查看充值方式</a></p>
+              <p id="plans-recharge-hint" class="muted hidden">咕嘎币余额不足？<a href="/balance">查看充值方式</a></p>
               <details id="plan-filter-drawer">
                 <summary>筛选套餐 <span id="plan-filter-count"></span></summary>
                 <form id="billing-plan-filters" class="billing-plan-filters" aria-label="筛选套餐">
@@ -1001,17 +1005,17 @@ cli_auth_credentials_store = "file"</code></pre>
                     </div>
                   </fieldset>
                   <fieldset>
-                    <legend>每期价格（US$）</legend>
+                    <legend>每期价格（咕嘎币）</legend>
                     <div class="billing-plan-filter-range">
-                      <label>最低<input id="plan-filter-price-min" type="text" inputmode="decimal" maxlength="31" placeholder="不限"></label>
-                      <label>最高<input id="plan-filter-price-max" type="text" inputmode="decimal" maxlength="31" placeholder="不限"></label>
+                      <label>最低<span class="guga-input"><input id="plan-filter-price-min" type="text" inputmode="decimal" maxlength="31" placeholder="不限"></span></label>
+                      <label>最高<span class="guga-input"><input id="plan-filter-price-max" type="text" inputmode="decimal" maxlength="31" placeholder="不限"></span></label>
                     </div>
                   </fieldset>
                   <fieldset>
-                    <legend>每期额度（US$）</legend>
+                    <legend>每期额度（咕嘎币）</legend>
                     <div class="billing-plan-filter-range">
-                      <label>最低<input id="plan-filter-allowance-min" type="text" inputmode="decimal" maxlength="31" placeholder="不限"></label>
-                      <label>最高<input id="plan-filter-allowance-max" type="text" inputmode="decimal" maxlength="31" placeholder="不限"></label>
+                      <label>最低<span class="guga-input"><input id="plan-filter-allowance-min" type="text" inputmode="decimal" maxlength="31" placeholder="不限"></span></label>
+                      <label>最高<span class="guga-input"><input id="plan-filter-allowance-max" type="text" inputmode="decimal" maxlength="31" placeholder="不限"></span></label>
                     </div>
                   </fieldset>
                   <fieldset>
@@ -1062,11 +1066,15 @@ cli_auth_credentials_store = "file"</code></pre>
               <span id="billing-scope-name">—</span>
             </div>
             <div class="metrics billing-metrics">
-              <article class="billing-cash-card"><span>现金余额</span><strong id="billing-cash-balance">—</strong><div class="quota-freshness"><time id="billing-cash-time" class="quota-freshness-time">数据时间：尚未加载</time><button type="button" class="text-button quota-refresh" data-billing-refresh aria-label="刷新现金余额">刷新</button></div><div id="billing-cash-source"><div class="billing-source-control"><small class="billing-source-state" data-billing-source-state="cash">等待额度加载</small><button type="button" class="secondary billing-source-button" data-billing-source="cash" disabled>禁用扣费</button></div></div></article>
+              <article class="billing-cash-card"><span>咕嘎币（Guga）余额</span><strong id="billing-cash-balance">—</strong><div class="quota-freshness"><time id="billing-cash-time" class="quota-freshness-time">数据时间：尚未加载</time><button type="button" class="text-button quota-refresh" data-billing-refresh aria-label="刷新咕嘎币余额">刷新</button></div><div id="billing-cash-source"><div class="billing-source-control"><small class="billing-source-state" data-billing-source-state="cash">等待额度加载</small><button type="button" class="secondary billing-source-button" data-billing-source="cash" disabled>禁用扣费</button></div></div></article>
               <article class="billing-order-card"><span>扣费顺序</span><strong>群组 → 个人来源优先级</strong><small>群组在剩余额度和成员本期上限内优先支付。余额为正时可单独支付新请求，结算可能产生负余额。</small></article>
             </div>
             <article id="billing-recharge" class="panel site-recharge-card hidden" aria-labelledby="billing-recharge-title">
-              <div class="panel-heading"><div><p class="eyebrow">RECHARGE</p><h3 id="billing-recharge-title">充值现金余额</h3><p>扫码付款后，由管理员核对并为你的账户入账。</p></div></div>
+              <div class="panel-heading">
+                <div><p class="eyebrow">RECHARGE</p><h3 id="billing-recharge-title">充值咕嘎币（Guga）</h3></div>
+                <button type="button" class="text-button" id="billing-recharge-rate-refresh">刷新充值比例</button>
+              </div>
+              <p id="billing-recharge-rate" role="status"></p>
               <ol class="site-recharge-steps">
                 <li><strong>付款时务必在备注中填写你的用户名：</strong><span class="site-recharge-username"><code id="billing-recharge-username">—</code><button id="billing-recharge-copy" type="button" class="text-button">复制用户名</button></span><small>未备注用户名的付款难以核对，可能延迟到账。</small></li>
                 <li><strong>充值需要管理员确认后才会到账。</strong><small>到账后，余额与结算流水会显示在本页。</small></li>
@@ -1120,16 +1128,23 @@ cli_auth_credentials_store = "file"</code></pre>
                 <div class="table-wrap billing-batch-users-table" tabindex="0" role="region" aria-label="批量操作用户列表">
                   <table>
                     <caption class="sr-only">勾选要批量充值或开通订阅的用户；此选择与单人管理互不影响。</caption>
-                    <thead><tr><th scope="col">选择</th><th scope="col">用户</th><th scope="col">角色 / 状态</th><th scope="col">现金余额（USD）</th></tr></thead>
+                    <thead><tr><th scope="col">选择</th><th scope="col">用户</th><th scope="col">角色 / 状态</th><th scope="col">咕嘎币余额</th></tr></thead>
                     <tbody id="billing-batch-user-rows"><tr><td colspan="4" class="table-message">正在加载用户…</td></tr></tbody>
                   </table>
                 </div>
                 <div class="billing-batch-forms">
                   <form id="billing-batch-recharge-form" class="billing-batch-form">
-                    <div><h4>批量充值</h4><p>所选用户每人充值相同的 CNY 金额，按各自入账时的汇率兑换。</p></div>
-                    <label>每人充值金额（CNY）
-                      <input name="cny_amount" required inputmode="decimal" pattern="(0|[1-9][0-9]{0,17})([.][0-9]{1,6})?" maxlength="25" autocomplete="off" placeholder="100.00">
+                    <div><h4>批量充值</h4><p>为所选用户充值相同数量的咕嘎币。</p></div>
+                    <label>充值方式
+                      <select name="recharge_mode"><option value="guga">直接发放咕嘎币</option><option value="cny">按实际收款折算</option></select>
                     </label>
+                    <label>每人到账数量（咕嘎币）
+                      <span class="guga-input"><input name="guga_amount" required inputmode="decimal" pattern="(0|[1-9][0-9]{0,17})([.][0-9]{1,6})?" maxlength="25" autocomplete="off" placeholder="100.00"></span>
+                    </label>
+                    <label class="hidden">每人实收金额（人民币元）
+                      <input name="cny_amount" disabled required inputmode="decimal" pattern="(0|[1-9][0-9]{0,17})([.][0-9]{1,6})?" maxlength="25" autocomplete="off" placeholder="100.00">
+                    </label>
+                    <button type="button" class="secondary hidden" id="billing-batch-rate-refresh">重新获取充值比例</button>
                     <label>操作原因
                       <input name="reason" required maxlength="500" autocomplete="off" placeholder="说明充值来源或用途">
                     </label>
@@ -1143,8 +1158,8 @@ cli_auth_credentials_store = "file"</code></pre>
                       <label>订阅档位
                         <select name="tier" required><option value="day">日订阅 · 24 小时</option><option value="week">周订阅 · 7 天</option><option value="month">月订阅 · 31 天</option><option value="custom">自定义天数</option></select>
                       </label>
-                      <label>每人周期额度（USD）
-                        <input name="quota_usd" required inputmode="decimal" pattern="(0|[1-9][0-9]{0,17})([.][0-9]{1,6})?" maxlength="25" autocomplete="off" placeholder="10.00">
+                      <label>每人周期额度（咕嘎币）
+                        <span class="guga-input"><input name="quota_usd" required inputmode="decimal" pattern="(0|[1-9][0-9]{0,17})([.][0-9]{1,6})?" maxlength="25" autocomplete="off" placeholder="10.00"></span>
                       </label>
                     </div>
                     <label>自定义周期天数<input name="period_days" type="number" min="1" max="3650" step="1" value="1"></label>
@@ -1184,7 +1199,7 @@ cli_auth_credentials_store = "file"</code></pre>
                 <details class="billing-operation">
                   <summary>余额可用模型（全局）</summary>
                   <form id="billing-cash-models-form" class="panel billing-form">
-                    <div><p>余额模型范围由 Owner 统一配置，作用于所有用户的现金余额。仅影响新请求；已有请求继续按受理时的资金来源结算。</p></div>
+                    <div><p>余额模型范围由 Owner 统一配置，作用于所有用户的咕嘎币余额。仅影响新请求；已有请求继续按受理时的资金来源结算。</p></div>
                     <div id="billing-cash-models" aria-label="余额可用模型（全局）"></div>
                     <label>操作原因
                       <input name="reason" required maxlength="500" autocomplete="off" placeholder="说明模型范围调整原因">
@@ -1195,17 +1210,17 @@ cli_auth_credentials_store = "file"</code></pre>
                 </details>
 
                 <details class="billing-operation">
-                  <summary>充值汇率</summary>
+                  <summary>充值比例</summary>
                 <form id="billing-rate-form" class="panel billing-form">
-                  <div><p>当前：<strong id="billing-current-rate">—</strong> USD/CNY。仅影响之后的充值，历史充值保留当时汇率快照。</p></div>
-                  <label>1 CNY 可兑换 USD
-                    <input name="usd_per_cny" required inputmode="decimal" pattern="(0|[1-9][0-9]*)([.][0-9]{1,12})?" autocomplete="off" placeholder="1.000000000000">
+                  <div><p>当前 <strong id="billing-current-rate">—</strong>。仅影响之后按实际收款折算的充值，历史记录保留入账时的比例。</p></div>
+                  <label>每实收 ¥1.00 发放的咕嘎币数量
+                    <span class="guga-input"><input name="usd_per_cny" required inputmode="decimal" pattern="(0|[1-9][0-9]*)([.][0-9]{1,12})?" autocomplete="off" placeholder="1.000000000000"></span>
                   </label>
                   <label>操作原因
                     <input name="reason" required maxlength="500" autocomplete="off" placeholder="说明修改原因">
                   </label>
                   <p class="form-message hidden" role="alert"></p>
-                  <button type="submit">更新充值汇率</button>
+                  <button type="submit">更新充值比例</button>
                 </form>
                 </details>
 
@@ -1213,9 +1228,15 @@ cli_auth_credentials_store = "file"</code></pre>
                   <summary>为所选用户充值</summary>
                 <form id="billing-recharge-form" class="panel billing-form" data-billing-cash-form="recharge">
                   <div class="billing-cash-preview" role="status" aria-atomic="true"></div>
-                  <button type="button" class="secondary hidden" id="billing-cash-rate-refresh">重新获取汇率</button>
-                  <label>充值金额（CNY）
-                    <input name="cny_amount" required inputmode="decimal" maxlength="25" pattern="(0|[1-9][0-9]*)([.][0-9]{1,6})?" autocomplete="off" placeholder="100.00">
+                  <label>充值方式
+                    <select name="recharge_mode"><option value="guga">直接发放咕嘎币</option><option value="cny">按实际收款折算</option></select>
+                  </label>
+                  <button type="button" class="secondary hidden" id="billing-cash-rate-refresh">重新获取充值比例</button>
+                  <label>到账数量（咕嘎币）
+                    <span class="guga-input"><input name="guga_amount" required inputmode="decimal" maxlength="25" pattern="(0|[1-9][0-9]*)([.][0-9]{1,6})?" autocomplete="off" placeholder="100.00"></span>
+                  </label>
+                  <label class="hidden">实收金额（人民币元）
+                    <input name="cny_amount" disabled required inputmode="decimal" maxlength="25" pattern="(0|[1-9][0-9]*)([.][0-9]{1,6})?" autocomplete="off" placeholder="100.00">
                   </label>
                   <label>操作原因
                     <input name="reason" required maxlength="500" autocomplete="off" placeholder="说明充值来源或用途">
@@ -1230,8 +1251,8 @@ cli_auth_credentials_store = "file"</code></pre>
                   <summary>调整所选用户余额</summary>
                 <form id="billing-adjustment-form" class="panel billing-form" data-billing-cash-form="adjustment">
                   <div class="billing-cash-preview" role="status" aria-atomic="true"></div>
-                  <label>调整金额（USD）
-                    <input name="usd_amount" required maxlength="26" pattern="[+\-]?(0|[1-9][0-9]*)([.][0-9]{1,6})?" autocomplete="off" placeholder="-5.00">
+                  <label>调整数量（咕嘎币）
+                    <span class="guga-input"><input name="usd_amount" required maxlength="26" pattern="[+\-]?(0|[1-9][0-9]*)([.][0-9]{1,6})?" autocomplete="off" placeholder="-5.00"></span>
                     <small>正数增加，负数扣减。余额可为负，后续入账优先抵扣欠款。</small>
                   </label>
                   <label>操作原因
@@ -1602,7 +1623,7 @@ cli_auth_credentials_store = "file"</code></pre>
 
           <section class="view owner-only hidden" data-section="groups" aria-labelledby="groups-title">
             <div class="section-head">
-              <div><p class="eyebrow">SHARED LIMITS</p><h2 id="groups-title">群组额度</h2><p>为成员提供共同的美元支付额度，并设置统一的单个成员周期上限。</p></div>
+              <div><p class="eyebrow">SHARED LIMITS</p><h2 id="groups-title">群组额度</h2><p>为成员提供共享的咕嘎币额度，并设置统一的单个成员周期上限。</p></div>
               <div class="button-group"><button id="group-create" type="button">创建群组</button><button id="groups-refresh" type="button" class="secondary">刷新</button></div>
             </div>
             <p class="callout">群组优先支付，金额不超过群组剩余额度及成员本期剩余上限；余下费用使用个人额度。群组到期、耗尽、额度为零、成员达到上限或周期未开始时回退个人；所有来源均不可用时拒绝新请求。在总周期数内自动换期，剩余额度不结转；0 期表示无限期。</p>
@@ -2040,8 +2061,8 @@ cli_auth_credentials_store = "file"</code></pre>
           </section>
 
           <section class="view hidden" data-section="my-plans" aria-labelledby="my-plans-title">
-            <div class="section-head"><div><h2 id="my-plans-title">我的套餐</h2><p class="page-slogan" data-page-role="seller">你出水源，我来汇流</p><p>用你自己的供应商发布套餐。提交审核、Owner 通过并上架后，其他成员可以在套餐商城购买；成交款按抽成比例扣除后记入你的现金余额。</p></div><div class="actions"><button id="my-plans-refresh" type="button" class="secondary">刷新</button><button id="my-plan-create" type="button">发布套餐</button></div></div>
-            <p class="callout">修改价格、额度、周期、模型、名称或说明后要重新审核，审核期间暂停销售；修改供应商范围、上架或下架不需要审核。额度用完后超出的部分由你承担，不会扣买家的现金。<span id="my-plans-buyer-visibility">你看不到买家身份，只看到买家编号。</span></p>
+            <div class="section-head"><div><h2 id="my-plans-title">我的套餐</h2><p class="page-slogan" data-page-role="seller">你出水源，我来汇流</p><p>用你自己的供应商发布套餐。提交审核、Owner 通过并上架后，其他成员可以在套餐商城购买；成交款扣除抽成后记入你的咕嘎币余额。</p></div><div class="actions"><button id="my-plans-refresh" type="button" class="secondary">刷新</button><button id="my-plan-create" type="button">发布套餐</button></div></div>
+            <p class="callout">修改价格、额度、周期、模型、名称或说明后要重新审核，审核期间暂停销售；修改供应商范围、上架或下架不需要审核。额度用完后超出的部分由你承担，不会扣买家的咕嘎币余额。<span id="my-plans-buyer-visibility">你看不到买家身份，只看到买家编号。</span></p>
             <p id="my-plans-message" class="form-message hidden" role="status" aria-live="polite"></p>
             <section id="seller-plan-pending" class="billing-plan-pending hidden" aria-labelledby="seller-plan-pending-title" tabindex="-1">
               <h3 id="seller-plan-pending-title">待确认的套餐操作</h3>
@@ -2133,7 +2154,7 @@ cli_auth_credentials_store = "file"</code></pre>
               <p id="gateway-settings-meta" class="gateway-settings-meta"></p>
               <p class="form-message hidden" role="alert"></p>
             </article>
-            <p class="callout" role="note"><strong>充值不会自动到账。</strong>用户付款后，请先核对付款备注中的用户名与金额，再到“账务管理”为该用户充值。</p>
+            <p class="callout" role="note"><strong>充值不会自动到账。</strong>用户付款后，请核对付款备注中的用户名与金额，再到“账务管理”选择“按实际收款折算”为该用户充值。</p>
             <p id="site-settings-status" class="muted" aria-live="polite">打开页面后加载站点设置。</p>
             <section id="site-settings-review" class="panel site-review hidden" aria-labelledby="site-review-title" tabindex="-1">
               <h3 id="site-review-title">核对未保存的文字设置</h3>
@@ -2158,9 +2179,9 @@ cli_auth_credentials_store = "file"</code></pre>
               <fieldset class="panel site-settings-group" disabled>
                 <legend>充值</legend>
                 <label class="check-label"><input name="recharge_enabled" type="checkbox">在账户余额页显示充值卡片</label>
-                <p class="muted">卡片固定提示三点：付款备注填写用户名；管理员确认后到账；建议先在交流群联系客服确认。收款码仅向已登录用户显示。</p>
+                <p class="muted">充值比例和收款码仅向已登录用户显示。可在“账务管理”更新充值比例，无需在补充说明中重复填写。</p>
                 <label>客服联系方式（可选）<input name="recharge_contact" maxlength="80" placeholder="例如：群主 @百川阁"></label>
-                <label>补充说明（可选）<textarea name="recharge_note" maxlength="1000" rows="4" placeholder="例如：最低充值 10 元，通常 24 小时内到账"></textarea></label>
+                <label>补充说明（可选）<textarea name="recharge_note" maxlength="1000" rows="4" placeholder="例如：请注明用户名，管理员核实后到账"></textarea></label>
               </fieldset>
               <p class="form-message hidden" role="alert"></p>
               <div class="actions">
@@ -2508,12 +2529,12 @@ cli_auth_credentials_store = "file"</code></pre>
         <label id="billing-purchase-periods">每份周期数<input name="period_count" type="number" min="1" max="99" step="1" required value="1"></label>
       </div>
       <p id="billing-purchase-minimum" class="muted"></p>
-      <label id="billing-purchase-amount" class="hidden">每份每期金额（美元）<input name="amount_usd" type="text" inputmode="decimal" maxlength="31" placeholder="例如 15.00" autocomplete="off"></label>
+      <label id="billing-purchase-amount" class="hidden">每份每期金额（咕嘎币）<span class="guga-input"><input name="amount_usd" type="text" inputmode="decimal" maxlength="31" placeholder="例如 15.00" autocomplete="off"></span></label>
       <p id="billing-purchase-rules" class="muted hidden"></p>
       <div id="billing-purchase-summary" class="billing-purchase-summary" aria-live="polite"></div>
       <p id="billing-purchase-warning" class="billing-purchase-warning"></p>
       <label id="billing-purchase-third-party" class="billing-purchase-confirm hidden"><input name="acknowledge_third_party" type="checkbox"><span>该套餐可能由卖家添加的第三方 API 供应商服务。我了解对方能看到经它处理的提示词和回复。可以随时在“我的订阅”中撤回。</span></label>
-      <label class="billing-purchase-confirm"><input name="confirmed" type="checkbox" required><span>我已核对份数、周期、额度和总价，确认从本人现金余额扣款。</span></label>
+      <label class="billing-purchase-confirm"><input name="confirmed" type="checkbox" required><span>我已核对份数、周期、额度和总价，确认从本人咕嘎币余额扣款。</span></label>
       <p class="form-message hidden" role="alert"></p>
       <div class="actions"><button type="button" class="secondary" data-close>关闭</button><button id="billing-purchase-submit" type="submit">确认购买订阅</button></div>
     </form>
@@ -2523,7 +2544,7 @@ cli_auth_credentials_store = "file"</code></pre>
     <form id="billing-refund-form">
       <div class="dialog-heading"><h2 id="billing-refund-title">申请订阅退款</h2><p id="billing-refund-name"></p></div>
       <div id="billing-refund-summary" class="billing-purchase-summary" aria-live="polite"></div>
-      <label class="billing-purchase-confirm"><input name="confirmed" type="checkbox" required><span>我确认取消所列周期，退款退回本人现金余额。</span></label>
+      <label class="billing-purchase-confirm"><input name="confirmed" type="checkbox" required><span>我确认取消所列周期，退款退回本人咕嘎币余额。</span></label>
       <p class="form-message hidden" role="alert"></p>
       <div class="actions"><button type="button" class="secondary" data-close>关闭</button><button id="billing-refund-submit" type="submit" disabled>确认退款</button></div>
     </form>
@@ -2537,7 +2558,7 @@ cli_auth_credentials_store = "file"</code></pre>
       <label>订阅名称<input name="name" required maxlength="120" autocomplete="off"></label>
       <label>周期<select name="tier"><option value="day">日 · 1 天</option><option value="week">周 · 7 天</option><option value="month">月 · 31 天</option><option value="custom">自定义天数</option></select></label>
       <label>自定义周期天数<input name="period_days" type="number" min="1" max="3650" step="1" value="1"></label>
-      <label>每周期额度（USD）<input name="quota_usd" required inputmode="decimal" autocomplete="off"></label>
+      <label>每周期额度（咕嘎币）<span class="guga-input"><input name="quota_usd" required inputmode="decimal" autocomplete="off"></span></label>
       <label>周期数（0 表示无限期）<input name="period_count" required type="number" min="0" max="99" step="1" value="1"></label>
       <div id="billing-subscription-models" aria-label="订阅适用模型"></div>
       <label>操作原因<input name="reason" required maxlength="500" autocomplete="off"></label>
@@ -2561,8 +2582,8 @@ cli_auth_credentials_store = "file"</code></pre>
       <label>定价方式<select name="pricing_mode"><option value="fixed">固定价格与额度</option><option value="amount">自选金额，按档计算额度</option></select></label>
       <fieldset id="billing-plan-fixed-pricing" class="billing-plan-pricing">
         <legend class="sr-only">固定价格与额度</legend>
-        <label>每周期价格（USD）<input name="price_usd" required inputmode="decimal" autocomplete="off" placeholder="例如 10.00"></label>
-        <label>每周期额度（USD）<input name="allowance_usd" required inputmode="decimal" autocomplete="off" placeholder="例如 25.00"></label>
+        <label>每周期价格（咕嘎币）<span class="guga-input"><input name="price_usd" required inputmode="decimal" autocomplete="off" placeholder="例如 10.00"></span></label>
+        <label>每周期额度（咕嘎币）<span class="guga-input"><input name="allowance_usd" required inputmode="decimal" autocomplete="off" placeholder="例如 25.00"></span></label>
       </fieldset>
       <fieldset id="billing-plan-amount-pricing" class="billing-plan-pricing hidden" disabled>
         <legend>额度倍率</legend>
@@ -2602,11 +2623,11 @@ cli_auth_credentials_store = "file"</code></pre>
       <fieldset id="seller-plan-fields" aria-label="套餐内容">
         <label>套餐名称<input name="name" required maxlength="100" autocomplete="off"></label>
         <label>套餐说明<textarea name="description" maxlength="1000" rows="3" placeholder="例如：官方 OAuth 账号，工作日白天响应快"></textarea></label>
-        <label>每周期价格（USD）<input name="price_usd" required inputmode="decimal" autocomplete="off" placeholder="例如 10.00"></label>
+        <label>每周期价格（咕嘎币）<span class="guga-input"><input name="price_usd" required inputmode="decimal" autocomplete="off" placeholder="例如 10.00"></span></label>
         <label>周期<select name="tier"><option value="day">日 · 24 小时</option><option value="week">周 · 7 天</option><option value="month">月 · 31 天</option><option value="custom">自定义天数</option></select></label>
         <label>自定义周期天数<input name="period_days" type="number" min="1" max="3650" step="1" value="1"></label>
         <div id="seller-plan-models" aria-label="套餐适用模型"></div>
-        <label>每周期额度（USD）<input name="allowance_usd" required inputmode="decimal" autocomplete="off" placeholder="例如 25.00"></label>
+        <label>每周期额度（咕嘎币）<span class="guga-input"><input name="allowance_usd" required inputmode="decimal" autocomplete="off" placeholder="例如 25.00"></span></label>
         <label>限购数量（份）<input name="purchase_limit" type="number" required min="0" max="1000000" step="1" value="0" aria-describedby="seller-plan-limit-help"></label>
         <small id="seller-plan-limit-help" class="muted">每份订阅固定 1 期，只能续费下一期。每买一份或续费一次均计 1 份，0 表示不限购。修改限购无需重新审核，可随时重置“已购”。</small>
         <label><input type="checkbox" name="use_own_quota" checked aria-describedby="seller-plan-quota-help"> 使用自己的额度</label>
@@ -2723,8 +2744,8 @@ cli_auth_credentials_store = "file"</code></pre>
       <div class="dialog-heading"><p class="eyebrow">GROUP LIMIT</p><h2 id="group-dialog-title">创建群组</h2></div>
       <input name="group_id" type="hidden">
       <label>群组名称<input name="name" required maxlength="120" autocomplete="off"></label>
-      <label>每周期额度（USD）<input name="limit_usd" required inputmode="decimal" autocomplete="off" placeholder="例如 100.00"></label>
-      <label>单个成员周期用量上限（USD）<input name="member_limit_usd" inputmode="decimal" autocomplete="off" placeholder="留空表示不限，0 表示不使用群组额度"></label>
+      <label>每周期额度（咕嘎币）<span class="guga-input"><input name="limit_usd" required inputmode="decimal" autocomplete="off" placeholder="例如 100.00"></span></label>
+      <label>单个成员周期用量上限（咕嘎币）<span class="guga-input"><input name="member_limit_usd" inputmode="decimal" autocomplete="off" placeholder="留空表示不限，0 表示不使用群组额度"></span></label>
       <label>群组可用模型
         <div id="group-models" aria-label="群组可用模型"></div>
       </label>
