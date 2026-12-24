@@ -156,7 +156,8 @@ async function exercise(browser, seller) {
     await field("allowance_usd").fill("80");
     const preview = page.locator("#plan-cover-preview");
     assert.equal(await preview.locator("img").getAttribute("src"), "/static/covers/4.webp");
-    assert.match(await preview.innerText(), /星河月度订阅[\s\S]*US\$16\.00[\s\S]*省 97%/);
+    assert.match(await preview.innerText(), /星河月度订阅[\s\S]*US\$16\.00/);
+    assert.equal(await preview.locator(".art-saving strong").innerText(), "97%");
     await dialog.evaluate(node => { node.scrollTop = 0; });
     await dialog.locator("img").evaluateAll(images => Promise.all(images.map(image => image.decode())));
     for (const width of [1320, 390, 320]) {

@@ -44,9 +44,12 @@ function subscriptionCard(plan) {
   const custom = Boolean(plan.amount_tiers?.length);
   const period = billingPeriodDays(plan);
   const price = custom ? "自选金额" : quote ? formatUSD(quote.unit) : "—";
-  const badge = planSoldOut(plan) ? "已售罄" : saving ? `省 ${saving.percent}%` : "";
+  const sold = planSoldOut(plan);
   return element("article", {className: "subscription-art-card"},
     element("img", {attributes: {src: subscriptionArt(level), draggable: "false", alt: ""}}),
+    saving && !sold ? element("div", {className: "art-saving"},
+      element("span", {text: "省"}),
+      element("strong", {text: `${saving.percent}%`})) : null,
     element("div", {className: "art-inscription"},
       element("span", {className: "art-volume", text: `卷 0${level}   /   ${planCoverNames[level]}`}),
       element("strong", {className: "art-name", text: plan.name || "官方订阅"}),
@@ -54,7 +57,7 @@ function subscriptionCard(plan) {
         element("small", {text: period ? ` / ${period} 天` : " / 期"})),
       element("div", {className: "art-benefits"},
         element("span", {text: custom ? "按金额分档计算额度" : `每期额度 ${formatUSD(plan.allowance_usd)}`}),
-        badge ? element("strong", {text: badge}) : null)));
+        sold ? element("strong", {text: "已售罄"}) : null)));
 }
 
 function galleryDetails(plan) {

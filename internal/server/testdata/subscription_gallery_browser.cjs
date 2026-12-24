@@ -86,8 +86,9 @@ async function main() {
     assert.equal(await selected(), plans[0].name);
     await page.getByRole("button", {name: "下一款"}).click();
     assert.equal(await selected(), plans[1].name);
-    const benefits = deck.locator('[data-slot="0"] .art-benefits');
-    assert.equal(await benefits.locator("strong").innerText(), "省 97%");
+    const activeCard = deck.locator('[data-slot="0"]');
+    assert.equal(await activeCard.locator(".art-saving span").innerText(), "省");
+    assert.equal(await activeCard.locator(".art-saving strong").innerText(), "97%");
     assert.equal(await page.locator(".offer-saving strong").innerText(), "97%");
     assert.match(await page.locator(".offer-sheet").innerText(), /¥676\.00/);
     assert.match(await page.locator(".offer-comparison").innerText(), /¥0\.24.*¥1 充值 US\$1 余额.*US\$1 额度折合 ¥7/);
@@ -140,16 +141,26 @@ async function main() {
     for (const width of [1920, 851, 850, 390, 320]) {
       await page.setViewportSize({width, height: 920});
       await noOverflow();
-      await deck.press("End");
-      const metrics = await benefits.evaluate(row => {
-        const [quota, badge] = row.children;
-        return {
-          quotaSize: parseFloat(getComputedStyle(quota).fontSize),
-          badgeSize: parseFloat(getComputedStyle(badge).fontSize),
-          fits: [row, quota, badge].every(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight),
-        };
-      });
-      assert.ok(metrics.quotaSize >= 12 && metrics.badgeSize >= 15 && metrics.fits, JSON.stringify({width, metrics}));
+      for (const [i, percent] of ["94%", "97%", "97%", "98%", "98%", "98%"].entries()) {
+        await deck.press(i ? "ArrowRight" : "Home");
+        const metrics = await activeCard.evaluate(card => {
+          const quota = card.querySelector(".art-benefits span");
+          const number = card.querySelector(".art-saving strong");
+          const size = el => parseFloat(getComputedStyle(el).fontSize);
+          const box = card.getBoundingClientRect(), badge = number.getBoundingClientRect();
+          return {
+            percent: number.textContent, color: getComputedStyle(number).color,
+            quotaSize: size(quota), numberSize: size(number), titleSize: size(card.querySelector(".art-name")),
+            fits: quota.scrollWidth <= quota.clientWidth && quota.scrollHeight <= quota.clientHeight,
+            topRight: badge.left >= box.left + box.width / 2 && badge.right <= box.right &&
+              badge.top >= box.top && badge.bottom <= box.top + box.height / 2,
+          };
+        });
+        assert.equal(metrics.percent, percent);
+        assert.equal(metrics.color, "rgb(255, 255, 255)");
+        assert.ok(metrics.quotaSize >= 12 && metrics.numberSize >= Math.max(15, metrics.titleSize) &&
+          metrics.fits && metrics.topRight, JSON.stringify({width, metrics}));
+      }
       await deck.press("Home");
       await deck.press("ArrowRight");
       if (width === 390) {
@@ -162,6 +173,8 @@ async function main() {
     await go();
     assert.equal(await page.locator(".offer-arrow").count(), 0);
     assert.ok(await page.locator(".offer-buy").isDisabled());
+    assert.equal(await activeCard.locator(".art-saving").count(), 0);
+    assert.equal(await activeCard.locator(".art-benefits strong").innerText(), "已售罄");
     await page.setViewportSize({width: 1440, height: 940});
     await page.emulateMedia({colorScheme: "light", reducedMotion: "reduce"});
     offers = plans.slice(0, 2);
