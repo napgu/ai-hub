@@ -35,7 +35,7 @@ async function main() {
     page.on("pageerror", e => errors.push(e.message));
     page.on("console", e => { if (e.type() === "error") errors.push(e.text()); });
     let offers = [...plans].reverse();
-    let user = member;
+    let user = member, officialDiscount;
     const calls = [], purchases = [], subscriptions = [];
     await page.route("**/*", route => {
       const request = route.request(), url = new URL(request.url());
@@ -61,7 +61,7 @@ async function main() {
         contentType: file.endsWith(".svg") ? "image/svg+xml" : file.endsWith(".css") ? "text/css" : "application/javascript"});
       calls.push(file + url.search);
       if (file === "/admin/state") return send({user, projects: [], passkeys: [], api_keys: [], recently_verified: true, login_methods: {password: true}});
-      if (file === "/admin/billing/plans") return send({plans: [ordinary, ...offers]});
+      if (file === "/admin/billing/plans") return send({plans: [ordinary, ...offers], official_discount: officialDiscount});
       if (file === "/admin/billing/me") return send({user, cash_balance_usd: purchases.length ? "234" : "258", subscriptions,
         cash_preferences: {priority: 100, charge_enabled: true}, ledger_entries: [], pagination: {offset: 0, has_more: false}});
       if (file === "/admin/model-routes") return send({routes: [], max_routes: 32});
@@ -87,13 +87,11 @@ async function main() {
     await page.getByRole("button", {name: "下一款"}).click();
     assert.equal(await selected(), plans[1].name);
     const activeCard = deck.locator('[data-slot="0"]');
-    assert.equal(await activeCard.locator(".art-ratio span").innerText(), "实付占额度");
-    assert.equal(await activeCard.locator(".art-ratio strong").innerText(), "24%");
     assert.equal(await activeCard.locator(".art-price .guga-amount").textContent(), "Guga\u00a024.00");
+    assert.equal(await activeCard.locator(".art-benefits span").textContent(), "每期额度 US$100.00");
     assert.equal(await page.locator(".offer-price .guga-mark").count(), 1);
-    assert.equal(await page.locator(".offer-comparison strong").textContent(), "Guga\u00a076.00");
-    assert.match(await page.locator(".offer-facts").textContent(), /每期可用额度Guga\u00a0100\.00/);
-    assert.doesNotMatch(await page.locator("#billing-plans").textContent(), /人民币|美元|¥|US\$|额度省/);
+    assert.match(await page.locator(".offer-facts").textContent(), /每期可用额度US\$100\.00/);
+    assert.doesNotMatch(await page.locator("#billing-plans").textContent(), /人民币|¥|实付占额度|额度比实付多|每期额度 Guga/);
     await capture(page, "gallery", true);
     await deck.press("ArrowRight");
     assert.equal(await selected(), plans[2].name);
@@ -110,7 +108,7 @@ async function main() {
     await page.locator(".offer-buy").click();
     await page.locator("#billing-purchase-dialog").waitFor();
     assert.match(await page.locator("#billing-purchase-plan").innerText(), /碧川标准/);
-    assert.match(await page.locator(".purchase-comparison").textContent(), /总额度 Guga\u00a0100\.00，比实付多 Guga\u00a076\.00/);
+    assert.match(await page.locator(".billing-purchase-quote").textContent(), /本次金额：Guga\u00a024\.00.*每份每期可用额度：US\$100\.00/);
     await capture(page, "confirmation");
     await page.locator('#billing-purchase-form [name="confirmed"]').check();
     await page.locator("#billing-purchase-submit").click();
@@ -143,25 +141,25 @@ async function main() {
     for (const width of [1920, 851, 850, 390, 320]) {
       await page.setViewportSize({width, height: 920});
       await noOverflow();
-      for (const [i, percent] of ["40%", "24%", "20%", "17%", "15%", "≈13%"].entries()) {
+      for (const [i, plan] of plans.entries()) {
         await deck.press(i ? "ArrowRight" : "Home");
         const metrics = await activeCard.evaluate(card => {
           const quota = card.querySelector(".art-benefits span");
-          const number = card.querySelector(".art-ratio strong");
+          const price = card.querySelector(".art-price");
           const size = el => parseFloat(getComputedStyle(el).fontSize);
-          const box = card.getBoundingClientRect(), badge = number.getBoundingClientRect();
+          const box = card.getBoundingClientRect();
+          // Inline SVG baselines can round the line box and its scroll height one pixel apart.
+          const fits = el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight + 1 &&
+            el.getBoundingClientRect().top >= box.top && el.getBoundingClientRect().bottom <= box.bottom;
           return {
-            percent: number.textContent, color: getComputedStyle(number).color,
-            quotaSize: size(quota), numberSize: size(number), titleSize: size(card.querySelector(".art-name")),
-            fits: quota.scrollWidth <= quota.clientWidth && quota.scrollHeight <= quota.clientHeight,
-            topRight: badge.left >= box.left + box.width / 2 && badge.right <= box.right &&
-              badge.top >= box.top && badge.bottom <= box.top + box.height / 2,
+            quota: quota.textContent, price: price.textContent,
+            quotaSize: size(quota), priceSize: size(price), titleSize: size(card.querySelector(".art-name")),
+            fits: fits(price) && fits(quota) && price.getBoundingClientRect().bottom <= quota.getBoundingClientRect().top,
           };
         });
-        assert.equal(metrics.percent, percent);
-        assert.equal(metrics.color, "rgb(255, 255, 255)");
-        assert.ok(metrics.quotaSize >= 12 && metrics.numberSize >= Math.max(15, metrics.titleSize) &&
-          metrics.fits && metrics.topRight, JSON.stringify({width, metrics}));
+        assert.equal(metrics.quota, `每期额度 US$${Number(plan.allowance_usd).toLocaleString("en-US")}.00`);
+        assert.equal(metrics.price, `Guga\u00a0${plan.price_usd}.00 / 28 天`);
+        assert.ok(metrics.quotaSize >= 12 && metrics.titleSize > metrics.priceSize && metrics.fits, JSON.stringify({width, metrics}));
       }
       await deck.press("Home");
       await deck.press("ArrowRight");
@@ -175,17 +173,35 @@ async function main() {
     await go();
     assert.equal(await page.locator(".offer-arrow").count(), 0);
     assert.ok(await page.locator(".offer-buy").isDisabled());
-    assert.equal(await activeCard.locator(".art-ratio").count(), 0);
+    assert.equal(await activeCard.locator(".art-discount").count(), 0);
     assert.equal(await activeCard.locator(".art-benefits strong").innerText(), "已售罄");
     // Even at 320px the icon and full quote should fit inside the card.
     offers = [{...plans[0], price_usd: "999999999999999998.999999999999", allowance_usd: "999999999999999999.999999999999"}];
     await go();
     await noOverflow();
-    assert.equal(await activeCard.locator(".art-ratio strong").textContent(), ">99%");
+    assert.equal(await activeCard.locator(".art-benefits span").textContent(), "每期额度 US$999,999,999,999,999,999.999999999999");
     assert.equal(await activeCard.locator(".art-price .guga-amount").textContent(), "Guga\u00a0999,999,999,999,999,998.999999999999");
-    assert.ok(await activeCard.locator(".guga-amount").evaluateAll(amounts =>
-      amounts.length === 2 && amounts.every(amount => amount.scrollWidth <= amount.clientWidth)));
+    assert.ok(await activeCard.locator(".art-price, .art-benefits span").evaluateAll(amounts =>
+      amounts.length === 2 && amounts.every(amount => amount.scrollWidth <= amount.clientWidth && amount.scrollHeight <= amount.clientHeight + 1)));
     await capture(page, "large-amount-mobile", true);
+    // Savings compare the two Guga prices. The USD quota stays unchanged.
+    offers = [plans[1]];
+    officialDiscount = {enabled: true, ratio: "0.8", revision: 2};
+    await go();
+    assert.equal(await activeCard.locator(".art-discount").textContent(), "官方 8 折");
+    assert.equal(await activeCard.locator(".art-price .guga-amount").textContent(), "Guga\u00a019.20");
+    assert.equal(await activeCard.locator(".art-benefits span").textContent(), "每期额度 US$100.00");
+    assert.equal(await page.locator(".offer-saving").textContent(), "官方 8 折 · 每期立省 Guga\u00a04.80");
+    assert.equal(await page.locator(".offer-price del").textContent(), "Guga\u00a024.00");
+    await noOverflow();
+    await capture(page, "discount-mobile", true);
+    offers = [{...plans[1], amount_tiers: [{threshold_usd: "20", multiplier: "2"}]}];
+    await go();
+    assert.match(await activeCard.locator(".art-price").textContent(), /自选咕嘎币金额/);
+    assert.match(await page.locator(".offer-sheet").textContent(), /达到 Guga\u00a020\.00 时，每 Guga\u00a01\.00 提供 US\$2\.00 额度/);
+    assert.equal(await page.locator(".offer-price del, .offer-saving").count(), 0);
+    await noOverflow();
+    officialDiscount = undefined;
     await page.setViewportSize({width: 1440, height: 940});
     await page.emulateMedia({colorScheme: "light", reducedMotion: "reduce"});
     offers = plans.slice(0, 2);

@@ -3641,8 +3641,11 @@ dialog form {
 .user-wallet .guga-amount { display: inline; white-space: nowrap; }
 del .guga-amount { text-decoration: line-through; }
 .money-summary .guga-amount { text-decoration: inherit; text-underline-offset: inherit; }
-.guga-input { display: block; position: relative; min-width: 0; }
-.guga-input > input { width: 100%; padding-inline-start: 2.1em; }
+.guga-input, .usd-input, .cny-input { display: block; position: relative; min-width: 0; }
+.guga-input > input, .cny-input > input { width: 100%; padding-inline-start: 2.1em; }
+.usd-input > input { width: 100%; padding-inline-start: 3.15em; }
+.usd-input::before { content: "US$"; }
+.cny-input::before { content: "¥"; }
 .guga-mark, .guga-input::before {
   display: inline-block;
   width: .91em;
@@ -3658,8 +3661,8 @@ del .guga-amount { text-decoration: line-through; }
   text-indent: 100%;
   margin-inline-end: .07em;
 }
-.guga-input::before {
-  content: "";
+.guga-input::before { content: ""; }
+.guga-input::before, .usd-input::before, .cny-input::before {
   position: absolute;
   inset-inline-start: .72em;
   top: 50%;
@@ -5319,6 +5322,17 @@ button.share-bar-key:hover, .share-bar-key[aria-pressed="true"] { background: va
 .usage-models-metrics { margin: 0; }
 [data-section="usage"] .metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 [data-section="usage"] .metrics article, .overview-management-metrics article { min-width: 0; overflow-wrap: anywhere; }
+.usage-funding {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .35rem 1.1rem;
+  margin-block: .65rem 1rem;
+  font-size: .88rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.usage-funding strong { color: var(--muted); }
 .usage-cost-details { margin-top: .25rem; }
 .usage-cost-details summary { color: var(--accent-text); cursor: pointer; }
 .usage-cost-details small { display: block; }

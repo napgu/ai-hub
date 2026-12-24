@@ -45,9 +45,11 @@ const billing = (user) => ({user, cash_balance_usd: "9.876543", cash_preferences
 const recharge = {entry_type: "recharge", created_at: at(-hour), amount_usd: "10", reason: "余额充值"};
 const adjustment = {entry_type: "adjustment", created_at: at(0), amount_usd: "1", reason: "余额调整"};
 const requestCharges = [1, 2].map((i) => ({entry_type: "usage_charge", created_at: at(-i * 60000),
-  request_id: `example-request-${i}`, amount_usd: "2.75", charged_usd: "2.50", uncovered_usd: "0.25", model: "gpt-5.6"}));
+  request_id: `example-request-${i}`, amount_usd: "2.75", original_cost_usd: "2.75", charged_usd: "2.50", uncovered_usd: "0.25",
+  funding: {group_usd: "0.50", subscription_usd: "0.75", wallet_guga: "1.25", wallet_usd: "1.25", uncovered_usd: "0.25"}, model: "gpt-5.6"}));
 const chargeSummary = {summary: {last_at: requestCharges[0].created_at, first_at: requestCharges[1].created_at, requests: 2,
-  charged_usd: "5.00", subscription_usd: "1.50", cash_usd: "2.50", group_usd: "1.00", uncovered_usd: "0.50"}};
+  charged_usd: "5.00", subscription_usd: "1.50", cash_usd: "2.50", group_usd: "1.00", uncovered_usd: "0.50",
+  funding: {group_usd: "1.00", subscription_usd: "1.50", wallet_guga: "2.50", wallet_usd: "2.50", uncovered_usd: "0.50"}}};
 const accountBase = {plan: "Plus", status: "available", cliproxy_status: "active", gateway_manual_status: "enabled", gateway_quota_status: "available",
   can_manage: true, allocation_weight: 1, concurrent_limit: 2, rolling_cost_usd: "8.20", rolling_cost_share: "0.3", target_share: "0.5",
   request_count: 96, input_tokens: 210000, output_tokens: 12000, error_count: 0, equivalent_cost_usd: "40.1", last_synced_at: at(-hour)};
@@ -225,16 +227,21 @@ async function main() {
     const fold = page.getByRole("checkbox", {name: "折叠具体请求"});
     const ledgerRows = page.locator("#billing-ledger-rows tr");
     assert.ok(await fold.isChecked());
+    assert.match(await page.locator("#billing-wallet-rate").textContent(), /每 Guga\u00a01\.00 可抵扣 US\$1\.00/);
+    assert.equal(await page.locator("#billing-wallet-rate .guga-mark").count(), 1);
+    assert.equal(await page.locator("#billing-group .guga-mark").count(), 0);
     assert.equal(await ledgerRows.count(), 3);
     assert.match(await ledgerRows.nth(0).textContent(), /余额调整/);
     assert.match(await ledgerRows.nth(2).textContent(), /充值/);
-    for (const amount of ["总扣费 Guga\u00a05.00", "订阅扣费 Guga\u00a01.50", "余额扣费 Guga\u00a02.50", "群组支付 Guga\u00a01.00", "未覆盖 Guga\u00a00.50"]) {
+    for (const amount of ["实际扣费 US$5.00", "订阅消耗 US$1.50", "余额扣款 Guga\u00a02.50（抵扣 US$2.50）", "群组支付 US$1.00", "未覆盖 US$0.50"]) {
       assert.ok((await ledgerRows.nth(1).textContent()).includes(amount), amount);
     }
     await capture(".billing-ledger-panel", "billing-ledger-folded-desktop.png");
     await fold.uncheck();
     await ledgerRows.filter({hasText: "example-request-2"}).waitFor();
     assert.equal(await ledgerRows.count(), 4);
+    assert.match(await ledgerRows.nth(1).locator("td").nth(2).textContent(), /^US\$2\.50.*原价：US\$2\.75.*订阅消耗 US\$0\.75.*余额扣款 Guga\u00a01\.25（抵扣 US\$1\.25）/);
+    await capture(".billing-ledger-panel", "billing-ledger-mixed-desktop.png");
     await fold.check();
     await page.locator(".billing-ledger-summary").waitFor();
     await noOverflow("billing desktop");
@@ -263,7 +270,7 @@ async function main() {
     const quotaBar = page.locator("#group-usage-body .share-bar").first();
     assert.equal(await quotaBar.locator(".share-bar-segment").count(), 4, "members with usage plus the removed member");
     await quotaBar.locator(".share-bar-segment").first().hover();
-    assert.match(await quotaBar.locator(".share-bar-detail").textContent(), /^Alice：本期群组支付 Guga\u00a024\.10，占群组额度 24\.1%，占已用 \d+\.\d%$/);
+    assert.match(await quotaBar.locator(".share-bar-detail").textContent(), /^Alice：本期群组支付 US\$24\.10，占群组额度 24\.1%，占已用 \d+\.\d%$/);
     const mainAccount = page.locator('.group-usage-account[data-account-id="0123456789abcdef"]');
     assert.match(await mainAccount.textContent(), /原价合计 US\$71\.30 · 群组成员 74\.2% · 非群组用户 25\.8%/);
     const outside = mainAccount.locator('.share-bar-segment[data-tone="outside"]');
@@ -297,23 +304,23 @@ async function main() {
     assert.equal(await page.locator("#usage-details").isVisible(), false, "request list starts collapsed");
     assert.equal(reads.slice(usageStart).includes("/admin/usage"), false, "the request list is not read until expanded");
     assert.equal(await page.locator("#usage-models-original").textContent(), "US$4.51");
-    assert.equal(await page.locator("#usage-models-charged").textContent(), "≈Guga\u00a06.42");
-    assert.match(await page.locator("#usage-models-charged button").getAttribute("title"), /Guga\u00a06\.4182/);
+    assert.equal(await page.locator("#usage-models-charged").textContent(), "≈US$6.42");
+    assert.match(await page.locator("#usage-models-charged button").getAttribute("title"), /US\$6\.4182/);
     await page.locator("#usage-models-charged button").click();
-    assert.equal(await page.locator("#money-value").textContent(), "Guga\u00a06.418200000000", "the dialog preserves trailing zeros");
+    assert.equal(await page.locator("#money-value").textContent(), "US$6.418200000000", "the dialog preserves trailing zeros");
     await page.keyboard.press("Escape");
     assert.equal(await page.locator("#usage-models-share .share-bar-segment").count(), 4, "models without charges get no segment");
     const widths = await page.locator("#usage-models-share .share-bar-segment").evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().width)));
     assert.ok(widths[0] > widths[1] && widths[1] > widths[2], `segment widths follow charges: ${widths}`);
     await page.locator("#usage-models-share .share-bar-segment").nth(1).hover();
-    assert.match(await page.locator("#usage-models-share .share-bar-detail").textContent(), /^claude-sonnet-5：Guga\u00a01\.6407，占 25\.6%$/);
+    assert.match(await page.locator("#usage-models-share .share-bar-detail").textContent(), /^claude-sonnet-5：US\$1\.6407，占 25\.6%$/);
     await page.locator("#usage-models-share .share-bar-segment").nth(1).click();
     await noOverflow("usage desktop");
     await capture("#usage-models-panel", "usage-models-desktop.png");
     await page.setViewportSize({width: 390, height: 844});
     await noOverflow("usage mobile");
     const modelCosts = page.locator("#usage-model-rows tr").first().locator(".money-cell:visible");
-    assert.deepEqual(await modelCosts.allTextContents(), ["US$2.10", "Guga\u00a03.912"]);
+    assert.deepEqual(await modelCosts.allTextContents(), ["US$2.10", "US$3.912"]);
     await capture("#usage-models-panel", "usage-models-mobile.png");
     await page.setViewportSize({width: 1440, height: 1000});
     await page.locator("#usage-details-toggle").click();

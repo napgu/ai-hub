@@ -20,7 +20,8 @@ const ownBilling = (id) => ({user: {id, username: id}, cash_balance_usd: id === 
     month: {enabled: true, remaining_usd: "150.67", quota_usd: "300", period_count: 0, expires_at: null, period_ends_at: "2099-10-15T00:00:00Z"},
   }, ledger_entries: [], pagination: {offset: 0, limit: 50, total: 0}});
 const account = {status: "available", cliproxy_status: "active", gateway_manual_status: "enabled", gateway_quota_status: "available"};
-const usage = {summary: {requests: 128, tokens: 180234, error_rate: 2 / 128, original_cost_usd: "0.0012", charged_usd: "0.000012", cache_rate: .78, cache_write_tokens: 125, p95_ttft_ms: 280, p95_duration_ms: 2840},
+const usage = {summary: {requests: 128, tokens: 180234, error_rate: 2 / 128, original_cost_usd: "0.0012", charged_usd: "0.000012",
+  funding: {wallet_guga: "0.000005", wallet_usd: "0.000005", subscription_usd: "0.000007", group_usd: "0"}, cache_rate: .78, cache_write_tokens: 125, p95_ttft_ms: 280, p95_duration_ms: 2840},
   requests: Array.from({length: 7}, (_, index) => ({Model: index === 2 ? "model-with-a-very-long-provider-name-and-version-that-must-wrap-cleanly" : ["gpt-example", "gemini-example"][index % 2],
     RequestedAt: `2026-09-29T06:${String(50 - index).padStart(2, "0")}:00Z`, State: index === 3 ? "failed" : "completed", HTTPStatus: index === 3 ? 503 : 200,
     APIKeyID: "key", KeyPrefix: "gw_demo", InputTokens: 110, OutputTokens: 45}))};
@@ -37,7 +38,10 @@ async function checkMoneyDialog(page) {
   assert.equal(await mark.count(), 1);
   assert.equal(await mark.evaluate((el) => getComputedStyle(el).clipPath.includes("#guga-drop")), true);
   assert.equal(await page.locator("#metric-original .guga-mark").count(), 0);
-  assert.equal(await page.locator("#metric-charged .guga-mark").count(), 1);
+  assert.equal(await page.locator("#metric-charged .guga-mark").count(), 0);
+  assert.equal(await page.locator("#metric-wallet-paid .guga-mark").count(), 1);
+  assert.match(await page.locator("#metric-wallet-paid button").getAttribute("title"), /Guga\u00a00\.000005/);
+  assert.equal(await page.locator("#overview-subscriptions .guga-mark").count(), 0);
   await cash.press("Enter");
   assert.equal(await dialog.isVisible(), true);
   assert.equal(await dialog.locator("#money-currency").innerText(), "Guga");
@@ -150,7 +154,7 @@ async function main() {
     assert.equal(await page.locator("#overview-cash").textContent(), "≈Guga\u00a0123.46");
     assert.match(await page.locator("#overview-cash button").getAttribute("title"), /Guga\u00a0123\.456789123456/);
     assert.equal(await page.locator("#metric-original").textContent(), "US$0.0012");
-    assert.equal(await page.locator("#metric-charged").textContent(), "< Guga\u00a00.0001");
+    assert.equal(await page.locator("#metric-charged").textContent(), "< US$0.0001");
     await checkMoneyDialog(page);
     assert.equal(await page.locator("#overview-recent-requests .overview-request-row").count(), 5);
     assert.equal(await page.locator("#onboarding-complete").isVisible(), true);

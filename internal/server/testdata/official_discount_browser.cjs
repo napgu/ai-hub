@@ -184,7 +184,8 @@ async function main() {
     assert.match(await banner.textContent(), /购买或续费官方套餐享 8 折/);
     assert.equal(await ownerPage.locator("#official-discount-status").textContent(), "已开启 · 官方 8 折");
     const month = card(ownerPage, "plan-month");
-    assert.equal(await month.locator(".guga-mark").count(), 4);
+    assert.equal(await month.locator(".guga-mark").count(), 3);
+    assert.match(await month.textContent(), /每期可用额度 US\$100\.00/);
     assert.equal(await month.getAttribute("data-discount"), "0.8");
     assert.equal(await month.locator(".price-original").textContent(), "Guga\u00a020.00");
     assert.equal(await month.locator(".price-current").textContent(), "Guga\u00a016.00");
@@ -192,7 +193,7 @@ async function main() {
     assert.equal(await card(ownerPage, "plan-day").locator(".price-current").textContent(), "Guga\u00a00.792");
     // A custom-amount plan has no list price to strike through; the buyer's amount is discounted.
     assert.equal(await card(ownerPage, "plan-custom").locator("del").count(), 0);
-    assert.equal(await card(ownerPage, "plan-custom").locator(".price-saving").textContent(), "按所填金额的 8 折扣款，额度按所填金额计算");
+    assert.equal(await card(ownerPage, "plan-custom").locator(".price-saving").textContent(), "按所填金额的 8 折扣款，额度按折前金额计算");
     await capture(ownerPage, "official-discount-desktop", true);
     await ownerPage.setViewportSize({width: 390, height: 844});
     await capture(ownerPage, "official-discount-owner-mobile", true, true);
@@ -226,7 +227,8 @@ async function main() {
     assert.equal(await dialog.locator(".billing-purchase-discount .guga-mark").count(), 2);
     assert.match(summary, /本次金额：Guga\u00a016\.00 × 3 期 × 2 份 = Guga\u00a096\.00/);
     assert.match(summary, /原价Guga\u00a0120\.00· 官方 8 折 · 节省 Guga\u00a024\.00/);
-    assert.match(summary, /本次订阅总额度 Guga\u00a0600\.00，比实付多 Guga\u00a0504\.00/);
+    assert.match(summary, /每份每期可用额度：US\$100\.00/);
+    assert.doesNotMatch(summary, /比实付多|实付占额度|订阅总额度/);
     await dialog.locator('[name="confirmed"]').check();
     await capture(memberPage, "official-discount-purchase", false);
     await dialog.locator("#billing-purchase-submit").click();

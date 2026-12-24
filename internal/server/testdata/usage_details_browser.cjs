@@ -48,12 +48,14 @@ async function main() {
       const row = {UserID: user, State: "failed", Model: url.searchParams.get("model") || "gpt-example",
         RequestedAt: "2026-12-14T10:30:45Z", RequestID: requestID, HTTPStatus: 429, ErrorCode: "upstream_rate_limited",
         UpstreamRequestID: "private-upstream", upstream_account_id: "private-account", upstream_alias: "private-alias"};
-      return send({summary: {requests: 503, tokens: 50000, original_cost_usd: "0.005", charged_usd: "0.010001"}, requests: [
+      const funding = {group_usd: "0", subscription_usd: "0.01", wallet_guga: "0.000001", wallet_usd: "0.000001"};
+      return send({summary: {requests: 503, tokens: 50000, original_cost_usd: "0.105", charged_usd: "0.110001",
+        funding: {...funding, group_usd: "0.10"}}, requests: [
         row, {...row, Model: "example-model", ErrorCode: "cgk_v1_secret", RequestID: "private-secret", HTTPStatus: 502},
         {...row, State: "degraded", HTTPStatus: 200, ErrorCode: null, RequestedModel: "gpt-original"},
         ...["images.generations", "images.edits"].map(Endpoint => ({...row, Endpoint, Model: "gpt-image-2", State: "completed",
           HTTPStatus: 200, ErrorCode: null, original_cost_usd: "0.05", charged_usd: "0.05"})),
-        {...row, State: "completed", HTTPStatus: 200, ErrorCode: null, Endpoint: "alpha.search", original_cost_usd: "0.005", charged_usd: "0.010001"},
+        {...row, State: "completed", HTTPStatus: 200, ErrorCode: null, Endpoint: "alpha.search", funding, original_cost_usd: "0.005", charged_usd: "0.010001"},
       ]});
     });
     await page.goto("http://127.0.0.1:8765/#usage");
@@ -82,16 +84,20 @@ async function main() {
     for (const label of ["Images 文生图 · 按次", "Images 图片编辑 · 按次"]) {
       const image = rows.locator("tr").filter({hasText: label});
       assert.match(await image.textContent(), /gpt-image-2/);
-      assert.match(await image.locator(".usage-cost-details").first().textContent(), /原价 US\$0\.05实际扣款 Guga\u00a00\.05/);
+      assert.match(await image.locator(".usage-cost-details").first().textContent(), /原价 US\$0\.05实际扣费 US\$0\.05/);
     }
     assert.equal(await rows.locator(".usage-help").count(), 2);
-    assert.equal(await page.locator("#usage-original-usd").textContent(), "US$0.005");
-    assert.equal(await page.locator("#usage-charged-usd").textContent(), "≈Guga\u00a00.01");
+    assert.equal(await page.locator("#usage-original-usd").textContent(), "US$0.105");
+    assert.equal(await page.locator("#usage-charged-usd").textContent(), "≈US$0.11");
+    assert.match(await page.locator("#usage-funding").textContent(), /群组支付 US\$0\.10.*订阅消耗 US\$0\.01.*余额扣款 Guga\u00a00\.000001（抵扣 US\$0\.000001）/);
+    assert.equal(await page.locator("#usage-funding .guga-mark").count(), 1);
     const first = rows.locator("tr").first();
-    assert.match(await first.locator(".usage-cost-details").first().textContent(), /原价 —实际扣款 —/);
+    assert.match(await first.locator(".usage-cost-details").first().textContent(), /原价 —实际扣费 —/);
     const costs = rows.locator("tr").last().locator(".usage-cost-details:visible");
     await costs.locator("summary").click();
-    assert.match(await costs.innerText(), /原价 US\$0\.005\s+实际扣款 Guga\u00a00\.010001/);
+    assert.match(await costs.textContent(), /订阅消耗 US\$0\.01.*余额扣款 Guga\u00a00\.000001（抵扣 US\$0\.000001）/);
+    assert.equal(await costs.locator(".guga-mark").count(), 1);
+    assert.match(await costs.innerText(), /原价 US\$0\.005\s+实际扣费 US\$0\.010001/);
     await first.locator(".usage-help summary").press("Enter");
     assert.equal(await first.getByText("查看额度").getAttribute("href"), "#billing");
     await first.getByText("复制请求编号").click();
@@ -116,7 +122,7 @@ async function main() {
           await details.locator("summary").first().click();
           await costs.locator("summary").click();
         }
-        assert.match(await costs.innerText(), /原价 US\$0\.005\s+实际扣款 Guga\u00a00\.010001/);
+        assert.match(await costs.innerText(), /原价 US\$0\.005\s+实际扣费 US\$0\.010001/);
       }
       await page.screenshot({path: path.join(screenshots, "usage-details-" + width + ".png"), fullPage: true, animations: "disabled"});
     }
@@ -164,6 +170,8 @@ async function main() {
     assert.doesNotMatch(await rows.textContent(), /private/);
     assert.equal(await page.locator("#usage-original-usd").textContent(), "—");
     assert.equal(await page.locator("#usage-charged-usd").textContent(), "—");
+    assert.equal(await page.locator("#usage-funding").textContent(), "");
+    assert.ok(await page.locator("#usage-funding").isHidden());
     failure = "slow";
     const waiting = page.waitForRequest((req) => new URL(req.url()).pathname === "/admin/usage");
     await apply.click();
@@ -177,6 +185,8 @@ async function main() {
     assert.doesNotMatch(await rows.textContent(), /private/);
     assert.equal(await page.locator("#usage-original-usd").textContent(), "—");
     assert.equal(await page.locator("#usage-charged-usd").textContent(), "—");
+    assert.equal(await page.locator("#usage-funding").textContent(), "");
+    assert.ok(await page.locator("#usage-funding").isHidden());
     assert.deepEqual(errors, []);
     console.log("usage details browser checks passed");
   } finally {
