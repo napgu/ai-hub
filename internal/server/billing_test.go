@@ -32,6 +32,46 @@ func TestDecodeBillingWritePreservesExactAmountStrings(t *testing.T) {
 	}
 }
 
+func TestDecodeRechargeRequiresOneAmountAndOptionalCNYQuote(t *testing.T) {
+	t.Parallel()
+	const base = `{"operation_id":"550e8400-e29b-41d4-a716-446655440000","reason":"checked"`
+	for _, tc := range []struct {
+		name, fields    string
+		guga, cny, rate string
+	}{
+		{name: "direct", fields: `,"guga_amount":"123456789012345678.123456"`, guga: "123456789012345678.123456"},
+		{name: "quoted CNY", fields: `,"cny_amount":"20.00","expected_usd_per_cny":"2.123456789012"`, cny: "20.00", rate: "2.123456789012"},
+		{name: "missing"},
+		{name: "both", fields: `,"guga_amount":"20","cny_amount":"20"`},
+		{name: "ambiguous empty", fields: `,"cny_amount":"","guga_amount":"20"`},
+		{name: "ambiguous null", fields: `,"cny_amount":"20","guga_amount":null`},
+		{name: "rate with direct", fields: `,"guga_amount":"20","expected_usd_per_cny":"2"`},
+		{name: "empty quote", fields: `,"cny_amount":"20","expected_usd_per_cny":""`},
+		{name: "null quote", fields: `,"cny_amount":"20","expected_usd_per_cny":null`},
+		{name: "numeric quote", fields: `,"cny_amount":"20","expected_usd_per_cny":2`},
+		{name: "numeric amount", fields: `,"guga_amount":20`},
+		{name: "duplicate", fields: `,"guga_amount":"1","guga_amount":"2"`},
+		{name: "case folded", fields: `,"GUGA_AMOUNT":"20"`},
+		{name: "unknown", fields: `,"guga_amount":"20","usd_amount":"20"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/admin/billing/users/user/recharges", strings.NewReader(base+tc.fields+"}"))
+			w := httptest.NewRecorder()
+			var input rechargeUserInput
+			ok := (&Server{}).decodeBillingWrite(w, r, &input)
+			if tc.guga == "" && tc.cny == "" {
+				if ok || w.Code != http.StatusBadRequest {
+					t.Fatalf("accepted invalid input: %+v, status=%d", input, w.Code)
+				}
+				return
+			}
+			if !ok || input.GugaAmount != tc.guga || input.CNYAmount != tc.cny || input.ExpectedUSDPerCNY != tc.rate {
+				t.Fatalf("decoded %+v, response=%s", input, w.Body)
+			}
+		})
+	}
+}
+
 func TestDecodeBillingWriteRejectsUnknownFields(t *testing.T) {
 	t.Parallel()
 
@@ -123,7 +163,8 @@ func TestBillingStoreErrorMapsQuotaAndIdempotencyFailures(t *testing.T) {
 		wantStatus int
 		wantCode   string
 	}{
-		{name: "negative adjustment", err: &store.InsufficientFundsError{}, wantStatus: http.StatusBadRequest, wantCode: "insufficient_balance"},
+		{name: "insufficient Guga", err: &store.InsufficientFundsError{}, wantStatus: http.StatusBadRequest, wantCode: "insufficient_balance"},
+		{name: "recharge rate changed", err: store.ErrRechargeRateChanged, wantStatus: http.StatusConflict, wantCode: "recharge_rate_changed"},
 		{name: "operation replay mismatch", err: store.ErrConflict, wantStatus: http.StatusConflict, wantCode: "billing_operation_conflict"},
 		{name: "invalid amount", err: store.ErrInvalid, wantStatus: http.StatusBadRequest, wantCode: "invalid_billing_operation"},
 		{name: "missing user", err: store.ErrNotFound, wantStatus: http.StatusNotFound, wantCode: "billing_resource_not_found"},
@@ -132,6 +173,9 @@ func TestBillingStoreErrorMapsQuotaAndIdempotencyFailures(t *testing.T) {
 			request := httptest.NewRequest(http.MethodPost, "/admin/billing", nil)
 			response := httptest.NewRecorder()
 			server.billingStoreError(response, request, "test billing", test.err)
+			if test.wantCode == "insufficient_balance" && !strings.Contains(response.Body.String(), "咕嘎币余额不足") {
+				t.Fatalf("unexpected balance message: %s", response.Body)
+			}
 			if response.Code != test.wantStatus || !strings.Contains(response.Body.String(), `"code":"`+test.wantCode+`"`) {
 				t.Fatalf("unexpected response: status=%d body=%s", response.Code, response.Body.String())
 			}

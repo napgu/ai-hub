@@ -188,6 +188,71 @@ func TestBillingPostgresIntegration(t *testing.T) {
 		}
 	})
 
+	t.Run("Guga direct and quoted CNY recharge", func(t *testing.T) {
+		user, _ := billingIntegrationPrincipal(t, ctx, repository, "guga-"+suffix)
+		billingIntegrationSetRate(t, ctx, repository, owner.ID, "2", now)
+		if rate, err := repository.GetRechargeRate(ctx); err != nil || rate != "2.000000000000" {
+			t.Fatalf("member recharge rate = %q, error = %v", rate, err)
+		}
+		if _, err := repository.AdjustUserBalance(ctx, AdjustUserBalanceParams{
+			BillingWriteParams: billingIntegrationWrite(t, owner.ID, "existing debt", now),
+			UserID:             user.ID, USDAmount: "-5",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		direct := RechargeUserParams{
+			BillingWriteParams: billingIntegrationWrite(t, owner.ID, "Guga credit", now),
+			UserID:             user.ID, GugaAmount: "20.000000",
+		}
+		first, err := repository.RechargeUser(ctx, direct)
+		if err != nil || first.EntryType != "recharge" || first.AmountUSD != "20.000000000000" ||
+			first.CashDeltaUSD != first.AmountUSD || first.BalanceAfterUSD == nil || *first.BalanceAfterUSD != "15.000000000000" ||
+			first.CNYAmount != nil || first.USDPerCNYSnapshot != nil {
+			t.Fatalf("direct credit = %+v, error = %v", first, err)
+		}
+		direct.GugaAmount = "20"
+		if replay, err := repository.RechargeUser(ctx, direct); err != nil || replay.ID != first.ID {
+			t.Fatalf("direct replay = %+v, error = %v", replay, err)
+		}
+		var lot string
+		var auditCount int
+		if err := repository.db.QueryRowContext(ctx, `SELECT
+			(SELECT remaining_usd::text FROM billing_cash_credit_lots WHERE source_ledger_entry_id = $1),
+			(SELECT count(*) FROM audit_events WHERE event_type = 'billing.recharged'
+				AND metadata->>'operation_id' = $2 AND metadata->>'guga_amount' = '20'
+				AND NOT (metadata ? 'cny_amount' OR metadata ? 'usd_per_cny'))`,
+			first.ID, direct.OperationID).Scan(&lot, &auditCount); err != nil || lot != "15.000000000000" || auditCount != 1 {
+			t.Fatalf("direct lot = %q, audit count = %d, error = %v", lot, auditCount, err)
+		}
+
+		converted := direct
+		converted.GugaAmount, converted.CNYAmount, converted.ExpectedUSDPerCNY = "", "20", "1"
+		if _, err := repository.RechargeUser(ctx, converted); !errors.Is(err, ErrConflict) || errors.Is(err, ErrRechargeRateChanged) {
+			t.Fatalf("same operation ID with changed currency: %v", err)
+		}
+		converted.BillingWriteParams = billingIntegrationWrite(t, owner.ID, "verified payment", now)
+		if _, err := repository.RechargeUser(ctx, converted); !errors.Is(err, ErrRechargeRateChanged) {
+			t.Fatalf("stale CNY preview: %v", err)
+		}
+		// The failed transaction must leave the operation ID reusable after
+		// confirmation. Numeric equality accepts 2.0 for a 2.000000000000 rate.
+		converted.ExpectedUSDPerCNY = "2.0"
+		second, err := repository.RechargeUser(ctx, converted)
+		if err != nil || second.AmountUSD != "40.000000000000" || second.CNYAmount == nil || *second.CNYAmount != "20.000000000000" ||
+			second.USDPerCNYSnapshot == nil || *second.USDPerCNYSnapshot != "2.000000000000" ||
+			second.BalanceAfterUSD == nil || *second.BalanceAfterUSD != "55.000000000000" {
+			t.Fatalf("CNY credit = %+v, error = %v", second, err)
+		}
+		billingIntegrationSetRate(t, ctx, repository, owner.ID, "3", now.Add(time.Second))
+		for _, expected := range []string{"2.0", "3", ""} {
+			converted.ExpectedUSDPerCNY = expected
+			replay, err := repository.RechargeUser(ctx, converted)
+			if err != nil || replay.ID != second.ID || replay.AmountUSD != second.AmountUSD {
+				t.Fatalf("CNY replay after rate change, expected %q: %+v, error = %v", expected, replay, err)
+			}
+		}
+	})
+
 	t.Run("subscription update reopens immediately and delete disables", func(t *testing.T) {
 		user, key := billingIntegrationPrincipal(t, ctx, repository, "subscription-"+suffix)
 		firstAt := now.Add(10 * time.Second)

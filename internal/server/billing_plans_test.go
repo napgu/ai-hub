@@ -89,6 +89,8 @@ func TestBillingPlanWriteRoutesEnforceBrowserSessionRecentVerificationAndOwner(t
 		{http.MethodPost, "/admin/billing/channels", true},
 		{http.MethodPut, "/admin/billing/channels/" + planTestChannelID, true},
 		{http.MethodDelete, "/admin/billing/channels/" + planTestChannelID, true},
+		{http.MethodPost, "/admin/billing/users/other/recharges", true},
+		{http.MethodPut, "/admin/billing/settings/recharge-rate", true},
 		{http.MethodPost, "/admin/billing/users/other/subscriptions", true},
 		{http.MethodPut, "/admin/billing/users/other/subscriptions/550e8400-e29b-41d4-a716-446655440001", true},
 		{http.MethodDelete, "/admin/billing/users/other/subscriptions/550e8400-e29b-41d4-a716-446655440001", true},

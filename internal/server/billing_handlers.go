@@ -32,7 +32,9 @@ type cashModelsInput struct {
 
 type rechargeUserInput struct {
 	billingOperationInput
-	CNYAmount string `json:"cny_amount"`
+	GugaAmount        string
+	CNYAmount         string
+	ExpectedUSDPerCNY string
 }
 
 type adjustmentInput struct {
@@ -239,7 +241,10 @@ func (s *Server) rechargeBillingUser(w http.ResponseWriter, r *http.Request) {
 	}
 	entry, err := s.store.RechargeUser(r.Context(), store.RechargeUserParams{
 		BillingWriteParams: s.billingWriteParams(r, input.OperationID, input.Reason),
-		UserID:             r.PathValue("user_id"), CNYAmount: input.CNYAmount,
+		UserID:             r.PathValue("user_id"),
+		GugaAmount:         input.GugaAmount,
+		CNYAmount:          input.CNYAmount,
+		ExpectedUSDPerCNY:  input.ExpectedUSDPerCNY,
 	})
 	if err != nil {
 		s.billingStoreError(w, r, "recharge billing user", err)
@@ -312,13 +317,35 @@ func (s *Server) deleteBillingSubscription(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) decodeBillingWrite(w http.ResponseWriter, r *http.Request, destination any) bool {
-	if value, ok := destination.(*subscriptionInput); ok {
+	switch value := destination.(type) {
+	case *rechargeUserInput:
+		// Distinguish an omitted field from an empty string. Do not silently
+		// accept two currencies or drop an explicitly supplied rate check.
+		var guga, cny, rate *string
+		if !decodeAllowedJSONFields(w, r, 32<<10, map[string]any{
+			"operation_id": &value.OperationID, "reason": &value.Reason,
+			"guga_amount": &guga, "cny_amount": &cny, "expected_usd_per_cny": &rate,
+		}) {
+			return false
+		}
+		direct := guga != nil && *guga != "" && cny == nil && rate == nil
+		converted := cny != nil && *cny != "" && guga == nil && (rate == nil || *rate != "")
+		if !direct && !converted {
+			s.billingInputError(w, r)
+			return false
+		}
+		value.GugaAmount = stringPointer(guga)
+		value.CNYAmount = stringPointer(cny)
+		value.ExpectedUSDPerCNY = stringPointer(rate)
+	case *subscriptionInput:
 		if !s.decodeBillingPlanFields(w, r, map[string]any{"operation_id": &value.OperationID, "reason": &value.Reason, "name": &value.Name, "tier": &value.Tier, "period_days": &value.PeriodDays, "model_ids": &value.ModelIDs, "quota_usd": &value.QuotaUSD, "period_count": &value.PeriodCount}) {
 			return false
 		}
-	} else if err := decodeJSON(w, r, destination, 32<<10); err != nil {
-		badJSON(w, r, err)
-		return false
+	default:
+		if err := decodeJSON(w, r, destination, 32<<10); err != nil {
+			badJSON(w, r, err)
+			return false
+		}
 	}
 	var operation billingOperationInput
 	switch value := destination.(type) {
@@ -375,7 +402,9 @@ func (s *Server) billingStoreError(w http.ResponseWriter, r *http.Request, opera
 	var insufficient *store.InsufficientFundsError
 	switch {
 	case errors.As(err, &insufficient):
-		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "insufficient_balance", "现金余额不足")
+		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "insufficient_balance", "咕嘎币余额不足")
+	case errors.Is(err, store.ErrRechargeRateChanged):
+		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "recharge_rate_changed", "充值比例已变更，本次未入账，请刷新后重新确认到账数量")
 	case errors.Is(err, store.ErrBillingOperationCleaned):
 		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "billing_operation_cleaned", "此 operation_id 的历史账务已清理，禁止再次执行；请为新操作使用新的 ID")
 	case errors.Is(err, store.ErrOfficialDiscountChanged):
