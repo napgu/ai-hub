@@ -62,9 +62,9 @@ PostgreSQL 回归测试 `TestBillingLedgerFoldsBeforePagination` 核对连续 60
 
 [桌面截图](screenshots/quota-visualization/billing-ledger-folded-desktop.png) · [手机截图](screenshots/quota-visualization/billing-ledger-folded-mobile.png)
 
-## 使用统计：最近 24 小时各模型用量
+## 使用统计的模型汇总与请求明细
 
-“使用统计 · 个人明细”默认不再列出每条请求，而是显示最近 24 小时各模型用了多少额度：
+进入“使用统计”默认只读取最近 24 小时的模型汇总。
 
 - 汇总卡显示原价（不含倍率）、实际扣款（含适用的模型和渠道倍率）、请求数（含模型数）、Token；
 - 一条按扣款占比分色的线形图，悬停或点击色块显示“模型：金额，占比”，图例列出
@@ -73,13 +73,14 @@ PostgreSQL 回归测试 `TestBillingLedgerFoldsBeforePagination` 核对连续 60
 - 明细表按实际扣款降序，列出原价、扣款、占比进度条、请求（附失败、进行中数量）与 Token。
   没有已结算扣款的模型只在表中出现。
 
-“展开请求明细”展开原有的筛选、汇总卡、请求表与 CSV 导出；首次展开时才请求
-`/admin/usage`，收起后再展开复用已加载结果。从概览“查看使用记录”或全员汇总
-点击用户进入时自动展开。Owner 查看某个用户时，模型用量同样只统计该用户。
+点“请求明细”或模型名后读取 `/admin/usage`。模型汇总、请求明细与 CSV 共用已应用的筛选与时间窗。
+切换视图时可复用同一范围的已加载明细。手机上点“筛选”打开抽屉，桌面直接显示筛选栏。
+从概览进入时沿用近 7 个自然日。Owner 从全员汇总点击用户时，两种视图均只统计所选用户。
+参见[前端升级验收记录](frontend-upgrade-validation.md)。
 
 新增 `GET /admin/usage/models`（需要登录），接受与 `/admin/usage` 相同的筛选参数；
 未提供 `from` 时统计 `until`（默认当前时间）之前 24 小时。普通成员传入 `user_id`
-会被忽略，只能查看本人；Owner 可传 `user_id`。响应：
+会被忽略，只能查看本人。Owner 在管理视图显式指定 `scope=manage` 后可传 `user_id`。响应示例如下。
 
 ```json
 {"from":"…","until":"…","generated_at":"…","truncated":false,
@@ -210,7 +211,7 @@ node internal/server/testdata/quota_visualization_browser.cjs   # 需要 Playwri
 - 数据时间含秒、刷新按钮调用对应读取、账务读取中/成功/失败三种状态、群组卡片刷新、
   概览余额单独刷新且身份不一致时报错、群组详情时间随重置清空；
 - 十进制精确求和；线形图按金额定宽、颜色按实体固定、悬停与点击显示金额、超过 7 项合并；
-- 使用统计默认只读模型汇总、展开时才读一次请求明细、失败时标注“加载失败”；
+- 使用统计默认只读模型汇总、切到请求明细后才读记录、失败时标注“加载失败”；
 - 群组卡片：成员与已移出成员分段、未归属差额、成员上限进度、非群组用户纹理与同一用户
   同色、超过 7 人合并、周期切换与加载失败；指定账号额度的进度条、失败原因、未知窗口
   不画条、空账号池说明与重置；
@@ -224,7 +225,7 @@ node internal/server/testdata/quota_visualization_browser.cjs   # 需要 Playwri
 进入截图。
 
 其余 `*_browser.cjs` 脚本已随改动更新并重新运行：`billing_plans_browser`、
-`dashboard_layout_browser` 先点击“展开请求明细”再操作请求筛选与明细；
+`dashboard_layout_browser` 切换到“请求明细”后操作请求筛选与明细；
 `dashboard_layout_browser`、`information_browser`、`shuiyuan_theme_browser` 的严格模拟
 新增 `/admin/usage/models`，`group_list_browser` 新增 `usage-breakdown` 与 `account-usage`。
 上游账号列表的数据时间与“显示 N / M 个账号”合并为一行，手机首屏（390×844）第一张账号
