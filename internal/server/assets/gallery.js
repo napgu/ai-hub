@@ -52,11 +52,20 @@ function subscriptionCard(plan) {
         sold ? element("strong", {text: "已售罄"}) : null)));
 }
 
+function subscriptionPurchaseButton(plan, className = "offer-buy") {
+  const sold = planSoldOut(plan);
+  const action = element("button", {type: "button", className,
+    dataset: sold ? {} : {billingBuy: plan.id}, text: sold ? "已售罄" : "立即购买",
+    attributes: {"aria-label": sold ? "已售罄" : `立即购买 ${plan.name}`}});
+  action.disabled = sold || !billingSourceReady() || Boolean(billingPlanOperation) || billingPlansLoading;
+  if (!sold) action.addEventListener("click", () => openBillingPurchase(plan, "purchase"));
+  return action;
+}
+
 function galleryDetails(plan) {
   const quote = subscriptionQuote(plan);
   const savings = subscriptionSavings(plan, quote);
   const custom = Boolean(plan.amount_tiers?.length);
-  const sold = planSoldOut(plan);
   const limit = planPurchaseLimitText(plan);
   const heading = element("div", {className: "offer-price"},
     element("strong", {moneyText: custom ? "自选咕嘎币金额" : formatGuga(quote?.unit)}),
@@ -69,27 +78,21 @@ function galleryDetails(plan) {
   if (!custom) row("每期可用额度", formatUSD(plan.allowance_usd));
   row("购买周期", billingPlanSinglePeriod(plan) ? "每份 1 期" : `${plan.min_period_count || 1} 期起购，单次最多 99 期`);
   if (limit) row("限购", limit);
-  const action = element("button", {type: "button", className: "offer-buy",
-    dataset: sold ? {} : {billingBuy: plan.id}, text: sold ? "已售罄" : "立即购买",
-    attributes: {"aria-label": sold ? "已售罄" : `立即购买 ${plan.name}`}});
-  action.disabled = sold || !billingSourceReady() || Boolean(billingPlanOperation) || billingPlansLoading;
-  if (!sold) action.addEventListener("click", () => openBillingPurchase(plan, "purchase"));
   return element("div", {className: "offer-sheet"},
     element("h3", {className: "offer-title", text: plan.name}),
     heading,
     quote?.discount ? element("div", {className: "offer-saving",
       moneyText: `官方 ${discountZheText(quote.discount.ratio)} · 每期立省 ${formatGuga(quote.saving)}`}) : null,
     savings ? element("small", {className: "offer-comparison",
-      text: "按 1× 渠道用满额度估算。参考价按 7:1，余额直付按 1:1。"},
-      element("span", {className: "sr-only", text: `比参考价省 ${savings.reference}。` +
-        (savings.wallet ? `相比不买套餐更省 ${savings.wallet}。` : "")})) : null,
+      text: `比参考价省 ${savings.reference}（7:1）` + (savings.wallet ? ` · 比余额直付省 ${savings.wallet}（1:1）` : "") +
+        "。按 1× 渠道用满额度估算。"}) : null,
     plan.description ? element("p", {className: "offer-description", text: plan.description}) : null,
     facts,
     custom ? element("p", {moneyText: billingAmountTierText(plan)}) : null,
     custom && activeOfficialDiscount() && billingPlanOfficial(plan) ?
       element("p", {text: `官方 ${discountZheText(activeOfficialDiscount().ratio)}，按折前金额计算额度。`}) : null,
     billingPlanCoverage(plan),
-    action,
+    subscriptionPurchaseButton(plan),
     element("small", {className: "offer-terms", text: "从咕嘎币余额扣款。每份订阅独立生效，额度仅限适用模型，当期未用完的额度不结转。"}));
 }
 
@@ -218,4 +221,83 @@ function renderSubscriptionGallery(host, plans) {
   gallery.append(live);
   host.append(gallery, details);
   select(index);
+}
+
+// Keep the selected card in view on first opening, then preserve explicit
+// choices by ID, including the third desktop slot during a mobile resize.
+function renderOfferComparison(host, plans) {
+  const count = Math.min(plans.length, navigationMedia?.matches ? 2 : 3);
+  const byID = new Map(plans.map(plan => [plan.id, plan]));
+  if (!comparedOfferIDs.length) {
+    const anchor = plans.findIndex(plan => plan.id === host.dataset.selectedOffer);
+    const start = Math.max(0, Math.min(anchor - 1, plans.length - count));
+    comparedOfferIDs = plans.slice(start, start + count).map(plan => plan.id);
+  }
+  comparedOfferIDs = comparedOfferIDs.filter(id => byID.has(id));
+  for (const id of byID.keys()) {
+    if (comparedOfferIDs.length >= 3) break;
+    if (!comparedOfferIDs.includes(id)) comparedOfferIDs.push(id);
+  }
+  const offers = comparedOfferIDs.slice(0, count).map(id => {
+    const plan = byID.get(id);
+    const quote = subscriptionQuote(plan);
+    return {plan, quote, savings: subscriptionSavings(plan, quote)};
+  });
+  const table = element("table", {className: "offer-compare-table", attributes: {"aria-label": "官方订阅每期对比"}});
+  const header = element("tr", {}, element("th", {text: "每期对比", attributes: {scope: "col"}}));
+  const selectors = offers.map(({plan}, index) => {
+    const select = element("select", {attributes: {"aria-label": `第 ${index + 1} 款套餐`}},
+      ...plans.map(item => element("option", {text: item.name, attributes: {value: item.id}})));
+    select.value = plan.id;
+    select.addEventListener("change", () => {
+      const previous = comparedOfferIDs.indexOf(select.value);
+      if (previous >= 0) comparedOfferIDs[previous] = plan.id;
+      comparedOfferIDs[index] = select.value;
+      renderBillingPlans();
+    });
+    header.append(element("th", {attributes: {scope: "col"}},
+      element("img", {attributes: {src: subscriptionArt(plan.cover_level), alt: ""}}), select));
+    return select;
+  });
+  const body = element("tbody");
+  table.append(element("thead", {}, header), body);
+  function row(label, content, className = "") {
+    body.append(element("tr", {className}, element("th", {text: label, attributes: {scope: "row"}}),
+      ...offers.map(offer => element("td", {}, content(offer)))));
+  }
+  const value = text => element("span", {text});
+  row("钱包实付", ({plan, quote}) => {
+    const discount = quote?.discount || (billingPlanOfficial(plan) && activeOfficialDiscount());
+    return element("div", {},
+      element("strong", {moneyText: quote ? formatGuga(quote.unit) : "自选金额"}),
+      discount ? element("small", {text: `官方 ${discountZheText(discount.ratio)} `},
+        quote ? element("del", {moneyText: formatGuga(quote.list)}) : null) : null);
+  }, "offer-compare-price");
+  row("API 额度", ({plan, quote}) => quote ? element("strong", {text: formatUSD(plan.allowance_usd)})
+    : element("details", {}, element("summary", {text: "按金额分档"}), element("small", {moneyText: billingAmountTierText(plan)})));
+  row("每期时长", ({plan}) => value(`${billingPeriodDays(plan)} 天`));
+  row("适用模型", ({plan}) => value(billingPlanModelText(plan)));
+  row("渠道倍率", ({plan}) => {
+    if (!plan.channel) return value("—");
+    const available = billingPlanAvailableModels(plan);
+    const rates = billingChannelFamilyRows(plan.channel).filter(family => family.enabled &&
+      available.some(id => id === `family:${family.id}` || modelFamilyGroup(id) === family.group));
+    return element("div", {}, ...rates.map(family => element("div", {text: `${family.group} ${billingChannelRate(family)}`})),
+      element("small", {text: plan.channel.name}));
+  });
+  row("购买条件", ({plan}) => element("div", {},
+    value(billingPlanSinglePeriod(plan) ? "每份 1 期" : `${plan.min_period_count || 1} 期起购`),
+    element("small", {text: planPurchaseLimitText(plan) || "不限购"})));
+  if (offers.some(offer => offer.savings)) {
+    row("比参考价省（7:1）", ({savings}) => value(savings?.reference || "—"));
+    row("比余额直付省（1:1）", ({savings}) => value(savings?.wallet || "—"));
+  }
+  row("选购", ({plan}) => element("div", {}, element("span", {text: plan.name}),
+    subscriptionPurchaseButton(plan, "offer-compare-buy")), "offer-compare-actions");
+
+  const focus = Array.from(host.querySelectorAll("select")).indexOf(document.activeElement);
+  host.replaceChildren(element("div", {className: "offer-compare"}, table,
+    element("small", {className: "offer-compare-terms",
+      text: "实付与额度均按每份每期展示，剩余额度不结转。节省比例按 1× 渠道用满额度估算，7:1 仅供参考。"})));
+  if (focus >= 0) selectors[Math.min(focus, count - 1)].focus({preventScroll: true});
 }

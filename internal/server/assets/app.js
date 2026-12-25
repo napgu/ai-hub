@@ -157,6 +157,9 @@ let billingUsers = [];
 let billingSettings = null;
 let billingPlans = [];
 let planCatalog = "";
+// Only current-session IDs survive a comparison redraw. Always read the
+// latest prices, channel, stock and version from the current catalog.
+let comparedOfferIDs = null;
 let billingPlansLoading = false;
 let billingPlansSequence = 0;
 let billingPlanOrderBusy = false;
@@ -7346,6 +7349,9 @@ function syncPendingRenewal() {
 
 function resetBillingPlans() {
   planCatalog = "";
+  syncOfferComparison(false);
+  const host = byId("billing-plans");
+  if (host) delete host.dataset.selectedOffer;
   billingPlansSequence++;
   billingPlanChannelSequence++;
   billingPlanChannelsReady = false;
@@ -7479,8 +7485,16 @@ function planCoverLevel(plan) {
 function selectPlanCatalog(catalog) {
   if (catalog === planCatalog) return;
   planCatalog = catalog;
-  clearBillingPlanFilters();
+  // Keep regular catalog controls intact while the official tab hides them.
   renderBillingPlans();
+}
+
+function syncOfferComparison(available) {
+  if (!available) comparedOfferIDs = null;
+  const toggle = byId("offer-compare-toggle");
+  if (!toggle) return;
+  toggle.classList.toggle("hidden", !available);
+  toggle.textContent = comparedOfferIDs ? "返回画廊" : "对比套餐";
 }
 
 function syncPlanCatalog(host, official, owner, hasOfficial) {
@@ -7637,8 +7651,9 @@ function clearBillingPlanFilters() {
 }
 
 function readBillingPlanFilters() {
-  const checked = (id) => Boolean(byId(id)?.checked);
-  const value = (id) => String(byId(id)?.value ?? "").trim();
+  const hidden = isManagementOwner() && planCatalog === "official";
+  const checked = (id) => !hidden && Boolean(byId(id)?.checked);
+  const value = (id) => hidden ? "" : String(byId(id)?.value ?? "").trim();
   const periodKinds = ["day", "week", "month", "custom"].filter((kind) => checked(`plan-filter-period-${kind}`));
   const families = ["gpt", "gemini", "claude"].filter((family) => checked(`plan-filter-family-${family}`));
   const filters = {
@@ -7761,11 +7776,16 @@ function renderBillingPlans() {
     // Array.sort is stable. Preserve the server's order within each level.
     plans.sort((a, b) => planCoverLevel(a) - planCoverLevel(b));
     if (!owner) {
-      renderSubscriptionGallery(host, plans);
+      const available = plans.filter((plan) => !planSoldOut(plan) && !plan.own &&
+        billingPlanAvailableModels(plan).length && (plan.amount_tiers?.length || subscriptionQuote(plan)));
+      syncOfferComparison(available.length >= 2);
+      if (comparedOfferIDs) renderOfferComparison(host, available);
+      else renderSubscriptionGallery(host, plans);
       syncBillingPlanControls();
       return;
     }
   }
+  syncOfferComparison(false);
   const filters = readBillingPlanFilters();
   const matchingPlans = plans.filter((plan) => billingPlanMatchesFilters(plan, filters));
   const tally = byId("plan-filter-count");
@@ -7918,6 +7938,7 @@ async function loadBillingPlans() {
   } catch (error) {
     if (!current()) return;
     billingPlans = [];
+    syncOfferComparison(false);
     byId("billing-plans")?.replaceChildren(element("p", {className: "muted", text: "套餐目录加载失败，请刷新套餐后重试。"}));
     throw error;
   } finally {
@@ -9279,6 +9300,10 @@ function resumeBillingPlanOperation() {
 function bindBillingPlanUI() {
   bindPlanDraftGuard("billing");
   bindPlanDraftGuard("seller");
+  byId("offer-compare-toggle")?.addEventListener("click", () => {
+    comparedOfferIDs = comparedOfferIDs ? null : [];
+    renderBillingPlans();
+  });
   for (const tab of all("[data-catalog-tab]")) {
     tab.addEventListener("click", () => {
       const catalog = tab.dataset.catalogTab;
@@ -18161,6 +18186,7 @@ function bindNavigation() {
   byId("navigation-close").addEventListener("click", () => closeNavigationDrawer());
   byId("navigation-backdrop").addEventListener("click", () => closeNavigationDrawer());
   navigationMedia.addEventListener("change", () => {
+    if (comparedOfferIDs) renderBillingPlans();
     const focusedSidebar = byId("sidebar").contains(document.activeElement);
     const wasOpen = navigationDrawerOpen;
     closeNavigationDrawer(false);

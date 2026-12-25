@@ -319,3 +319,88 @@ body[data-workspace="user"][data-page="plans"] { --content-width: 98rem; }
   .offer-position button::after { background: ButtonText; forced-color-adjust: none; }
   .offer-position button[aria-current=true]::after { background: Highlight; }
 }
+
+/* Keep the same fields aligned for quick comparisons. On small screens each
+   attribute gets its own full-width label above the pair of values. */
+.offer-compare {
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  font-variant-numeric: tabular-nums;
+}
+.offer-compare-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  overflow-wrap: anywhere;
+}
+.offer-compare-table :is(td, th) {
+  text-align: center;
+  padding: .8rem clamp(.7rem, 1.4vw, 1.45rem);
+}
+.offer-compare-table th:first-child {
+  color: var(--muted);
+  width: 20%;
+  text-align: left;
+  font-weight: 500;
+}
+.offer-compare-table thead th:first-child { font: 600 1.35rem/1.4 var(--serif); }
+.offer-compare-table thead th { padding-block: 1.15rem; vertical-align: bottom; }
+.offer-compare-table img {
+  display: block;
+  width: 100%;
+  height: clamp(5rem, 8vw, 9rem);
+  object-fit: cover;
+  border-radius: var(--radius-md);
+}
+.offer-compare-table select:not([multiple]):not([size]) {
+  min-width: 0;
+  margin-top: .55rem;
+  text-align: center;
+  text-overflow: ellipsis;
+  padding-inline-start: 1.5rem;
+  font: 600 1.05rem/1.45 var(--serif);
+}
+.offer-compare-table tr { border-bottom: 1px solid var(--line); }
+.offer-compare-table small, .offer-compare-terms {
+  display: block;
+  color: var(--muted);
+  font-weight: 400;
+  font-size: .87rem;
+}
+.offer-compare-table small { margin-top: .15rem; }
+.offer-compare-price { background: var(--hover); }
+.offer-compare-price strong {
+  color: var(--accent-text);
+  font-size: clamp(1.2rem, 1.65vw, 1.9rem);
+  line-height: 1.35;
+}
+.offer-compare-actions td { vertical-align: bottom; }
+.offer-compare-actions span { display: block; margin-bottom: .5rem; font-weight: 550; }
+.offer-compare-buy { width: 100%; min-height: 44px; border-radius: 100px; }
+.offer-compare-terms { padding: .9rem 1.3rem; }
+@media (max-width: 850px) {
+  .offer-compare-table :is(thead, tbody) { display: block; }
+  .offer-compare-table tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .offer-compare-table thead th:first-child, .offer-compare-table .offer-compare-actions th { display: none; }
+  .offer-compare-table th:first-child {
+    grid-column: 1 / -1;
+    width: auto;
+    text-align: center;
+    font-size: .85rem;
+    padding: .45rem .5rem 0;
+  }
+  .offer-compare-table :is(td, th) { padding: .2rem .55rem .6rem; }
+  .offer-compare-table :is(td + td, th + th + th) { border-left: 1px solid var(--line); }
+  .offer-compare-table thead th, .offer-compare-table .offer-compare-actions td { padding-block: .7rem; }
+  .offer-compare-actions td { align-self: end; }
+  .offer-compare-table select:not([multiple]):not([size]) {
+    min-height: 44px;
+    padding-inline-start: .45rem;
+    font-size: .95rem;
+  }
+  .offer-compare-table img { height: clamp(4.25rem, 19vw, 7rem); }
+  .offer-compare-terms { padding: .8rem; }
+}
