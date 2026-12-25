@@ -2783,8 +2783,9 @@ function renderOverviewAccounts(provider, result) {
 }
 
 function renderOverviewAlerts(result) {
-  if (!Array.isArray(result.alerts)) throw new Error("告警快照数据不可用");
-  const alerts = result.alerts;
+  // ListAlerts serializes a nil slice as null. A missing field is still an error.
+  const alerts = result?.alerts === null ? [] : result?.alerts;
+  if (!Array.isArray(alerts)) throw new Error("告警快照数据不可用");
   const severity = (name) => alerts.filter((item) => field(item, "severity", "Severity") === name).length;
   byId("alert-summary").replaceChildren(...(alerts.length ? [
     summaryItem("开放告警", `${alerts.length >= 200 ? "至少 " : ""}${formatInteger(alerts.length)}`),
@@ -2850,10 +2851,15 @@ async function loadOverview() {
         byId(`overview-${provider}-accounts`).replaceChildren(element("strong", {text: name}), element("p", {className: "overview-snapshot-error", text: `加载失败：${friendlyError(error)}`}), element("a", {className: "subtle-link", text: "查看账号", attributes: {href: provider === "codex" ? "#upstream-accounts" : `#${provider}-accounts`}}));
       }));
     }
-    tasks.push(snapshot("alerts", "/admin/alerts?status=open", "alert-summary", renderOverviewAlerts, (error) => {
-      byId("alert-summary").replaceChildren(emptyState(`告警加载失败：${friendlyError(error)}`));
+    const refreshAlerts = () => snapshot("alerts", "/admin/alerts?status=open", "alert-summary", renderOverviewAlerts, (error) => {
+      byId("alert-summary").replaceChildren(emptyState(`告警加载失败：${friendlyError(error)}`, "重试", (event) => {
+        if (!current() || !isManagementOwner()) return;
+        event.currentTarget.disabled = true;
+        return refreshAlerts();
+      }));
       byId("overview-alerts-updated").textContent = "告警数据不可用";
-    }));
+    });
+    tasks.push(refreshAlerts());
   }
   await Promise.allSettled(tasks);
 }
@@ -13533,8 +13539,38 @@ function monitoringRow(request, windowName) {
   return responsiveRecordRow(row, [0, 3, 5], ["时间", "用户", "对话", "模型", "上游账号", "状态"], {1: [monitoringUserLink(request)]});
 }
 
+// A failed request can appear in both windows. Preserve the reader's position
+// by request ID within this table only, even when new rows arrive at the top.
+function updateMonitoringRows(tbody, name, rows) {
+  if (!rows.length) {
+    tbody.replaceChildren(tableMessage(6, "当前窗口没有请求。"));
+    return;
+  }
+  const previous = monitoringSnapshot?.[name];
+  const existing = new Map(Array.from(tbody.rows, (row, index) => [row.dataset.requestId, {row, request: previous?.[index]}]));
+  const active = document.activeElement;
+  const focused = tbody.contains(active) ? active.closest("tr") : null;
+  const control = focused ? all("a, button, summary", focused).indexOf(active) : -1;
+  const top = focused?.getBoundingClientRect().top;
+  let target;
+  const next = rows.map((request) => {
+    const id = monitoringField(request, "request_id", "RequestID");
+    const prior = id ? existing.get(id) : null;
+    const unchanged = prior && JSON.stringify(prior.request) === JSON.stringify(request);
+    const row = unchanged ? prior.row : monitoringRow(request, name);
+    if (!unchanged && prior?.row.querySelector(".record-details[open]")) row.querySelector(".record-details").open = true;
+    if (focused && prior?.row === focused) target = row;
+    return row;
+  });
+  if (next.length === tbody.rows.length && next.every((row, index) => row === tbody.rows[index])) return;
+  tbody.replaceChildren(...next);
+  if (target && control >= 0) {
+    all("a, button, summary", target)[control]?.focus({preventScroll: true});
+    tbody.closest(".table-wrap").scrollTop += target.getBoundingClientRect().top - top;
+  }
+}
+
 function renderMonitoring(result) {
-  monitoringSnapshot = result || {};
   const windows = {
     recent: Array.isArray(result?.recent) ? result.recent : [],
     failures: Array.isArray(result?.failures) ? result.failures : [],
@@ -13543,9 +13579,10 @@ function renderMonitoring(result) {
     const tbody = byId(`monitoring-${name}-rows`);
     if (!tbody) continue;
     tbody.closest("table")?.setAttribute("aria-busy", "false");
-    tbody.replaceChildren(...(rows.length ? rows.map((request) => monitoringRow(request, name)) : [tableMessage(6, "当前窗口没有请求。" )]));
+    updateMonitoringRows(tbody, name, rows);
     byId(`monitoring-${name}-count`).textContent = formatInteger(rows.length);
   }
+  monitoringSnapshot = result || {};
   const sampled = result?.sampled_at;
   byId("monitoring-sampled-at").textContent = sampled ? `最近刷新：${formatDateTime(sampled, "—")} · 每 5 秒刷新` : "最近刷新：—";
   hide("monitoring-loading");
@@ -17562,31 +17599,6 @@ function syncVisiblePolling() {
   if (ownerSectionVisible("information")) scheduleInformationJob();
 }
 
-async function loadAlerts() {
-  const container = byId("alert-summary");
-  try {
-    const result = await api("/admin/alerts?status=open");
-    const alerts = Array.isArray(result.alerts) ? result.alerts : [];
-    const severity = (name) => alerts.filter((item) => field(item, "severity", "Severity") === name).length;
-    container.classList.remove("loading");
-    container.setAttribute("aria-busy", "false");
-    if (!alerts.length) {
-      container.replaceChildren(summaryItem("状态", "目前没有开放告警"));
-      return;
-    }
-    container.replaceChildren(
-      summaryItem("开放总数", formatInteger(alerts.length)),
-      summaryItem("严重", formatInteger(severity("critical"))),
-      summaryItem("警告", formatInteger(severity("warning"))),
-      summaryItem("信息", formatInteger(severity("info"))),
-    );
-  } catch (error) {
-    container.classList.remove("loading");
-    container.setAttribute("aria-busy", "false");
-    container.replaceChildren(emptyState(`告警加载失败：${friendlyError(error)}`));
-  }
-}
-
 function initializeDateFilters() {
   initializeUsageDates();
   const today = new Date();
@@ -17943,6 +17955,12 @@ function bindUserMenu() {
 
 function bindNavigation() {
   bindUserMenu();
+  document.querySelector(".skip-link").addEventListener("click", (event) => {
+    if (!state || byId("dashboard").classList.contains("hidden")) return;
+    // The active management view and its polling lifecycle own the URL hash.
+    event.preventDefault();
+    byId("content").focus();
+  });
   navigationMedia = window.matchMedia("(max-width: 850px)");
   bindNavigationSearch();
   window.addEventListener("beforeunload", (event) => {

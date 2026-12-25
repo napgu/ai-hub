@@ -33,7 +33,7 @@ async function main() {
   try {
     const page = await browser.newPage({viewport: {width: 1440, height: 1080}, locale: "zh-CN", colorScheme: process.env.BROWSER_COLOR_SCHEME || "light"});
     const errors = [], reads = [];
-    let identity = owner, failAGY = false;
+    let identity = owner, failAGY = false, monitorReads = 0;
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("console", (message) => { if (message.type() === "error" && !message.text().includes("503")) errors.push(message.text()); });
     await page.route("**/*", async (route) => {
@@ -55,7 +55,10 @@ async function main() {
       if (url.pathname === "/admin/usage/models") return send({models: [], total: {requests: 0, tokens: 0, charged_usd: "0"}});
       if (url.pathname === "/admin/usage/global") return send({summary: {usage: {tokens: 87654321, requests: 21456, actual_cost_usd: "246.12345", unpriced_tokens: 1200}, pricing_coverage: 0.987, active_users: 12, total_users: 16}});
       if (url.pathname === "/admin/alerts") return send({alerts: [{severity: "warning"}]});
-      if (url.pathname === "/admin/monitoring") return send({sampled_at: new Date().toISOString(), recent: requests, failures: [requests[2]]});
+      if (url.pathname === "/admin/monitoring") {
+        const update = {...requests[2], http_status: 500 + ++monitorReads};
+        return send({sampled_at: new Date().toISOString(), recent: [update, ...requests.filter((row) => row.request_id !== update.request_id)], failures: [update]});
+      }
       if (/^\/admin\/(upstream|antigravity|anthropic)-accounts(?:\/concurrency)?$/.test(url.pathname)) {
         const provider = url.pathname.includes("antigravity") ? "antigravity" : url.pathname.includes("anthropic") ? "anthropic" : "codex";
         if (provider === "antigravity" && failAGY) return send({error: {message: "模拟 Antigravity 暂不可用"}}, 503);
@@ -191,7 +194,30 @@ async function main() {
     await page.locator("#usage-rows .record-details summary").first().click();
     assert.equal(await page.locator("#usage-rows .record-details dd").first().isVisible(), true);
     await noOverflow("320 usage details");
-    await navigate("monitoring"); await page.locator("#monitoring-recent-rows .record-details summary").first().click(); await noOverflow("320 monitoring details");
+    await page.clock.install();
+    await navigate("monitoring");
+    const record = page.locator("#monitoring-recent-rows tr[data-request-id]").first();
+    const toggle = record.locator(".record-details summary");
+    await toggle.click();
+    await noOverflow("320 monitoring details");
+    await page.setViewportSize({width: 390, height: 844});
+    for (let i = 0; i < 2; i++) {
+      const expected = monitorReads + 1;
+      await page.clock.fastForward(5100);
+      await record.getByText("HTTP " + (500 + expected)).waitFor();
+      assert.equal(await record.locator("details").evaluate((details) => details.open), true);
+      assert.equal(await toggle.evaluate((node) => document.activeElement === node), true);
+      assert.equal(await page.locator("#monitoring-failures-rows details[open]").count(), 0);
+    }
+    await page.screenshot({path: path.join(screenshots, "monitor-390.png")});
+    await page.locator(".skip-link").focus();
+    await page.keyboard.press("Enter");
+    assert.equal(page.url(), origin + "/manage#monitoring");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "content");
+    const next = monitorReads + 1;
+    await page.clock.fastForward(5100);
+    await record.getByText("HTTP " + (500 + next)).waitFor();
+    await page.setViewportSize({width: 320, height: 844});
     await navigate("billing"); await page.evaluate(async () => { billingUserID = state.user.id; await loadBillingUsers(); await loadBillingDetail(); });
     await noOverflow("320 billing");
     await page.locator("#billing-ledger-rows .record-details summary").first().click(); await noOverflow("320 ledger details");

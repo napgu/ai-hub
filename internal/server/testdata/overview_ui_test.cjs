@@ -142,6 +142,36 @@ test("overview uses independent self and monthly snapshots despite other-user fi
   assert.equal(ui.node("onboarding").classList.contains("hidden"), true);
 });
 
+test("management overview distinguishes a null or empty alert list from unavailable data", async () => {
+  let result = {alerts: null};
+  const ui = dashboard("owner", (pathname) => {
+    if (!pathname.startsWith("/admin/alerts")) return fixture(pathname);
+    if (result instanceof Error) throw result;
+    return result;
+  });
+  ui.context.location.pathname = "/manage";
+  const panel = ui.node("alert-summary");
+  for (const alerts of [null, []]) {
+    result = {alerts};
+    await ui.run("loadOverview()");
+    assert.match(panel.textContent, /目前没有开放告警/);
+  }
+  for (const invalid of [{}, {alerts: false}, new Error("offline")]) {
+    result = invalid;
+    await ui.run("loadOverview()");
+    assert.match(panel.textContent, /告警加载失败/);
+    assert.doesNotMatch(panel.textContent, /目前没有开放告警/);
+    const retry = panel.children[0].children.find((child) => child.tagName === "button");
+    assert.match(retry.textContent, /重试/);
+    const before = ui.calls.length;
+    result = {alerts: Array.from({length: 200}, () => ({severity: "critical"}))};
+    await retry.listeners.click({currentTarget: retry});
+    assert.equal(ui.calls.length, before + 1);
+    assert.match(panel.textContent, /至少 200/);
+    assert.equal(panel.attributes["aria-busy"], "false");
+  }
+});
+
 test("member overview requests only their billing and usage", async () => {
   const ui = dashboard("member");
   await ui.run("loadOverview()");
