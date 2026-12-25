@@ -109,6 +109,45 @@ async function dashboard(browser, viewport, user, hash, handler) {
   return {page, errors};
 }
 
+async function mobileSales(browser, user) {
+  const records = sales(false);
+  Object.assign(records.sales[0], {buyer_refund_usd: "2", seller_refund_usd: "1.8", actual_net_usd: "3.6", refunded_period_count: 1});
+  Object.assign(records.summary, {buyer_refund_usd: "2", seller_refund_usd: "1.8", actual_net_usd: "9"});
+  const {page, errors} = await dashboard(browser, {width: 390, height: 844}, user, "my-plans", (_, url) => {
+    if (url.pathname === "/admin/me/plans") return myPlans;
+    if (url.pathname === "/admin/me/sales") return records;
+    if (url.pathname === "/admin/me/sold-subscriptions") return sold(false);
+  });
+  const panel = page.locator('[aria-labelledby="my-sales-title"]');
+  const body = panel.locator("#my-sales-body");
+  await body.getByText("买家 #2", {exact: true}).waitFor({state: "attached"});
+  await panel.screenshot({path: path.join(output, "seller-sales-mobile.png")});
+  const summary = body.locator("summary").first();
+  assert.equal(await body.locator("summary").count(), 2);
+  assert.match(await summary.textContent(), /Alice 的 Claude 周卡.*实收.*3\.60/);
+  assert.doesNotMatch(await body.innerText(), /抽成|退款|买家/);
+  await summary.press("Enter");
+  assert.match(await body.innerText(), /买家 #2.*抽成.*10%.*退款.*2\.00.*卖家扣回.*1\.80/s);
+  await panel.screenshot({path: path.join(output, "seller-sales-expanded.png")});
+  await summary.press("Space");
+  assert.doesNotMatch(await body.innerText(), /抽成|退款|买家/);
+  await page.emulateMedia({colorScheme: "dark", reducedMotion: "reduce"});
+  for (const width of [320, 850, 851, 1440, 390]) {
+    await page.setViewportSize({width, height: 860});
+    if (width <= 850) {
+      await summary.waitFor();
+      await summary.click();
+      assert.ok(await panel.locator(".table-wrap").evaluate(node => node.scrollWidth <= node.clientWidth));
+      await summary.click();
+    } else {
+      await body.locator("tr:first-child td:nth-child(9)").waitFor();
+      assert.equal(await body.locator("tr:first-child td").count(), 9);
+    }
+  }
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
 async function sellerRecovery(page, name) {
   const plan = page.locator(".billing-plan-card", {hasText: "Alice 的 Claude 周卡"});
   const pending = page.locator("#seller-plan-pending");
@@ -233,6 +272,7 @@ async function sellerRecovery(page, name) {
     }
 
     const alice = {id: "alice-id", role: "member", username: "alice", display_name: "Alice"};
+    await mobileSales(browser, alice);
     for (const [name, viewport] of [["desktop", {width: 1440, height: 1080}], ["mobile", {width: 390, height: 844}]]) {
       const {page, errors} = await dashboard(browser, viewport, alice, "my-plans", (request, url) => {
         if (url.pathname === "/admin/me/plans") return myPlans;
@@ -243,6 +283,7 @@ async function sellerRecovery(page, name) {
         return undefined;
       });
       await page.locator(".billing-plan-card", {hasText: "驳回原因"}).waitFor();
+      assert.match(await page.locator('[data-section="my-plans"] .callout').innerText(), /受信任.*自动通过/);
       await page.locator("#my-sales-body", {hasText: "买家 #2"}).waitFor();
       await page.locator(".billing-plan-card", {hasText: "Alice 的 Claude 周卡"}).getByRole("button", {name: "查看用量"}).click();
       await page.locator("#my-plan-usage-body", {hasText: "Claude Max 主号"}).waitFor();

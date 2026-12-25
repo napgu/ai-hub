@@ -1096,6 +1096,21 @@ code {
   color: var(--info);
 }
 
+#guide-verify { border-inline-start: 3px solid var(--accent); }
+#guide-check-help { margin: .5rem 0 1rem; color: var(--muted); font-size: .93rem; }
+.guide-check-controls { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
+.guide-check-controls label { flex: 1 1 18rem; max-width: 26rem; min-width: 0; }
+.guide-check-controls select { width: 100%; text-overflow: ellipsis; }
+.guide-check-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1rem; }
+#guide-check-result:not(:empty) { margin-top: .8rem; overflow-wrap: anywhere; font-weight: 550; }
+#guide-check-result[data-kind="success"] { color: var(--success); }
+#guide-check-result[data-kind="failure"] { color: var(--danger); }
+#guide-check-details { margin-top: .8rem; }
+@media (max-width: 520px) {
+  .guide-check-controls > * { width: 100%; }
+  #guide-check-details { margin-top: .2rem; }
+}
+
 .guide-heading {
   margin-bottom: 1rem;
 }
@@ -2025,9 +2040,17 @@ code {
   margin-bottom: 1rem;
 }
 
+.billing-user-operations,
 .billing-owner-tools {
   margin-bottom: 1rem;
 }
+
+#billing-global-settings {
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+#billing-global-title { margin: 0 0 .8rem; }
 
 .billing-batch-panel {
   margin-bottom: 1rem;
@@ -2232,7 +2255,12 @@ code {
   justify-content: flex-start;
 }
 
-.billing-admin-grid,
+.billing-admin-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
 .billing-subscription-forms,
 .subscription-list {
   display: grid;
@@ -2555,8 +2583,7 @@ code {
   gap: .8rem;
 }
 
-.billing-form p,
-.billing-subscription-admin .panel-heading p {
+.billing-form p {
   margin: .25rem 0 0;
 }
 
@@ -2565,7 +2592,18 @@ code {
 }
 
 .billing-subscription-admin {
-  margin-top: 1rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: .75rem;
+  margin-bottom: 1rem;
+}
+
+.billing-subscription-admin p {
+  font-size: .9rem;
+  color: var(--muted);
+  margin: 0;
 }
 
 .billing-subscription-form .actions {
@@ -2580,6 +2618,28 @@ code {
 #billing-owner-scope {
   flex-wrap: wrap;
   align-items: flex-start;
+}
+
+.billing-user-target {
+  display: grid;
+  min-width: 0;
+  gap: .5rem;
+}
+
+.billing-jumps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .45rem;
+}
+
+.billing-jumps button { padding-inline: .7rem; }
+#billing-global-title:focus-visible,
+#billing-period-title:focus-visible,
+#billing-ledger-title:focus-visible { outline: 2px solid var(--accent); outline-offset: .25rem; }
+
+@media (max-width: 850px) {
+  .billing-user-target { width: 100%; }
+  .billing-jumps button { padding-inline: .25rem; }
 }
 
 .user-search {
@@ -2680,6 +2740,28 @@ code {
   flex-wrap: wrap;
   justify-content: flex-end;
 }
+
+.monitoring-toolbar .muted {
+  flex-basis: 100%;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-size: .85rem;
+}
+
+.monitoring-window .usage-request-id .text-button {
+  padding: 0;
+  min-height: 1.75rem;
+  font-size: .8rem;
+  white-space: normal;
+}
+
+.monitoring-window .usage-request-id :is(code, span) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: .78rem;
+}
+
+.monitoring-window .usage-request-id span:empty { display: none; }
 
 .monitoring-grid {
   display: grid;
@@ -3616,7 +3698,7 @@ dialog form {
   .model-identification-selectors, .model-identification-result dl { grid-template-columns: minmax(0, 1fr); }
 }
 
-.overview-scope, .overview-complete, .overview-provider-heading { display: flex; align-items: center; justify-content: space-between; gap: .8rem; }
+.overview-scope, .overview-provider-heading { display: flex; align-items: center; justify-content: space-between; gap: .8rem; }
 .overview-scope { margin-bottom: .75rem; }
 .overview-scope p { margin: 0; font-weight: 650; }
 .overview-personal-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -3720,8 +3802,6 @@ button.money-summary:is(:hover, :focus-visible) { color: var(--accent-text); tex
 .overview-snapshot-error { color: var(--danger); }
 .overview-onboarding { margin-top: 1rem; }
 #overview-onboarding { margin-bottom: 1.25rem; }
-.overview-onboarding.is-complete { padding-block: .9rem; }
-.overview-complete > span { color: var(--accent-text); font-weight: 650; }
 .overview-resources { margin-top: 1rem; color: var(--muted); }
 .overview-resources > summary { cursor: pointer; padding: .7rem 0; }
 .overview-resources .summary-list { margin-bottom: .65rem; }
@@ -3737,9 +3817,6 @@ button.money-summary:is(:hover, :focus-visible) { color: var(--accent-text); tex
   .overview-request-row > button { grid-column: 2; grid-row: 1 / 4; }
   .overview-personal-metrics article { padding: .85rem; }
   .overview-personal-metrics .text-button { text-align: left; }
-}
-@media (max-width: 360px) {
-  .overview-complete { flex-wrap: wrap; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3978,7 +4055,6 @@ button.money-summary:is(:hover, :focus-visible) { color: var(--accent-text); tex
 
 .subscription-period-details summary,
 .billing-operation > summary,
-.billing-subscription-admin > summary,
 .billing-batch-panel > summary {
   cursor: pointer;
   min-height: 2rem;
@@ -3988,8 +4064,7 @@ button.money-summary:is(:hover, :focus-visible) { color: var(--accent-text); tex
 }
 
 .subscription-period-details[open] small { margin-top: .65rem; }
-.billing-batch-panel[open] > .panel-heading,
-.billing-subscription-admin[open] > .panel-heading { margin-top: 1rem; }
+.billing-batch-panel[open] > .panel-heading { margin-top: 1rem; }
 
 .billing-operation {
   min-width: 0;
@@ -4025,7 +4100,6 @@ button.money-summary:is(:hover, :focus-visible) { color: var(--accent-text); tex
 [data-cash-pending="true"] > label { display: none; }
 [data-billing-cash-form] > .form-message { overflow-wrap: anywhere; }
 
-.billing-subscription-admin .panel-heading { margin-bottom: .8rem; }
 .billing-ledger-panel td { overflow-wrap: anywhere; }
 
 @media (max-width: 850px) {
@@ -4102,7 +4176,6 @@ button.money-summary:is(:hover, :focus-visible) { color: var(--accent-text); tex
 
 /* The same browser handoff entry and dialog serve overview and setup guidance. */
 .browser-handoff-entry { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .65rem; }
-.browser-handoff-entry .muted { font-size: .8rem; }
 #browser-handoff-dialog { width: min(36rem, calc(100vw - 2rem)); }
 #browser-handoff-dialog .muted { margin: 0; font-size: .875rem; overflow-wrap: anywhere; }
 #browser-handoff-dialog select { max-width: 100%; }
@@ -5125,7 +5198,6 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 .overview-global-summary .summary-item > span { font-size: .8rem; font-weight: 550; }
 .overview-global-summary .summary-item > strong { font-size: 1.15rem; font-weight: 650; }
 .overview-provider-heading > :first-child { color: var(--text); font-weight: 600; }
-.overview-onboarding.is-complete { border-style: dashed; box-shadow: none; background: transparent; }
 .overview-resources > summary { width: fit-content; }
 
 /* Upstream accounts: fixed summary columns keep every card aligned. */
@@ -5191,7 +5263,7 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 .billing-source-control > button { justify-self: end; }
 .billing-operation { border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--shadow-sm); }
 .billing-operation[open] { background: var(--surface-soft); }
-.billing-batch-panel > summary, .billing-subscription-admin > summary { font-size: 1rem; }
+.billing-batch-panel > summary { font-size: 1rem; }
 .billing-ledger-panel .table-wrap, .model-access-table-wrap, .monitoring-window .table-wrap { border-radius: var(--radius-md); }
 
 /* Model prices: each tier keeps its four prices in a 2 × 2 grid on phones. */
@@ -5348,10 +5420,74 @@ button.share-bar-key:hover, .share-bar-key[aria-pressed="true"] { background: va
 .usage-model-share { min-width: 7rem; }
 .usage-model-share span { display: block; }
 .usage-model-share progress { display: block; margin-top: .3rem; }
-/* The column picker changes presentation only. Its inputs have no form names. */
-#usage-filter .usage-actions { grid-column: 1 / -1; flex-wrap: wrap; }
+/* The active scope is shared by the two views. In a narrow viewport only
+   editing moves to the drawer; the submitted conditions stay on the page. */
+#usage-filter { margin-bottom: 1rem; }
+.usage-switch, .usage-list-actions, #usage-applied, .usage-views {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .55rem;
+}
+.usage-switch { justify-content: space-between; margin-bottom: .8rem; }
+.usage-views { padding: .2rem; border-radius: var(--radius-md); background: var(--surface-soft); border: 1px solid var(--line); gap: .2rem; }
+.usage-views button {
+  box-shadow: none; background: transparent; border: 1px solid transparent;
+  color: var(--muted); font-weight: 600; padding: .45rem 1.1rem;
+}
+.usage-views button:is(:hover, [aria-pressed=true]) { background: var(--surface); color: var(--accent-text); border-color: var(--line-strong); }
+.usage-views button[aria-pressed=true] { box-shadow: var(--shadow-sm); }
+#usage-filter-open, #usage-metrics-toggle { display: none; }
+#usage-filter-fields { margin-bottom: .65rem; }
+#usage-filter .usage-actions { justify-content: flex-end; grid-column: -3 / -1; }
 #usage-filter .usage-actions > * { flex: none; }
-#usage-filter .usage-filter-hints { grid-column: 1 / -1; }
+#usage-applied { gap: .35rem; margin-block: .4rem; }
+.usage-window { color: var(--muted); font-size: .84rem; margin-inline-end: .4rem; font-variant-numeric: tabular-nums; }
+button.usage-chip {
+  color: var(--accent-text); font-size: .82rem; background: var(--selected);
+  padding: .25rem .55rem; border: 1px solid var(--line); min-height: 2rem;
+  max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; box-shadow: none;
+}
+button.usage-chip:hover { border-color: var(--accent-text); background: var(--hover); color: var(--text); }
+button.usage-model-name { padding: .25rem 0; white-space: normal; text-align: start; max-width: 100%; }
+button.usage-model-name code { color: var(--accent-text); text-decoration: underline; text-underline-offset: .22em; }
+#usage-export-limit { font-size: .8rem; color: var(--muted); margin: .3rem 0 .6rem; }
+.usage-list-actions { margin-top: .6rem; }
+.usage-target { outline: 2px solid var(--accent-text); outline-offset: -2px; background: var(--selected); }
+#usage-drawer .dialog-heading { display: flex; justify-content: space-between; align-items: center; }
+#usage-drawer .dialog-heading h3 { margin: 0; }
+@media (max-width: 850px) {
+  #usage-filter > #usage-filter-fields { display: none; }
+  #usage-filter-open, #usage-metrics-toggle { display: inline-flex; }
+  .usage-views button, #usage-filter-open { padding-inline: clamp(.45rem, 2.6vw, 1rem); }
+  .usage-switch { gap: .25rem; }
+  #usage-drawer {
+    margin: auto 0 0 auto; padding: .85rem 1rem 0; width: min(100vw, 28rem);
+    max-width: 100%; max-height: 94dvh; border-radius: 1rem 1rem 0 0; overscroll-behavior: contain;
+  }
+  #usage-drawer .filters {
+    border: 0; padding: 0; margin: .55rem 0 0; background: transparent;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #usage-drawer label { min-width: 0; }
+  #usage-drawer label:has(:is(#usage-range, #usage-model-picker)), #usage-drawer .usage-actions { grid-column: 1 / -1; }
+  #usage-drawer .usage-actions { position: sticky; bottom: 0; padding-block: .75rem max(.85rem, env(safe-area-inset-bottom)); background: var(--surface); }
+  #usage-drawer .usage-actions > * { flex: 1; }
+  #usage-details:has(#usage-metrics-toggle[aria-expanded=false]) :is(#personal-usage-metrics article:not(:first-child, :nth-child(4)), #usage-funding) { display: none; }
+  #personal-usage-metrics { margin: 0; gap: .45rem; }
+  #personal-usage-metrics article { padding: .55rem .7rem; }
+  #usage-metrics-toggle { font-size: .84rem; }
+  .usage-record-table caption { padding: .65rem; font-size: .8rem; }
+  #usage-filter { margin-bottom: .7rem; }
+  #usage-filter .usage-list-actions { flex-wrap: nowrap; gap: .35rem; }
+  #usage-filter .usage-list-actions :is(#usage-columns-toggle,#csv-link) { padding-inline: .55rem; font-size: .84rem; }
+  .usage-views button, button.usage-chip, button.usage-model-name { min-height: 44px; }
+  #usage-filter #usage-columns-panel { left: auto; right: -3rem; }
+}
+@media (max-width: 375px) {
+  #usage-drawer .usage-date { grid-column: 1 / -1; }
+}
+/* The column picker changes presentation only. Its inputs have no form names. */
 .usage-column-picker { position: relative; margin-left: auto; }
 #usage-columns-toggle { width: 100%; }
 #usage-columns-toggle[aria-expanded=true] { background: var(--selected); border-color: var(--accent-text); color: var(--accent-text); }
@@ -5409,9 +5545,7 @@ button.share-bar-key:hover, .share-bar-key[aria-pressed="true"] { background: va
 .usage-performance .usage-tps { color: var(--text); }
 .usage-rate-detail { font-size: .79rem; color: var(--accent-text); margin-top: .2rem; }
 .usage-rate-detail small { max-width: 15rem; white-space: normal; }
-@media (min-width: 1051px), (min-width: 621px) and (max-width: 850px) {
-  #usage-filter > label:has(#usage-model-picker) { grid-column: span 2; }
-}
+
 @media (max-width: 850px) {
   #usage-column-options label { min-height: 44px; }
   #usage-details .table-wrap { padding: .35rem; }
@@ -5431,19 +5565,10 @@ button.share-bar-key:hover, .share-bar-key[aria-pressed="true"] { background: va
   .usage-record-table .record-details dl { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); }
   .usage-record-table :is(.usage-token-details, .usage-cost-details, .usage-rate-detail) summary { min-height: 2.3rem; }
 }
-@media (max-width: 620px) {
-  #usage-filter .usage-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .usage-actions button[type=submit] { grid-column: 1 / -1; }
-  .usage-column-picker { margin: 0; }
-  #usage-columns-panel { left: 0; right: auto; }
-}
-.usage-details-toggle { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin: 0 0 1rem; }
-.usage-details-toggle small { color: var(--muted); font-size: .8rem; }
-.usage-filter-hints { display: grid; grid-column: 2 / -1; gap: .15rem; align-self: center; }
-.usage-filter-hints small, .usage-missing p { color: var(--muted); }
+.usage-missing p { color: var(--muted); }
 #usage-filter-status { color: var(--warning); font-size: .88rem; }
 #usage-filter-status:empty { display: none; }
-.usage-missing { margin-bottom: .8rem; font-size: .88rem; }
+.usage-missing { margin: .8rem 0; font-size: .88rem; }
 #personal-scope:not(.hidden) ~ .usage-details .usage-missing { display: none; }
 .usage-help summary, .usage-missing summary { color: var(--accent-text); cursor: pointer; width: fit-content; }
 .usage-failure { min-width: 9rem; max-width: 15rem; margin-top: .3rem; white-space: normal; overflow-wrap: anywhere; }
@@ -5455,7 +5580,6 @@ button.share-bar-key:hover, .share-bar-key[aria-pressed="true"] { background: va
 .usage-mobile-http { display: none; }
 .overview-request-row .usage-failure { grid-column: 1 / -1; max-width: none; display: flex; flex-wrap: wrap; gap: .4rem 1rem; margin-top: 0; font-size: .88rem; }
 @media (max-width: 850px) {
-  .usage-filter-hints { grid-column: 1 / -1; }
   .usage-help summary, .usage-missing summary, .usage-help a { display: inline-flex; align-items: center; min-height: 44px; }
   .usage-failed-row .usage-outcome { grid-column: 1 / -1; grid-row: 2; border-top: none; padding-top: 0; }
   .usage-failed-row td[data-label="模型"] { grid-column: 2 / 4; }
@@ -5983,6 +6107,41 @@ details.collapsible[open] > summary::before,
 }
 @media (max-width: 850px) {
   .promotion-banner .promotion-banner-close { width: 2.75rem; min-height: 2.75rem; margin: -.45rem -.2rem -.45rem 0; }
+}
+
+/* Seller receipts use the same proceeds and refund amounts as the table. */
+.seller-sale {
+  border-top: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.seller-sale > summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(44%) 1rem;
+  align-items: center;
+  gap: .25rem .55rem;
+  padding: .85rem .2rem;
+  cursor: pointer;
+  outline-offset: -3px;
+}
+.seller-sale > summary::before { grid-column: 3; grid-row: 1 / 3; justify-self: center; }
+.seller-sale time { grid-column: 1 / 3; color: var(--muted); font-size: .82rem; }
+.seller-proceeds { text-align: right; color: var(--accent-text); font-weight: 650; }
+.seller-sale dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: .55rem 1rem;
+  padding: .85rem;
+  margin: 0 0 .8rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface-soft);
+  font-size: .9rem;
+}
+.seller-sale dt { color: var(--muted); }
+.seller-sale dd { text-align: right; margin: 0; }
+.seller-sale small { display: block; }
+@media (prefers-reduced-motion: reduce) {
+  .seller-sale > summary::before { transition: none; }
 }
 
 /* Seller: sold subscriptions, as the buyer sees them, plus their usage. */

@@ -33,9 +33,9 @@ async function main() {
     page.setDefaultTimeout(15000);
     const errors = [];
     page.on("pageerror", e => errors.push(e.message));
-    page.on("console", e => { if (e.type() === "error") errors.push(e.text()); });
+    page.on("console", e => { if (e.type() === "error" && !(rejectPurchase && e.text().includes("409"))) errors.push(e.text()); });
     let offers = [...plans].reverse();
-    let user = member, officialDiscount;
+    let user = member, officialDiscount, rejectPurchase;
     const calls = [], purchases = [], subscriptions = [];
     await page.route("**/*", route => {
       const request = route.request(), url = new URL(request.url());
@@ -43,6 +43,7 @@ async function main() {
       assert.equal(url.origin, origin);
       const send = json => route.fulfill({json});
       if (file === "/admin/billing/me/purchases" && request.method() === "POST") {
+        if (rejectPurchase) return rejectPurchase(request, route);
         purchases.push(request.postDataJSON());
         const plan = plans[1];
         const subscription = {id: "owned", enabled: true, name: plan.name, plan, quota_usd: "100", remaining_usd: "100",
@@ -113,6 +114,42 @@ async function main() {
     assert.match(await page.locator(".offer-facts").textContent(), /每期可用额度US\$100\.00/);
     assert.doesNotMatch(await page.locator("#billing-plans").textContent(), /人民币|¥|实付占额度|额度比实付多|每期额度 Guga/);
     await capture(page, "gallery", true);
+    const toggle = page.locator("#offer-compare-toggle");
+    const comparison = page.locator(".offer-compare");
+    const choose = comparison.locator("select");
+    const selectedIDs = () => choose.evaluateAll(inputs => inputs.map(input => input.value));
+    await toggle.press("Enter");
+    await comparison.waitFor();
+    assert.ok(await toggle.evaluate(button => document.activeElement === button));
+    assert.deepEqual(await selectedIDs(), ["plan-0", "plan-1", "plan-2"]);
+    assert.match(await comparison.textContent(), /钱包实付.*24\.00.*API 额度.*US\$100\.00.*28 天.*GPT 全系.*GPT 1\.0×/s);
+    assert.match(await comparison.textContent(), /比参考价省.*7:1.*97%.*比余额直付省.*1:1.*76%/s);
+    await capture(page, "comparison-desktop", true);
+    await choose.first().focus();
+    await choose.first().selectOption("plan-4");
+    assert.deepEqual(await selectedIDs(), ["plan-4", "plan-1", "plan-2"]);
+    assert.ok(await choose.first().evaluate(select => document.activeElement === select));
+    await choose.first().selectOption("plan-1");
+    assert.deepEqual(await selectedIDs(), ["plan-1", "plan-4", "plan-2"]);
+    await page.emulateMedia({colorScheme: "dark", reducedMotion: "reduce"});
+    for (const width of [851, 850, 390, 320, 1440]) {
+      await page.setViewportSize({width, height: 844});
+      await page.waitForFunction(n => document.querySelectorAll(".offer-compare select").length === n, width > 850 ? 3 : 2);
+      await noOverflow();
+      assert.ok(await comparison.evaluate(el => el.scrollWidth <= el.clientWidth));
+      if (width === 390) await capture(page, "comparison-mobile", true);
+    }
+    await page.emulateMedia({colorScheme: "light", reducedMotion: "no-preference"});
+    await page.setViewportSize({width: 1440, height: 980});
+    await comparison.locator('[data-billing-buy="plan-1"]').click();
+    await page.locator("#billing-purchase-dialog").waitFor();
+    assert.match(await page.locator("#billing-purchase-plan").innerText(), /碧川标准/);
+    assert.equal(await page.locator('#billing-purchase-form [name="confirmed"]').isChecked(), false);
+    await page.keyboard.press("Escape");
+    assert.equal(purchases.length, 0);
+    await toggle.click();
+    assert.equal(await selected(), plans[1].name);
+
     await deck.press("ArrowRight");
     assert.equal(await selected(), plans[2].name);
     await deck.press("End");
@@ -153,6 +190,15 @@ async function main() {
     await page.waitForFunction(() => !billingPlansLoading);
     await page.locator('[data-catalog-tab="regular"]').click();
     assert.equal(await page.locator(".billing-plan-card").count(), 1);
+    await page.locator("#plan-filter-drawer > summary").click();
+    await page.locator("#plan-filter-family-claude").check();
+    assert.equal(await page.locator(".billing-plan-card").count(), 0);
+    await page.locator('[data-catalog-tab="official"]').click();
+    await toggle.click();
+    assert.equal(await choose.count(), 3);
+    await page.locator('[data-catalog-tab="regular"]').click();
+    assert.equal(await page.locator("#plan-filter-family-claude").isChecked(), true);
+    assert.equal(await page.locator(".billing-plan-card").count(), 0);
     await page.locator('[data-catalog-tab="official"]').click();
     assert.equal(await selected(), plans[1].name);
     await go();
@@ -226,6 +272,44 @@ async function main() {
     assert.match(await page.locator(".offer-sheet").textContent(), /达到 Guga\u00a020\.00 时，每 Guga\u00a01\.00 提供 US\$2\.00 额度/);
     assert.equal(await page.locator(".offer-price del, .offer-saving").count(), 0);
     await noOverflow();
+    // At the smallest width, custom amounts and large exact values still fit.
+    offers.push({...plans[0], price_usd: "123456789123456.123456789012", allowance_usd: "12345678912345.000000000001"},
+      {...plans[2], purchase_limit: 1, purchases_remaining: 0});
+    await go();
+    await toggle.click();
+    assert.equal(await choose.first().locator("option").count(), 2);
+    assert.match(await comparison.textContent(), /自选金额/);
+    assert.doesNotMatch(await comparison.textContent(), /%|云梦进阶/);
+    assert.match(await comparison.textContent(), /12,345,678,912,345\.000000000001/);
+    await noOverflow();
+    offers = [plans[0], {...plans[1], purchase_limit: 5, purchases_remaining: 3}];
+    await go();
+    await toggle.click();
+    assert.match(await comparison.textContent(), /19\.20.*限购 5 份.*剩余 3 份/s);
+    await comparison.locator('[data-billing-buy="plan-1"]').click();
+    await page.locator('#billing-purchase-form [name="confirmed"]').check();
+    let attempts = 0;
+    rejectPurchase = (request, route) => {
+      attempts++;
+      const body = request.postDataJSON();
+      assert.deepEqual([body.plan_id, body.plan_version, body.discount_ratio], ["plan-1", 1, "0.8"]);
+      offers[1] = {...plans[1], price_usd: "30", version: 2};
+      return route.fulfill({status: 409, json: {error: {code: "billing_plan_changed", message: "套餐已变化"}}});
+    };
+    await page.locator("#billing-purchase-submit").click();
+    await page.locator("#billing-plan-message", {hasText: "重新选择并确认"}).waitFor();
+    assert.equal(attempts, 1);
+    rejectPurchase = null;
+    await comparison.locator('[data-billing-buy="plan-1"]').click();
+    assert.equal(await page.locator('#billing-purchase-form [name="confirmed"]').isChecked(), false);
+    assert.match(await page.locator(".billing-purchase-quote").textContent(), /24\.00/);
+    await page.keyboard.press("Escape");
+    offers[1] = {...plans[1], purchase_limit: 1, purchases_remaining: 0};
+    await page.locator("#billing-plans-refresh").click();
+    await deck.waitFor();
+    assert.equal(await toggle.isVisible(), false);
+    assert.equal(await page.locator('[data-billing-buy="plan-1"]').count(), 0);
+    assert.equal(purchases.length, 1);
     officialDiscount = undefined;
     await page.setViewportSize({width: 1440, height: 940});
     await page.emulateMedia({colorScheme: "light", reducedMotion: "reduce"});

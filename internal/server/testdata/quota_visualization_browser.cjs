@@ -325,10 +325,10 @@ async function main() {
     await page.setViewportSize({width: 1440, height: 1000});
     await page.locator("#usage-details-toggle").click();
     await page.locator("#usage-rows tr").nth(3).waitFor();
-    assert.equal(await page.locator("#usage-details-toggle").textContent(), "收起请求明细");
+    assert.equal(await page.locator("#usage-details-toggle").getAttribute("aria-pressed"), "true");
     assert.equal(reads.slice(usageStart).filter((value) => value === "/admin/usage").length, 1);
     await capture('[data-section="usage"]', "usage-details-expanded-desktop.png");
-    await page.locator("#usage-details-toggle").click();
+    await page.locator("#usage-models-toggle").click();
     assert.equal(await page.locator("#usage-details").isVisible(), false);
 
     await open("usage", owner, "await loadGlobalUsage(globalQueryFromForm());");

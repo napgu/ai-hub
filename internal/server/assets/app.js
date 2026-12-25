@@ -130,15 +130,16 @@ let overviewBillingSequence = 0;
 let noticeTimer = 0;
 let secretAfterClose = null;
 let secretDismissible = false;
+let secretSetupKeyID = "";
 let personalRequestSequence = 0;
 let appliedUsage = null;
 let usagePending = false;
 let usageExporting = false;
-let usageModelsSequence = 0;
-// The request list stays collapsed until asked for; it loads on first expand
-// and again whenever its scope changed while it was hidden.
+// The two panels share a committed scope and time window. Load only the
+// requested view, and invalidate the other when a new query succeeds.
 let usageDetailsOpen = false;
 let usageDetailsStale = true;
+let usageModelsStale = true;
 let globalRequestSequence = 0;
 let checkingSession = false;
 let loggingOut = false;
@@ -156,6 +157,9 @@ let billingUsers = [];
 let billingSettings = null;
 let billingPlans = [];
 let planCatalog = "";
+// Only current-session IDs survive a comparison redraw. Always read the
+// latest prices, channel, stock and version from the current catalog.
+let comparedOfferIDs = null;
 let billingPlansLoading = false;
 let billingPlansSequence = 0;
 let billingPlanOrderBusy = false;
@@ -324,6 +328,7 @@ let informationLoaded = false;
 let monitoringTimer = 0;
 let monitoringRequestSequence = 0;
 let monitoringPolling = false;
+let monitoringPaused = false;
 let monitoringController = null;
 let monitoringSnapshot = null;
 let browserHandoffDraft = null;
@@ -766,11 +771,13 @@ function bindModelCombobox(host, input, onChange) {
   input.addEventListener("input", () => { open(); onChange(input.value.trim()); });
   input.addEventListener("blur", close);
   input.addEventListener("keydown", (event) => {
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       if (!isOpen()) open();
       const step = event.key === "ArrowDown" ? 1 : -1;
-      highlight(options.length ? (active + step + options.length) % options.length : -1);
+      const index = active < 0 && step < 0 ? options.length - 1 : (active + step + options.length) % options.length;
+      highlight(options.length ? index : -1);
     } else if (event.key === "Enter" && isOpen() && active >= 0) {
       event.preventDefault();
       choose(options[active].dataset.value);
@@ -1691,6 +1698,7 @@ function clearSensitiveDOM() {
   resetOpenCodeSetup();
   const dialog = byId("secret-dialog");
   secretAfterClose = null;
+  resetSecretSetup();
   secretDismissible = false;
   byId("secret-value").textContent = "";
   byId("secret-eyebrow").textContent = "ONLY ONCE";
@@ -2419,12 +2427,19 @@ async function sensitiveAction(operation, current = null) {
   }
 }
 
+function resetSecretSetup() {
+  secretSetupKeyID = "";
+  hide("secret-configure");
+  byId("save-secret").classList.remove("secondary");
+}
+
 function showSecret(title, value, description, afterClose = null, dismissible = false) {
   const dialog = byId("secret-dialog");
   if (dialog.open) {
     secretAfterClose = null;
     dialog.close();
   }
+  resetSecretSetup();
   secretDismissible = dismissible;
   byId("secret-eyebrow").textContent = dismissible ? "REVEAL" : "ONLY ONCE";
   byId("secret-title").textContent = title;
@@ -2611,18 +2626,32 @@ function onboardingStatus(requests = overviewSnapshots.usage?.requests) {
   return {step: 1, failedKey, attempted};
 }
 
-function renderOnboarding(requests) {
+function recentFailure(requests) {
+  return Array.isArray(requests) && requests.find(request => {
+    const user = field(request, "user_id", "UserID");
+    return (!user || user === state.user.id) && (field(request, "state", "State") === "failed" ||
+      field(request, "http_status", "HTTPStatus") >= 400 || field(request, "error_code", "ErrorCode"));
+  });
+}
+
+function renderOnboarding(requests = overviewSnapshots.usage?.requests) {
   const {step, failedKey, attempted} = onboardingStatus(requests);
   const steps = [
     {title: "创建 API Key", headline: "创建 API Key", hint: "按需设置有效期与项目。创建后，将 Key 复制到要使用的客户端。", action: "创建 API Key"},
     {title: "配置客户端并成功调用", headline: failedKey ? "检查调用失败的原因" : "发出第一条消息",
       hint: failedKey ? "最近的调用未成功，请查看错误详情。" :
-        attempted ? "已尝试接入，尚未检测到成功调用。" : "按下方指南配置客户端，发送消息后刷新概览。",
+        attempted ? "已尝试接入，尚未检测到成功调用。" : "按下方指南配置客户端，发送消息后在指南中检查调用结果。",
       action: failedKey ? "查看调用记录" : "查看配置步骤"},
   ];
   const complete = step === steps.length;
-  byId("overview-headline").textContent = complete ? "灵感汇流，从这里开始。" : steps[step].headline;
-  byId("overview-hint").textContent = complete ? "你的模型、凭证与用量，都在这一处。" : steps[step].hint;
+  const failure = complete && recentFailure(requests);
+  const shortcut = byId("overview-failure");
+  shortcut.classList.toggle("hidden", !failure);
+  const http = field(failure, "http_status", "HTTPStatus");
+  shortcut.textContent = "查看最近失败的请求" + (http >= 400 ? ` · HTTP ${http}` : "") + " →";
+  byId("overview-welcome").classList.toggle("is-connected", complete);
+  byId("overview-headline").textContent = complete ? "" : steps[step].headline;
+  byId("overview-hint").textContent = complete ? "" : steps[step].hint;
   const start = byId("overview-start");
   start.textContent = complete ? "查看使用指导" : steps[step].action;
   start.dataset.failedKey = failedKey || "";
@@ -2672,6 +2701,9 @@ function resetOverview() {
   dashboardEntry = 0;
   dashboardScroll.clear();
   overviewSnapshots = {};
+  hide("overview-failure");
+  endGuideVisit();
+  preferredGuideKey = "";
   for (const id of ["overview-cash", "metric-requests", "metric-tokens", "metric-errors", "metric-original", "metric-charged",
     "metric-global-tokens", "metric-global-original", "metric-global-charged"]) {
     byId(id).textContent = "—";
@@ -2748,7 +2780,8 @@ function renderOverviewUsage(result) {
   byId("metric-requests").textContent = summary.requests == null ? "数据不可用" : formatInteger(summary.requests);
   byId("metric-tokens").textContent = summary.tokens == null ? "—" : formatInteger(summary.tokens);
   byId("metric-errors").textContent = summary.error_rate == null ? "数据不可用" : formatPercent(summary.error_rate);
-  const requests = Array.isArray(result.requests) ? result.requests.slice(0, 5) : [];
+  const recent = Array.isArray(result.requests) ? result.requests : [];
+  const requests = recent.slice(0, 5);
   const rows = requests.map((request) => {
     const requestState = field(request, "state", "State") || "unknown";
     const model = field(request, "model", "Model") || "";
@@ -2781,8 +2814,9 @@ function renderOverviewAccounts(provider, result) {
 }
 
 function renderOverviewAlerts(result) {
-  if (!Array.isArray(result.alerts)) throw new Error("告警快照数据不可用");
-  const alerts = result.alerts;
+  // ListAlerts serializes a nil slice as null. A missing field is still an error.
+  const alerts = result?.alerts === null ? [] : result?.alerts;
+  if (!Array.isArray(alerts)) throw new Error("告警快照数据不可用");
   const severity = (name) => alerts.filter((item) => field(item, "severity", "Severity") === name).length;
   byId("alert-summary").replaceChildren(...(alerts.length ? [
     summaryItem("开放告警", `${alerts.length >= 200 ? "至少 " : ""}${formatInteger(alerts.length)}`),
@@ -2848,29 +2882,49 @@ async function loadOverview() {
         byId(`overview-${provider}-accounts`).replaceChildren(element("strong", {text: name}), element("p", {className: "overview-snapshot-error", text: `加载失败：${friendlyError(error)}`}), element("a", {className: "subtle-link", text: "查看账号", attributes: {href: provider === "codex" ? "#upstream-accounts" : `#${provider}-accounts`}}));
       }));
     }
-    tasks.push(snapshot("alerts", "/admin/alerts?status=open", "alert-summary", renderOverviewAlerts, (error) => {
-      byId("alert-summary").replaceChildren(emptyState(`告警加载失败：${friendlyError(error)}`));
+    const refreshAlerts = () => snapshot("alerts", "/admin/alerts?status=open", "alert-summary", renderOverviewAlerts, (error) => {
+      byId("alert-summary").replaceChildren(emptyState(`告警加载失败：${friendlyError(error)}`, "重试", (event) => {
+        if (!current() || !isManagementOwner()) return;
+        event.currentTarget.disabled = true;
+        return refreshAlerts();
+      }));
       byId("overview-alerts-updated").textContent = "告警数据不可用";
-    }));
+    });
+    tasks.push(refreshAlerts());
   }
   await Promise.allSettled(tasks);
 }
 
-async function openOverviewUsage(model = "", keyID = "") {
+async function openOverviewUsage(model = "", keyID = "", requestID = "") {
   if (!state?.user?.id || loggingOut) return;
+  await openUsageRecords(null, overviewPeriod(), model, keyID, requestID);
+}
+
+async function openUsageRecords(user, period, model, keyID, requestID) {
   location.hash = "usage";
   showUsageTab("personal");
-  setPersonalScope();
+  setPersonalScope(user);
   const form = byId("usage-filter");
-  const period = overviewPeriod();
+  initializeUsageDates("custom");
   form.elements.from.value = period.from;
   form.elements.until.value = period.until;
-  form.elements.model.value = model;
-  form.elements.api_key_id.value = keyID;
+  form.elements.model.value = model || "";
+  form.elements.api_key_id.value = keyID || "";
   form.elements.state.value = "";
   form.elements.status.value = "";
+  clearUsageResults();
   setUsageDetailsOpen(true);
-  await loadPersonalUsage(queryFromForm(form));
+  if (!await loadPersonalUsage(queryFromForm(form)) || !requestID) return;
+  const index = usageView.rows.findIndex(row => field(row, "request_id", "RequestID") === requestID);
+  const match = byId("usage-rows").rows[index];
+  if (!match) {
+    setLocalMessage(form, "当前返回的记录中没有这条请求，请缩小筛选范围后再试。");
+    return;
+  }
+  match.classList.add("usage-target");
+  match.tabIndex = -1;
+  match.focus({preventScroll: true});
+  match.scrollIntoView({block: "center"});
 }
 
 function bindOverview() {
@@ -2880,6 +2934,12 @@ function bindOverview() {
     const failedKey = event.currentTarget.dataset.failedKey;
     if (failedKey) return runButton(event.currentTarget, () => openOverviewUsage("", failedKey), "加载中…");
     location.hash = "guide";
+  });
+  byId("overview-failure").addEventListener("click", event => {
+    const failed = recentFailure(overviewSnapshots.usage?.requests);
+    if (!failed) return;
+    runButton(event.currentTarget, () => openOverviewUsage(field(failed, "model", "Model"),
+      field(failed, "api_key_id", "APIKeyID"), field(failed, "request_id", "RequestID")), "加载中…");
   });
   all("[data-setup-client]").forEach((button) => button.addEventListener("click", () => {
     showGuideProvider(button.dataset.setupClient);
@@ -3074,8 +3134,10 @@ function resetBrowserHandoff() {
 
 function renderBrowserHandoff() {
   const enabled = Boolean(state?.browser_client_enabled && !loggingOut);
-  all("[data-browser-handoff-open]").forEach((button) => { button.disabled = !enabled; });
-  all("[data-browser-handoff-status]").forEach((node) => node.classList.toggle("hidden", enabled));
+  all("[data-browser-handoff-open]").forEach((button) => {
+    button.disabled = !enabled;
+    button.classList.toggle("hidden", !enabled);
+  });
   const draft = browserHandoffDraft;
   if (!draft) return;
   const keys = browserHandoffKeys();
@@ -3376,6 +3438,126 @@ function moveGuideTab(event, selector, key, select) {
   tabs[next].focus();
 }
 
+// One visit covers all client tabs. Responses from an earlier visit, key
+// selection or identity must not update the current result.
+let guideVisit = null;
+let preferredGuideKey = "";
+
+function endGuideVisit() {
+  if (!guideVisit) return;
+  guideVisit = null;
+  byId("guide-check-key").replaceChildren();
+  byId("guide-check-result").textContent = "";
+  hide("guide-check-details");
+}
+
+function beginGuideVisit() {
+  endGuideVisit();
+  guideVisit = {since: Date.now(), keyID: preferredGuideKey, attempt: null, result: null};
+  preferredGuideKey = "";
+}
+
+function setGuideResult(message = "", kind = "") {
+  const status = byId("guide-check-result");
+  status.textContent = message;
+  status.dataset.kind = kind;
+  byId("guide-check-details").classList.toggle("hidden", !guideVisit.result);
+  const button = byId("guide-check");
+  button.disabled = Boolean(guideVisit.attempt) || !byId("guide-check-key").value;
+  button.setAttribute("aria-busy", String(Boolean(guideVisit.attempt)));
+}
+
+function renderGuideKeys() {
+  const keys = usableAPIKeys();
+  const select = byId("guide-check-key");
+  const previous = select.value;
+  if (!guideVisit.keyID && keys.length === 1) guideVisit.keyID = keys[0].id;
+  fillSelect(select, keys.length ? "请选择使用的 API Key" : "暂无可用密钥", keys,
+    key => `${key.name} · ${key.key_prefix}`);
+  select.value = keys.some(key => key.id === guideVisit.keyID) ? guideVisit.keyID : "";
+  select.disabled = !keys.length;
+  byId("guide-check-create").classList.toggle("hidden", Boolean(keys.length));
+  byId("guide-check").classList.toggle("hidden", !keys.length);
+  if (!guideVisit.attempt && !guideVisit.result || previous !== select.value || !keys.length) {
+    guideVisit.attempt = guideVisit.result = null;
+    setGuideResult();
+  }
+}
+
+// Usage is ordered newest first (requested_at, id). Unlike the overview's
+// lifetime milestone, this check only considers the latest qualifying call.
+function guideCallResult(rows, keyID, since) {
+  const row = rows.find(item => {
+    const endpoint = field(item, "endpoint", "Endpoint");
+    return field(item, "api_key_id", "APIKeyID") === keyID &&
+      field(item, "user_id", "UserID") === state.user.id &&
+      Date.parse(field(item, "requested_at", "RequestedAt")) >= since &&
+      Object.hasOwn(usageEndpointPaths, endpoint) && !["models", "messages.count_tokens", "alpha.search"].includes(endpoint);
+  });
+  if (!row) return null;
+  const status = field(row, "state", "State");
+  const http = field(row, "http_status", "HTTPStatus");
+  const failed = ["failed", "cancelled"].includes(status) || http >= 400 || field(row, "error_code", "ErrorCode");
+  const success = ["completed", "degraded"].includes(status) && http >= 200 && http < 300;
+  return {
+    kind: failed ? "failure" : success ? "success" : "pending",
+    model: field(row, "model", "Model") || "", requestID: field(row, "request_id", "RequestID") || "",
+    at: field(row, "requested_at", "RequestedAt"), http, status,
+  };
+}
+
+async function checkGuideCall() {
+  const keyID = byId("guide-check-key").value;
+  if (!guideVisit || guideVisit.attempt || !keyID || guideVisit.keyID !== keyID || isManagePage()) return;
+  if (!usableAPIKeys().some(key => key.id === keyID)) return renderGuideKeys();
+  const identity = modelSelectionIdentityCurrent();
+  const attempt = {};
+  const current = () => identity() && guideVisit?.attempt === attempt;
+  guideVisit.attempt = attempt;
+  guideVisit.result = null;
+  setGuideResult("正在查询本次打开指南后的调用记录…");
+  const query = new URLSearchParams({scope: "self", api_key_id: keyID, from: new Date(guideVisit.since).toISOString()});
+  try {
+    const response = await api(`/admin/usage?${query}`, {}, current);
+    if (!current()) return;
+    if (!Array.isArray(response.requests)) throw new Error("用量记录格式无效");
+    const result = guideCallResult(response.requests, keyID, guideVisit.since);
+    guideVisit.attempt = null;
+    guideVisit.result = result;
+    if (!result) {
+      setGuideResult("尚未查到模型调用。网关可能还未受理请求，请核对所选密钥与客户端地址，稍后再检查。");
+      return;
+    }
+    const outcome = result.kind === "success" ? (result.status === "degraded" ? "接入已完成，本次调用已降级" : "接入已完成") :
+      result.kind === "failure" ? (result.status === "cancelled" ? "调用已取消" : "调用失败") : "尚未确认调用结果，稍后请再检查";
+    const details = [outcome, result.http && `HTTP ${result.http}`, result.model, formatDataTime(result.at)];
+    setGuideResult(details.filter(Boolean).join(" · "), result.kind);
+  } catch (error) {
+    if (!current()) return;
+    guideVisit.attempt = null;
+    setGuideResult("查询失败，请稍后再试。此次检查未发起模型调用。", "failure");
+  }
+}
+
+function bindGuideCheck() {
+  byId("guide-check-jump").addEventListener("click", () => {
+    byId("guide-verify").scrollIntoView({block: "center"});
+    const select = byId("guide-check-key");
+    (select.disabled ? byId("guide-check-create") : select).focus({preventScroll: true});
+  });
+  byId("guide-check-key").addEventListener("change", event => {
+    guideVisit.keyID = event.currentTarget.value;
+    guideVisit.attempt = guideVisit.result = null;
+    setGuideResult();
+  });
+  byId("guide-check").addEventListener("click", checkGuideCall);
+  byId("guide-check-details").addEventListener("click", event => {
+    const result = guideVisit?.result;
+    if (!result) return;
+    runButton(event.currentTarget, () => openOverviewUsage(result.model, guideVisit.keyID, result.requestID), "加载中…");
+  });
+}
+
 function renderGuide() {
   showGuideProvider(guideProvider);
   showGuideOS(guideOS);
@@ -3391,6 +3573,7 @@ function renderGuide() {
 
   if (!state) return;
   const activeProjects = state.projects.filter((item) => item.status === "active").length;
+  if (guideVisit) renderGuideKeys();
   const activeKeys = usableAPIKeys().length;
   const ready = activeKeys > 0;
   const badge = byId("guide-resource-badge");
@@ -3656,6 +3839,12 @@ function renderState(value, {deferPlanLoad = false} = {}) {
     resetUserUpstreamAccess();
     resetModelAccess();
     resetBrowserHandoff();
+    if (byId("secret-dialog")?.open) {
+      byId("secret-value").textContent = "";
+      secretAfterClose = null;
+      resetSecretSetup();
+      byId("secret-dialog").close();
+    }
     closeNavigationDrawer(false);
     resetOverview();
     clearUpstreamAccountUIState();
@@ -3771,6 +3960,7 @@ async function createKey(event) {
     null,
     true,
   );
+  secretSetupKeyID = result.id || "";
   result.api_key = "";
   await refreshAfterMutation();
 }
@@ -4589,20 +4779,46 @@ function usageScopeID() {
   return isManagementOwner() ? byId("usage-filter").elements.user_id.value : "";
 }
 
-function usageFilters(query) {
+function usageFilters(query, previous = null) {
   const params = new URLSearchParams(query);
   const manage = isManagementOwner();
   params.set("scope", manage ? "manage" : "self");
   const userID = usageScopeID();
   params.delete("user_id");
   if (userID) params.set("user_id", userID);
-  const draft = params.toString();
-  // Empty date controls otherwise cause the server's rolling seven-day
-  // defaults to move between the request list and CSV download.
-  const until = Date.now() + 1000;
-  if (!params.has("from")) params.set("from", new Date(until - 7 * 86400000).toISOString());
-  if (!params.has("until")) params.set("until", new Date(until).toISOString());
-  return {userID, manage, draft, suffix: querySuffix(params)};
+  // Keep the draft independent of the clock. Both endpoints and CSV use
+  // the same frozen timestamps, even when a model is selected much later.
+  const draft = new URLSearchParams(params);
+  draft.sort();
+  if (!params.has("from") && !params.has("until")) {
+    const bounds = previous && new URLSearchParams(previous.suffix);
+    const until = Date.now() + 1000;
+    params.set("from", bounds?.get("from") || new Date(until - 86400000).toISOString());
+    params.set("until", bounds?.get("until") || new Date(until).toISOString());
+  }
+  return {userID, manage, draft: draft.toString(), suffix: querySuffix(params)};
+}
+
+function renderAppliedUsage(filters) {
+  const host = byId("usage-applied");
+  host.replaceChildren();
+  if (!filters) return;
+  const query = new URLSearchParams(filters.suffix);
+  const from = query.get("from"), until = query.get("until");
+  const range = new URLSearchParams(filters.draft).has("from")
+    ? periodLabel({from, until}) : `最近 24 小时 · 截至 ${formatDataTime(until)}`;
+  const interval = `${formatDataTime(from)} — ${formatDataTime(until)}`;
+  host.append(element("span", {className: "usage-window", text: range, attributes: {title: interval}}));
+  const names = usageNameMaps();
+  for (const [name, label] of [["api_key_id", "密钥"], ["project_id", "项目"], ["model", "模型"], ["state", "状态"], ["status", "HTTP"]]) {
+    const value = query.get(name);
+    if (!value) continue;
+    const display = name === "api_key_id" ? names.keys.get(value) : name === "project_id" ? names.projects.get(value)
+      : name === "state" ? statusLabel(value) : value;
+    const text = `${label} · ${display || value}`;
+    host.append(element("button", {type: "button", className: "usage-chip", text: text + " ×",
+      dataset: {removeFilter: name}, attributes: {"aria-label": "移除筛选 " + text}}));
+  }
 }
 
 function usageScopeCurrent(filters) {
@@ -4613,7 +4829,7 @@ function updateCSVLink() {
   const link = byId("csv-link");
   const ready = usageScopeCurrent(appliedUsage);
   const dirty = ready && usageFilters(queryFromForm(byId("usage-filter"))).draft !== appliedUsage.draft;
-  const enabled = ready && !usagePending && !usageExporting;
+  const enabled = ready && !usageDetailsStale && !usagePending && !usageExporting;
   link.setAttribute("aria-disabled", String(!enabled));
   if (enabled) link.setAttribute("href", `/admin/usage.csv${appliedUsage.suffix}`);
   else link.removeAttribute("href");
@@ -4624,7 +4840,7 @@ function updateCSVLink() {
 async function exportUsageCSV(event) {
   event.preventDefault();
   const snapshot = appliedUsage;
-  if (!usageScopeCurrent(snapshot) || usagePending || usageExporting) return;
+  if (!usageScopeCurrent(snapshot) || usageDetailsStale || usagePending || usageExporting) return;
   const form = byId("usage-filter");
   const current = () => snapshot === appliedUsage && usageScopeCurrent(snapshot);
   usageExporting = true;
@@ -6164,6 +6380,7 @@ function syncBillingUserControls() {
   syncBillingSourceControls();
   syncBillingPlanControls();
   const ready = billingUserReady();
+  all(".billing-jumps button").forEach((button) => { button.disabled = !ready; });
   if (byId("billing-subscription-create")) byId("billing-subscription-create").disabled = !ready;
   syncBillingCashForms();
   all(".billing-subscription-form").forEach((form) => {
@@ -7131,6 +7348,9 @@ function syncPendingRenewal() {
 
 function resetBillingPlans() {
   planCatalog = "";
+  syncOfferComparison(false);
+  const host = byId("billing-plans");
+  if (host) delete host.dataset.selectedOffer;
   billingPlansSequence++;
   billingPlanChannelSequence++;
   billingPlanChannelsReady = false;
@@ -7264,8 +7484,16 @@ function planCoverLevel(plan) {
 function selectPlanCatalog(catalog) {
   if (catalog === planCatalog) return;
   planCatalog = catalog;
-  clearBillingPlanFilters();
+  // Keep regular catalog controls intact while the official tab hides them.
   renderBillingPlans();
+}
+
+function syncOfferComparison(available) {
+  if (!available) comparedOfferIDs = null;
+  const toggle = byId("offer-compare-toggle");
+  if (!toggle) return;
+  toggle.classList.toggle("hidden", !available);
+  toggle.textContent = comparedOfferIDs ? "返回画廊" : "对比套餐";
 }
 
 function syncPlanCatalog(host, official, owner, hasOfficial) {
@@ -7301,12 +7529,18 @@ function marketPlanProviderText(plan) {
   return parts.length ? `供应商：${parts.join("；")}` : "供应商：当前没有可用账号";
 }
 
-function billingPlanModelText(plan) {
+// An existing plan can outlive a channel change. Both the card and the
+// catalog filters must use the intersection, without changing stored IDs.
+function billingPlanAvailableModels(plan) {
   const models = billingModels(plan);
-  if (!plan?.channel || billingPlanMember(plan)) return billingModelText(models);
+  if (!plan?.channel || billingPlanMember(plan)) return models;
   const enabled = billingChannelFamilyRows(plan.channel).filter((family) => family.enabled);
-  return billingModelText(models.filter((model) => enabled.some((family) =>
-    model === `family:${family.id}` || modelFamilyGroup(model) === family.group))) || "无";
+  return models.filter((model) => enabled.some((family) =>
+    model === `family:${family.id}` || modelFamilyGroup(model) === family.group));
+}
+
+function billingPlanModelText(plan) {
+  return billingModelText(billingPlanAvailableModels(plan)) || "无";
 }
 
 function billingPlanCoverage(plan, prefix = "") {
@@ -7416,8 +7650,9 @@ function clearBillingPlanFilters() {
 }
 
 function readBillingPlanFilters() {
-  const checked = (id) => Boolean(byId(id)?.checked);
-  const value = (id) => String(byId(id)?.value ?? "").trim();
+  const hidden = isManagementOwner() && planCatalog === "official";
+  const checked = (id) => !hidden && Boolean(byId(id)?.checked);
+  const value = (id) => hidden ? "" : String(byId(id)?.value ?? "").trim();
   const periodKinds = ["day", "week", "month", "custom"].filter((kind) => checked(`plan-filter-period-${kind}`));
   const families = ["gpt", "gemini", "claude"].filter((family) => checked(`plan-filter-family-${family}`));
   const filters = {
@@ -7478,9 +7713,9 @@ function billingPlanMatchesFilters(plan, filters = readBillingPlanFilters()) {
       !billingPlanRangeMatches(plan?.allowance_usd, filters.allowanceMin, filters.allowanceMax)) return false;
 
   if (filters.families.length) {
-    const familyNames = {gpt: "GPT", gemini: "Gemini", claude: "Claude"};
-    const models = billingModels(plan);
-    if (!filters.families.some((family) => models.some((id) => id === `family:${family}` || modelFamilyGroup(id) === familyNames[family]))) return false;
+    const models = billingPlanAvailableModels(plan);
+    if (!modelFamilyScopes.some(({token, group}) => filters.families.includes(token.slice("family:".length)) &&
+      models.some((id) => id === token || modelFamilyGroup(id) === group))) return false;
   }
   return true;
 }
@@ -7540,11 +7775,16 @@ function renderBillingPlans() {
     // Array.sort is stable. Preserve the server's order within each level.
     plans.sort((a, b) => planCoverLevel(a) - planCoverLevel(b));
     if (!owner) {
-      renderSubscriptionGallery(host, plans);
+      const available = plans.filter((plan) => !planSoldOut(plan) && !plan.own &&
+        billingPlanAvailableModels(plan).length && (plan.amount_tiers?.length || subscriptionQuote(plan)));
+      syncOfferComparison(available.length >= 2);
+      if (comparedOfferIDs) renderOfferComparison(host, available);
+      else renderSubscriptionGallery(host, plans);
       syncBillingPlanControls();
       return;
     }
   }
+  syncOfferComparison(false);
   const filters = readBillingPlanFilters();
   const matchingPlans = plans.filter((plan) => billingPlanMatchesFilters(plan, filters));
   const tally = byId("plan-filter-count");
@@ -7697,6 +7937,7 @@ async function loadBillingPlans() {
   } catch (error) {
     if (!current()) return;
     billingPlans = [];
+    syncOfferComparison(false);
     byId("billing-plans")?.replaceChildren(element("p", {className: "muted", text: "套餐目录加载失败，请刷新套餐后重试。"}));
     throw error;
   } finally {
@@ -9058,6 +9299,10 @@ function resumeBillingPlanOperation() {
 function bindBillingPlanUI() {
   bindPlanDraftGuard("billing");
   bindPlanDraftGuard("seller");
+  byId("offer-compare-toggle")?.addEventListener("click", () => {
+    comparedOfferIDs = comparedOfferIDs ? null : [];
+    renderBillingPlans();
+  });
   for (const tab of all("[data-catalog-tab]")) {
     tab.addEventListener("click", () => {
       const catalog = tab.dataset.catalogTab;
@@ -10669,22 +10914,28 @@ function usageFailureHelp(request, otherUser = false) {
   return element("div", {className: "usage-failure"}, element("span", {text: reason}), details);
 }
 
-function usageRequestID(request) {
+function usageRequestID(request, compact = false) {
   // httpx.RequestContext issues 16 random bytes encoded as lowercase hex.
   // Never fall back to upstream identifiers, key fields or raw error text.
   const id = field(request, "request_id", "RequestID");
   if (typeof id === "string" && /^[0-9a-f]{32}$/.test(id)) {
-    const copy = element("button", {type: "button", className: "text-button", text: "复制请求编号"});
+    const copy = element("button", {type: "button", className: "text-button", text: compact ? "复制编号" : "复制请求编号"});
+    const code = element("code", {text: id});
+    if (compact) {
+      code.classList.add("hidden");
+      copy.setAttribute("aria-label", "复制网关请求编号");
+    }
     const feedback = element("span", {attributes: {role: "status"}});
     copy.addEventListener("click", async () => {
       try {
         await copyText(id);
         feedback.textContent = "请求编号已复制";
       } catch {
+        code.classList.remove("hidden");
         feedback.textContent = "复制失败，请手动选择编号。";
       }
     });
-    return element("div", {className: "usage-request-id"}, copy, element("code", {text: id}), feedback);
+    return element("div", {className: "usage-request-id"}, copy, code, feedback);
   }
   return null;
 }
@@ -10846,15 +11097,23 @@ function usageRecordCell(id, request, names, failure) {
 
 // The mobile disclosure is only populated when opened. This avoids duplicating
 // up to 500 rows of hidden controls and keeps copy buttons functional.
-function usageMobileDetails(columns, request, names) {
+function usageMobileDetails(columns, request, names, previous) {
   const details = element("details", {className: "record-details"}, element("summary", {text: "详情"}));
-  details.addEventListener("toggle", () => {
+  function populate(openRow) {
     if (!details.open || details.querySelector("dl")) return;
     details.append(element("dl", {}, ...columns.map(({id, label}) => {
+      // Retain open nested disclosures for columns that survived the edit.
+      const existing = openRow?.querySelector(`[data-detail="${id}"]`);
+      if (existing) return existing;
       const cell = usageRecordCell(id, request, names);
-      return element("div", {}, element("dt", {text: label}), element("dd", {}, ...cell.childNodes));
+      return element("div", {dataset: {detail: id}}, element("dt", {text: label}), element("dd", {}, ...cell.childNodes));
     })));
-  });
+  }
+  if (previous?.open) {
+    details.open = true;
+    populate(previous);
+  }
+  details.addEventListener("toggle", () => populate());
   return element("td", {className: "record-details-cell"}, details);
 }
 
@@ -10872,6 +11131,7 @@ function renderUsageRows({visible, rows, otherUser}, columnsOnly = false) {
     // On a column change retain existing cells, including open cost and error
     // details. New results and identity changes always get fresh rows.
     const tr = columnsOnly ? tbody.rows[index] : element("tr");
+    const previous = columnsOnly ? tr.querySelector(".record-details[open]") : null;
     if (columnsOnly) {
       for (const cell of Array.from(tr.cells)) {
         if (!selected.has(cell.dataset.column)) cell.remove();
@@ -10888,7 +11148,7 @@ function renderUsageRows({visible, rows, otherUser}, columnsOnly = false) {
       if (!primary) cell.classList.add("record-secondary");
       tr.insertBefore(cell, next || null);
     });
-    if (secondary.length) tr.append(usageMobileDetails(secondary, request, names));
+    if (secondary.length) tr.append(usageMobileDetails(secondary, request, names, previous));
     if (!columnsOnly) fresh.push(tr);
   });
   if (!columnsOnly) tbody.replaceChildren(...fresh);
@@ -10919,14 +11179,6 @@ function renderPersonalUsage(result, otherUser = false) {
   renderUsageRows(view);
 }
 
-function usageModelsQuery() {
-  const query = new URLSearchParams();
-  query.set("scope", isManagementOwner() ? "manage" : "self");
-  const userID = usageScopeID();
-  if (userID) query.set("user_id", userID);
-  return query;
-}
-
 function resetUsageModels(message = "正在加载…") {
   for (const id of ["usage-models-original", "usage-models-charged", "usage-models-requests", "usage-models-tokens", "usage-models-count"]) byId(id).textContent = "—";
   byId("usage-models-period").textContent = "统计区间：—";
@@ -10941,7 +11193,8 @@ function usageModelCharge(model) {
 const usageModelsVisible = 5;
 let usageModelsExpanded = false;
 
-function renderUsageModels(result, receivedAt = new Date()) {
+function renderUsageModels(result, receivedAt = new Date(), filters = null) {
+  const period = filters && [...new URLSearchParams(filters.draft).keys()].some(name => !["scope", "user_id"].includes(name)) ? "当前筛选范围内" : "最近 24 小时";
   const models = (Array.isArray(result?.models) ? result.models : []).filter((model) => model && typeof model === "object");
   const total = result?.total || {};
   const totalAmount = (key) => {
@@ -10962,10 +11215,10 @@ function renderUsageModels(result, receivedAt = new Date()) {
     .map((model) => ({key: model.model, label: model.model || "未知模型", value: Number(usageModelCharge(model)), exact: usageModelCharge(model), amount: formatUSD(usageModelCharge(model))}));
   const shown = foldShareItems(charged, {otherLabel: "其他模型", otherAmount: (rest) => formatUSD(sumDecimals(rest.map((item) => item.exact)))});
   const slots = shareSlots(shown.filter((item) => item.key !== "__other__").map((item) => item.key));
-  byId("usage-models-share").replaceChildren(shareBar({label: "各模型实际扣款占比", hint: "悬停或点击色块查看各模型的实际扣款和占比", items: shown, slots, emptyText: models.length ? "最近 24 小时的请求尚无已结算扣款。" : "最近 24 小时没有请求。"}));
+  byId("usage-models-share").replaceChildren(shareBar({label: "各模型实际扣款占比", hint: "悬停或点击色块查看各模型的实际扣款和占比", items: shown, slots, emptyText: models.length ? period + "的请求尚无已结算扣款。" : period + "没有请求。"}));
   const tbody = byId("usage-model-rows");
   if (!models.length) {
-    tbody.replaceChildren(tableMessage(6, "最近 24 小时没有请求记录。"));
+    tbody.replaceChildren(tableMessage(6, period + "没有请求记录。"));
     return;
   }
   const rows = models.map((model) => {
@@ -10973,7 +11226,11 @@ function renderUsageModels(result, receivedAt = new Date()) {
     const share = scale > 0 ? Math.min(100, Number(charge) / scale * 100) : 0;
     const notes = [model.errors ? `${formatInteger(model.errors)} 个失败` : "", model.in_progress ? `${formatInteger(model.in_progress)} 个进行中` : ""].filter(Boolean).join(" · ");
     return element("tr", {},
-      element("td", {}, element("span", {className: "usage-model-name"}, element("span", {className: "usage-model-swatch", dataset: {tone: slots.get(model.model) || "other"}, attributes: {"aria-hidden": "true"}}), element("code", {text: model.model || "未知模型"}))),
+      element("td", {}, element(model.model ? "button" : "span", {
+        className: "usage-model-name text-button", type: model.model ? "button" : null,
+        dataset: model.model ? {usageModel: model.model} : null,
+        attributes: {"aria-label": model.model ? `查看 ${model.model} 的请求明细` : null},
+      }, element("span", {className: "usage-model-swatch", dataset: {tone: slots.get(model.model) || "other"}, attributes: {"aria-hidden": "true"}}), element("code", {text: model.model || "未知模型"}))),
       element("td", {className: "money-cell", text: formatUSD(model.original_cost_usd)}),
       element("td", {className: "money-cell", text: formatUSD(charge)}),
       element("td", {className: "usage-model-share"}, element("span", {text: formatSharePercent(Number(charge), scale)}),
@@ -10999,59 +11256,50 @@ function renderUsageModels(result, receivedAt = new Date()) {
   tbody.replaceChildren(...rows, element("tr", {className: "usage-models-more"}, element("td", {attributes: {colspan: "6"}}, toggle)));
 }
 
-async function loadUsageModels() {
-  if (loggingOut || !state?.user?.id) return;
-  const sequence = ++usageModelsSequence;
-  const generation = identityGeneration;
-  const query = usageModelsQuery();
-  const current = () => sequence === usageModelsSequence && generation === identityGeneration && !loggingOut &&
-    Boolean(state?.user?.id) && (query.get("scope") === "manage") === isManagementOwner() &&
-    (query.get("user_id") || "") === usageScopeID();
-  const panel = byId("usage-models-panel");
-  panel.setAttribute("aria-busy", "true");
-  setQuotaFreshness("usage-models-time", null, {pending: "正在刷新…"});
-  try {
-    const result = await api(`/admin/usage/models${querySuffix(query)}`, undefined, current);
-    if (!current()) return;
-    if (!Array.isArray(result?.models)) throw new Error("模型用量响应格式无效。");
-    renderUsageModels(result, new Date());
-  } catch (error) {
-    if (!current()) return;
-    setQuotaFreshness("usage-models-time", null, {pending: "数据时间：加载失败"});
-    resetUsageModels(`模型用量加载失败：${friendlyError(error)}`);
-    throw error;
-  } finally {
-    if (current()) panel.setAttribute("aria-busy", "false");
-  }
-}
-
 function setUsageDetailsOpen(open) {
-  usageDetailsOpen = Boolean(open);
+  usageDetailsOpen = open;
   if (open) renderUsageColumns();
   else setUsagePickerOpen(false);
-  byId("usage-details").classList.toggle("hidden", !usageDetailsOpen);
-  const button = byId("usage-details-toggle");
-  button.setAttribute("aria-expanded", String(usageDetailsOpen));
-  button.textContent = usageDetailsOpen ? "收起请求明细" : "展开请求明细";
+  byId("usage-models-panel").classList.toggle("hidden", open);
+  for (const id of ["usage-details", "usage-list-actions"]) byId(id).classList.toggle("hidden", !open);
+  byId("usage-models-toggle").setAttribute("aria-pressed", String(!open));
+  byId("usage-details-toggle").setAttribute("aria-pressed", String(open));
 }
 
-async function toggleUsageDetails() {
-  setUsageDetailsOpen(!usageDetailsOpen);
-  if (usageDetailsOpen && usageDetailsStale && !usagePending) await loadPersonalUsage();
+async function switchUsageView(details) {
+  if (usageDetailsOpen === details) return;
+  // Supersede an in-flight application without committing its draft.
+  personalRequestSequence++;
+  usagePending = false;
+  hide("personal-loading");
+  byId("usage-models-panel").setAttribute("aria-busy", "false");
+  setLocalMessage(byId("usage-filter"));
+  setUsageDetailsOpen(details);
+  updateCSVLink();
+  if (details ? usageDetailsStale : usageModelsStale) await loadUsagePanel(details);
+}
+
+function clearUsageRows() {
+  if (usageView) usageView.rows = null;
+  usageDetailsStale = true;
+  resetPersonalUsageSummary();
+  byId("usage-rows").replaceChildren(tableMessage(usageColumnCount(), "请选择请求明细。"));
+  byId("usage-rows").closest("table")?.setAttribute("aria-busy", "false");
 }
 
 function clearUsageResults() {
   personalRequestSequence++;
-  if (usageView) usageView.rows = null;
   appliedUsage = null;
   usagePending = false;
   usageExporting = false;
-  usageDetailsStale = true;
+  usageModelsStale = true;
+  usageModelsExpanded = false;
+  byId("usage-models-panel").setAttribute("aria-busy", "false");
+  resetUsageModels();
   hide("personal-loading");
   setLocalMessage(byId("usage-filter"));
-  resetPersonalUsageSummary();
-  byId("usage-rows").replaceChildren(tableMessage(usageColumnCount(), "展开后加载请求明细。"));
-  byId("usage-rows").closest("table")?.setAttribute("aria-busy", "false");
+  renderAppliedUsage(null);
+  clearUsageRows();
   updateCSVLink();
 }
 
@@ -11069,63 +11317,113 @@ function resetUsageIdentity() {
   hide("personal-scope");
   clearUsageResults();
   setUsageDetailsOpen(false);
-  usageModelsSequence++;
+  if (form.elements?.from) initializeUsageDates();
+  if (byId("usage-drawer").open) byId("usage-drawer").close();
+  byId("usage-metrics-toggle").setAttribute("aria-expanded", "false");
+  byId("usage-metrics-toggle").textContent = "更多指标与费用分摊";
   resetUsageModels("进入使用统计后加载模型用量。");
   setQuotaFreshness("usage-models-time", null);
   clearGlobalUsageSummary();
   byId("global-rows").replaceChildren(tableMessage(7, "登录后加载全员汇总。"));
 }
 
-async function loadPersonalUsage(query) {
+function loadPersonalUsage(query) {
+  return loadUsagePanel(true, query && usageFilters(query));
+}
+
+function loadUsageModels(query) {
+  return loadUsagePanel(false, query && usageFilters(query));
+}
+
+// Fetch only the visible panel. Results, filter chips and export coordinates
+// are committed together after the response passes the current identity check.
+async function loadUsagePanel(details, requested) {
   if (!state?.user?.id || loggingOut) return false;
   const form = byId("usage-filter");
-  // A dashboard refresh (including re-opening a collapsed list) must not
-  // silently apply an unsubmitted draft.
-  const filters = !query && usageScopeCurrent(appliedUsage) ? appliedUsage : usageFilters(query || queryFromForm(form));
+  // A first read can fail or be superseded while the user is typing.
+  // Only an explicit apply or drill-down can promote those fields.
+  const filters = requested || (usageScopeCurrent(appliedUsage) ? appliedUsage : usageFilters());
   const sequence = ++personalRequestSequence;
   const generation = identityGeneration;
-  const current = () => sequence === personalRequestSequence && generation === identityGeneration &&
-    usageScopeCurrent(filters);
-  const loading = byId("personal-loading");
+  const current = () => sequence === personalRequestSequence && generation === identityGeneration && usageScopeCurrent(filters);
+  const hasResult = !(details ? usageDetailsStale : usageModelsStale);
+  const panel = byId("usage-models-panel");
   usagePending = true;
   updateCSVLink();
   setLocalMessage(form);
-  show(loading);
-  if (!appliedUsage) {
-    resetPersonalUsageSummary("加载中…", true);
-    setTableBusy(byId("usage-rows"), usageColumnCount(), "正在加载使用明细…");
+  if (details) {
+    show("personal-loading");
+    if (!hasResult) {
+      resetPersonalUsageSummary("加载中…", true);
+      setTableBusy(byId("usage-rows"), usageColumnCount(), "正在加载使用明细…");
+    }
+  } else {
+    panel.setAttribute("aria-busy", "true");
+    setQuotaFreshness("usage-models-time", null, {pending: "正在刷新…"});
+    if (!hasResult) resetUsageModels();
   }
   try {
-    const result = await api(`/admin/usage${filters.suffix}`, undefined, current);
+    const path = details ? "/admin/usage" : "/admin/usage/models";
+    const result = await api(path + filters.suffix, undefined, current);
     if (!current()) return false;
-    if (!Array.isArray(result?.requests) || !result.summary || result.requests.some((row) => {
-      const userID = field(row, "user_id", "UserID");
-      return !row || typeof row !== "object" || (userID && userID !== (filters.userID || state.user.id));
-    })) {
-      throw new Error("使用明细与当前查询不一致，请刷新后重试。");
+    const changed = filters.suffix !== appliedUsage?.suffix;
+    if (details) {
+      if (!Array.isArray(result?.requests) || !result.summary || result.requests.some(row => {
+        const userID = field(row, "user_id", "UserID");
+        return !row || typeof row !== "object" || (userID && userID !== (filters.userID || state.user.id));
+      })) throw new Error("使用明细与当前查询不一致，请刷新后重试。");
+      renderPersonalUsage(result, Boolean(filters.userID));
+      usageDetailsStale = false;
+      usageModelsStale = true;
+      if (changed) resetUsageModels();
+    } else {
+      if (!Array.isArray(result?.models)) throw new Error("模型用量数据不可用。");
+      if (changed) usageModelsExpanded = false;
+      renderUsageModels(result, new Date(), filters);
+      usageModelsStale = false;
+      if (changed) clearUsageRows();
     }
-    renderPersonalUsage(result, Boolean(filters.userID));
     appliedUsage = filters;
     usageExporting = false;
-    usageDetailsStale = false;
+    renderAppliedUsage(filters);
     return true;
   } catch (error) {
     if (!current()) return false;
-    if (error.status === 401 || error.status === 403) clearUsageResults();
-    if (!appliedUsage) {
+    const denied = error.status === 401 || error.status === 403;
+    if (denied) clearUsageResults();
+    if (!details) setQuotaFreshness("usage-models-time", null, {pending: "数据时间：加载失败"});
+    if (hasResult && !denied) throw new Error(`${friendlyError(error)} 仍显示上次成功查询的结果。`);
+    if (details) {
       resetPersonalUsageSummary();
       byId("usage-rows").closest("table")?.setAttribute("aria-busy", "false");
       byId("usage-rows").replaceChildren(tableMessage(usageColumnCount(), friendlyError(error)));
-    } else {
-      throw new Error(`${friendlyError(error)} 仍显示上次成功查询的结果。`);
-    }
+    } else resetUsageModels(`模型用量加载失败：${friendlyError(error)}`);
     throw error;
   } finally {
     if (current()) {
-      hide(loading);
+      hide("personal-loading");
+      panel.setAttribute("aria-busy", "false");
       usagePending = false;
       updateCSVLink();
     }
+  }
+}
+
+async function changeUsageFilter(name, value, details) {
+  if (!usageScopeCurrent(appliedUsage) || usagePending) return;
+  const field = byId("usage-filter").elements[name];
+  const before = field.value;
+  const draft = new URLSearchParams(appliedUsage.draft);
+  if (value) draft.set(name, value);
+  else draft.delete(name);
+  const filters = usageFilters(draft, appliedUsage);
+  if (await loadUsagePanel(details, filters)) {
+    if (field.value === before) field.value = value;
+    setUsageDetailsOpen(details);
+    updateCSVLink();
+    const target = byId(details ? "usage-details-toggle" : "usage-models-toggle");
+    target.focus();
+    target.scrollIntoView?.({block: "nearest"});
   }
 }
 
@@ -11160,7 +11458,6 @@ function setPersonalScope(user = null) {
   const isOtherUser = Boolean(isManagementOwner() && user?.id && user.id !== state.user.id);
   if (form.elements.user_id.value !== (isOtherUser ? user.id : "")) {
     clearUsageResults();
-    resetUsageModels();
     setQuotaFreshness("usage-models-time", null);
   }
   form.elements.user_id.value = isOtherUser ? user.id : "";
@@ -11178,24 +11475,21 @@ function setPersonalScope(user = null) {
   updateCSVLink();
 }
 
-async function drillDownUser(user) {
+async function drillDownUser(user, request = null) {
   if (!isManagementOwner() || loggingOut) return;
-  location.hash = "usage";
-  showUsageTab("personal");
-  setPersonalScope(user);
-  const model = byId("global-filter").elements.model.value.trim();
-  byId("usage-filter").elements.model.value = model;
-  byId("usage-filter").elements.state.value = "";
-  byId("usage-filter").elements.status.value = "";
-  const range = byId("global-filter").elements.range.value;
-  if (range !== "all") {
-    byId("usage-filter").elements.from.value = byId("global-filter").elements.from.value;
-    byId("usage-filter").elements.until.value = byId("global-filter").elements.until.value;
+  const global = byId("global-filter").elements;
+  let period = overviewPeriod();
+  let model = "";
+  if (request) {
+    const at = new Date(field(request, "requested_at", "RequestedAt"));
+    if (Number.isFinite(at.getTime())) period = {from: inputDate(at), until: inputDate(at)};
+    model = field(request, "model", "Model");
+  } else {
+    model = global.model.value.trim();
+    if (global.range.value !== "all") period = {from: global.from.value, until: global.until.value};
   }
-  const query = queryFromForm(byId("usage-filter"));
-  setUsageDetailsOpen(true);
-  await Promise.all([loadPersonalUsage(query), loadUsageModels()]);
   byId("content").focus({preventScroll: true});
+  await openUsageRecords(user, period, model, "", field(request, "request_id", "RequestID"));
 }
 
 function clearGlobalUsageSummary() {
@@ -13384,7 +13678,7 @@ function monitoringUser(request) {
 function monitoringUserLink(request) {
   const user = monitoringUser(request);
   const label = user.display_name || user.username || user.id || "未知用户";
-  if (!user.id && !user.username) return element("span", {text: label});
+  if (!user.id) return element("span", {text: label});
   const link = element("a", {className: "monitoring-user-link", text: label, attributes: {
     href: "#usage", "data-user-id": user.id, "aria-label": `查看用户 ${label} 的使用统计`,
   }});
@@ -13393,7 +13687,7 @@ function monitoringUserLink(request) {
   if (details) link.append(element("small", {text: details}));
   link.addEventListener("click", (event) => {
     event.preventDefault();
-    runButton(link, () => drillDownUser(user), "加载中…");
+    runButton(link, () => drillDownUser(user, request), "加载中…");
   });
   return link;
 }
@@ -13423,6 +13717,8 @@ function monitoringStatusCell(request) {
   const code = monitoringField(request, "error_code", "ErrorCode");
   const details = [status != null && status !== "" ? `HTTP ${status}` : "", code || ""].filter(Boolean).join(" · ");
   if (details) cell.append(element("small", {text: details}));
+  const copy = usageRequestID(request, true);
+  if (copy) cell.append(copy);
   return cell;
 }
 
@@ -13442,8 +13738,38 @@ function monitoringRow(request, windowName) {
   return responsiveRecordRow(row, [0, 3, 5], ["时间", "用户", "对话", "模型", "上游账号", "状态"], {1: [monitoringUserLink(request)]});
 }
 
+// A failed request can appear in both windows. Preserve the reader's position
+// by request ID within this table only, even when new rows arrive at the top.
+function updateMonitoringRows(tbody, name, rows) {
+  if (!rows.length) {
+    tbody.replaceChildren(tableMessage(6, "当前窗口没有请求。"));
+    return;
+  }
+  const previous = monitoringSnapshot?.[name];
+  const existing = new Map(Array.from(tbody.rows, (row, index) => [row.dataset.requestId, {row, request: previous?.[index]}]));
+  const active = document.activeElement;
+  const focused = tbody.contains(active) ? active.closest("tr") : null;
+  const control = focused ? all("a, button, summary", focused).indexOf(active) : -1;
+  const top = focused?.getBoundingClientRect().top;
+  let target;
+  const next = rows.map((request) => {
+    const id = monitoringField(request, "request_id", "RequestID");
+    const prior = id ? existing.get(id) : null;
+    const unchanged = prior && JSON.stringify(prior.request) === JSON.stringify(request);
+    const row = unchanged ? prior.row : monitoringRow(request, name);
+    if (!unchanged && prior?.row.querySelector(".record-details[open]")) row.querySelector(".record-details").open = true;
+    if (focused && prior?.row === focused) target = row;
+    return row;
+  });
+  if (next.length === tbody.rows.length && next.every((row, index) => row === tbody.rows[index])) return;
+  tbody.replaceChildren(...next);
+  if (target && control >= 0) {
+    all("a, button, summary", target)[control]?.focus({preventScroll: true});
+    tbody.closest(".table-wrap").scrollTop += target.getBoundingClientRect().top - top;
+  }
+}
+
 function renderMonitoring(result) {
-  monitoringSnapshot = result || {};
   const windows = {
     recent: Array.isArray(result?.recent) ? result.recent : [],
     failures: Array.isArray(result?.failures) ? result.failures : [],
@@ -13451,34 +13777,35 @@ function renderMonitoring(result) {
   for (const [name, rows] of Object.entries(windows)) {
     const tbody = byId(`monitoring-${name}-rows`);
     if (!tbody) continue;
-    tbody.closest("table")?.setAttribute("aria-busy", "false");
-    tbody.replaceChildren(...(rows.length ? rows.map((request) => monitoringRow(request, name)) : [tableMessage(6, "当前窗口没有请求。" )]));
+    updateMonitoringRows(tbody, name, rows);
     byId(`monitoring-${name}-count`).textContent = formatInteger(rows.length);
   }
-  const sampled = result?.sampled_at;
-  byId("monitoring-sampled-at").textContent = sampled ? `最近刷新：${formatDateTime(sampled, "—")} · 每 5 秒刷新` : "最近刷新：—";
-  hide("monitoring-loading");
+  monitoringSnapshot = result || {};
+  syncMonitoringToolbar();
   const message = byId("monitoring-message");
   message.textContent = "";
   message.classList.add("hidden");
 }
 
+function syncMonitoringToolbar() {
+  const status = byId("monitoring-sampled-at"), toggle = byId("monitoring-pause");
+  const sampled = monitoringSnapshot?.sampled_at;
+  const time = sampled ? `最近刷新：${formatDataTime(sampled, "—")}` : "尚未采样";
+  if (status) status.textContent = `${time} · ${monitoringPaused ? "已暂停" : "每 5 秒刷新"}`;
+  if (toggle) toggle.textContent = monitoringPaused ? "继续自动刷新" : "暂停自动刷新";
+}
+
 function resetMonitoring(message = "登录后加载请求监控。") {
-  monitoringRequestSequence++;
-  monitoringPolling = false;
-  if (typeof window !== "undefined" && typeof window.clearTimeout === "function") window.clearTimeout(monitoringTimer);
-  monitoringTimer = 0;
-  monitoringController?.abort();
-  monitoringController = null;
+  stopMonitoring();
+  monitoringPaused = false;
   monitoringSnapshot = null;
+  syncMonitoringToolbar();
   for (const name of ["recent", "failures"]) {
     const rows = byId(`monitoring-${name}-rows`);
     if (rows) rows.replaceChildren(tableMessage(6, message));
     const count = byId(`monitoring-${name}-count`);
     if (count) count.textContent = "—";
   }
-  if (byId("monitoring-sampled-at")) byId("monitoring-sampled-at").textContent = "尚未采样";
-  hide("monitoring-loading");
   const status = byId("monitoring-message");
   if (status) { status.textContent = ""; status.classList.add("hidden"); }
 }
@@ -13498,19 +13825,29 @@ async function loadMonitoring({manual = false} = {}) {
     if (!current()) return;
     if (!result || typeof result !== "object") throw new Error("请求监控响应格式异常。");
     renderMonitoring(result);
+    if (manual) announce("请求监控已刷新。");
   } catch (error) {
     if (!current() || error?.name === "AbortError" || error?.code === "stale_request") return;
     const message = byId("monitoring-message");
     message.textContent = `请求监控加载失败：${friendlyError(error)}`;
     message.dataset.kind = "error";
     message.classList.remove("hidden");
-    hide("monitoring-loading");
-    for (const name of ["recent", "failures"]) {
-      byId(`monitoring-${name}-rows`)?.replaceChildren(tableMessage(6, friendlyError(error)));
+    if (monitoringSnapshot) {
+      message.textContent += "。下方保留上次成功刷新的记录。";
+    } else {
+      for (const name of ["recent", "failures"]) {
+        byId(`monitoring-${name}-rows`)?.replaceChildren(tableMessage(6, friendlyError(error)));
+      }
     }
-    if (manual) throw error;
   } finally {
-    if (sequence === monitoringRequestSequence) hide("monitoring-loading");
+    if (sequence === monitoringRequestSequence) finishMonitoringRead();
+  }
+}
+
+function finishMonitoringRead() {
+  hide("monitoring-loading");
+  for (const name of ["recent", "failures"]) {
+    byId(`monitoring-${name}-rows`)?.closest?.("table")?.setAttribute("aria-busy", "false");
   }
 }
 
@@ -13521,20 +13858,23 @@ function stopMonitoring() {
   monitoringTimer = 0;
   monitoringController?.abort();
   monitoringController = null;
+  finishMonitoringRead();
 }
 
 function startMonitoring() {
-  if (!ownerSectionVisible("monitoring") || monitoringPolling) return;
+  if (monitoringPaused || !ownerSectionVisible("monitoring") || monitoringPolling) return;
   monitoringPolling = true;
   const generation = identityGeneration;
   const tick = async () => {
     if (!monitoringPolling || !ownerSectionVisible("monitoring") || generation !== identityGeneration) return;
-    monitoringController = new AbortController();
+    const controller = new AbortController();
+    monitoringController = controller;
     try { await loadMonitoring(); }
     catch (_) { /* renderMonitoring/loadMonitoring already exposes the error */ }
     finally {
-      monitoringController = null;
-      if (monitoringPolling && ownerSectionVisible("monitoring") && generation === identityGeneration) {
+      // A rapid pause/resume can start a new tick before the aborted one settles.
+      if (monitoringController === controller && monitoringPolling && ownerSectionVisible("monitoring") && generation === identityGeneration) {
+        monitoringController = null;
         monitoringTimer = typeof window !== "undefined" && typeof window.setTimeout === "function"
           ? window.setTimeout(tick, 5000) : 0;
       }
@@ -14488,6 +14828,8 @@ function resetMyProviders() {
   myProviders = null;
   providerSupplierModels = null;
   byId("providers-list")?.replaceChildren();
+  byId("provider-supplier-hint")?.classList.add("hidden");
+  byId("provider-supplier-open")?.classList.add("hidden");
   const summary = byId("providers-summary");
   if (summary) summary.textContent = "正在加载…";
 }
@@ -14529,6 +14871,7 @@ function renderMyProviders() {
     button.title = full && id === "provider-supplier-open" ? "已达到可添加的数量上限" : "";
   }
   byId("provider-supplier-open").classList.toggle("hidden", !result.member_suppliers);
+  byId("provider-supplier-hint").classList.toggle("hidden", !result.member_suppliers || full || !result.providers.length);
   syncProviderImportAvailability();
   const host = byId("providers-list");
   host.replaceChildren(...result.accounts.map((account) => providerAccountCard(account)));
@@ -17468,31 +17811,6 @@ function syncVisiblePolling() {
   if (ownerSectionVisible("information")) scheduleInformationJob();
 }
 
-async function loadAlerts() {
-  const container = byId("alert-summary");
-  try {
-    const result = await api("/admin/alerts?status=open");
-    const alerts = Array.isArray(result.alerts) ? result.alerts : [];
-    const severity = (name) => alerts.filter((item) => field(item, "severity", "Severity") === name).length;
-    container.classList.remove("loading");
-    container.setAttribute("aria-busy", "false");
-    if (!alerts.length) {
-      container.replaceChildren(summaryItem("状态", "目前没有开放告警"));
-      return;
-    }
-    container.replaceChildren(
-      summaryItem("开放总数", formatInteger(alerts.length)),
-      summaryItem("严重", formatInteger(severity("critical"))),
-      summaryItem("警告", formatInteger(severity("warning"))),
-      summaryItem("信息", formatInteger(severity("info"))),
-    );
-  } catch (error) {
-    container.classList.remove("loading");
-    container.setAttribute("aria-busy", "false");
-    container.replaceChildren(emptyState(`告警加载失败：${friendlyError(error)}`));
-  }
-}
-
 function initializeDateFilters() {
   initializeUsageDates();
   const today = new Date();
@@ -17508,15 +17826,88 @@ function initializeDateFilters() {
   updateCSVLink();
 }
 
-function initializeUsageDates() {
-  const today = new Date();
-  const weekStart = new Date(today);
-  weekStart.setDate(weekStart.getDate() - 6);
-  const usageForm = byId("usage-filter");
-  usageForm.elements.from.value = inputDate(weekStart);
-  usageForm.elements.until.value = inputDate(today);
-  usageForm.elements.from.max = inputDate(today);
-  usageForm.elements.until.max = inputDate(today);
+function initializeUsageDates(range = "day") {
+  const form = byId("usage-filter");
+  const period = overviewPeriod();
+  byId("usage-range").value = range;
+  for (const name of ["from", "until"]) {
+    const input = form.elements[name];
+    input.disabled = range === "day";
+    input.value = input.disabled ? "" : period[name];
+    input.max = period.until;
+    input.closest?.("label")?.classList.toggle("hidden", range !== "custom");
+  }
+}
+
+function bindUsageViews() {
+  const form = byId("usage-filter");
+  const drawer = byId("usage-drawer");
+  const fields = byId("usage-filter-fields");
+  const message = form.querySelector(".form-message");
+  const report = error => setLocalMessage(form, friendlyError(error));
+  // Move the original controls into a native modal on narrow screens. No
+  // second draft, duplicate model picker, or manual focus trap is needed.
+  byId("usage-filter-open").addEventListener("click", () => {
+    drawer.append(fields, message);
+    drawer.showModal();
+    drawer.scrollTop = 0;
+    byId("usage-range").focus();
+  });
+  drawer.addEventListener("close", () => {
+    if (drawer.open) return;
+    drawer.before(fields);
+    drawer.after(message);
+  });
+  byId("usage-filter-close").addEventListener("click", () => drawer.close());
+  window.matchMedia("(max-width: 850px)").addEventListener("change", () => {
+    if (drawer.open) drawer.close();
+  });
+  byId("usage-range").addEventListener("change", event => initializeUsageDates(event.target.value));
+  byId("usage-metrics-toggle").addEventListener("click", ({currentTarget: button}) => {
+    const open = button.getAttribute("aria-expanded") !== "true";
+    button.setAttribute("aria-expanded", String(open));
+    button.textContent = open ? "收起更多指标" : "更多指标与费用分摊";
+  });
+  for (const details of [true, false]) {
+    byId(details ? "usage-details-toggle" : "usage-models-toggle").addEventListener("click", () => switchUsageView(details).catch(report));
+  }
+  byId("usage-model-rows").addEventListener("click", event => {
+    const button = event.target.closest("[data-usage-model]");
+    if (button) runButton(button, () => changeUsageFilter("model", button.dataset.usageModel, true).catch(report));
+  });
+  byId("usage-applied").addEventListener("click", event => {
+    const name = event.target.dataset.removeFilter;
+    if (name) changeUsageFilter(name, "", usageDetailsOpen).catch(report);
+  });
+  async function apply() {
+    if (await loadUsagePanel(usageDetailsOpen, usageFilters(queryFromForm(form)))) {
+      if (drawer.open) drawer.close();
+      announce("使用统计已更新。");
+    }
+  }
+  bindAsync("usage-filter", "submit", apply, "应用中…");
+  bindAsync("usage-reset", "click", () => {
+    initializeUsageDates();
+    for (const name of ["api_key_id", "project_id", "model", "state", "status"]) form.elements[name].value = "";
+    return apply();
+  }, "重置中…");
+  // Advance a rolling window on an explicit refresh. A pending edit keeps
+  // the last successful window and must never silently change the export.
+  function refresh() {
+    const clean = usageScopeCurrent(appliedUsage) && usageFilters(queryFromForm(form)).draft === appliedUsage.draft;
+    return loadUsagePanel(usageDetailsOpen, clean ? usageFilters(appliedUsage.draft) : null);
+  }
+  bindAsync("usage-refresh", "click", refresh, "刷新中…");
+  bindAsync("usage-models-refresh", "click", refresh, "刷新中…");
+  bindAsync("clear-user-filter", "click", () => {
+    setPersonalScope();
+    initializeUsageDates();
+    for (const name of ["model", "state", "status"]) form.elements[name].value = "";
+    return loadUsagePanel(usageDetailsOpen);
+  }, "加载中…");
+  form.addEventListener("input", updateCSVLink);
+  form.addEventListener("change", updateCSVLink);
+  byId("csv-link").addEventListener("click", exportUsageCSV);
 }
 
 function syncGlobalRange() {
@@ -17776,6 +18167,12 @@ function bindUserMenu() {
 
 function bindNavigation() {
   bindUserMenu();
+  document.querySelector(".skip-link").addEventListener("click", (event) => {
+    if (!state || byId("dashboard").classList.contains("hidden")) return;
+    // The active management view and its polling lifecycle own the URL hash.
+    event.preventDefault();
+    byId("content").focus();
+  });
   navigationMedia = window.matchMedia("(max-width: 850px)");
   bindNavigationSearch();
   window.addEventListener("beforeunload", (event) => {
@@ -17790,6 +18187,8 @@ function bindNavigation() {
   byId("navigation-close").addEventListener("click", () => closeNavigationDrawer());
   byId("navigation-backdrop").addEventListener("click", () => closeNavigationDrawer());
   navigationMedia.addEventListener("change", () => {
+    if (comparedOfferIDs) renderBillingPlans();
+    if (mySales && marketplaceMember()) renderMySales();
     const focusedSidebar = byId("sidebar").contains(document.activeElement);
     const wasOpen = navigationDrawerOpen;
     closeNavigationDrawer(false);
@@ -17940,7 +18339,10 @@ function routeFromHash(focusContent = true, {deferPlanLoad = false} = {}) {
   if (section === "tenant-providers") loadTenantProviders().catch((error) => tenantProvidersMessage(friendlyError(error)));
   if (section === "my-plans") loadMySellerPlans().catch((error) => mySellerPlansMessage(friendlyError(error)));
   if (section === "market") loadMarketAdmin().catch((error) => marketAdminMessage(friendlyError(error)));
-  if (section === "guide") renderGuide();
+  if (section === "guide") {
+    if (!guideVisit) beginGuideVisit();
+    renderGuide();
+  } else if (guideVisit) endGuideVisit();
   if (focusContent && section === "resources") renderAPIKeys();
   if (section === "overview") {
     if (focusContent) {
@@ -17950,7 +18352,8 @@ function routeFromHash(focusContent = true, {deferPlanLoad = false} = {}) {
     return loadOverview();
   }
   // Errors are shown inside the panel, next to its data time.
-  if (section === "usage") loadUsageModels().catch(() => {});
+  if (section !== "usage" && byId("usage-drawer").open) byId("usage-drawer").close();
+  if (section === "usage" && !usageDetailsOpen) loadUsageModels().catch(error => setLocalMessage(byId("usage-filter"), friendlyError(error)));
   if (route === "billing" && !manage && focusContent && siteContent) loadSiteContent().catch(() => {});
   if (section === "plans") {
     if (isManagementOwner()) selectPlanCatalog(route === "official-plans" ? "official" : "regular");
@@ -18246,10 +18649,10 @@ function marketSaleTerm(sale) {
   return `${formatInteger(sale.quantity ?? 1)} 份 × ${formatInteger(sale.period_count)} 期`;
 }
 
-function marketSaleRefundCell(sale) {
+function marketSaleRefundCell(sale, tag = "td") {
   const count = Number(sale.refunded_period_count);
-  if (!count) return element("td", {text: "—"});
-  return element("td", {className: "money-cell"},
+  if (!count) return element(tag, {text: "—"});
+  return element(tag, {className: "money-cell"},
     element("span", {moneyText: `退 ${formatInteger(count)} 期 · ${formatGuga(sale.buyer_refund_usd)}`}),
     element("small", {moneyText: `卖家扣回 ${formatGuga(sale.seller_refund_usd)}`}));
 }
@@ -18378,24 +18781,56 @@ function renderMySellerPlans() {
   syncSellerPlanControls();
 }
 
+function sellerSaleRow(sale, mobile, namesVisible) {
+  const time = formatDateTime(sale.created_at, "—");
+  const buyer = sellerBuyerLabel(sale, namesVisible);
+  const kind = marketSaleKinds[sale.kind] || sale.kind;
+  const commission = `${formatGuga(sale.commission_usd)}（${formatCommissionRate(sale.commission_rate)}）`;
+  const proceeds = formatGuga(sale.actual_net_usd ?? sale.net_usd);
+  if (!mobile) return element("tr", {},
+    element("td", {text: time}), element("td", {text: sale.plan_name}),
+    element("td", {text: buyer}), element("td", {text: kind}),
+    element("td", {text: marketSaleTerm(sale)}), element("td", {moneyText: formatGuga(sale.gross_usd)}),
+    element("td", {moneyText: commission}), marketSaleRefundCell(sale), element("td", {moneyText: proceeds}));
+  return element("details", {className: "seller-sale"},
+    element("summary", {},
+      element("time", {text: time, attributes: {datetime: sale.created_at}}),
+      element("strong", {text: sale.plan_name}),
+      element("span", {className: "seller-proceeds", moneyText: `实收 ${proceeds}`})),
+    element("dl", {},
+      element("dt", {text: "买家"}), element("dd", {text: buyer}),
+      element("dt", {text: "类型"}), element("dd", {text: kind}),
+      element("dt", {text: "购买数量"}), element("dd", {text: marketSaleTerm(sale)}),
+      element("dt", {text: "成交额"}), element("dd", {moneyText: formatGuga(sale.gross_usd)}),
+      element("dt", {text: "抽成"}), element("dd", {moneyText: commission}),
+      element("dt", {text: "退款"}), marketSaleRefundCell(sale, "dd")));
+}
+
 function renderMySales() {
   const body = byId("my-sales-body");
   if (!body || !mySales) return;
   setMoneyText(byId("my-sales-summary"), marketSalesSummaryText(mySales.summary));
-  body.replaceChildren(...(mySales.sales.length ? mySales.sales.map((sale) => element("tr", {},
-    element("td", {text: formatDateTime(sale.created_at)}), element("td", {text: sale.plan_name}),
-    element("td", {text: sellerBuyerLabel(sale)}), element("td", {text: marketSaleKinds[sale.kind] || sale.kind}),
-    element("td", {text: marketSaleTerm(sale)}), element("td", {moneyText: formatGuga(sale.gross_usd)}),
-    element("td", {moneyText: `${formatGuga(sale.commission_usd)}（${formatCommissionRate(sale.commission_rate)}）`}),
-    marketSaleRefundCell(sale), element("td", {moneyText: formatGuga(sale.actual_net_usd ?? sale.net_usd)})))
-    : [element("tr", {}, element("td", {text: "还没有成交记录。", attributes: {colspan: 9}}))]));
+  if (!mySales.sales.length) {
+    body.replaceChildren(element("p", {className: "muted", text: "还没有成交记录。"}));
+    return;
+  }
+  const mobile = navigationMedia?.matches;
+  const rows = mySales.sales.map(sale => sellerSaleRow(sale, mobile, mySales.buyer_names_visible));
+  if (mobile) {
+    body.replaceChildren(...rows);
+    return;
+  }
+  const headings = ["时间", "套餐", "买家", "类型", "份数 × 每份期数", "成交额", "抽成", "退款", "卖家实收"];
+  body.replaceChildren(element("table", {attributes: {"aria-labelledby": "my-sales-title"}},
+    element("thead", {}, element("tr", {}, ...headings.map(text => element("th", {text, attributes: {scope: "col"}})))),
+    element("tbody", {}, ...rows)));
 }
 
 // sellerBuyerLabel names a buyer for the seller: the display name only when
 // the Owner allows it (the server omits it otherwise), always the number.
-function sellerBuyerLabel(item) {
+function sellerBuyerLabel(item, namesVisible) {
   const number = Number(item?.buyer_number) > 0 ? `买家 #${item.buyer_number}` : "买家";
-  return item?.buyer_name ? `${item.buyer_name}（${number}）` : number;
+  return namesVisible === true && item?.buyer_name ? `${item.buyer_name}（${number}）` : number;
 }
 
 const soldSubscriptionStatus = {
@@ -18428,7 +18863,7 @@ function soldSubscriptionCard(item) {
   const ratio = live && Number.isFinite(quota) && quota > 0 && Number.isFinite(remaining)
     ? Math.min(100, Math.max(0, remaining / quota * 100)) : null;
   const count = Number(item.period_count);
-  const buyer = sellerBuyerLabel(item);
+  const buyer = sellerBuyerLabel(item, mySoldSubscriptions?.buyer_names_visible);
   return element("article", {className: "subscription-card sold-subscription", dataset: {subscriptionId: item.id, status: item.status}},
     element("header", {}, element("strong", {text: buyer}), element("span", {className: "status-badge", text: status.text, dataset: {status: status.kind}})),
     element("small", {text: `套餐：${item.plan_name || item.name || "—"}`}),
@@ -18698,9 +19133,11 @@ async function submitSellerPlan() {
   if (form.planDraft?.conflict || form.planDraft && !form.planDraft.current()) return;
   const payload = sellerPlanPayload(form, selectedPickerModels("seller-plan-models"));
   if (edit) applyPlanEditVersion(payload, edit);
-  const success = edit ? (edit.review_status === "draft" ? "套餐已保存。" : edit.seller_trusted
-    ? "套餐已保存，修改自动通过。" : "套餐已保存；如修改了价格、额度、周期、模型、名称或说明，需重新审核。")
-    : "套餐已创建为草稿，提交后按成员信任状态自动通过或进入审核。";
+  // Trust can change while the editor is open. Report the returned review
+  // status instead of assuming the original seller_trusted flag still holds.
+  const success = edit ? (result) => result?.review_status
+    ? `套餐已保存。当前状态为${sellerPlanStatusText(result)}。` : "套餐已保存。"
+    : "套餐已创建为草稿。提交后，受信任卖家的套餐会自动通过，其他套餐由 Owner 审核。";
   await startSellerPlanOperation(edit ? "edit" : "create", edit, edit ? `/admin/me/plans/${encodeURIComponent(edit.id)}` : "/admin/me/plans",
     edit ? "PUT" : "POST", payload, success);
 }
@@ -18708,7 +19145,7 @@ async function submitSellerPlan() {
 async function submitMySellerPlan(plan) {
   await startSellerPlanOperation("submit", plan, `/admin/me/plans/${encodeURIComponent(plan.id)}/submit`, "POST", {version: plan.version},
     (result) => result?.review_status === "approved"
-      ? result.on_sale ? `「${plan.name}」已自动通过并上架。` : `「${plan.name}」已自动通过，可在套餐管理中上架。`
+      ? result.on_sale ? `「${plan.name}」已自动通过并上架。` : `「${plan.name}」已自动通过，可在「我的套餐」上架。`
       : `已提交「${plan.name}」，等待 Owner 审核。`);
 }
 
@@ -19041,10 +19478,14 @@ function bindUI() {
   bindInformation();
   bindModelIdentification();
   document.addEventListener("visibilitychange", syncVisiblePolling);
-  bindAsync("monitoring-refresh", "click", async () => {
-    await loadMonitoring({manual: true});
-    announce("请求监控已刷新。");
-  }, "刷新中…", () => ownerSectionVisible("monitoring"));
+  byId("monitoring-pause").addEventListener("click", () => {
+    if (!ownerSectionVisible("monitoring")) return;
+    monitoringPaused = !monitoringPaused;
+    syncMonitoringToolbar();
+    if (monitoringPaused) stopMonitoring();
+    else startMonitoring();
+  });
+  bindAsync("monitoring-refresh", "click", () => loadMonitoring({manual: true}), "刷新中…");
   bindGroupUI();
   bindInvitationUI();
   bindBillingPlanUI();
@@ -19052,6 +19493,14 @@ function bindUI() {
   bindBillingChannelUI();
   billingUserSearch = createUserSearch("billing-user-search", selectBillingUser,
     (user) => `咕嘎币余额：${formatGuga(user.cash_balance_usd, formatGuga("0"))}`);
+  all(".billing-jumps button, .billing-tools-jumps button").forEach((button) => button.addEventListener("click", () => {
+    if (!isManagementOwner() || loggingOut || (button.closest(".billing-jumps") && !billingUserReady())) return;
+    const target = byId(button.getAttribute("aria-controls"));
+    if (target.matches("details")) target.open = true;
+    const heading = target.querySelector("summary") || target;
+    heading.focus({preventScroll: true});
+    heading.scrollIntoView({block: "start"});
+  }));
   globalUserSearch = createUserSearch("global-user-search", drillDownUser);
   recoveryUserSearch = createUserSearch("recovery-user-search", null,
     (user) => `${user.role === "owner" ? "Owner" : "Member"} · ${statusLabel(user.status)}`);
@@ -19193,16 +19642,7 @@ function bindUI() {
     return invite("recovery", targetUserID, () => recoveryUserSearch?.selectedID() === targetUserID);
   }, "签发中…", invitationOwnerCurrent);
   bindUsageColumns();
-  bindAsync("usage-refresh", "click", () => loadPersonalUsage(), "刷新中…");
-  bindAsync("usage-reset", "click", () => {
-    const form = byId("usage-filter");
-    initializeUsageDates();
-    for (const name of ["api_key_id", "project_id", "model", "state", "status"]) form.elements[name].value = "";
-    return loadPersonalUsage(queryFromForm(form));
-  }, "重置中…");
-  bindAsync("usage-filter", "submit", async (event) => {
-    if (await loadPersonalUsage(queryFromForm(event.currentTarget))) announce("个人使用统计已更新。");
-  }, "应用中…");
+  bindUsageViews();
   bindAsync("global-filter", "submit", async () => {
     if (await loadGlobalUsage(globalQueryFromForm())) announce("全员使用统计已更新。");
   }, "聚合中…");
@@ -19279,26 +19719,12 @@ function bindUI() {
   }
   // Once the user opens or closes the setup steps, renderGuide stops choosing for them.
   byId("guide-prepare-details")?.querySelector("summary")?.addEventListener("click", () => { byId("guide-prepare-details").dataset.userToggled = "true"; });
+  bindGuideCheck();
   bindOpenCodeSetup();
   all("[data-usage-tab]").forEach((button) => button.addEventListener("click", () => {
     location.hash = "usage";
     showUsageTab(button.dataset.usageTab);
   }));
-  byId("clear-user-filter").addEventListener("click", () => runButton(byId("clear-user-filter"), async () => {
-    setPersonalScope();
-    usageDetailsStale = true;
-    await Promise.all([usageDetailsOpen ? loadPersonalUsage() : null, loadUsageModels()]);
-  }, "加载中…"));
-  // Not runButton: the label flips between expand and collapse, and the list
-  // shows its own loading and error state.
-  byId("usage-details-toggle").addEventListener("click", () => toggleUsageDetails().catch((error) => {
-    setLocalMessage(byId("usage-filter"), friendlyError(error));
-  }));
-  byId("usage-models-refresh").addEventListener("click", (event) => runButton(event.currentTarget, loadUsageModels, "刷新中…"));
-
-  byId("usage-filter").addEventListener("input", updateCSVLink);
-  byId("usage-filter").addEventListener("change", updateCSVLink);
-  byId("csv-link").addEventListener("click", exportUsageCSV);
   byId("global-filter").elements.range.addEventListener("change", syncGlobalRange);
   byId("upstream-account-filter").elements.range.addEventListener("change", syncUpstreamAccountRange);
   byId("model-access-user-search").addEventListener("input", filterModelAccessUsers);
@@ -19335,11 +19761,33 @@ function bindUI() {
 
   byId("copy-secret").addEventListener("click", () => runButton(byId("copy-secret"), async () => {
     const value = byId("secret-value").textContent;
+    const dialog = byId("secret-dialog");
     await copyText(value);
-    setLocalMessage(byId("secret-dialog"), "已复制到剪贴板。", "ok");
+    if (!dialog.open || byId("secret-value").textContent !== value) return;
+    if (secretSetupKeyID && value) {
+      setLocalMessage(dialog, "密钥已复制，请在客户端中粘贴。", "ok");
+      show("secret-configure");
+      byId("save-secret").textContent = "稍后配置";
+      byId("save-secret").classList.add("secondary");
+    } else setLocalMessage(dialog, "已复制到剪贴板。", "ok");
   }, "复制中…"));
+  byId("secret-configure").addEventListener("click", () => {
+    if (!secretSetupKeyID || !state?.user || loggingOut) return;
+    // Only the non-secret row ID crosses the dialog boundary.
+    preferredGuideKey = secretSetupKeyID;
+    byId("secret-value").textContent = "";
+    byId("secret-dialog").close();
+    if (currentSection() === "guide") {
+      beginGuideVisit();
+      renderGuide();
+      byId(`guide-tab-${guideProvider}`).focus({preventScroll: true});
+      window.scrollTo({top: 0, behavior: "instant"});
+    } else location.hash = "guide";
+  });
   byId("save-secret").addEventListener("click", () => byId("secret-dialog").close());
   byId("secret-dialog").addEventListener("close", () => {
+    if (byId("secret-dialog").open) return;
+    resetSecretSetup();
     const afterClose = secretAfterClose;
     secretAfterClose = null;
     secretDismissible = false;

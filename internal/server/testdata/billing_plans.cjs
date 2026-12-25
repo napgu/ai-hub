@@ -146,6 +146,33 @@ test("plan catalog filters combine inclusive intervals and model families", () =
   assert.equal(matches({...candidate, model_ids: ["codex-auto-review"]}), false);
 });
 
+test("catalog filters and coverage both respect the current channel, including exact models", () => {
+  const page = dashboard();
+  page.node("plan-filter-family-claude").checked = true;
+  const matches = () => page.run("billingPlanMatchesFilters(initialPlan)");
+  const label = () => page.run("billingPlanModelText(initialPlan)");
+  const plan = page.context.initialPlan;
+  plan.channel.families.claude.enabled = false;
+  for (const id of ["family:claude", "claude-sonnet"]) {
+    plan.model_ids = ["family:gpt", id];
+    assert.equal(label(), "GPT 全系");
+    assert.equal(matches(), false);
+    plan.channel.families.claude.enabled = true;
+    assert.match(label(), /Claude 全系|claude-sonnet/);
+    assert.equal(matches(), true);
+    plan.channel.families.claude.enabled = false;
+  }
+  plan.amount_tiers = [{threshold_usd: "10", multiplier: "2"}];
+  page.node("plan-filter-price-min").value = "100";
+  assert.equal(matches(), false);
+  plan.platform = false;
+  assert.equal(matches(), true);
+  assert.equal(label(), "GPT 全系、claude-sonnet");
+  plan.platform = true;
+  delete plan.channel;
+  assert.equal(matches(), true);
+});
+
 test("custom amount plans remain in numeric price and allowance filters", () => {
   const page = dashboard();
   const filters = {periodKinds: [], families: ["gpt"], daysMin: "", daysMax: "", priceMin: "100", priceMax: "200",
@@ -1333,6 +1360,44 @@ test("administrators can only reorder within a cover level and buy from their pe
   assert.deepEqual(page.reads, ["/admin/billing/plans"]);
   assert.equal(page.controls("[data-billing-plan-edit]").length, 0);
   assert.equal(page.controls("[data-billing-buy]").length, 1);
+});
+
+test("regular filters survive a catalog switch without limiting official plan management", () => {
+  const page = dashboard("owner");
+  page.node("plan-filter-price-min").value = "10";
+  page.run(`billingPlans = [initialPlan, {...initialPlan, id: "one", cover_level: 1},
+    {...initialPlan, id: "two", cover_level: 1}]; selectPlanCatalog("official")`);
+  assert.equal(page.controls("[data-billing-plan-order]").filter(button => !button.disabled).length, 2);
+  assert.equal(page.node("offer-compare-toggle").classList.contains("hidden"), true);
+  page.run('selectPlanCatalog("regular")');
+  assert.equal(page.node("plan-filter-price-min").value, "10");
+  assert.match(page.node("billing-plans").textContent, /没有符合/);
+  page.run('resetBillingPlans()');
+  assert.equal(page.node("plan-filter-price-min").value, "");
+});
+
+test("comparison replaces expired selections with current offers and resets across users", () => {
+  const page = dashboard();
+  page.run(`billingPlans = [
+    {...initialPlan, id: "a", cover_level: 1},
+    {...initialPlan, id: "b", cover_level: 2},
+    {...initialPlan, id: "c", cover_level: 3},
+    {...initialPlan, id: "d", cover_level: 4},
+    {...initialPlan, id: "e", cover_level: 5, active: false},
+    {...initialPlan, id: "f", cover_level: 6, member_plan: true},
+    initialPlan
+  ]; comparedOfferIDs = ["c", "a", "b"]; renderBillingPlans();`);
+  assert.deepEqual(page.controls("[data-billing-buy]").map(button => button.dataset.billingBuy), ["c", "a", "b"]);
+  page.run(`Object.assign(billingPlans[0], {purchase_limit: 1, purchases_remaining: 0});
+    billingPlans[2].price_usd = "4.000000000001"; renderBillingPlans();`);
+  assert.deepEqual(page.controls("[data-billing-buy]").map(button => button.dataset.billingBuy), ["c", "b", "d"]);
+  const table = page.node("billing-plans").textContent;
+  assert.match(table, /4\.000000000001/);
+  assert.match(table, /GPT 全系/);
+  assert.doesNotMatch(table, /gemini-example/);
+  page.run('resetBillingPlans()');
+  assert.equal(page.run("comparedOfferIDs"), null);
+  assert.equal(page.node("offer-compare-toggle").classList.contains("hidden"), true);
 });
 
 test("subscription cards compare discounted cost with the 7:1 reference and 1× wallet separately", () => {

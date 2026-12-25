@@ -107,6 +107,10 @@ test("the provider list shows the member's accounts, limits and suppliers switch
   assert.match(cards[0].textContent, /主力/);
   assert.equal(ui.node("provider-add-provider").children.map((option) => option.attributes.value).join(","), "codex,anthropic");
   assert.equal(ui.node("provider-supplier-open").classList.contains("hidden"), true);
+  assert.equal(ui.node("provider-supplier-hint").classList.contains("hidden"), true);
+  ui.responses.push({...listing, member_suppliers: true});
+  await ui.run("loadMyProviders()");
+  assert.equal(ui.node("provider-supplier-hint").classList.contains("hidden"), false);
   // Reauthorization is possible at the limit. The server checks new seats on registration.
   ui.responses.push({...listing, account_count: 2});
   await ui.run("loadMyProviders()");

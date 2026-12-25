@@ -173,6 +173,32 @@ body[data-workspace="user"] .workspace-tools { grid-area: tools; height: 4.45rem
 body[data-workspace="user"] .view > .section-head::after { display: none; }
 body[data-workspace="user"] .overview-welcome { border-radius: var(--radius-md); padding: clamp(1.3rem, 2.8vw, 2.3rem); }
 body[data-workspace="user"] .overview-welcome h2 { font-size: clamp(1.55rem, 2.4vw, 2.2rem); }
+/* Once a client has made a model call, leave more room for balances and usage. */
+body[data-workspace="user"] .overview-welcome.is-connected {
+  padding: .95rem 1.35rem;
+  margin-bottom: .85rem;
+}
+.is-connected .overview-welcome-copy { display: flex; align-items: center; gap: 1.25rem; }
+.is-connected .overview-welcome-copy :is(.eyebrow, #overview-headline, #overview-hint) { display: none; }
+#onboarding-complete { display: flex; align-items: center; gap: .55rem; font-size: 1.1rem; font-weight: 650; color: #fffaf0; }
+#onboarding-complete .nav-icon { width: 1.4rem; height: 1.4rem; color: #b1e7c8; }
+.is-connected .overview-landscape { width: min(60%, 34rem); height: 145%; }
+.overview-personal-metrics .overview-metric-label span { display: inline; color: inherit; font: inherit; }
+.overview-scope { flex-wrap: wrap; }
+.overview-scope .browser-handoff-entry { margin-inline-start: auto; }
+#overview-failure { color: var(--danger); }
+@media (min-width: 920px) {
+  .is-connected ~ .overview-personal-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .is-connected ~ .overview-personal-metrics > article:nth-child(-n + 2) { grid-column: auto; }
+}
+@media (max-width: 600px) {
+  body[data-workspace="user"] .overview-welcome.is-connected { padding: .6rem .8rem; }
+  .is-connected .overview-welcome-copy { gap: .8rem; }
+  #onboarding-complete { font-size: .96rem; gap: .35rem; }
+  .overview-personal-metrics .overview-metric-label .metric-period { display: none; }
+  #overview-failure { order: 1; min-height: 2.25rem; }
+  .overview-scope { row-gap: .2rem; align-items: center; }
+}
 body[data-workspace="user"] #resources-keys { scroll-margin-top: 9rem; }
 body[data-workspace="user"] .page-tools { position: static; }
 .user-popover .theme-switcher { justify-self: center; margin-block: .4rem; }

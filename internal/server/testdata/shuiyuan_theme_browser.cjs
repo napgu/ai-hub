@@ -27,12 +27,12 @@ const usage = {summary: {requests: 128, tokens: 987650, error_rate: 0.0156, char
   requests: requests.map(([at, model, status], index) => ({requested_at: at, completed_at: at, request_id: `request-${index + 1}`,
     user_id: member.id, model, state: status === 200 ? "completed" : "failed", http_status: status, api_key_id: "key", input_tokens: 4200, output_tokens: 760}))};
 
-async function fixture(browser, options = {}) {
+async function fixture(browser, options = {}, {authenticated = false, instrument = source => source} = {}) {
   const context = await browser.newContext({viewport: {width: 1440, height: 1080}, locale: "zh-CN", timezoneId: "Asia/Shanghai", colorScheme: "light", ...options});
   const page = await context.newPage();
-  await page.clock.setFixedTime(new Date("2026-12-13T10:24:00+08:00"));
+  if (!authenticated) await page.clock.setFixedTime(new Date("2026-12-13T10:24:00+08:00"));
   const errors = [], writes = [];
-  let signedIn = false;
+  let signedIn = authenticated;
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (event) => {
     if (event.type() === "error" && !event.text().includes("401 (Unauthorized)")) errors.push(event.text());
@@ -49,7 +49,8 @@ async function fixture(browser, options = {}) {
       "/static/style.css": ["style.css", "text/css"], "/static/favicon.svg": ["favicon.svg", "image/svg+xml"]};
     if (files[url.pathname]) {
       const [name, type] = files[url.pathname];
-      return send(dashboardAsset(name), 200, type);
+      const content = dashboardAsset(name);
+      return send(name === "app.js" ? instrument(content) : content, 200, type);
     }
     if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
     if (url.pathname === "/auth/oidc/config") return send({enabled: true});
@@ -312,4 +313,5 @@ async function main() {
     console.log(JSON.stringify({browser: browser.version(), checks: "branding, full login/startup, same-origin CSP, WCAG contrast checks, forced colors, system changes, explicit preference/reload, Enter/Space, storage failures, 320–1440px login/workspace/recovery and member views, OIDC callback", screenshots}));
   } finally {await browser.close();}
 }
-main().catch((error) => {console.error(error); process.exitCode = 1;});
+module.exports = {fixture, origin, settled};
+if (require.main === module) main().catch((error) => {console.error(error); process.exitCode = 1;});

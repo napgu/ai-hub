@@ -92,6 +92,9 @@ function memberAPI(writes) {
       const writes = [];
       const {page, errors} = await dashboard(browser, viewport, member, "providers", memberAPI(writes));
       await page.locator(".provider-card", {hasText: "主力 Plus"}).waitFor();
+      const providers = page.locator('[data-section="providers"]');
+      assert.match(await providers.innerText(), /凭据由你管理.*自用.*已售套餐/);
+      assert.ok(await providers.locator("#provider-supplier-hint").isVisible());
       assert.equal(await page.locator(".provider-card").count(), 3);
       assert.equal(await page.locator(".provider-card", {hasText: "主力 Plus"}).locator('input[name="concurrent_limit"]').inputValue(), "3");
       assert.equal(await page.locator(".provider-card", {hasText: "备用 API"}).locator('input[name="concurrent_limit"]').inputValue(), "10000");
