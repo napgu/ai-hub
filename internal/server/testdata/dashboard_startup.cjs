@@ -17,6 +17,8 @@ async function sample(browser) {
     await cdp.send("Performance.enable");
     await page.addInitScript(() => {
       const observe = new MutationObserver(() => {
+        const dashboard = document.getElementById("dashboard");
+        if (!dashboard || dashboard.classList.contains("hidden")) return;
         const button = document.getElementById("overview-start");
         if (!button || button.disabled || !button.getClientRects().length) return;
         performance.mark("overview-action-ready");

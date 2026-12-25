@@ -621,7 +621,11 @@ func TestUsageDashboardIncludesDegradedStatePresentation(t *testing.T) {
 	javascript := string(appJS)
 	stylesheet := string(styleCSS)
 	for _, required := range []string{
-		`<option value="degraded">degraded（被降智）</option>`,
+		`<option value="completed">已完成</option>`,
+		`<option value="degraded">被降智</option>`,
+		`<option value="failed">失败</option>`,
+		`<option value="cancelled">已取消</option>`,
+		`<option value="in_progress">进行中</option>`,
 		`degraded: "被降智"`,
 		`usageModelCell(request, requestState)`,
 		`requested_model`,

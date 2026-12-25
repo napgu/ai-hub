@@ -52,6 +52,13 @@ async function main() {
       if (url.pathname === "/admin/state") return send(initial(identity));
       if (url.pathname === "/admin/billing/me") return send(billing(identity));
       if (url.pathname === "/admin/billing/users") return send({users: [owner, member]});
+      if (url.pathname === "/admin/usage" && url.searchParams.has("user_id")) {
+        assert.equal(identity.id, owner.id);
+        assert.equal(url.searchParams.get("scope"), "manage");
+        assert.equal(url.searchParams.get("user_id"), member.id);
+        assert.equal(url.searchParams.get("model"), request.model);
+        return send({summary: {requests: 1}, requests: [{...requests[2], request_id: monitorID}]});
+      }
       if (url.pathname === "/admin/usage") return send({...usage, requests: requests.map((row) => ({...row, user_id: identity.id}))});
       if (url.pathname === "/admin/usage/models") return send({models: [], total: {requests: 0, tokens: 0, charged_usd: "0"}});
       if (url.pathname === "/admin/usage/global") return send({summary: {usage: {tokens: 87654321, requests: 21456, actual_cost_usd: "246.12345", unpriced_tokens: 1200}, pricing_coverage: 0.987, active_users: 12, total_users: 16}});
@@ -231,19 +238,27 @@ async function main() {
     assert.ok(await page.locator("#monitoring-refresh").isEnabled());
     await page.evaluate(() => {
       copyText = async (id) => { window.copiedRequest = id; };
-      drillDownUser = async (user, request) => { window.drill = [user.id, request.request_id, request.requested_at]; };
     });
     await record.getByRole("button", {name: /复制.*编号/}).click();
     assert.equal(await page.evaluate(() => window.copiedRequest), monitorID);
     assert.equal(await page.locator("#monitoring-recent-rows .usage-request-id").count(), 1, "reject non-gateway request IDs");
-    await record.locator(".record-details .monitoring-user-link").click();
-    assert.deepEqual(await page.evaluate(() => window.drill), [member.id, monitorID, request.requested_at]);
     await pause.click();
     await record.getByText("HTTP " + (502 + next)).waitFor();
     assert.match(await pause.innerText(), /暂停/);
     await pause.click();
     await page.setViewportSize({width: 320, height: 844});
     await noOverflow("320 paused monitoring");
+    await page.evaluate(() => { byId("global-filter").elements.model.value = "unrelated"; });
+    await record.locator(".record-details .monitoring-user-link").click();
+    await page.waitForURL(origin + "/manage#usage");
+    await page.locator("#usage-rows .usage-target").waitFor();
+    const drilled = new URL(await page.locator("#csv-link").evaluate(a => a.href)).searchParams;
+    assert.equal(drilled.get("user_id"), member.id);
+    assert.equal(drilled.get("model"), request.model);
+    assert.ok(Date.parse(drilled.get("from")) <= Date.parse(request.requested_at));
+    assert.ok(Date.parse(drilled.get("until")) > Date.parse(request.requested_at));
+    assert.equal(await page.locator("#usage-rows .record-details[open]").count(), 0);
+    await noOverflow("320 monitored request");
     await navigate("billing"); await page.evaluate(async () => { billingUserID = state.user.id; await loadBillingUsers(); await loadBillingDetail(); });
     await noOverflow("320 billing");
     await page.locator("#billing-ledger-rows .record-details summary").first().click(); await noOverflow("320 ledger details");
