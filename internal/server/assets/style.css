@@ -6112,6 +6112,41 @@ details.collapsible[open] > summary::before,
   .promotion-banner .promotion-banner-close { width: 2.75rem; min-height: 2.75rem; margin: -.45rem -.2rem -.45rem 0; }
 }
 
+/* Seller receipts use the same proceeds and refund amounts as the table. */
+.seller-sale {
+  border-top: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.seller-sale > summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(44%) 1rem;
+  align-items: center;
+  gap: .25rem .55rem;
+  padding: .85rem .2rem;
+  cursor: pointer;
+  outline-offset: -3px;
+}
+.seller-sale > summary::before { grid-column: 3; grid-row: 1 / 3; justify-self: center; }
+.seller-sale time { grid-column: 1 / 3; color: var(--muted); font-size: .82rem; }
+.seller-proceeds { text-align: right; color: var(--accent-text); font-weight: 650; }
+.seller-sale dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: .55rem 1rem;
+  padding: .85rem;
+  margin: 0 0 .8rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface-soft);
+  font-size: .9rem;
+}
+.seller-sale dt { color: var(--muted); }
+.seller-sale dd { text-align: right; margin: 0; }
+.seller-sale small { display: block; }
+@media (prefers-reduced-motion: reduce) {
+  .seller-sale > summary::before { transition: none; }
+}
+
 /* Seller: sold subscriptions, as the buyer sees them, plus their usage. */
 .sold-subscription-list { margin-top: .75rem; }
 /* Keep a wide usage table scrolling inside the card instead of widening it. */

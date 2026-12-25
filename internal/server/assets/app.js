@@ -18187,6 +18187,7 @@ function bindNavigation() {
   byId("navigation-backdrop").addEventListener("click", () => closeNavigationDrawer());
   navigationMedia.addEventListener("change", () => {
     if (comparedOfferIDs) renderBillingPlans();
+    if (mySales && marketplaceMember()) renderMySales();
     const focusedSidebar = byId("sidebar").contains(document.activeElement);
     const wasOpen = navigationDrawerOpen;
     closeNavigationDrawer(false);
@@ -18647,10 +18648,10 @@ function marketSaleTerm(sale) {
   return `${formatInteger(sale.quantity ?? 1)} 份 × ${formatInteger(sale.period_count)} 期`;
 }
 
-function marketSaleRefundCell(sale) {
+function marketSaleRefundCell(sale, tag = "td") {
   const count = Number(sale.refunded_period_count);
-  if (!count) return element("td", {text: "—"});
-  return element("td", {className: "money-cell"},
+  if (!count) return element(tag, {text: "—"});
+  return element(tag, {className: "money-cell"},
     element("span", {moneyText: `退 ${formatInteger(count)} 期 · ${formatGuga(sale.buyer_refund_usd)}`}),
     element("small", {moneyText: `卖家扣回 ${formatGuga(sale.seller_refund_usd)}`}));
 }
@@ -18779,24 +18780,56 @@ function renderMySellerPlans() {
   syncSellerPlanControls();
 }
 
+function sellerSaleRow(sale, mobile, namesVisible) {
+  const time = formatDateTime(sale.created_at, "—");
+  const buyer = sellerBuyerLabel(sale, namesVisible);
+  const kind = marketSaleKinds[sale.kind] || sale.kind;
+  const commission = `${formatGuga(sale.commission_usd)}（${formatCommissionRate(sale.commission_rate)}）`;
+  const proceeds = formatGuga(sale.actual_net_usd ?? sale.net_usd);
+  if (!mobile) return element("tr", {},
+    element("td", {text: time}), element("td", {text: sale.plan_name}),
+    element("td", {text: buyer}), element("td", {text: kind}),
+    element("td", {text: marketSaleTerm(sale)}), element("td", {moneyText: formatGuga(sale.gross_usd)}),
+    element("td", {moneyText: commission}), marketSaleRefundCell(sale), element("td", {moneyText: proceeds}));
+  return element("details", {className: "seller-sale"},
+    element("summary", {},
+      element("time", {text: time, attributes: {datetime: sale.created_at}}),
+      element("strong", {text: sale.plan_name}),
+      element("span", {className: "seller-proceeds", moneyText: `实收 ${proceeds}`})),
+    element("dl", {},
+      element("dt", {text: "买家"}), element("dd", {text: buyer}),
+      element("dt", {text: "类型"}), element("dd", {text: kind}),
+      element("dt", {text: "购买数量"}), element("dd", {text: marketSaleTerm(sale)}),
+      element("dt", {text: "成交额"}), element("dd", {moneyText: formatGuga(sale.gross_usd)}),
+      element("dt", {text: "抽成"}), element("dd", {moneyText: commission}),
+      element("dt", {text: "退款"}), marketSaleRefundCell(sale, "dd")));
+}
+
 function renderMySales() {
   const body = byId("my-sales-body");
   if (!body || !mySales) return;
   setMoneyText(byId("my-sales-summary"), marketSalesSummaryText(mySales.summary));
-  body.replaceChildren(...(mySales.sales.length ? mySales.sales.map((sale) => element("tr", {},
-    element("td", {text: formatDateTime(sale.created_at)}), element("td", {text: sale.plan_name}),
-    element("td", {text: sellerBuyerLabel(sale)}), element("td", {text: marketSaleKinds[sale.kind] || sale.kind}),
-    element("td", {text: marketSaleTerm(sale)}), element("td", {moneyText: formatGuga(sale.gross_usd)}),
-    element("td", {moneyText: `${formatGuga(sale.commission_usd)}（${formatCommissionRate(sale.commission_rate)}）`}),
-    marketSaleRefundCell(sale), element("td", {moneyText: formatGuga(sale.actual_net_usd ?? sale.net_usd)})))
-    : [element("tr", {}, element("td", {text: "还没有成交记录。", attributes: {colspan: 9}}))]));
+  if (!mySales.sales.length) {
+    body.replaceChildren(element("p", {className: "muted", text: "还没有成交记录。"}));
+    return;
+  }
+  const mobile = navigationMedia?.matches;
+  const rows = mySales.sales.map(sale => sellerSaleRow(sale, mobile, mySales.buyer_names_visible));
+  if (mobile) {
+    body.replaceChildren(...rows);
+    return;
+  }
+  const headings = ["时间", "套餐", "买家", "类型", "份数 × 每份期数", "成交额", "抽成", "退款", "卖家实收"];
+  body.replaceChildren(element("table", {attributes: {"aria-labelledby": "my-sales-title"}},
+    element("thead", {}, element("tr", {}, ...headings.map(text => element("th", {text, attributes: {scope: "col"}})))),
+    element("tbody", {}, ...rows)));
 }
 
 // sellerBuyerLabel names a buyer for the seller: the display name only when
 // the Owner allows it (the server omits it otherwise), always the number.
-function sellerBuyerLabel(item) {
+function sellerBuyerLabel(item, namesVisible) {
   const number = Number(item?.buyer_number) > 0 ? `买家 #${item.buyer_number}` : "买家";
-  return item?.buyer_name ? `${item.buyer_name}（${number}）` : number;
+  return namesVisible === true && item?.buyer_name ? `${item.buyer_name}（${number}）` : number;
 }
 
 const soldSubscriptionStatus = {
@@ -18829,7 +18862,7 @@ function soldSubscriptionCard(item) {
   const ratio = live && Number.isFinite(quota) && quota > 0 && Number.isFinite(remaining)
     ? Math.min(100, Math.max(0, remaining / quota * 100)) : null;
   const count = Number(item.period_count);
-  const buyer = sellerBuyerLabel(item);
+  const buyer = sellerBuyerLabel(item, mySoldSubscriptions?.buyer_names_visible);
   return element("article", {className: "subscription-card sold-subscription", dataset: {subscriptionId: item.id, status: item.status}},
     element("header", {}, element("strong", {text: buyer}), element("span", {className: "status-badge", text: status.text, dataset: {status: status.kind}})),
     element("small", {text: `套餐：${item.plan_name || item.name || "—"}`}),

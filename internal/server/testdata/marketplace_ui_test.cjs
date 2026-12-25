@@ -193,6 +193,25 @@ test("sales display buyer refunds, seller deductions and the resulting proceeds"
   assert.match(ui.node("my-sales-body").textContent, /买家 #1.*退 1 期 · Guga\u00a01\.60.*卖家扣回 Guga\u00a01\.80.*Guga\u00a00\.20/s);
 });
 
+test("mobile sales emphasize actual proceeds and only disclose buyer names with permission", async () => {
+  const ui = dashboard();
+  ui.run("navigationMedia = {matches: true}");
+  const sale = {...mySalesResponse.sales[0], buyer_name: "Bob", refunded_period_count: 1,
+    buyer_refund_usd: "1.60", seller_refund_usd: "1.20", actual_net_usd: "0.400000000001"};
+  ui.responses.push(myPlans, {...mySalesResponse, sales: [sale], buyer_names_visible: false}, mySoldResponse);
+  await ui.run("loadMySellerPlans()");
+  const body = ui.node("my-sales-body");
+  const headline = body.querySelector("summary");
+  assert.match(headline.textContent, /在售.*实收.*0\.400000000001/);
+  assert.doesNotMatch(headline.textContent, /买家|抽成|退款/);
+  assert.match(body.textContent, /买家 #1.*抽成.*20%.*退款.*1\.60.*卖家扣回.*1\.20/s);
+  assert.doesNotMatch(body.textContent, /Bob/);
+  ui.run("mySales.buyer_names_visible = true; renderMySales()");
+  assert.match(body.textContent, /Bob（买家 #1）/);
+  ui.run("resetMySellerPlans()");
+  assert.equal(body.textContent, "");
+});
+
 test("sellers see sold subscriptions like the buyer, with used-up ones archived", async () => {
   const ui = dashboard("member", {enabled: true, max_plans_per_user: 3});
   ui.responses.push(myPlans, mySalesResponse, mySoldResponse);
