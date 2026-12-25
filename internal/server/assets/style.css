@@ -1096,6 +1096,21 @@ code {
   color: var(--info);
 }
 
+#guide-verify { border-inline-start: 3px solid var(--accent); }
+#guide-check-help { margin: .5rem 0 1rem; color: var(--muted); font-size: .93rem; }
+.guide-check-controls { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
+.guide-check-controls label { flex: 1 1 18rem; max-width: 26rem; min-width: 0; }
+.guide-check-controls select { width: 100%; text-overflow: ellipsis; }
+.guide-check-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1rem; }
+#guide-check-result:not(:empty) { margin-top: .8rem; overflow-wrap: anywhere; font-weight: 550; }
+#guide-check-result[data-kind="success"] { color: var(--success); }
+#guide-check-result[data-kind="failure"] { color: var(--danger); }
+#guide-check-details { margin-top: .8rem; }
+@media (max-width: 520px) {
+  .guide-check-controls > * { width: 100%; }
+  #guide-check-details { margin-top: .2rem; }
+}
+
 .guide-heading {
   margin-bottom: 1rem;
 }
@@ -3683,7 +3698,7 @@ dialog form {
   .model-identification-selectors, .model-identification-result dl { grid-template-columns: minmax(0, 1fr); }
 }
 
-.overview-scope, .overview-complete, .overview-provider-heading { display: flex; align-items: center; justify-content: space-between; gap: .8rem; }
+.overview-scope, .overview-provider-heading { display: flex; align-items: center; justify-content: space-between; gap: .8rem; }
 .overview-scope { margin-bottom: .75rem; }
 .overview-scope p { margin: 0; font-weight: 650; }
 .overview-personal-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -3787,8 +3802,6 @@ button.money-summary:is(:hover, :focus-visible) { color: var(--accent-text); tex
 .overview-snapshot-error { color: var(--danger); }
 .overview-onboarding { margin-top: 1rem; }
 #overview-onboarding { margin-bottom: 1.25rem; }
-.overview-onboarding.is-complete { padding-block: .9rem; }
-.overview-complete > span { color: var(--accent-text); font-weight: 650; }
 .overview-resources { margin-top: 1rem; color: var(--muted); }
 .overview-resources > summary { cursor: pointer; padding: .7rem 0; }
 .overview-resources .summary-list { margin-bottom: .65rem; }
@@ -3804,9 +3817,6 @@ button.money-summary:is(:hover, :focus-visible) { color: var(--accent-text); tex
   .overview-request-row > button { grid-column: 2; grid-row: 1 / 4; }
   .overview-personal-metrics article { padding: .85rem; }
   .overview-personal-metrics .text-button { text-align: left; }
-}
-@media (max-width: 360px) {
-  .overview-complete { flex-wrap: wrap; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -4166,7 +4176,6 @@ button.money-summary:is(:hover, :focus-visible) { color: var(--accent-text); tex
 
 /* The same browser handoff entry and dialog serve overview and setup guidance. */
 .browser-handoff-entry { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .65rem; }
-.browser-handoff-entry .muted { font-size: .8rem; }
 #browser-handoff-dialog { width: min(36rem, calc(100vw - 2rem)); }
 #browser-handoff-dialog .muted { margin: 0; font-size: .875rem; overflow-wrap: anywhere; }
 #browser-handoff-dialog select { max-width: 100%; }
@@ -5189,7 +5198,6 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 .overview-global-summary .summary-item > span { font-size: .8rem; font-weight: 550; }
 .overview-global-summary .summary-item > strong { font-size: 1.15rem; font-weight: 650; }
 .overview-provider-heading > :first-child { color: var(--text); font-weight: 600; }
-.overview-onboarding.is-complete { border-style: dashed; box-shadow: none; background: transparent; }
 .overview-resources > summary { width: fit-content; }
 
 /* Upstream accounts: fixed summary columns keep every card aligned. */

@@ -93,7 +93,8 @@ async function main() {
     const page = await browser.newPage({viewport: {width: 1440, height: 1080}, locale: "zh-CN"});
     const errors = [], calls = [];
     const newcomer = {...initial, user: {...initial.user, role: "member", id: "new", username: "new"}, api_keys: []};
-    let recent = usage;
+    let recent = usage, guideRows = [], holdCheck, startedCheck;
+    const checks = [];
     let actor = "owner", failAGY = false, delayNextBilling = false, releaseBilling;
     page.on("pageerror", (error) => errors.push(error.message));
     await page.route("**/*", async (route) => {
@@ -120,7 +121,15 @@ async function main() {
         assert.deepEqual(route.request().postDataJSON(), {name: "开发凭证", expires_days: 0, default_project_id: "", model_scope: "unrestricted", models: []});
         newcomer.api_keys = [{...initial.api_keys[0], last_used_at: null, expires_at: null,
           secret_available: true, model_allowlist: ["test-" + "a".repeat(130)]}];
-        return send({id: "new-key", api_key: "gw_synthetic", prefix: "gw_demo", expires_at: null});
+        return send({id: "key", api_key: "gw_synthetic", prefix: "gw_demo", expires_at: null});
+      }
+      if (url.pathname === "/admin/usage" && url.searchParams.get("api_key_id") && !url.searchParams.has("until")) {
+        assert.equal(route.request().method(), "GET");
+        assert.equal(url.searchParams.get("scope"), "self");
+        assert.equal(url.searchParams.has("user_id"), false);
+        checks.push(url.searchParams);
+        if (holdCheck) { startedCheck(); await holdCheck; }
+        return send({requests: guideRows});
       }
       if (url.pathname === "/admin/usage") return send(recent);
       if (url.pathname === "/admin/usage/models") return send({models: [], total: {requests: 0, tokens: 0, original_cost_usd: "0", charged_usd: "0"}});
@@ -158,6 +167,10 @@ async function main() {
     await checkMoneyDialog(page);
     assert.equal(await page.locator("#overview-recent-requests .overview-request-row").count(), 5);
     assert.equal(await page.locator("#onboarding-complete").isVisible(), true);
+    assert.ok((await page.locator(".overview-welcome").boundingBox()).height <= 110);
+    assert.equal(await page.locator("#overview-failure").isVisible(), true);
+    assert.equal(await page.locator("[data-browser-handoff-open]:visible").count(), 0);
+    assert.equal((await page.locator("#metric-charged").boundingBox()).y < (await page.locator("#metric-original").boundingBox()).y, true);
     await page.evaluate(() => { billingUserID = "other"; billingDetail = {user: {id: "other"}, cash_balance_usd: "99999"}; upstreamAccountProvider = "antigravity"; });
     await page.locator("#overview-refresh").click();
     await page.waitForFunction(() => document.getElementById("overview-refresh").disabled === false);
@@ -210,7 +223,72 @@ async function main() {
     await start.click();
     await page.fill("#key-form input[name=name]", "开发凭证");
     await page.click("#key-form button[type=submit]");
-    await page.click("#save-secret");
+    const configure = page.locator("#secret-configure");
+    await page.locator("#secret-dialog").waitFor();
+    assert.ok(await configure.isHidden());
+    await page.evaluate(() => { copyText = async () => { throw new Error("复制未成功"); }; });
+    await page.click("#copy-secret");
+    await page.getByText("复制未成功").waitFor();
+    assert.ok(await configure.isHidden());
+    await page.evaluate(() => { copyText = async () => {}; });
+    await page.click("#copy-secret");
+    await configure.waitFor();
+    await page.screenshot({path: path.join(screenshots, "guide-copied.png"), animations: "disabled"});
+    assert.equal(await page.locator("#save-secret").innerText(), "稍后配置");
+    await configure.click();
+    await page.waitForURL("**/guide");
+    await page.waitForFunction(() => !document.querySelector("#secret-value").textContent);
+    assert.ok(await page.evaluate(() => ![location.href, document.body.textContent, JSON.stringify(localStorage),
+      JSON.stringify(sessionStorage)].some(value => value.includes("gw_synthetic"))));
+    const keyChoice = page.locator("#guide-check-key"), result = page.locator("#guide-check-result");
+    const check = async () => {
+      await page.click("#guide-check");
+      await page.waitForFunction(() => !document.querySelector("#guide-check").disabled);
+    };
+    assert.equal(await keyChoice.inputValue(), "key");
+    const call = {UserID: actor, APIKeyID: "key", State: "completed", HTTPStatus: 200, RequestedAt: await page.evaluate(() => new Date().toISOString()),
+      Endpoint: "responses", Model: "gpt-example", RequestID: "a".repeat(32)};
+    guideRows = [{...call, Endpoint: "models"}, {...call, APIKeyID: "other"}, {...call, UserID: "other"},
+      {...call, RequestedAt: "2021-10-01T00:00:00Z"}];
+    await check();
+    assert.match(await result.innerText(), /尚未.*受理/);
+    assert.equal(checks.at(-1).get("api_key_id"), "key");
+    assert.ok(Date.parse(checks.at(-1).get("from")) <= Date.parse(call.RequestedAt));
+    assert.ok(await page.locator("#guide-check-details").isHidden());
+    guideRows = [{...call, State: "failed", HTTPStatus: 429}];
+    await check();
+    assert.match(await result.innerText(), /失败.*429/);
+    await page.screenshot({path: path.join(screenshots, "guide-check-failure.png"), animations: "disabled"});
+    await page.click("#guide-check-details");
+    await page.waitForURL("**/usage");
+    assert.equal(await page.locator("#usage-filter [name=api_key_id]").inputValue(), "key");
+    assert.equal(await page.locator("#usage-filter [name=model]").inputValue(), "gpt-example");
+    await page.goBack();
+    await page.waitForURL("**/guide");
+    await page.locator("#guide-check").waitFor();
+    guideRows = [{...call, RequestedAt: await page.evaluate(() => new Date().toISOString())}];
+    await check();
+    assert.match(await result.innerText(), /接入已完成/);
+    await page.screenshot({path: path.join(screenshots, "guide-check-success.png"), animations: "disabled"});
+    await page.evaluate(() => {
+      state.api_keys.push({...state.api_keys[0], id:"other", name:"另一个客户端"}, {...state.api_keys[0], id:"inactive", status:"disabled"});
+      renderGuide();
+    });
+    assert.equal(await keyChoice.locator('option[value="inactive"]').count(), 0);
+    let release;
+    holdCheck = new Promise(resolve => { release = resolve; });
+    const started = new Promise(resolve => { startedCheck = resolve; });
+    await page.click("#guide-check");
+    await started;
+    await keyChoice.selectOption("other");
+    release();
+    holdCheck = null;
+    await check();
+    assert.equal(checks.at(-1).get("api_key_id"), "other");
+    assert.doesNotMatch(await result.innerText(), /接入已完成/);
+    await page.evaluate(() => { state.api_keys.splice(1); });
+    await page.goBack();
+    await page.locator("#overview-onboarding").waitFor();
     await progress(1);
     assert.equal(await page.locator("#secret-value").textContent(), "");
     for (const name of ["codex", "claude", "agy", "opencode"]) {

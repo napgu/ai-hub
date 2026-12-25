@@ -130,6 +130,7 @@ let overviewBillingSequence = 0;
 let noticeTimer = 0;
 let secretAfterClose = null;
 let secretDismissible = false;
+let secretSetupKeyID = "";
 let personalRequestSequence = 0;
 let appliedUsage = null;
 let usagePending = false;
@@ -1694,6 +1695,7 @@ function clearSensitiveDOM() {
   resetOpenCodeSetup();
   const dialog = byId("secret-dialog");
   secretAfterClose = null;
+  resetSecretSetup();
   secretDismissible = false;
   byId("secret-value").textContent = "";
   byId("secret-eyebrow").textContent = "ONLY ONCE";
@@ -2422,12 +2424,19 @@ async function sensitiveAction(operation, current = null) {
   }
 }
 
+function resetSecretSetup() {
+  secretSetupKeyID = "";
+  hide("secret-configure");
+  byId("save-secret").classList.remove("secondary");
+}
+
 function showSecret(title, value, description, afterClose = null, dismissible = false) {
   const dialog = byId("secret-dialog");
   if (dialog.open) {
     secretAfterClose = null;
     dialog.close();
   }
+  resetSecretSetup();
   secretDismissible = dismissible;
   byId("secret-eyebrow").textContent = dismissible ? "REVEAL" : "ONLY ONCE";
   byId("secret-title").textContent = title;
@@ -2614,18 +2623,32 @@ function onboardingStatus(requests = overviewSnapshots.usage?.requests) {
   return {step: 1, failedKey, attempted};
 }
 
-function renderOnboarding(requests) {
+function recentFailure(requests) {
+  return Array.isArray(requests) && requests.find(request => {
+    const user = field(request, "user_id", "UserID");
+    return (!user || user === state.user.id) && (field(request, "state", "State") === "failed" ||
+      field(request, "http_status", "HTTPStatus") >= 400 || field(request, "error_code", "ErrorCode"));
+  });
+}
+
+function renderOnboarding(requests = overviewSnapshots.usage?.requests) {
   const {step, failedKey, attempted} = onboardingStatus(requests);
   const steps = [
     {title: "创建 API Key", headline: "创建 API Key", hint: "按需设置有效期与项目。创建后，将 Key 复制到要使用的客户端。", action: "创建 API Key"},
     {title: "配置客户端并成功调用", headline: failedKey ? "检查调用失败的原因" : "发出第一条消息",
       hint: failedKey ? "最近的调用未成功，请查看错误详情。" :
-        attempted ? "已尝试接入，尚未检测到成功调用。" : "按下方指南配置客户端，发送消息后刷新概览。",
+        attempted ? "已尝试接入，尚未检测到成功调用。" : "按下方指南配置客户端，发送消息后在指南中检查调用结果。",
       action: failedKey ? "查看调用记录" : "查看配置步骤"},
   ];
   const complete = step === steps.length;
-  byId("overview-headline").textContent = complete ? "灵感汇流，从这里开始。" : steps[step].headline;
-  byId("overview-hint").textContent = complete ? "你的模型、凭证与用量，都在这一处。" : steps[step].hint;
+  const failure = complete && recentFailure(requests);
+  const shortcut = byId("overview-failure");
+  shortcut.classList.toggle("hidden", !failure);
+  const http = field(failure, "http_status", "HTTPStatus");
+  shortcut.textContent = "查看最近失败的请求" + (http >= 400 ? ` · HTTP ${http}` : "") + " →";
+  byId("overview-welcome").classList.toggle("is-connected", complete);
+  byId("overview-headline").textContent = complete ? "" : steps[step].headline;
+  byId("overview-hint").textContent = complete ? "" : steps[step].hint;
   const start = byId("overview-start");
   start.textContent = complete ? "查看使用指导" : steps[step].action;
   start.dataset.failedKey = failedKey || "";
@@ -2675,6 +2698,9 @@ function resetOverview() {
   dashboardEntry = 0;
   dashboardScroll.clear();
   overviewSnapshots = {};
+  hide("overview-failure");
+  endGuideVisit();
+  preferredGuideKey = "";
   for (const id of ["overview-cash", "metric-requests", "metric-tokens", "metric-errors", "metric-original", "metric-charged",
     "metric-global-tokens", "metric-global-original", "metric-global-charged"]) {
     byId(id).textContent = "—";
@@ -2751,7 +2777,8 @@ function renderOverviewUsage(result) {
   byId("metric-requests").textContent = summary.requests == null ? "数据不可用" : formatInteger(summary.requests);
   byId("metric-tokens").textContent = summary.tokens == null ? "—" : formatInteger(summary.tokens);
   byId("metric-errors").textContent = summary.error_rate == null ? "数据不可用" : formatPercent(summary.error_rate);
-  const requests = Array.isArray(result.requests) ? result.requests.slice(0, 5) : [];
+  const recent = Array.isArray(result.requests) ? result.requests : [];
+  const requests = recent.slice(0, 5);
   const rows = requests.map((request) => {
     const requestState = field(request, "state", "State") || "unknown";
     const model = field(request, "model", "Model") || "";
@@ -2905,6 +2932,12 @@ function bindOverview() {
     const failedKey = event.currentTarget.dataset.failedKey;
     if (failedKey) return runButton(event.currentTarget, () => openOverviewUsage("", failedKey), "加载中…");
     location.hash = "guide";
+  });
+  byId("overview-failure").addEventListener("click", event => {
+    const failed = recentFailure(overviewSnapshots.usage?.requests);
+    if (!failed) return;
+    runButton(event.currentTarget, () => openOverviewUsage(field(failed, "model", "Model"),
+      field(failed, "api_key_id", "APIKeyID"), field(failed, "request_id", "RequestID")), "加载中…");
   });
   all("[data-setup-client]").forEach((button) => button.addEventListener("click", () => {
     showGuideProvider(button.dataset.setupClient);
@@ -3099,8 +3132,10 @@ function resetBrowserHandoff() {
 
 function renderBrowserHandoff() {
   const enabled = Boolean(state?.browser_client_enabled && !loggingOut);
-  all("[data-browser-handoff-open]").forEach((button) => { button.disabled = !enabled; });
-  all("[data-browser-handoff-status]").forEach((node) => node.classList.toggle("hidden", enabled));
+  all("[data-browser-handoff-open]").forEach((button) => {
+    button.disabled = !enabled;
+    button.classList.toggle("hidden", !enabled);
+  });
   const draft = browserHandoffDraft;
   if (!draft) return;
   const keys = browserHandoffKeys();
@@ -3401,6 +3436,126 @@ function moveGuideTab(event, selector, key, select) {
   tabs[next].focus();
 }
 
+// One visit covers all client tabs. Responses from an earlier visit, key
+// selection or identity must not update the current result.
+let guideVisit = null;
+let preferredGuideKey = "";
+
+function endGuideVisit() {
+  if (!guideVisit) return;
+  guideVisit = null;
+  byId("guide-check-key").replaceChildren();
+  byId("guide-check-result").textContent = "";
+  hide("guide-check-details");
+}
+
+function beginGuideVisit() {
+  endGuideVisit();
+  guideVisit = {since: Date.now(), keyID: preferredGuideKey, attempt: null, result: null};
+  preferredGuideKey = "";
+}
+
+function setGuideResult(message = "", kind = "") {
+  const status = byId("guide-check-result");
+  status.textContent = message;
+  status.dataset.kind = kind;
+  byId("guide-check-details").classList.toggle("hidden", !guideVisit.result);
+  const button = byId("guide-check");
+  button.disabled = Boolean(guideVisit.attempt) || !byId("guide-check-key").value;
+  button.setAttribute("aria-busy", String(Boolean(guideVisit.attempt)));
+}
+
+function renderGuideKeys() {
+  const keys = usableAPIKeys();
+  const select = byId("guide-check-key");
+  const previous = select.value;
+  if (!guideVisit.keyID && keys.length === 1) guideVisit.keyID = keys[0].id;
+  fillSelect(select, keys.length ? "请选择使用的 API Key" : "暂无可用密钥", keys,
+    key => `${key.name} · ${key.key_prefix}`);
+  select.value = keys.some(key => key.id === guideVisit.keyID) ? guideVisit.keyID : "";
+  select.disabled = !keys.length;
+  byId("guide-check-create").classList.toggle("hidden", Boolean(keys.length));
+  byId("guide-check").classList.toggle("hidden", !keys.length);
+  if (!guideVisit.attempt && !guideVisit.result || previous !== select.value || !keys.length) {
+    guideVisit.attempt = guideVisit.result = null;
+    setGuideResult();
+  }
+}
+
+// Usage is ordered newest first (requested_at, id). Unlike the overview's
+// lifetime milestone, this check only considers the latest qualifying call.
+function guideCallResult(rows, keyID, since) {
+  const row = rows.find(item => {
+    const endpoint = field(item, "endpoint", "Endpoint");
+    return field(item, "api_key_id", "APIKeyID") === keyID &&
+      field(item, "user_id", "UserID") === state.user.id &&
+      Date.parse(field(item, "requested_at", "RequestedAt")) >= since &&
+      Object.hasOwn(usageEndpointPaths, endpoint) && !["models", "messages.count_tokens", "alpha.search"].includes(endpoint);
+  });
+  if (!row) return null;
+  const status = field(row, "state", "State");
+  const http = field(row, "http_status", "HTTPStatus");
+  const failed = ["failed", "cancelled"].includes(status) || http >= 400 || field(row, "error_code", "ErrorCode");
+  const success = ["completed", "degraded"].includes(status) && http >= 200 && http < 300;
+  return {
+    kind: failed ? "failure" : success ? "success" : "pending",
+    model: field(row, "model", "Model") || "", requestID: field(row, "request_id", "RequestID") || "",
+    at: field(row, "requested_at", "RequestedAt"), http, status,
+  };
+}
+
+async function checkGuideCall() {
+  const keyID = byId("guide-check-key").value;
+  if (!guideVisit || guideVisit.attempt || !keyID || guideVisit.keyID !== keyID || isManagePage()) return;
+  if (!usableAPIKeys().some(key => key.id === keyID)) return renderGuideKeys();
+  const identity = modelSelectionIdentityCurrent();
+  const attempt = {};
+  const current = () => identity() && guideVisit?.attempt === attempt;
+  guideVisit.attempt = attempt;
+  guideVisit.result = null;
+  setGuideResult("正在查询本次打开指南后的调用记录…");
+  const query = new URLSearchParams({scope: "self", api_key_id: keyID, from: new Date(guideVisit.since).toISOString()});
+  try {
+    const response = await api(`/admin/usage?${query}`, {}, current);
+    if (!current()) return;
+    if (!Array.isArray(response.requests)) throw new Error("用量记录格式无效");
+    const result = guideCallResult(response.requests, keyID, guideVisit.since);
+    guideVisit.attempt = null;
+    guideVisit.result = result;
+    if (!result) {
+      setGuideResult("尚未查到模型调用。网关可能还未受理请求，请核对所选密钥与客户端地址，稍后再检查。");
+      return;
+    }
+    const outcome = result.kind === "success" ? (result.status === "degraded" ? "接入已完成，本次调用已降级" : "接入已完成") :
+      result.kind === "failure" ? (result.status === "cancelled" ? "调用已取消" : "调用失败") : "尚未确认调用结果，稍后请再检查";
+    const details = [outcome, result.http && `HTTP ${result.http}`, result.model, formatDataTime(result.at)];
+    setGuideResult(details.filter(Boolean).join(" · "), result.kind);
+  } catch (error) {
+    if (!current()) return;
+    guideVisit.attempt = null;
+    setGuideResult("查询失败，请稍后再试。此次检查未发起模型调用。", "failure");
+  }
+}
+
+function bindGuideCheck() {
+  byId("guide-check-jump").addEventListener("click", () => {
+    byId("guide-verify").scrollIntoView({block: "center"});
+    const select = byId("guide-check-key");
+    (select.disabled ? byId("guide-check-create") : select).focus({preventScroll: true});
+  });
+  byId("guide-check-key").addEventListener("change", event => {
+    guideVisit.keyID = event.currentTarget.value;
+    guideVisit.attempt = guideVisit.result = null;
+    setGuideResult();
+  });
+  byId("guide-check").addEventListener("click", checkGuideCall);
+  byId("guide-check-details").addEventListener("click", event => {
+    const result = guideVisit?.result;
+    if (!result) return;
+    runButton(event.currentTarget, () => openOverviewUsage(result.model, guideVisit.keyID, result.requestID), "加载中…");
+  });
+}
+
 function renderGuide() {
   showGuideProvider(guideProvider);
   showGuideOS(guideOS);
@@ -3416,6 +3571,7 @@ function renderGuide() {
 
   if (!state) return;
   const activeProjects = state.projects.filter((item) => item.status === "active").length;
+  if (guideVisit) renderGuideKeys();
   const activeKeys = usableAPIKeys().length;
   const ready = activeKeys > 0;
   const badge = byId("guide-resource-badge");
@@ -3681,6 +3837,12 @@ function renderState(value, {deferPlanLoad = false} = {}) {
     resetUserUpstreamAccess();
     resetModelAccess();
     resetBrowserHandoff();
+    if (byId("secret-dialog")?.open) {
+      byId("secret-value").textContent = "";
+      secretAfterClose = null;
+      resetSecretSetup();
+      byId("secret-dialog").close();
+    }
     closeNavigationDrawer(false);
     resetOverview();
     clearUpstreamAccountUIState();
@@ -3796,6 +3958,7 @@ async function createKey(event) {
     null,
     true,
   );
+  secretSetupKeyID = result.id || "";
   result.api_key = "";
   await refreshAfterMutation();
 }
@@ -18148,7 +18311,10 @@ function routeFromHash(focusContent = true, {deferPlanLoad = false} = {}) {
   if (section === "tenant-providers") loadTenantProviders().catch((error) => tenantProvidersMessage(friendlyError(error)));
   if (section === "my-plans") loadMySellerPlans().catch((error) => mySellerPlansMessage(friendlyError(error)));
   if (section === "market") loadMarketAdmin().catch((error) => marketAdminMessage(friendlyError(error)));
-  if (section === "guide") renderGuide();
+  if (section === "guide") {
+    if (!guideVisit) beginGuideVisit();
+    renderGuide();
+  } else if (guideVisit) endGuideVisit();
   if (focusContent && section === "resources") renderAPIKeys();
   if (section === "overview") {
     if (focusContent) {
@@ -19493,6 +19659,7 @@ function bindUI() {
   }
   // Once the user opens or closes the setup steps, renderGuide stops choosing for them.
   byId("guide-prepare-details")?.querySelector("summary")?.addEventListener("click", () => { byId("guide-prepare-details").dataset.userToggled = "true"; });
+  bindGuideCheck();
   bindOpenCodeSetup();
   all("[data-usage-tab]").forEach((button) => button.addEventListener("click", () => {
     location.hash = "usage";
@@ -19534,11 +19701,33 @@ function bindUI() {
 
   byId("copy-secret").addEventListener("click", () => runButton(byId("copy-secret"), async () => {
     const value = byId("secret-value").textContent;
+    const dialog = byId("secret-dialog");
     await copyText(value);
-    setLocalMessage(byId("secret-dialog"), "已复制到剪贴板。", "ok");
+    if (!dialog.open || byId("secret-value").textContent !== value) return;
+    if (secretSetupKeyID && value) {
+      setLocalMessage(dialog, "密钥已复制，请在客户端中粘贴。", "ok");
+      show("secret-configure");
+      byId("save-secret").textContent = "稍后配置";
+      byId("save-secret").classList.add("secondary");
+    } else setLocalMessage(dialog, "已复制到剪贴板。", "ok");
   }, "复制中…"));
+  byId("secret-configure").addEventListener("click", () => {
+    if (!secretSetupKeyID || !state?.user || loggingOut) return;
+    // Only the non-secret row ID crosses the dialog boundary.
+    preferredGuideKey = secretSetupKeyID;
+    byId("secret-value").textContent = "";
+    byId("secret-dialog").close();
+    if (currentSection() === "guide") {
+      beginGuideVisit();
+      renderGuide();
+      byId(`guide-tab-${guideProvider}`).focus({preventScroll: true});
+      window.scrollTo({top: 0, behavior: "instant"});
+    } else location.hash = "guide";
+  });
   byId("save-secret").addEventListener("click", () => byId("secret-dialog").close());
   byId("secret-dialog").addEventListener("close", () => {
+    if (byId("secret-dialog").open) return;
+    resetSecretSetup();
     const afterClose = secretAfterClose;
     secretAfterClose = null;
     secretDismissible = false;

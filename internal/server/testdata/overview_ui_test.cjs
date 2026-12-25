@@ -335,3 +335,88 @@ test("Guga keeps signs before the prefix and full decimal precision in the acces
   assert.equal(ui.run('formatGuga("invalid")'), "—");
   assert.equal(ui.run('formatGuga(null, "未加载")'), "未加载");
 });
+
+test("guide checks use the newest model call of this key, identity and guide visit", () => {
+  const ui = dashboard("member");
+  const since = Date.parse("2026-10-01T01:02:03.000Z");
+  const called = {UserID: "owner", APIKeyID: "key", Endpoint: "responses", Model: "demo",
+    State: "completed", HTTPStatus: 200, RequestedAt: "2026-10-01T01:02:04Z", RequestID: "a".repeat(32)};
+  const latest = (...requests) => ui.run(`guideCallResult(${JSON.stringify(requests)}, "key", ${since})`);
+  for (const invalid of [{UserID: "another"}, {UserID: null}, {APIKeyID: "other"}, {Endpoint: "models"},
+    {Endpoint: "messages.count_tokens"}, {Endpoint: "alpha.search"}, {Endpoint: null}, {RequestedAt: "invalid"},
+    {RequestedAt: "2026-10-01T01:02:02.999Z"}]) {
+    assert.equal(latest({...called, ...invalid}), null);
+  }
+  assert.equal(latest(called).kind, "success");
+  assert.equal(latest({...called, State: "degraded"}).kind, "success");
+  const newer = {user_id: "owner", api_key_id: "key", endpoint: "messages", state: "failed", http_status: 429,
+    model: "other-model", requested_at: "2026-10-01T01:02:05Z", request_id: "b".repeat(32)};
+  assert.equal(latest(newer, called).kind, "failure");
+  assert.equal(latest(newer, called).requestID, newer.request_id);
+  for (const failed of [{State: "cancelled"}, {HTTPStatus: 503}, {ErrorCode: "stream_error"}]) {
+    assert.equal(latest({...called, ...failed}).kind, "failure");
+  }
+  assert.equal(latest({...newer, state: "in_progress", http_status: null}, called).kind, "pending");
+  assert.notEqual(latest({...called, HTTPStatus: null}).kind, "success");
+});
+
+test("guide visits discard late responses after leaving, changing identity or replacing a key", async () => {
+  for (const change of ["endGuideVisit()", "identityGeneration++; resetOverview()", "state.api_keys = []; renderGuideKeys()"]) {
+    const pending = deferred();
+    const ui = dashboard("member", () => pending.promise);
+    ui.run("beginGuideVisit(); renderGuideKeys()");
+    const loading = ui.run("checkGuideCall()");
+    assert.equal(ui.calls.length, 1);
+    const request = ui.calls[0];
+    assert.equal(request.current(), true);
+    assert.deepEqual(Object.keys(request.options), []);
+    const url = new URL(request.pathname, "https://dashboard.test");
+    assert.equal(url.pathname, "/admin/usage");
+    assert.equal(url.searchParams.get("scope"), "self");
+    assert.equal(url.searchParams.get("api_key_id"), "key");
+    assert.equal(Date.parse(url.searchParams.get("from")), ui.run("guideVisit.since"));
+    ui.run(change);
+    assert.equal(request.current(), false);
+    pending.resolve({requests: [{UserID: "owner", APIKeyID: "key", State: "completed", Endpoint: "responses",
+      HTTPStatus: 200, RequestedAt: new Date().toISOString()}]});
+    await loading;
+    assert.equal(ui.node("guide-check-result").textContent, "");
+  }
+});
+
+test("guide selects a newly copied key but never assumes which of several existing keys is used", async () => {
+  const ui = dashboard("member", () => { throw new Error("old response body"); });
+  ui.run('state.api_keys.push({id: "second", status: "active"}); beginGuideVisit(); renderGuideKeys()');
+  assert.equal(ui.node("guide-check-key").value, "");
+  assert.equal(ui.node("guide-check").disabled, true);
+  await ui.run("checkGuideCall()");
+  assert.equal(ui.calls.length, 0);
+  ui.run('preferredGuideKey = "second"; beginGuideVisit(); renderGuideKeys()');
+  assert.equal(ui.node("guide-check-key").value, "second");
+  await ui.run("checkGuideCall()");
+  assert.equal(ui.calls.length, 1);
+  assert.equal(ui.node("guide-check").disabled, false);
+  assert.match(ui.node("guide-check-result").textContent, /查询失败/);
+  assert.doesNotMatch(ui.node("guide-check-result").textContent, /old response body/);
+});
+
+test("the compact overview links directly to the most recent personal failure", () => {
+  const ui = dashboard("member");
+  ui.run(`overviewSnapshots.usage = {requests: [
+      {UserID: "other", State: "failed", HTTPStatus: 409},
+      {UserID: "owner", State: "completed", HTTPStatus: 200},
+      {UserID: "owner", State: "failed", HTTPStatus: 429, APIKeyID: "key", Model: "model", RequestID: "f".repeat(32)},
+    ]};
+    let target;
+    runButton = (_, handler) => handler();
+    openOverviewUsage = (...args) => {target = args;};
+    renderOnboarding();
+    bindOverview();`);
+  const shortcut = ui.node("overview-failure");
+  assert.equal(shortcut.classList.contains("hidden"), false);
+  assert.match(shortcut.textContent, /429/);
+  shortcut.listeners.click({currentTarget: shortcut});
+  assert.deepEqual(Array.from(ui.run("target")), ["model", "key", "f".repeat(32)]);
+  ui.run("renderOnboarding([])");
+  assert.equal(shortcut.classList.contains("hidden"), true);
+});
