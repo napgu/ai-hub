@@ -1,7 +1,7 @@
 "use strict";
 
 // Run before the stylesheet so the saved appearance is applied on first paint.
-// This isolated script stores only an allowlisted appearance preference.
+// Storage in this file is restricted to the theme and known usage column IDs.
 (() => {
   const storageKey = "shuiyuan-theme";
   const choices = new Set(["light", "dark", "system"]);
@@ -52,4 +52,32 @@
     preference = normalize(event.newValue);
     applyTheme();
   });
+})();
+
+// Like the theme, this is a device preference. Never persist filters, user
+// identifiers or row values. The renderer independently enforces permissions.
+window.usageColumnPreferences = (() => {
+  const allowed = ["time", "key", "project", "model", "effort", "endpoint", "tokens",
+    "cost", "performance", "tier", "status", "http", "request"];
+  const key = (manage) => manage ? "shuiyuan-usage-columns-owner-v1" : "shuiyuan-usage-columns-v1";
+  function sanitize(ids, manage) {
+    if (!Array.isArray(ids)) return null;
+    const known = manage ? [...allowed, "upstream"] : allowed;
+    const selected = known.filter(id => ids.includes(id));
+    return selected.length ? selected : null;
+  }
+  return {
+    read(manage) {
+      try {
+        return sanitize(JSON.parse(window.localStorage.getItem(key(manage))), manage);
+      } catch { return null; }
+    },
+    save(manage, ids) {
+      const selected = sanitize(ids, manage);
+      try {
+        if (selected) window.localStorage.setItem(key(manage), JSON.stringify(selected));
+        else window.localStorage.removeItem(key(manage));
+      } catch { /* The current page still keeps its selection in memory. */ }
+    },
+  };
 })();

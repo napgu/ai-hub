@@ -3687,6 +3687,7 @@ function renderState(value, {deferPlanLoad = false} = {}) {
     globalUserSearch?.reset();
     recoveryUserSearch?.reset();
   }
+  if (usageView && usageView.manage !== owner) resetUsageIdentity();
   all(".owner-only").forEach((node) => node.classList.toggle("hidden", !owner));
   if (!marketplaceMember() && (mySellerPlans || sellerPlanOperation || byId("seller-plan-dialog")?.open)) resetMySellerPlans();
   all(".member-market").forEach((node) => node.classList.toggle("hidden", !isManagePage() || !marketplaceMember()));
@@ -4590,7 +4591,8 @@ function usageScopeID() {
 
 function usageFilters(query) {
   const params = new URLSearchParams(query);
-  if (!isManagementOwner()) params.set("scope", "self");
+  const manage = isManagementOwner();
+  params.set("scope", manage ? "manage" : "self");
   const userID = usageScopeID();
   params.delete("user_id");
   if (userID) params.set("user_id", userID);
@@ -4600,12 +4602,16 @@ function usageFilters(query) {
   const until = Date.now() + 1000;
   if (!params.has("from")) params.set("from", new Date(until - 7 * 86400000).toISOString());
   if (!params.has("until")) params.set("until", new Date(until).toISOString());
-  return {userID, draft, suffix: querySuffix(params)};
+  return {userID, manage, draft, suffix: querySuffix(params)};
+}
+
+function usageScopeCurrent(filters) {
+  return filters && !loggingOut && filters.manage === isManagementOwner() && filters.userID === usageScopeID();
 }
 
 function updateCSVLink() {
   const link = byId("csv-link");
-  const ready = appliedUsage && !loggingOut && appliedUsage.userID === usageScopeID();
+  const ready = usageScopeCurrent(appliedUsage);
   const dirty = ready && usageFilters(queryFromForm(byId("usage-filter"))).draft !== appliedUsage.draft;
   const enabled = ready && !usagePending && !usageExporting;
   link.setAttribute("aria-disabled", String(!enabled));
@@ -4618,9 +4624,9 @@ function updateCSVLink() {
 async function exportUsageCSV(event) {
   event.preventDefault();
   const snapshot = appliedUsage;
-  if (!snapshot || usagePending || usageExporting || loggingOut || snapshot.userID !== usageScopeID()) return;
+  if (!usageScopeCurrent(snapshot) || usagePending || usageExporting) return;
   const form = byId("usage-filter");
-  const current = () => !loggingOut && snapshot === appliedUsage && snapshot.userID === usageScopeID();
+  const current = () => snapshot === appliedUsage && usageScopeCurrent(snapshot);
   usageExporting = true;
   setLocalMessage(form);
   updateCSVLink();
@@ -10427,8 +10433,96 @@ function usageNameMaps() {
   };
 }
 
+// The same column definitions drive the picker, header, mobile details and
+// message spans. Neither a saved preference nor an injected row grants access.
+const usageColumns = [
+  {id: "time", label: "请求时间", fixed: true, primary: true},
+  {id: "key", label: "API 密钥"},
+  {id: "project", label: "项目"},
+  {id: "model", label: "模型", initial: true, primary: true},
+  {id: "effort", label: "推理强度"},
+  {id: "endpoint", label: "请求端点"},
+  {id: "tokens", label: "Token 用量", initial: true},
+  {id: "cost", label: "费用", initial: true},
+  {id: "performance", label: "耗时与速度", initial: true, primary: true},
+  {id: "tier", label: "服务层级"},
+  {id: "upstream", label: "上游账号", initial: true, management: true},
+  {id: "status", label: "状态", fixed: true, primary: true},
+  {id: "http", label: "HTTP 状态码"},
+  {id: "request", label: "请求编号"},
+];
+
+let usageView = null;
+
+function usageTableView() {
+  const manage = isManagementOwner();
+  if (usageView?.manage !== manage) {
+    const available = usageColumns.filter(column => !column.management || manage);
+    const saved = globalThis.usageColumnPreferences?.read(manage);
+    const visible = available.filter(column => column.fixed || (saved ? saved.includes(column.id) : column.initial));
+    usageView = {manage, available, visible, rows: null};
+  }
+  return usageView;
+}
+
 function usageColumnCount() {
-  return isManagementOwner() ? 8 : 7;
+  return usageTableView().visible.length;
+}
+
+function renderUsageColumns() {
+  const {available, visible} = usageTableView();
+  const options = byId("usage-column-options");
+  if (options.childElementCount !== available.length) {
+    options.replaceChildren(...available.map(({id, label, fixed}) => {
+      const box = element("input", {type: "checkbox", attributes: {value: id}});
+      box.disabled = Boolean(fixed);
+      return element("label", {}, label, fixed ? element("small", {text: "固定"}) : null, box);
+    }));
+  }
+  for (const box of all("input", options)) box.checked = visible.some(column => column.id === box.value);
+  const header = visible.map(({id, label, primary}) => element("th", {
+    text: label, dataset: {column: id}, className: primary ? "" : "record-secondary", attributes: {scope: "col"},
+  }));
+  if (visible.some(column => !column.primary)) header.push(element("th", {text: "详情", className: "record-details-cell", attributes: {scope: "col"}}));
+  byId("usage-columns-head").replaceChildren(...header);
+  byId("usage-account-note").textContent = visible.some(column => column.management)
+    ? "上游账号为最终使用或最后尝试的账号，历史缺失显示“未归因”。" : "";
+  byId("usage-rows").querySelector(".table-message")?.setAttribute("colspan", visible.length);
+}
+
+function setUsagePickerOpen(open) {
+  byId("usage-columns-toggle").setAttribute("aria-expanded", String(open));
+  byId("usage-columns-panel").classList.toggle("hidden", !open);
+}
+
+function bindUsageColumns() {
+  const toggle = byId("usage-columns-toggle");
+  const panel = byId("usage-columns-panel");
+  const picker = toggle.closest(".usage-column-picker");
+  const isOpen = () => toggle.getAttribute("aria-expanded") === "true";
+  toggle.addEventListener("click", () => setUsagePickerOpen(!isOpen()));
+  document.addEventListener("click", event => {
+    if (isOpen() && !picker.contains(event.target)) setUsagePickerOpen(false);
+  });
+  picker.addEventListener("focusout", event => {
+    if (event.relatedTarget && !picker.contains(event.relatedTarget)) setUsagePickerOpen(false);
+  });
+  picker.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || !isOpen()) return;
+    event.preventDefault();
+    setUsagePickerOpen(false);
+    toggle.focus();
+  });
+  function choose(ids) {
+    const view = usageTableView();
+    view.visible = view.available.filter(column => column.fixed || (ids ? ids.includes(column.id) : column.initial));
+    globalThis.usageColumnPreferences?.save(view.manage, ids && view.visible.map(column => column.id));
+    renderUsageColumns();
+    if (view.rows?.length) renderUsageRows(view, true);
+  }
+  panel.addEventListener("change", () => choose(all("input:checked", panel).map(box => box.value)));
+  byId("usage-columns-all").addEventListener("click", () => choose(usageTableView().available.map(column => column.id)));
+  byId("usage-columns-reset").addEventListener("click", () => choose(null));
 }
 
 // Request rows name an account as its card does: alias, then CPA name, then
@@ -10570,6 +10664,12 @@ function usageFailureHelp(request, otherUser = false) {
   if (action && (!otherUser || action === "guide")) {
     details.append(element("a", {text: {billing: "查看额度", keys: "检查 API Key", guide: "查看使用指导"}[action], attributes: {href: `#${action}`}}));
   }
+  const identifier = usageRequestID(request);
+  if (identifier) details.append(identifier);
+  return element("div", {className: "usage-failure"}, element("span", {text: reason}), details);
+}
+
+function usageRequestID(request) {
   // httpx.RequestContext issues 16 random bytes encoded as lowercase hex.
   // Never fall back to upstream identifiers, key fields or raw error text.
   const id = field(request, "request_id", "RequestID");
@@ -10584,9 +10684,9 @@ function usageFailureHelp(request, otherUser = false) {
         feedback.textContent = "复制失败，请手动选择编号。";
       }
     });
-    details.append(element("div", {className: "usage-request-id"}, copy, element("code", {text: id}), feedback));
+    return element("div", {className: "usage-request-id"}, copy, element("code", {text: id}), feedback);
   }
-  return element("div", {className: "usage-failure"}, element("span", {text: reason}), details);
+  return null;
 }
 
 function usageRouteDetails(request) {
@@ -10617,6 +10717,183 @@ function responsiveRecordRow(row, primaryIndexes, labels, detailContent = {}) {
   return row;
 }
 
+const usageEndpointPaths = {
+  models: "/v1/models", responses: "/v1/responses", "responses.compact": "/v1/responses/compact",
+  messages: "/v1/messages", "messages.count_tokens": "/v1/messages/count_tokens",
+  "alpha.search": "/v1/alpha/search", "images.generations": "/v1/images/generations", "images.edits": "/v1/images/edits",
+  "gemini.generateContent": "/v1beta/models/{model}:generateContent",
+  "gemini.streamGenerateContent": "/v1beta/models/{model}:streamGenerateContent",
+};
+
+const usagePerRequestLabels = {
+  "alpha.search": "Alpha Search 联网搜索",
+  "images.generations": "Images 文生图 · 按次",
+  "images.edits": "Images 图片编辑 · 按次",
+};
+
+function usagePerformanceCell(request) {
+  const duration = field(request, "duration_ms", "DurationMillis");
+  const ttft = field(request, "ttft_ms", "TTFTMillis");
+  const tokens = field(request, "output_tokens", "OutputTokens");
+  const endpoint = field(request, "endpoint", "Endpoint");
+  const completed = ["completed", "degraded"].includes(field(request, "state", "State")) &&
+    !(field(request, "http_status", "HTTPStatus") >= 400) && !field(request, "error_code", "ErrorCode");
+  const valid = value => Number.isFinite(value) && value >= 0;
+  const seconds = ms => valid(ms) ? (ms / 1000).toFixed(2) + "s" : "—";
+  const rate = ms => (tokens * 1000 / ms).toFixed(1) + " tok/s";
+  const measured = completed && valid(tokens) && tokens > 0 && valid(duration) && duration > 0 &&
+    !Object.hasOwn(usagePerRequestLabels, endpoint) && endpoint !== "models" && endpoint !== "messages.count_tokens";
+  const features = field(request, "route_features", "RouteFeatures");
+  const streaming = endpoint === "gemini.streamGenerateContent" || (Array.isArray(features) && features.includes("stream"));
+  const after = measured && streaming && valid(ttft) && duration > ttft
+    ? "首 Token 后估算 " + rate(duration - ttft) : "";
+  const hint = "输出 TPS = 输出 Token 数 ÷ 总耗时，包含等待时间。" + after;
+  const metric = (label, name, value, title) => element("div", {attributes: {title}},
+    element("dt", {text: label}), element("dd", {className: name, text: value}));
+  return element("td", {},
+    element("dl", {className: "usage-performance"},
+      metric("首 Token", "usage-ttft", seconds(ttft), "网关观测的首次输出，可能含推理事件。非流式请求按首字节近似。"),
+      metric("总耗时", "usage-duration", seconds(duration), "网关从开始处理请求到转发结束的时间"),
+      metric("输出 TPS", "usage-tps", measured ? rate(duration) : "—", hint)),
+    after ? element("details", {className: "usage-rate-detail"},
+      element("summary", {text: "速度明细", attributes: {title: hint}}),
+      element("small", {text: after}), element("small", {text: "按流式请求扣除首 Token 等待时间估算。"})) : null);
+}
+
+function usageTokenCell(request) {
+  const input = field(request, "input_tokens", "InputTokens");
+  const output = field(request, "output_tokens", "OutputTokens");
+  const cached = field(request, "cached_input_tokens", "CachedInputTokens");
+  const observed = field(request, "cache_write_tokens_present", "CacheWriteTokensPresent") === true;
+  const count = number => Number.isFinite(number) && number >= 0 ? formatInteger(number) : "—";
+  const known = Number.isFinite(input) && Number.isFinite(cached) && input >= cached && cached >= 0;
+  const detail = element("details", {className: "usage-token-details"},
+    element("summary", {attributes: {title: "输入包含缓存命中，输出包含推理。展开查看 Token 明细。"}},
+      element("span", {className: "usage-input", text: "↓ " + count(input), attributes: {"aria-label": "输入 " + count(input)}}),
+      element("span", {className: "usage-output", text: "↑ " + count(output), attributes: {"aria-label": "输出 " + count(output)}}),
+      element("small", {text: "缓存命中 " + count(cached)})),
+    element("small", {text: "输入 " + count(input) + " · 输出 " + count(output)}),
+    element("small", {text: "未命中输入 " + (known ? count(input - cached) : "—")}),
+    element("small", {text: "缓存命中率 " + (known && input > 0 ? formatPercent(cached / input) : "—")}),
+    element("small", {text: "缓存写入 " + (observed ? count(field(request, "cache_write_tokens", "CacheWriteTokens")) : "未观测")}),
+    element("small", {text: "推理 " + count(field(request, "reasoning_tokens", "ReasoningTokens"))}),
+    element("small", {text: "总计 " + (Number.isFinite(input) && Number.isFinite(output) ? count(input + output) : "—")}));
+  if (field(request, "cache_write_ttl_present", "CacheWriteTTLPresent") === true) {
+    detail.append(element("small", {text: "缓存写入：5 分钟 " + count(field(request, "cache_write_5m_tokens", "CacheWrite5mTokens")) +
+      " · 1 小时 " + count(field(request, "cache_write_1h_tokens", "CacheWrite1hTokens"))}));
+  } else if (String(field(request, "model", "Model")).startsWith("claude-")) {
+    detail.append(element("small", {text: "缓存写入 TTL 分项：未知"}));
+  }
+  return element("td", {}, detail);
+}
+
+function usageCostCell(request) {
+  const tier = field(request, "pricing_service_tier", "PricingServiceTier");
+  const context = field(request, "context_class", "ContextClass");
+  const fallback = field(request, "pricing_fallback_reason", "PricingFallbackReason");
+  return element("td", {},
+    element("strong", {className: "usage-charge", text: formatUSD(request.charged_usd)}),
+    context === "long" ? element("span", {className: "usage-long", text: "长上下文"}) : null,
+    element("details", {className: "usage-cost-details"}, element("summary", {text: "费用明细"}),
+      element("small", {text: "原价 " + formatUSD(request.original_cost_usd)}),
+      element("small", {text: "实际扣费 " + formatUSD(request.charged_usd)}),
+      ...usageFundingLines(request.funding).map(moneyText => element("small", {moneyText})),
+      tier && element("small", {text: "计价服务层 " + tier}),
+      context && element("small", {text: "上下文档位 " + context}),
+      fallback && element("small", {text: "计价回退 " + fallback})));
+}
+
+function usageRecordCell(id, request, names, failure) {
+  const textCell = text => element("td", {text: text ?? "—"});
+  const endpoint = field(request, "endpoint", "Endpoint");
+  const requestState = field(request, "state", "State");
+  const httpStatus = field(request, "http_status", "HTTPStatus");
+  switch (id) {
+    case "time": {
+      const [date, time] = formatDataTime(field(request, "requested_at", "RequestedAt"), "—").split(" ");
+      return element("td", {}, element("span", {text: date}), time && element("span", {text: " " + time}));
+    }
+    case "key": return textCell(names.keys.get(field(request, "api_key_id", "APIKeyID")) || field(request, "key_prefix", "KeyPrefix"));
+    case "project": {
+      const project = field(request, "project_id", "ProjectID");
+      return textCell(project ? names.projects.get(project) || project : "未分配");
+    }
+    case "model": return element("td", {}, usageModelCell(request, requestState),
+      Object.hasOwn(usagePerRequestLabels, endpoint) && element("small", {text: usagePerRequestLabels[endpoint]}),
+      usageRouteDetails(request));
+    case "effort": {
+      const features = field(request, "route_features", "RouteFeatures");
+      const effort = Array.isArray(features) && features.find(item => /^reasoning_effort_(disabled|none|minimal|low|medium|high|xhigh|max|auto)$/.test(item));
+      const level = effort && effort.slice("reasoning_effort_".length);
+      return textCell(level === "xhigh" ? "XHigh" : level || "—");
+    }
+    case "endpoint": return textCell(Object.hasOwn(usageEndpointPaths, endpoint) ? usageEndpointPaths[endpoint] : endpoint);
+    case "tokens": return usageTokenCell(request);
+    case "cost": return usageCostCell(request);
+    case "performance": return usagePerformanceCell(request);
+    case "tier": {
+      const requested = field(request, "requested_service_tier", "RequestedServiceTier");
+      const actual = field(request, "actual_service_tier", "ActualServiceTier");
+      return element("td", {}, element("span", {text: "实际 " + (actual || "—")}), element("small", {text: "请求 " + (requested || "—")}));
+    }
+    case "upstream": return requestUpstreamCell(request);
+    case "status": return element("td", {className: "usage-outcome"}, statusBadge(requestState),
+      failure && httpStatus ? element("span", {className: "usage-mobile-http", text: "HTTP " + httpStatus}) : null, failure);
+    case "http": return textCell(httpStatus);
+    case "request": return element("td", {}, usageRequestID(request) || "—");
+  }
+}
+
+// The mobile disclosure is only populated when opened. This avoids duplicating
+// up to 500 rows of hidden controls and keeps copy buttons functional.
+function usageMobileDetails(columns, request, names) {
+  const details = element("details", {className: "record-details"}, element("summary", {text: "详情"}));
+  details.addEventListener("toggle", () => {
+    if (!details.open || details.querySelector("dl")) return;
+    details.append(element("dl", {}, ...columns.map(({id, label}) => {
+      const cell = usageRecordCell(id, request, names);
+      return element("div", {}, element("dt", {text: label}), element("dd", {}, ...cell.childNodes));
+    })));
+  });
+  return element("td", {className: "record-details-cell"}, details);
+}
+
+function renderUsageRows({visible, rows, otherUser}, columnsOnly = false) {
+  const tbody = byId("usage-rows");
+  if (!rows.length) {
+    tbody.replaceChildren(tableMessage(visible.length, "当前筛选条件下没有请求记录。"));
+    return;
+  }
+  const names = usageNameMaps();
+  const secondary = visible.filter(column => !column.primary);
+  const selected = new Set(visible.map(column => column.id));
+  const fresh = [];
+  rows.forEach((request, index) => {
+    // On a column change retain existing cells, including open cost and error
+    // details. New results and identity changes always get fresh rows.
+    const tr = columnsOnly ? tbody.rows[index] : element("tr");
+    if (columnsOnly) {
+      for (const cell of Array.from(tr.cells)) {
+        if (!selected.has(cell.dataset.column)) cell.remove();
+      }
+    }
+    visible.forEach(({id, label, primary}, position) => {
+      const next = tr.cells[position];
+      if (next?.dataset.column === id) return;
+      const failure = id === "status" && usageFailureHelp(request, otherUser);
+      if (failure) tr.classList.add("usage-failed-row");
+      const cell = usageRecordCell(id, request, names, failure);
+      cell.dataset.column = id;
+      cell.dataset.label = label;
+      if (!primary) cell.classList.add("record-secondary");
+      tr.insertBefore(cell, next || null);
+    });
+    if (secondary.length) tr.append(usageMobileDetails(secondary, request, names));
+    if (!columnsOnly) fresh.push(tr);
+  });
+  if (!columnsOnly) tbody.replaceChildren(...fresh);
+}
+
 function renderPersonalUsage(result, otherUser = false) {
   const summary = result.summary || {};
   byId("usage-requests").textContent = formatInteger(summary.requests);
@@ -10634,63 +10911,17 @@ function renderPersonalUsage(result, otherUser = false) {
   renderCleanedHistory(result.cleaned_before);
   byId("personal-usage-metrics").setAttribute("aria-busy", "false");
 
-  const requests = Array.isArray(result.requests) ? result.requests : [];
-  const tbody = byId("usage-rows");
-  tbody.closest("table")?.setAttribute("aria-busy", "false");
-  if (!requests.length) {
-    tbody.replaceChildren(tableMessage(usageColumnCount(), "当前筛选条件下没有请求记录。"));
-    return;
-  }
-  const names = usageNameMaps();
-  const rows = requests.map((request) => {
-    const keyID = field(request, "api_key_id", "APIKeyID") || "";
-    const keyPrefix = field(request, "key_prefix", "KeyPrefix") || "—";
-    const projectID = field(request, "project_id", "ProjectID");
-    const requestState = field(request, "state", "State") || "";
-    const inputTokens = Number(field(request, "input_tokens", "InputTokens") || 0);
-    const outputTokens = Number(field(request, "output_tokens", "OutputTokens") || 0);
-    const httpStatus = field(request, "http_status", "HTTPStatus");
-    const failure = usageFailureHelp(request, otherUser);
-    const tr = element("tr", {className: failure ? "usage-failed-row" : ""});
-    tr.append(
-      element("td", {text: formatDateTime(field(request, "requested_at", "RequestedAt"), "—")}),
-      element("td", {text: names.keys.get(keyID) || keyPrefix}),
-      element("td", {text: projectID ? (names.projects.get(projectID) || projectID) : "未分配"}),
-      element("td", {},
-        usageModelCell(request, requestState),
-        element("small", {text: ({
-          "alpha.search": "Alpha Search 联网搜索",
-          "images.generations": "Images 文生图 · 按次",
-          "images.edits": "Images 图片编辑 · 按次",
-        })[field(request, "endpoint", "Endpoint")] || [
-          field(request, "pricing_service_tier", "PricingServiceTier"),
-          field(request, "context_class", "ContextClass"),
-          field(request, "pricing_fallback_reason", "PricingFallbackReason"),
-        ].filter(Boolean).join(" · ")}),
-        usageRouteDetails(request),
-      ),
-      element("td", {className: "usage-outcome"}, statusBadge(requestState),
-        failure && httpStatus ? element("span", {className: "usage-mobile-http", text: `HTTP ${httpStatus}`}) : null,
-        failure),
-      element("td", {text: httpStatus ?? "—"}),
-      element("td", {}, element("span", {text: formatInteger(inputTokens + outputTokens)}),
-        ...(String(field(request, "model", "Model") || "").startsWith("claude-") ? [element("small", {text: field(request, "cache_write_ttl_present", "CacheWriteTTLPresent") === true
-          ? `缓存写入：5 分钟 ${formatInteger(field(request, "cache_write_5m_tokens", "CacheWrite5mTokens"))} · 1 小时 ${formatInteger(field(request, "cache_write_1h_tokens", "CacheWrite1hTokens"))}`
-          : "缓存写入 TTL 分项：未知"})] : []),
-        element("details", {className: "usage-cost-details"}, element("summary", {text: "费用明细"}),
-          element("small", {text: `原价 ${formatUSD(request.original_cost_usd)}`}),
-          element("small", {text: `实际扣费 ${formatUSD(request.charged_usd)}`}),
-          ...usageFundingLines(request.funding).map((moneyText) => element("small", {moneyText})))),
-    );
-    if (isManagementOwner()) tr.append(requestUpstreamCell(request));
-    return responsiveRecordRow(tr, [0, 3, 4], ["时间", "Key", "项目", "模型", "状态", "HTTP", "Token", "上游账号"]);
-  });
-  tbody.replaceChildren(...rows);
+  const view = usageTableView();
+  view.rows = Array.isArray(result.requests) ? result.requests : [];
+  view.otherUser = otherUser;
+  byId("usage-rows").closest("table")?.setAttribute("aria-busy", "false");
+  renderUsageColumns();
+  renderUsageRows(view);
 }
 
 function usageModelsQuery() {
   const query = new URLSearchParams();
-  if (!isManagementOwner()) query.set("scope", "self");
+  query.set("scope", isManagementOwner() ? "manage" : "self");
   const userID = usageScopeID();
   if (userID) query.set("user_id", userID);
   return query;
@@ -10774,7 +11005,8 @@ async function loadUsageModels() {
   const generation = identityGeneration;
   const query = usageModelsQuery();
   const current = () => sequence === usageModelsSequence && generation === identityGeneration && !loggingOut &&
-    Boolean(state?.user?.id) && (query.get("user_id") || "") === usageScopeID();
+    Boolean(state?.user?.id) && (query.get("scope") === "manage") === isManagementOwner() &&
+    (query.get("user_id") || "") === usageScopeID();
   const panel = byId("usage-models-panel");
   panel.setAttribute("aria-busy", "true");
   setQuotaFreshness("usage-models-time", null, {pending: "正在刷新…"});
@@ -10795,6 +11027,8 @@ async function loadUsageModels() {
 
 function setUsageDetailsOpen(open) {
   usageDetailsOpen = Boolean(open);
+  if (open) renderUsageColumns();
+  else setUsagePickerOpen(false);
   byId("usage-details").classList.toggle("hidden", !usageDetailsOpen);
   const button = byId("usage-details-toggle");
   button.setAttribute("aria-expanded", String(usageDetailsOpen));
@@ -10808,6 +11042,7 @@ async function toggleUsageDetails() {
 
 function clearUsageResults() {
   personalRequestSequence++;
+  if (usageView) usageView.rows = null;
   appliedUsage = null;
   usagePending = false;
   usageExporting = false;
@@ -10821,6 +11056,10 @@ function clearUsageResults() {
 }
 
 function resetUsageIdentity() {
+  usageView = null;
+  byId("usage-column-options").replaceChildren();
+  byId("usage-columns-head").replaceChildren();
+  byId("usage-account-note").textContent = "";
   const form = byId("usage-filter");
   for (const name of ["user_id", "model", "state", "status", "api_key_id", "project_id"]) {
     const input = form.elements?.[name];
@@ -10842,11 +11081,11 @@ async function loadPersonalUsage(query) {
   const form = byId("usage-filter");
   // A dashboard refresh (including re-opening a collapsed list) must not
   // silently apply an unsubmitted draft.
-  const filters = query ? usageFilters(query) : appliedUsage || usageFilters(queryFromForm(form));
+  const filters = !query && usageScopeCurrent(appliedUsage) ? appliedUsage : usageFilters(query || queryFromForm(form));
   const sequence = ++personalRequestSequence;
   const generation = identityGeneration;
   const current = () => sequence === personalRequestSequence && generation === identityGeneration &&
-    !loggingOut && filters.userID === usageScopeID();
+    usageScopeCurrent(filters);
   const loading = byId("personal-loading");
   usagePending = true;
   updateCSVLink();
@@ -17255,15 +17494,8 @@ async function loadAlerts() {
 }
 
 function initializeDateFilters() {
+  initializeUsageDates();
   const today = new Date();
-  const weekStart = new Date(today);
-  weekStart.setDate(weekStart.getDate() - 6);
-  const usageForm = byId("usage-filter");
-  usageForm.elements.from.value = inputDate(weekStart);
-  usageForm.elements.until.value = inputDate(today);
-  usageForm.elements.from.max = inputDate(today);
-  usageForm.elements.until.max = inputDate(today);
-
   const globalForm = byId("global-filter");
   globalForm.elements.until.max = inputDate(today);
   globalForm.elements.from.max = inputDate(today);
@@ -17274,6 +17506,17 @@ function initializeDateFilters() {
   upstreamForm.elements.from.max = inputDate(today);
   syncUpstreamAccountRange();
   updateCSVLink();
+}
+
+function initializeUsageDates() {
+  const today = new Date();
+  const weekStart = new Date(today);
+  weekStart.setDate(weekStart.getDate() - 6);
+  const usageForm = byId("usage-filter");
+  usageForm.elements.from.value = inputDate(weekStart);
+  usageForm.elements.until.value = inputDate(today);
+  usageForm.elements.from.max = inputDate(today);
+  usageForm.elements.until.max = inputDate(today);
 }
 
 function syncGlobalRange() {
@@ -18949,6 +19192,14 @@ function bindUI() {
     const targetUserID = recoveryUserSearch?.selectedID();
     return invite("recovery", targetUserID, () => recoveryUserSearch?.selectedID() === targetUserID);
   }, "签发中…", invitationOwnerCurrent);
+  bindUsageColumns();
+  bindAsync("usage-refresh", "click", () => loadPersonalUsage(), "刷新中…");
+  bindAsync("usage-reset", "click", () => {
+    const form = byId("usage-filter");
+    initializeUsageDates();
+    for (const name of ["api_key_id", "project_id", "model", "state", "status"]) form.elements[name].value = "";
+    return loadPersonalUsage(queryFromForm(form));
+  }, "重置中…");
   bindAsync("usage-filter", "submit", async (event) => {
     if (await loadPersonalUsage(queryFromForm(event.currentTarget))) announce("个人使用统计已更新。");
   }, "应用中…");

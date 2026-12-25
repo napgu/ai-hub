@@ -292,6 +292,26 @@ test("the usage page opens on 24-hour per-model charges and keeps the request li
   assert.equal(listReads(), 1, "reopening reuses the loaded list");
 });
 
+test("per-request throughput uses total milliseconds and only estimates post-first-token speed for a known stream", () => {
+  const ui = dashboard({role: "member"});
+  function cell(overrides = {}) {
+    ui.context.row = {endpoint: "responses", state: "completed", duration_ms: 9510, ttft_ms: 3410,
+      output_tokens: 255, route_features: ["stream"], ...overrides};
+    return ui.run("usagePerformanceCell(row)");
+  }
+  assert.equal(cell().querySelector(".usage-tps").textContent, "26.8 tok/s");
+  assert.match(cell().querySelector(".usage-rate-detail").textContent, /41\.8 tok\/s/);
+  for (const change of [{ttft_ms: null}, {ttft_ms: 9510}, {ttft_ms: 9511}, {route_features: []}]) {
+    assert.equal(cell(change).querySelector(".usage-rate-detail"), null);
+    assert.equal(cell(change).querySelector(".usage-tps").textContent, "26.8 tok/s");
+  }
+  for (const change of [{state: "failed"}, {state: "cancelled"}, {state: "in_progress"}, {http_status: 502},
+    {output_tokens: 0}, {duration_ms: 0}, {endpoint: "images.edits"}, {endpoint: "alpha.search"}]) {
+    assert.equal(cell(change).querySelector(".usage-tps").textContent, "—");
+    assert.equal(cell(change).querySelector(".usage-rate-detail"), null);
+  }
+});
+
 test("failed requests distinguish gateway and upstream errors without guessing from HTTP alone", () => {
   const ui = dashboard({role: "member"});
   const advice = (code, status = 429) => ui.run(`usageFailureHelp({State:"failed", ErrorCode:${JSON.stringify(code)}, HTTPStatus:${status}})`);
@@ -373,6 +393,7 @@ test("CSV uses the last successful scope, filters and time boundaries across dra
   await apply();
   const url = ui.calls[0].url;
   assert.doesNotMatch(url, /someone/);
+  assert.equal(new URL(url, "https://example.test").searchParams.get("scope"), "self");
   assert.match(url, /model=applied.*from=.*until=/);
   const expected = url.replace("/usage", "/usage.csv");
   assert.equal(csv(), expected);
@@ -409,6 +430,7 @@ test("pending filters, late replies and changes to the owner drill-down cannot c
   await ui.run("loadPersonalUsage()");
   const applied = csv();
   assert.match(applied, /model=drill.*user_id=member/);
+  assert.equal(new URL(applied, "https://example.test").searchParams.get("scope"), "manage");
   send({summary: {requests: 9}, requests: []});
   await late;
   assert.equal(csv(), applied);
@@ -424,7 +446,9 @@ test("model usage follows the drilled-down user and reports failures beside the 
   form.elements.user_id.value = "member-2";
   ui.context.respond = async () => { throw new Error("服务暂不可用"); };
   await assert.rejects(ui.run(`loadUsageModels()`), /服务暂不可用/);
-  assert.equal(ui.calls[0].url, "/admin/usage/models?user_id=member-2");
+  const requested = new URL(ui.calls[0].url, "https://example.test");
+  assert.equal(requested.pathname, "/admin/usage/models");
+  assert.deepEqual(Object.fromEntries(requested.searchParams), {scope: "manage", user_id: "member-2"});
   assert.equal(ui.node("usage-models-time").textContent, "数据时间：加载失败");
   assert.equal(ui.node("usage-models-original").textContent, "—");
   assert.equal(ui.node("usage-models-charged").textContent, "—");

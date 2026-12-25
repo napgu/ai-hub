@@ -1490,13 +1490,28 @@ cli_auth_credentials_store = "file"</code></pre>
                 <label>HTTP 状态
                   <input name="status" inputmode="numeric" placeholder="例如 429 或 4xx">
                 </label>
-                <div class="filter-actions">
+                <div class="filter-actions usage-actions">
                   <button type="submit">应用筛选</button>
+                  <button type="button" class="secondary" id="usage-refresh">刷新</button>
+                  <button type="button" class="secondary" id="usage-reset">重置筛选</button>
+                  <div class="usage-column-picker">
+                    <button type="button" class="secondary" id="usage-columns-toggle" aria-expanded="false" aria-controls="usage-columns-panel">
+                      <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>
+                      列设置
+                    </button>
+                    <div id="usage-columns-panel" class="hidden" role="group" aria-labelledby="usage-columns-toggle">
+                      <div id="usage-column-options"></div>
+                      <div class="usage-columns-footer">
+                        <button type="button" class="text-button" id="usage-columns-all">全选</button>
+                        <button type="button" class="text-button" id="usage-columns-reset">恢复默认</button>
+                      </div>
+                    </div>
+                  </div>
                   <a id="csv-link" class="button secondary" aria-disabled="true" aria-describedby="usage-filter-status usage-export-limit">导出 CSV</a>
                 </div>
                 <div class="usage-filter-hints">
                   <strong id="usage-filter-status" role="status"></strong>
-                  <small id="usage-export-limit">CSV 按当前结果的筛选条件重新查询，最多导出最近 500 条。</small>
+                  <small id="usage-export-limit">CSV 按当前结果的筛选条件重新查询，最多导出最近 500 条。列设置仅影响页面显示。</small>
                 </div>
                 <p class="form-message hidden" role="alert"></p>
               </form>
@@ -1514,9 +1529,9 @@ cli_auth_credentials_store = "file"</code></pre>
               <div id="usage-funding" class="usage-funding hidden" aria-live="polite"></div>
               <div class="table-wrap panel">
                 <table class="responsive-record-table usage-record-table">
-                  <caption>汇总卡基于完整筛选区间，下表最多显示 500 条。费用明细中的“—”表示暂无结算记录。<span class="owner-only hidden">上游账号与 CSV 显示最终使用或最后尝试的账号；历史缺失显示“未归因”。</span></caption>
-                  <thead><tr><th>时间</th><th class="record-secondary">Key</th><th class="record-secondary">项目</th><th>模型</th><th>状态</th><th class="record-secondary">HTTP</th><th class="record-secondary">Token</th><th class="record-secondary owner-only hidden">上游账号</th><th class="record-details-cell">详情</th></tr></thead>
-                  <tbody id="usage-rows"><tr><td colspan="7" class="table-message">展开后加载请求明细。</td></tr></tbody>
+                  <caption>汇总卡基于完整筛选区间，下表最多显示 500 条。费用明细中的“—”表示暂无结算记录。<span id="usage-account-note"></span></caption>
+                  <thead><tr id="usage-columns-head"></tr></thead>
+                  <tbody id="usage-rows"><tr><td class="table-message">展开后加载请求明细。</td></tr></tbody>
                 </table>
               </div>
               </div>
