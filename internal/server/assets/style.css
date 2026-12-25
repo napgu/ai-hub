@@ -2025,9 +2025,17 @@ code {
   margin-bottom: 1rem;
 }
 
+.billing-user-operations,
 .billing-owner-tools {
   margin-bottom: 1rem;
 }
+
+#billing-global-settings {
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+#billing-global-title { margin: 0 0 .8rem; }
 
 .billing-batch-panel {
   margin-bottom: 1rem;
@@ -2232,7 +2240,12 @@ code {
   justify-content: flex-start;
 }
 
-.billing-admin-grid,
+.billing-admin-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
 .billing-subscription-forms,
 .subscription-list {
   display: grid;
@@ -2555,8 +2568,7 @@ code {
   gap: .8rem;
 }
 
-.billing-form p,
-.billing-subscription-admin .panel-heading p {
+.billing-form p {
   margin: .25rem 0 0;
 }
 
@@ -2565,7 +2577,18 @@ code {
 }
 
 .billing-subscription-admin {
-  margin-top: 1rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: .75rem;
+  margin-bottom: 1rem;
+}
+
+.billing-subscription-admin p {
+  font-size: .9rem;
+  color: var(--muted);
+  margin: 0;
 }
 
 .billing-subscription-form .actions {
@@ -2580,6 +2603,28 @@ code {
 #billing-owner-scope {
   flex-wrap: wrap;
   align-items: flex-start;
+}
+
+.billing-user-target {
+  display: grid;
+  min-width: 0;
+  gap: .5rem;
+}
+
+.billing-jumps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .45rem;
+}
+
+.billing-jumps button { padding-inline: .7rem; }
+#billing-global-title:focus-visible,
+#billing-period-title:focus-visible,
+#billing-ledger-title:focus-visible { outline: 2px solid var(--accent); outline-offset: .25rem; }
+
+@media (max-width: 850px) {
+  .billing-user-target { width: 100%; }
+  .billing-jumps button { padding-inline: .25rem; }
 }
 
 .user-search {
@@ -4000,7 +4045,6 @@ button.money-summary:is(:hover, :focus-visible) { color: var(--accent-text); tex
 
 .subscription-period-details summary,
 .billing-operation > summary,
-.billing-subscription-admin > summary,
 .billing-batch-panel > summary {
   cursor: pointer;
   min-height: 2rem;
@@ -4010,8 +4054,7 @@ button.money-summary:is(:hover, :focus-visible) { color: var(--accent-text); tex
 }
 
 .subscription-period-details[open] small { margin-top: .65rem; }
-.billing-batch-panel[open] > .panel-heading,
-.billing-subscription-admin[open] > .panel-heading { margin-top: 1rem; }
+.billing-batch-panel[open] > .panel-heading { margin-top: 1rem; }
 
 .billing-operation {
   min-width: 0;
@@ -4047,7 +4090,6 @@ button.money-summary:is(:hover, :focus-visible) { color: var(--accent-text); tex
 [data-cash-pending="true"] > label { display: none; }
 [data-billing-cash-form] > .form-message { overflow-wrap: anywhere; }
 
-.billing-subscription-admin .panel-heading { margin-bottom: .8rem; }
 .billing-ledger-panel td { overflow-wrap: anywhere; }
 
 @media (max-width: 850px) {
@@ -5213,7 +5255,7 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 .billing-source-control > button { justify-self: end; }
 .billing-operation { border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--shadow-sm); }
 .billing-operation[open] { background: var(--surface-soft); }
-.billing-batch-panel > summary, .billing-subscription-admin > summary { font-size: 1rem; }
+.billing-batch-panel > summary { font-size: 1rem; }
 .billing-ledger-panel .table-wrap, .model-access-table-wrap, .monitoring-window .table-wrap { border-radius: var(--radius-md); }
 
 /* Model prices: each tier keeps its four prices in a 2 × 2 grid on phones. */

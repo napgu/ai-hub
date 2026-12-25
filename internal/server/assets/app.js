@@ -6215,6 +6215,7 @@ function syncBillingUserControls() {
   syncBillingSourceControls();
   syncBillingPlanControls();
   const ready = billingUserReady();
+  all(".billing-jumps button").forEach((button) => { button.disabled = !ready; });
   if (byId("billing-subscription-create")) byId("billing-subscription-create").disabled = !ready;
   syncBillingCashForms();
   all(".billing-subscription-form").forEach((form) => {
@@ -19266,6 +19267,14 @@ function bindUI() {
   bindBillingChannelUI();
   billingUserSearch = createUserSearch("billing-user-search", selectBillingUser,
     (user) => `咕嘎币余额：${formatGuga(user.cash_balance_usd, formatGuga("0"))}`);
+  all(".billing-jumps button, .billing-tools-jumps button").forEach((button) => button.addEventListener("click", () => {
+    if (!isManagementOwner() || loggingOut || (button.closest(".billing-jumps") && !billingUserReady())) return;
+    const target = byId(button.getAttribute("aria-controls"));
+    if (target.matches("details")) target.open = true;
+    const heading = target.querySelector("summary") || target;
+    heading.focus({preventScroll: true});
+    heading.scrollIntoView({block: "start"});
+  }));
   globalUserSearch = createUserSearch("global-user-search", drillDownUser);
   recoveryUserSearch = createUserSearch("recovery-user-search", null,
     (user) => `${user.role === "owner" ? "Owner" : "Member"} · ${statusLabel(user.status)}`);
