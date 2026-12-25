@@ -209,7 +209,8 @@ async function main() {
       {State: "failed", Model: "test-model", upstream_account_id: "a1b2c3d4e5f60001", upstream_masked_email: "al***@example.test"},
       {State: "completed", Model: "test-model", upstream_account_id: null, upstream_masked_email: null},
     ]}));
-    assert.equal(await page.locator("#usage-rows tr").first().locator("td:not(.record-details-cell)").count(), 8);
+    const usageColumns = () => page.locator("#usage-rows tr").first().locator("td[data-column]").evaluateAll((cells) => cells.map((cell) => cell.dataset.column));
+    assert.deepEqual(await usageColumns(), ["time", "model", "tokens", "cost", "performance", "upstream", "status"]);
     assert.match(await page.locator("#usage-rows").textContent(), /al\*\*\*@example.test.*a1b2c3d4e5f60001.*未归因/);
     assert.equal(await page.locator("#metric-ttft").textContent(), "—");
     await page.evaluate((value) => {
@@ -219,7 +220,7 @@ async function main() {
     }, initialState);
     await page.waitForFunction(() => location.pathname === "/manage" && !location.hash);
     assert.equal(await page.locator('nav a[href="#information"]').isVisible(), false);
-    assert.equal(await page.locator("#usage-rows tr").first().locator("td:not(.record-details-cell)").count(), 7);
+    assert.deepEqual(await usageColumns(), ["time", "model", "tokens", "cost", "performance", "status"]);
     assert.doesNotMatch(await page.locator("#usage-rows").textContent(), /private-account|private-email/);
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({browser: await browser.version(), previews: previews.length, jobs: jobs.length, deletions: deletions.length, concurrencyReads, errors}));

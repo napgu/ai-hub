@@ -4,6 +4,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,10 +35,15 @@ type usageSummary struct {
 	Funding *store.UsageFunding `json:"funding,omitempty"`
 }
 
-// scope=self narrows an authenticated owner's session to the personal
-// view. No query parameter can grant administrator access to a member.
+// The user and management pages share a session. Require both the Owner
+// role and an unambiguous management request before exposing attribution
+// or accepting a different user_id. An omitted scope is always personal.
 func managementUsage(r *http.Request) bool {
-	return userFrom(r.Context()).Role == store.UserRoleOwner && r.URL.Query().Get("scope") != "self"
+	if userFrom(r.Context()).Role != store.UserRoleOwner {
+		return false
+	}
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	return err == nil && slices.Equal(query["scope"], []string{"manage"})
 }
 
 func (s *Server) usageJSON(w http.ResponseWriter, r *http.Request) {

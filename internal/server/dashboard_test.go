@@ -82,12 +82,17 @@ func TestUsageWorkspaceScope(t *testing.T) {
 		role, scope, expectedUser string
 		includeUpstream           bool
 	}{
-		{store.UserRoleOwner, "", "other", true},
-		{store.UserRoleOwner, "self", "me", false},
-		{store.UserRoleMember, "self", "me", false},
-		{store.UserRoleMember, "manage", "me", false},
+		{store.UserRoleOwner, "&scope=manage", "other", true},
+		{store.UserRoleOwner, "", "me", false},
+		{store.UserRoleOwner, "&scope=self", "me", false},
+		{store.UserRoleOwner, "&scope=unknown", "me", false},
+		{store.UserRoleOwner, "&scope=manage&scope=self", "me", false},
+		{store.UserRoleOwner, "&scope=manage&scope=manage", "me", false},
+		{store.UserRoleOwner, "&scope=manage&scope=%ZZ", "me", false},
+		{store.UserRoleMember, "&scope=self", "me", false},
+		{store.UserRoleMember, "&scope=manage", "me", false},
 	} {
-		r := httptest.NewRequest("GET", "/admin/usage.csv?user_id=other&scope="+tc.scope, nil)
+		r := httptest.NewRequest("GET", "/admin/usage.csv?user_id=other"+tc.scope, nil)
 		r = r.WithContext(context.WithValue(r.Context(), userContextKey, store.User{ID: "me", Role: tc.role}))
 		filter, err := (&Server{}).usageFilter(r)
 		if err != nil || filter.UserID != tc.expectedUser || managementUsage(r) != tc.includeUpstream {

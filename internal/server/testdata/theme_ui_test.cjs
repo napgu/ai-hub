@@ -42,7 +42,7 @@ function browser({saved = null, dark = false, storageBlocked = false, writeBlock
     },
   });
   return {
-    root, groups, reads, writes, themeMeta,
+    root, groups, reads, writes, themeMeta, columns: window.usageColumnPreferences,
     ready() { parsed = true; documentListeners.DOMContentLoaded(); },
     click(choice, group = 0) {
       const button = groups[group].find((entry) => entry.dataset.themeChoice === choice);
@@ -147,4 +147,26 @@ test("browsers without a system preference API still allow explicit appearance c
   ui.ready();
   ui.click("dark");
   assert.equal(ui.root.dataset.theme, "dark");
+});
+
+test("usage preferences keep known column IDs only and separate workspaces", () => {
+  const ids = ["time", "upstream", "time", "not-a-column", {"key": "private"}, "status"];
+  const ui = browser({saved: JSON.stringify(ids)});
+  assert.deepEqual([...ui.columns.read(false)], ["time", "status"]);
+  assert.deepEqual([...ui.columns.read(true)].sort(), ["status", "time", "upstream"]);
+  ui.columns.save(false, ids);
+  ui.columns.save(true, ids);
+  assert.deepEqual(ui.writes, [
+    ["shuiyuan-usage-columns-v1", '["time","status"]'],
+    ["shuiyuan-usage-columns-owner-v1", '["time","status","upstream"]'],
+  ]);
+});
+
+test("unavailable storage and invalid column preferences are optional", () => {
+  for (const options of [{storageBlocked: true}, {writeBlocked: true}, {saved: "{"}, {saved: "{}"}, {saved: '["unknown"]'}]) {
+    const {columns} = browser(options);
+    assert.equal(columns.read(false), null);
+    columns.save(false, ["time", "performance"]);
+    columns.save(false, null);
+  }
 });

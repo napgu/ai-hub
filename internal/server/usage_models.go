@@ -56,11 +56,9 @@ func (s *Server) usageModelStorage() usageModelRepository {
 	return nil
 }
 
-// usageModelsJSON returns per-model request counts, tokens, original prices
-// and settled charges for the signed-in user (an Owner may pass user_id). It accepts the
-// same filters as /admin/usage but defaults to the last 24 hours, so the
-// usage page can open on the quota each model consumed without listing every
-// request.
+// usageModelsJSON accepts the same filters as /admin/usage, including
+// user_id for an Owner in scope=manage. It defaults to the last 24 hours
+// so the usage page can show model totals without listing every request.
 func (s *Server) usageModelsJSON(w http.ResponseWriter, r *http.Request) {
 	filter, err := s.usageFilter(r)
 	if err != nil {

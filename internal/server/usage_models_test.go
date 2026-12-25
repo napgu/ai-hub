@@ -88,7 +88,7 @@ func TestUsageModelsHonoursFiltersAndOwnerScope(t *testing.T) {
 	s.usageModelRepo = repo
 
 	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, usageModelsRequest(t, "/admin/usage/models?user_id=member-2&from=2026-11-01T00:00:00Z&until=2026-11-03T00:00:00Z&model=gpt-5.6"))
+	s.Handler().ServeHTTP(w, usageModelsRequest(t, "/admin/usage/models?scope=manage&user_id=member-2&from=2026-11-01T00:00:00Z&until=2026-11-03T00:00:00Z&model=gpt-5.6"))
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"models":[]`) {
 		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 	}
