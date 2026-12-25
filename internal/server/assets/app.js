@@ -324,6 +324,7 @@ let informationLoaded = false;
 let monitoringTimer = 0;
 let monitoringRequestSequence = 0;
 let monitoringPolling = false;
+let monitoringPaused = false;
 let monitoringController = null;
 let monitoringSnapshot = null;
 let browserHandoffDraft = null;
@@ -10725,22 +10726,28 @@ function usageFailureHelp(request, otherUser = false) {
   return element("div", {className: "usage-failure"}, element("span", {text: reason}), details);
 }
 
-function usageRequestID(request) {
+function usageRequestID(request, compact = false) {
   // httpx.RequestContext issues 16 random bytes encoded as lowercase hex.
   // Never fall back to upstream identifiers, key fields or raw error text.
   const id = field(request, "request_id", "RequestID");
   if (typeof id === "string" && /^[0-9a-f]{32}$/.test(id)) {
-    const copy = element("button", {type: "button", className: "text-button", text: "复制请求编号"});
+    const copy = element("button", {type: "button", className: "text-button", text: compact ? "复制编号" : "复制请求编号"});
+    const code = element("code", {text: id});
+    if (compact) {
+      code.classList.add("hidden");
+      copy.setAttribute("aria-label", "复制网关请求编号");
+    }
     const feedback = element("span", {attributes: {role: "status"}});
     copy.addEventListener("click", async () => {
       try {
         await copyText(id);
         feedback.textContent = "请求编号已复制";
       } catch {
+        code.classList.remove("hidden");
         feedback.textContent = "复制失败，请手动选择编号。";
       }
     });
-    return element("div", {className: "usage-request-id"}, copy, element("code", {text: id}), feedback);
+    return element("div", {className: "usage-request-id"}, copy, code, feedback);
   }
   return null;
 }
@@ -13490,7 +13497,7 @@ function monitoringUserLink(request) {
   if (details) link.append(element("small", {text: details}));
   link.addEventListener("click", (event) => {
     event.preventDefault();
-    runButton(link, () => drillDownUser(user), "加载中…");
+    runButton(link, () => drillDownUser(user, request), "加载中…");
   });
   return link;
 }
@@ -13520,6 +13527,8 @@ function monitoringStatusCell(request) {
   const code = monitoringField(request, "error_code", "ErrorCode");
   const details = [status != null && status !== "" ? `HTTP ${status}` : "", code || ""].filter(Boolean).join(" · ");
   if (details) cell.append(element("small", {text: details}));
+  const copy = usageRequestID(request, true);
+  if (copy) cell.append(copy);
   return cell;
 }
 
@@ -13578,35 +13587,35 @@ function renderMonitoring(result) {
   for (const [name, rows] of Object.entries(windows)) {
     const tbody = byId(`monitoring-${name}-rows`);
     if (!tbody) continue;
-    tbody.closest("table")?.setAttribute("aria-busy", "false");
     updateMonitoringRows(tbody, name, rows);
     byId(`monitoring-${name}-count`).textContent = formatInteger(rows.length);
   }
   monitoringSnapshot = result || {};
-  const sampled = result?.sampled_at;
-  byId("monitoring-sampled-at").textContent = sampled ? `最近刷新：${formatDateTime(sampled, "—")} · 每 5 秒刷新` : "最近刷新：—";
-  hide("monitoring-loading");
+  syncMonitoringToolbar();
   const message = byId("monitoring-message");
   message.textContent = "";
   message.classList.add("hidden");
 }
 
+function syncMonitoringToolbar() {
+  const status = byId("monitoring-sampled-at"), toggle = byId("monitoring-pause");
+  const sampled = monitoringSnapshot?.sampled_at;
+  const time = sampled ? `最近刷新：${formatDataTime(sampled, "—")}` : "尚未采样";
+  if (status) status.textContent = `${time} · ${monitoringPaused ? "已暂停" : "每 5 秒刷新"}`;
+  if (toggle) toggle.textContent = monitoringPaused ? "继续自动刷新" : "暂停自动刷新";
+}
+
 function resetMonitoring(message = "登录后加载请求监控。") {
-  monitoringRequestSequence++;
-  monitoringPolling = false;
-  if (typeof window !== "undefined" && typeof window.clearTimeout === "function") window.clearTimeout(monitoringTimer);
-  monitoringTimer = 0;
-  monitoringController?.abort();
-  monitoringController = null;
+  stopMonitoring();
+  monitoringPaused = false;
   monitoringSnapshot = null;
+  syncMonitoringToolbar();
   for (const name of ["recent", "failures"]) {
     const rows = byId(`monitoring-${name}-rows`);
     if (rows) rows.replaceChildren(tableMessage(6, message));
     const count = byId(`monitoring-${name}-count`);
     if (count) count.textContent = "—";
   }
-  if (byId("monitoring-sampled-at")) byId("monitoring-sampled-at").textContent = "尚未采样";
-  hide("monitoring-loading");
   const status = byId("monitoring-message");
   if (status) { status.textContent = ""; status.classList.add("hidden"); }
 }
@@ -13626,19 +13635,29 @@ async function loadMonitoring({manual = false} = {}) {
     if (!current()) return;
     if (!result || typeof result !== "object") throw new Error("请求监控响应格式异常。");
     renderMonitoring(result);
+    if (manual) announce("请求监控已刷新。");
   } catch (error) {
     if (!current() || error?.name === "AbortError" || error?.code === "stale_request") return;
     const message = byId("monitoring-message");
     message.textContent = `请求监控加载失败：${friendlyError(error)}`;
     message.dataset.kind = "error";
     message.classList.remove("hidden");
-    hide("monitoring-loading");
-    for (const name of ["recent", "failures"]) {
-      byId(`monitoring-${name}-rows`)?.replaceChildren(tableMessage(6, friendlyError(error)));
+    if (monitoringSnapshot) {
+      message.textContent += "。下方保留上次成功刷新的记录。";
+    } else {
+      for (const name of ["recent", "failures"]) {
+        byId(`monitoring-${name}-rows`)?.replaceChildren(tableMessage(6, friendlyError(error)));
+      }
     }
-    if (manual) throw error;
   } finally {
-    if (sequence === monitoringRequestSequence) hide("monitoring-loading");
+    if (sequence === monitoringRequestSequence) finishMonitoringRead();
+  }
+}
+
+function finishMonitoringRead() {
+  hide("monitoring-loading");
+  for (const name of ["recent", "failures"]) {
+    byId(`monitoring-${name}-rows`)?.closest?.("table")?.setAttribute("aria-busy", "false");
   }
 }
 
@@ -13649,20 +13668,23 @@ function stopMonitoring() {
   monitoringTimer = 0;
   monitoringController?.abort();
   monitoringController = null;
+  finishMonitoringRead();
 }
 
 function startMonitoring() {
-  if (!ownerSectionVisible("monitoring") || monitoringPolling) return;
+  if (monitoringPaused || !ownerSectionVisible("monitoring") || monitoringPolling) return;
   monitoringPolling = true;
   const generation = identityGeneration;
   const tick = async () => {
     if (!monitoringPolling || !ownerSectionVisible("monitoring") || generation !== identityGeneration) return;
-    monitoringController = new AbortController();
+    const controller = new AbortController();
+    monitoringController = controller;
     try { await loadMonitoring(); }
     catch (_) { /* renderMonitoring/loadMonitoring already exposes the error */ }
     finally {
-      monitoringController = null;
-      if (monitoringPolling && ownerSectionVisible("monitoring") && generation === identityGeneration) {
+      // A rapid pause/resume can start a new tick before the aborted one settles.
+      if (monitoringController === controller && monitoringPolling && ownerSectionVisible("monitoring") && generation === identityGeneration) {
+        monitoringController = null;
         monitoringTimer = typeof window !== "undefined" && typeof window.setTimeout === "function"
           ? window.setTimeout(tick, 5000) : 0;
       }
@@ -19229,10 +19251,14 @@ function bindUI() {
   bindInformation();
   bindModelIdentification();
   document.addEventListener("visibilitychange", syncVisiblePolling);
-  bindAsync("monitoring-refresh", "click", async () => {
-    await loadMonitoring({manual: true});
-    announce("请求监控已刷新。");
-  }, "刷新中…", () => ownerSectionVisible("monitoring"));
+  byId("monitoring-pause").addEventListener("click", () => {
+    if (!ownerSectionVisible("monitoring")) return;
+    monitoringPaused = !monitoringPaused;
+    syncMonitoringToolbar();
+    if (monitoringPaused) stopMonitoring();
+    else startMonitoring();
+  });
+  bindAsync("monitoring-refresh", "click", () => loadMonitoring({manual: true}), "刷新中…");
   bindGroupUI();
   bindInvitationUI();
   bindBillingPlanUI();

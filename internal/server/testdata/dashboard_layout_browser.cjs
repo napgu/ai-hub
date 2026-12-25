@@ -12,6 +12,7 @@ const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const origin = "http://127.0.0.1:8765";
 const owner = {id: "owner", username: "owner", display_name: "团队管理员", role: "owner", status: "active"};
 const member = {id: "member", username: "lin", display_name: "林同学", role: "member", status: "active"};
+const monitorID = "0123456789abcdef".repeat(2);
 const initial = (user) => ({user, recently_verified: true, login_methods: {password: true}, passkeys: [], projects: [],
   api_keys: [{id: "key", name: "工作凭证", key_prefix: "gw_test", status: "active", has_successful_request: true, last_used_at: "2026-09-29T08:00:00Z"}]});
 const request = {requested_at: "2026-09-29T08:15:00Z", completed_at: "2026-09-29T08:16:00Z", request_id: "request-1", user_id: "member", username: "lin", display_name: "林同学",
@@ -56,8 +57,8 @@ async function main() {
       if (url.pathname === "/admin/usage/global") return send({summary: {usage: {tokens: 87654321, requests: 21456, actual_cost_usd: "246.12345", unpriced_tokens: 1200}, pricing_coverage: 0.987, active_users: 12, total_users: 16}});
       if (url.pathname === "/admin/alerts") return send({alerts: [{severity: "warning"}]});
       if (url.pathname === "/admin/monitoring") {
-        const update = {...requests[2], http_status: 500 + ++monitorReads};
-        return send({sampled_at: new Date().toISOString(), recent: [update, ...requests.filter((row) => row.request_id !== update.request_id)], failures: [update]});
+        const update = {...requests[2], request_id: monitorID, http_status: 500 + ++monitorReads};
+        return send({sampled_at: new Date().toISOString(), recent: [update, ...requests.filter((row) => row !== requests[2])], failures: [update]});
       }
       if (/^\/admin\/(upstream|antigravity|anthropic)-accounts(?:\/concurrency)?$/.test(url.pathname)) {
         const provider = url.pathname.includes("antigravity") ? "antigravity" : url.pathname.includes("anthropic") ? "anthropic" : "codex";
@@ -217,7 +218,32 @@ async function main() {
     const next = monitorReads + 1;
     await page.clock.fastForward(5100);
     await record.getByText("HTTP " + (500 + next)).waitFor();
+    const pause = page.locator("#monitoring-pause");
+    assert.ok(await pause.isVisible());
+    await pause.click();
+    assert.match(await pause.innerText(), /继续/);
+    await page.clock.fastForward(11000);
+    assert.equal(monitorReads, next);
+    await page.locator("#monitoring-refresh").click();
+    await record.getByText("HTTP " + (501 + next)).waitFor();
+    await page.clock.fastForward(5500);
+    assert.equal(monitorReads, next + 1);
+    assert.ok(await page.locator("#monitoring-refresh").isEnabled());
+    await page.evaluate(() => {
+      copyText = async (id) => { window.copiedRequest = id; };
+      drillDownUser = async (user, request) => { window.drill = [user.id, request.request_id, request.requested_at]; };
+    });
+    await record.getByRole("button", {name: /复制.*编号/}).click();
+    assert.equal(await page.evaluate(() => window.copiedRequest), monitorID);
+    assert.equal(await page.locator("#monitoring-recent-rows .usage-request-id").count(), 1, "reject non-gateway request IDs");
+    await record.locator(".record-details .monitoring-user-link").click();
+    assert.deepEqual(await page.evaluate(() => window.drill), [member.id, monitorID, request.requested_at]);
+    await pause.click();
+    await record.getByText("HTTP " + (502 + next)).waitFor();
+    assert.match(await pause.innerText(), /暂停/);
+    await pause.click();
     await page.setViewportSize({width: 320, height: 844});
+    await noOverflow("320 paused monitoring");
     await navigate("billing"); await page.evaluate(async () => { billingUserID = state.user.id; await loadBillingUsers(); await loadBillingDetail(); });
     await noOverflow("320 billing");
     await page.locator("#billing-ledger-rows .record-details summary").first().click(); await noOverflow("320 ledger details");
@@ -235,6 +261,8 @@ async function main() {
     identity = member;
     await page.evaluate((value) => { history.replaceState(null, "", "#overview"); renderState(value); }, initial(member)); await overviewSettled();
     assert.equal(await page.locator("#seller-disabled").isVisible(), true);
+    assert.equal(await page.locator("#monitoring-recent-rows [data-request-id]").count(), 0);
+    assert.match(await pause.textContent(), /暂停/);
     assert.equal(await page.locator('[aria-labelledby="nav-management"]').isVisible(), false);
     await search.fill("模型权限");
     assert.equal(await page.locator("#nav-empty").isVisible(), true);
