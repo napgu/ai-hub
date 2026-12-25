@@ -2077,8 +2077,8 @@ cli_auth_credentials_store = "file"</code></pre>
           </section>
 
           <section class="view hidden" data-section="providers" aria-labelledby="providers-title">
-            <div class="section-head"><div><h2 id="providers-title">我的供应商</h2><p class="page-slogan" data-page-role="seller">你出水源，我来汇流</p><p>登录或导入你自己的上游账号，或添加 API Key 供应商。账号归你所有，其他成员看不到，也不能使用。</p></div><button id="providers-refresh" type="button" class="secondary">刷新</button></div>
-            <p class="callout">现阶段只做添加与管理：自用和套餐功能开放后，这些账号才会服务请求。出口默认使用全局出口，也可以在“我的出口”中添加自己的服务器后选择。</p>
+            <div class="section-head"><div><h2 id="providers-title">我的供应商</h2><p class="page-slogan" data-page-role="seller">你出水源，我来汇流</p><p>上游账号归你所有，凭据由你管理。符合条件的账号可供你自用，也可为已售套餐提供服务。</p></div><button id="providers-refresh" type="button" class="secondary">刷新</button></div>
+            <p class="callout">选好协议后，授权登录或导入凭据。<span id="provider-supplier-hint" class="hidden">你也可以添加 API Key 供应商。</span>默认使用全局出口，可在<a href="#egress-servers">我的出口</a>添加服务器。在<a href="#my-plans">我的套餐</a>选择为每款套餐提供服务的账号。</p>
             <p id="providers-summary" class="muted" aria-live="polite">正在加载…</p>
             <form id="provider-add-form" class="tool-block provider-add" autocomplete="off">
               <h3>添加账号</h3>
@@ -2103,8 +2103,8 @@ cli_auth_credentials_store = "file"</code></pre>
           </section>
 
           <section class="view hidden" data-section="my-plans" aria-labelledby="my-plans-title">
-            <div class="section-head"><div><h2 id="my-plans-title">我的套餐</h2><p class="page-slogan" data-page-role="seller">你出水源，我来汇流</p><p>用你自己的供应商发布套餐。提交审核、Owner 通过并上架后，其他成员可以在套餐商城购买；成交款扣除抽成后记入你的咕嘎币余额。</p></div><div class="actions"><button id="my-plans-refresh" type="button" class="secondary">刷新</button><button id="my-plan-create" type="button">发布套餐</button></div></div>
-            <p class="callout">修改价格、额度、周期、模型、名称或说明后要重新审核，审核期间暂停销售；修改供应商范围、上架或下架不需要审核。额度用完后超出的部分由你承担，不会扣买家的咕嘎币余额。<span id="my-plans-buyer-visibility">你看不到买家身份，只看到买家编号。</span></p>
+            <div class="section-head"><div><h2 id="my-plans-title">我的套餐</h2><p class="page-slogan" data-page-role="seller">你出水源，我来汇流</p><p>用自己的供应商发布套餐。审核通过并上架后，其他成员即可购买。成交款扣除抽成后记入你的咕嘎币余额。</p></div><div class="actions"><button id="my-plans-refresh" type="button" class="secondary">刷新</button><button id="my-plan-create" type="button">发布套餐</button></div></div>
+            <p class="callout">受信任卖家提交新套餐或修改价格、额度、周期、模型、名称或说明时可自动通过。其他卖家需等待 Owner 审核，审核期间暂停销售。请以套餐当前状态为准。调整供应商范围或上下架无需审核。额度用完后超出的部分由你承担，不会扣买家的咕嘎币余额。<span id="my-plans-buyer-visibility">你看不到买家身份，只看到买家编号。</span></p>
             <p id="my-plans-message" class="form-message hidden" role="status" aria-live="polite"></p>
             <section id="seller-plan-pending" class="billing-plan-pending hidden" aria-labelledby="seller-plan-pending-title" tabindex="-1">
               <h3 id="seller-plan-pending-title">待确认的套餐操作</h3>
@@ -2676,7 +2676,7 @@ cli_auth_credentials_store = "file"</code></pre>
         <small id="seller-plan-quota-help" class="muted">套餐供应商均不可用时，按你的 Key 的扣费顺序使用额度，包括群组额度。</small>
         <label>上架意向<select name="active"><option value="true">审核通过后上架</option><option value="false">暂不上架</option></select></label>
       </fieldset>
-      <p id="seller-plan-review-warning" class="billing-purchase-warning hidden">修改价格、额度、周期、模型、名称或说明会重新进入审核，审核期间暂停销售。已售订阅的权益不变。</p>
+      <p id="seller-plan-review-warning" class="billing-purchase-warning hidden">修改价格、额度、周期、模型、名称或说明时，受信任卖家可自动通过，其他卖家在审核期间暂停销售。已售订阅的权益不变。</p>
       <section id="seller-plan-conflict" class="plan-conflict hidden" tabindex="-1" aria-live="polite" aria-label="套餐版本对照"></section>
       <p class="form-message hidden" role="alert"></p>
       <div class="actions"><button type="button" class="secondary" data-close>关闭</button><button id="seller-plan-submit" type="submit">保存</button></div>

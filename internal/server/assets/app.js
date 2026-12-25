@@ -7345,12 +7345,18 @@ function marketPlanProviderText(plan) {
   return parts.length ? `供应商：${parts.join("；")}` : "供应商：当前没有可用账号";
 }
 
-function billingPlanModelText(plan) {
+// An existing plan can outlive a channel change. Both the card and the
+// catalog filters must use the intersection, without changing stored IDs.
+function billingPlanAvailableModels(plan) {
   const models = billingModels(plan);
-  if (!plan?.channel || billingPlanMember(plan)) return billingModelText(models);
+  if (!plan?.channel || billingPlanMember(plan)) return models;
   const enabled = billingChannelFamilyRows(plan.channel).filter((family) => family.enabled);
-  return billingModelText(models.filter((model) => enabled.some((family) =>
-    model === `family:${family.id}` || modelFamilyGroup(model) === family.group))) || "无";
+  return models.filter((model) => enabled.some((family) =>
+    model === `family:${family.id}` || modelFamilyGroup(model) === family.group));
+}
+
+function billingPlanModelText(plan) {
+  return billingModelText(billingPlanAvailableModels(plan)) || "无";
 }
 
 function billingPlanCoverage(plan, prefix = "") {
@@ -7522,9 +7528,9 @@ function billingPlanMatchesFilters(plan, filters = readBillingPlanFilters()) {
       !billingPlanRangeMatches(plan?.allowance_usd, filters.allowanceMin, filters.allowanceMax)) return false;
 
   if (filters.families.length) {
-    const familyNames = {gpt: "GPT", gemini: "Gemini", claude: "Claude"};
-    const models = billingModels(plan);
-    if (!filters.families.some((family) => models.some((id) => id === `family:${family}` || modelFamilyGroup(id) === familyNames[family]))) return false;
+    const models = billingPlanAvailableModels(plan);
+    if (!modelFamilyScopes.some(({token, group}) => filters.families.includes(token.slice("family:".length)) &&
+      models.some((id) => id === token || modelFamilyGroup(id) === group))) return false;
   }
   return true;
 }
@@ -14573,6 +14579,8 @@ function resetMyProviders() {
   myProviders = null;
   providerSupplierModels = null;
   byId("providers-list")?.replaceChildren();
+  byId("provider-supplier-hint")?.classList.add("hidden");
+  byId("provider-supplier-open")?.classList.add("hidden");
   const summary = byId("providers-summary");
   if (summary) summary.textContent = "正在加载…";
 }
@@ -14614,6 +14622,7 @@ function renderMyProviders() {
     button.title = full && id === "provider-supplier-open" ? "已达到可添加的数量上限" : "";
   }
   byId("provider-supplier-open").classList.toggle("hidden", !result.member_suppliers);
+  byId("provider-supplier-hint").classList.toggle("hidden", !result.member_suppliers || full || !result.providers.length);
   syncProviderImportAvailability();
   const host = byId("providers-list");
   host.replaceChildren(...result.accounts.map((account) => providerAccountCard(account)));
@@ -18857,9 +18866,11 @@ async function submitSellerPlan() {
   if (form.planDraft?.conflict || form.planDraft && !form.planDraft.current()) return;
   const payload = sellerPlanPayload(form, selectedPickerModels("seller-plan-models"));
   if (edit) applyPlanEditVersion(payload, edit);
-  const success = edit ? (edit.review_status === "draft" ? "套餐已保存。" : edit.seller_trusted
-    ? "套餐已保存，修改自动通过。" : "套餐已保存；如修改了价格、额度、周期、模型、名称或说明，需重新审核。")
-    : "套餐已创建为草稿，提交后按成员信任状态自动通过或进入审核。";
+  // Trust can change while the editor is open. Report the returned review
+  // status instead of assuming the original seller_trusted flag still holds.
+  const success = edit ? (result) => result?.review_status
+    ? `套餐已保存。当前状态为${sellerPlanStatusText(result)}。` : "套餐已保存。"
+    : "套餐已创建为草稿。提交后，受信任卖家的套餐会自动通过，其他套餐由 Owner 审核。";
   await startSellerPlanOperation(edit ? "edit" : "create", edit, edit ? `/admin/me/plans/${encodeURIComponent(edit.id)}` : "/admin/me/plans",
     edit ? "PUT" : "POST", payload, success);
 }
@@ -18867,7 +18878,7 @@ async function submitSellerPlan() {
 async function submitMySellerPlan(plan) {
   await startSellerPlanOperation("submit", plan, `/admin/me/plans/${encodeURIComponent(plan.id)}/submit`, "POST", {version: plan.version},
     (result) => result?.review_status === "approved"
-      ? result.on_sale ? `「${plan.name}」已自动通过并上架。` : `「${plan.name}」已自动通过，可在套餐管理中上架。`
+      ? result.on_sale ? `「${plan.name}」已自动通过并上架。` : `「${plan.name}」已自动通过，可在「我的套餐」上架。`
       : `已提交「${plan.name}」，等待 Owner 审核。`);
 }
 

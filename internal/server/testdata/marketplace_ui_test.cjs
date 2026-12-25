@@ -454,6 +454,20 @@ test("an automatically approved seller submission reports the approval", async (
   assert.match(ui.node("my-plans-message").textContent, /已自动通过/);
 });
 
+test("the seller edit receipt follows the server when trust changes during editing", async () => {
+  const ui = dashboard("member", {enabled: true, max_plans_per_user: 3});
+  ui.form("seller-plan-form", {name: "", description: "", price_usd: "", tier: "", period_days: "", allowance_usd: "",
+    purchase_limit: "", active: "", use_own_quota: ""});
+  ui.run("loadFormModelPicker = () => {}; loadMySellerPlans = async () => {};");
+  ui.run(`openSellerPlanEditor(${JSON.stringify({...myPlans.plans[1], seller_trusted: true})})`);
+  ui.node("seller-plan-models").modelPicker = {values: () => ["gpt-test"]};
+  ui.node("seller-plan-form").elements.name.value = "新名称";
+  ui.responses.push({...myPlans.plans[1], seller_trusted: false, review_status: "pending", on_sale: false});
+  await ui.run("submitSellerPlan()");
+  assert.match(ui.node("my-plans-message").textContent, /待审核/);
+  assert.doesNotMatch(ui.node("my-plans-message").textContent, /自动通过/);
+});
+
 test("a seller sees each plan's purchased count and limit", async () => {
   const ui = dashboard("member", {enabled: true, max_plans_per_user: 3});
   const plans = structuredClone(myPlans);

@@ -146,6 +146,33 @@ test("plan catalog filters combine inclusive intervals and model families", () =
   assert.equal(matches({...candidate, model_ids: ["codex-auto-review"]}), false);
 });
 
+test("catalog filters and coverage both respect the current channel, including exact models", () => {
+  const page = dashboard();
+  page.node("plan-filter-family-claude").checked = true;
+  const matches = () => page.run("billingPlanMatchesFilters(initialPlan)");
+  const label = () => page.run("billingPlanModelText(initialPlan)");
+  const plan = page.context.initialPlan;
+  plan.channel.families.claude.enabled = false;
+  for (const id of ["family:claude", "claude-sonnet"]) {
+    plan.model_ids = ["family:gpt", id];
+    assert.equal(label(), "GPT 全系");
+    assert.equal(matches(), false);
+    plan.channel.families.claude.enabled = true;
+    assert.match(label(), /Claude 全系|claude-sonnet/);
+    assert.equal(matches(), true);
+    plan.channel.families.claude.enabled = false;
+  }
+  plan.amount_tiers = [{threshold_usd: "10", multiplier: "2"}];
+  page.node("plan-filter-price-min").value = "100";
+  assert.equal(matches(), false);
+  plan.platform = false;
+  assert.equal(matches(), true);
+  assert.equal(label(), "GPT 全系、claude-sonnet");
+  plan.platform = true;
+  delete plan.channel;
+  assert.equal(matches(), true);
+});
+
 test("custom amount plans remain in numeric price and allowance filters", () => {
   const page = dashboard();
   const filters = {periodKinds: [], families: ["gpt"], daysMin: "", daysMax: "", priceMin: "100", priceMax: "200",

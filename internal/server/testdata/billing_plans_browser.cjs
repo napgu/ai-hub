@@ -163,6 +163,20 @@ async function main() {
     assert.equal(await page.locator("#billing-plans .billing-plan-card").count(), 1);
     assert.match(await page.locator("#billing-plans").textContent(), /创作月卡/);
     await page.locator("#plan-filter-family-gemini").uncheck();
+    // A channel can close a family without changing the models stored on a plan.
+    channel.families.claude.enabled = false;
+    await page.locator("#billing-plans-refresh").click();
+    await settled();
+    assert.doesNotMatch(await page.locator("#billing-plans .billing-plan-coverage > p").first().textContent(), /Claude/);
+    await page.locator("#plan-filter-family-claude").check();
+    await snapshot("plan-catalog-channel-filter");
+    assert.equal(await page.locator("#billing-plans .billing-plan-card").count(), 0);
+    channel.families.claude.enabled = true;
+    await page.locator("#billing-plans-refresh").click();
+    await settled();
+    assert.equal(await page.locator("#billing-plans .billing-plan-card").count(), 1);
+    assert.match(await page.locator("#billing-plans .billing-plan-coverage > p").textContent(), /Claude 全系/);
+    await page.locator("#plan-filter-family-claude").uncheck();
     await page.locator("#plan-filter-price-min").fill("100");
     await page.locator("#plan-filter-price-max").fill("200");
     assert.equal(await page.locator("#billing-plans .billing-plan-card").count(), 1);

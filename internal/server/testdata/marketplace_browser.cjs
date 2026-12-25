@@ -243,6 +243,7 @@ async function sellerRecovery(page, name) {
         return undefined;
       });
       await page.locator(".billing-plan-card", {hasText: "驳回原因"}).waitFor();
+      assert.match(await page.locator('[data-section="my-plans"] .callout').innerText(), /受信任.*自动通过/);
       await page.locator("#my-sales-body", {hasText: "买家 #2"}).waitFor();
       await page.locator(".billing-plan-card", {hasText: "Alice 的 Claude 周卡"}).getByRole("button", {name: "查看用量"}).click();
       await page.locator("#my-plan-usage-body", {hasText: "Claude Max 主号"}).waitFor();
