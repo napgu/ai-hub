@@ -261,7 +261,11 @@ test("the usage page opens on 24-hour per-model charges and keeps the request li
   usageForm(ui);
   ui.context.respond = async (url) => url.startsWith("/admin/usage/models") ? usageModels() : {summary: {requests: 1}, requests: []};
   await ui.run(`loadUsageModels()`);
-  assert.deepEqual(ui.calls.map(({url}) => url), ["/admin/usage/models?scope=self"]);
+  assert.equal(ui.calls.length, 1);
+  const initial = new URL(ui.calls[0].url, "https://example.test");
+  assert.equal(initial.pathname, "/admin/usage/models");
+  assert.equal(initial.searchParams.get("scope"), "self");
+  assert.equal(Date.parse(initial.searchParams.get("until")) - Date.parse(initial.searchParams.get("from")), 86400000);
   assert.equal(ui.node("usage-models-original").textContent, "≈US$7.00");
   assert.equal(ui.node("usage-models-charged").textContent, "≈US$3.75");
   assert.match(ui.node("usage-models-charged").querySelector("button").attributes.title, /US\$3\.750000000001/);
@@ -279,17 +283,39 @@ test("the usage page opens on 24-hour per-model charges and keeps the request li
   assert.equal(rows[2].querySelector(".usage-model-swatch").dataset.tone, "other", "models without charges have no slot");
 
   assert.equal(ui.run("usageDetailsOpen"), false);
-  await ui.run(`toggleUsageDetails()`);
+  await ui.run(`switchUsageView(true)`);
   assert.equal(ui.node("usage-details").classList.contains("hidden"), false);
-  assert.equal(ui.node("usage-details-toggle").textContent, "收起请求明细");
-  assert.equal(ui.node("usage-details-toggle").attributes["aria-expanded"], "true");
+  assert.equal(ui.calls.at(-1).url, "/admin/usage" + initial.search);
+  assert.equal(ui.node("usage-details-toggle").attributes["aria-pressed"], "true");
   const listReads = () => ui.calls.filter(({url}) => url === "/admin/usage" || url.startsWith("/admin/usage?")).length;
   assert.equal(listReads(), 1);
-  await ui.run(`toggleUsageDetails()`);
+  await ui.run(`switchUsageView(false)`);
   assert.equal(ui.node("usage-details").classList.contains("hidden"), true);
-  assert.equal(ui.node("usage-details-toggle").textContent, "展开请求明细");
-  await ui.run(`toggleUsageDetails()`);
+  assert.equal(ui.node("usage-models-toggle").attributes["aria-pressed"], "true");
+  await ui.run(`switchUsageView(true)`);
   assert.equal(listReads(), 1, "reopening reuses the loaded list");
+});
+
+test("model drill-down keeps the applied interval and status, never a pending draft", async () => {
+  const ui = dashboard({role: "member"});
+  const form = usageForm(ui);
+  form.elements.status.value = "4xx";
+  ui.context.respond = async url => url.startsWith("/admin/usage/models") ? usageModels() : {summary: {}, requests: []};
+  await ui.run('loadUsageModels(queryFromForm(byId("usage-filter")))');
+  const original = new URL(ui.calls[0].url, "https://example.test").searchParams;
+  form.elements.status.value = "502";
+  await ui.run('changeUsageFilter("model", "gpt-5.6", true)');
+  const details = new URL(ui.calls.at(-1).url, "https://example.test");
+  assert.equal(details.pathname, "/admin/usage");
+  assert.deepEqual(Object.fromEntries(details.searchParams), {...Object.fromEntries(original), model: "gpt-5.6"});
+  assert.equal(ui.node("csv-link").getAttribute("href"), "/admin/usage.csv" + details.search);
+  assert.equal(form.elements.status.value, "502");
+  assert.match(ui.node("usage-filter-status").textContent, /尚未应用/);
+  await ui.run('switchUsageView(false)');
+  assert.equal(ui.calls.at(-1).url, "/admin/usage/models" + details.search);
+  await ui.run('changeUsageFilter("model", "", false)');
+  assert.deepEqual(Object.fromEntries(new URL(ui.calls.at(-1).url, "https://example.test").searchParams), Object.fromEntries(original));
+  assert.equal(ui.node("csv-link").getAttribute("href"), null, "old export cannot outlive the result");
 });
 
 test("per-request throughput uses total milliseconds and only estimates post-first-token speed for a known stream", () => {
@@ -448,7 +474,8 @@ test("model usage follows the drilled-down user and reports failures beside the 
   await assert.rejects(ui.run(`loadUsageModels()`), /服务暂不可用/);
   const requested = new URL(ui.calls[0].url, "https://example.test");
   assert.equal(requested.pathname, "/admin/usage/models");
-  assert.deepEqual(Object.fromEntries(requested.searchParams), {scope: "manage", user_id: "member-2"});
+  assert.equal(requested.searchParams.get("scope"), "manage");
+  assert.equal(requested.searchParams.get("user_id"), "member-2");
   assert.equal(ui.node("usage-models-time").textContent, "数据时间：加载失败");
   assert.equal(ui.node("usage-models-original").textContent, "—");
   assert.equal(ui.node("usage-models-charged").textContent, "—");

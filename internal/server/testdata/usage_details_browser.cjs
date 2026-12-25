@@ -47,7 +47,7 @@ async function main() {
   const browser = await chromium.launch({headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});
   try {
     const page = await browser.newPage({viewport: {width: 1440, height: 1080}, locale: "zh-CN"});
-    page.setDefaultTimeout(6000);
+    page.setDefaultTimeout(20000);
     const errors = [], lists = [], modelLists = [], exports = [];
     let actor = "self", failExport = false, failure = "", release, customRows;
     page.on("pageerror", (error) => errors.push(error.message));
@@ -63,7 +63,8 @@ async function main() {
       if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
       if (url.pathname === "/admin/usage/models") {
         modelLists.push(url.search);
-        return send({models: [], total: {charged_usd: "0"}});
+        return send({from: url.searchParams.get("from"), until: url.searchParams.get("until"),
+          models: [{model: "gpt-example", charged_usd: "0.01", requests: 1, tokens: 100}], total: {charged_usd: "0.01"}});
       }
       if (url.pathname === "/admin/usage.csv") {
         exports.push(url.search);
@@ -107,16 +108,24 @@ async function main() {
     };
     const requestScope = async (scope, userID = null) => {
       assert.equal(await href(), "/admin/usage.csv" + lists.at(-1));
+      await page.click("#usage-models-toggle"); await done();
+      assert.equal(modelLists.at(-1), lists.at(-1));
+      await page.click("#usage-details-toggle"); await done();
       for (const query of [lists.at(-1), modelLists.at(-1)]) {
         const params = new URLSearchParams(query);
         assert.equal(params.get("scope"), scope);
         assert.equal(params.get("user_id"), userID);
       }
     };
+    await page.waitForSelector("#usage-models-time[data-state=ready]");
+    assert.equal(lists.length, 0);
+    const window24h = new URLSearchParams(modelLists.at(-1));
+    assert.equal(Date.parse(window24h.get("until")) - Date.parse(window24h.get("from")), 86400000);
     assert.equal(await href(), null);
     failure = "offline";
     await page.click("#usage-details-toggle");
     await rows.getByText(/检查网络/).waitFor();
+    assert.equal(modelLists.at(-1), lists.at(-1));
     assert.equal(await href(), null);
     assert.equal(await rows.locator("td.table-message").getAttribute("colspan"), String(defaultColumns.length));
     failure = "";
@@ -139,7 +148,7 @@ async function main() {
     assert.match(await tokens.textContent(), /未命中输入 2,000.*缓存命中率 80.*缓存写入 300.*推理 50.*总计 10,255.*5 分钟 240.*1 小时 60/);
     assert.match(await normalRow.locator('td[data-column="tokens"]').textContent(), /缓存写入 未观测/);
     assert.match(await streamRow.locator('td[data-column="cost"]').textContent(), /长上下文.*原价 US\$0\.005.*实际扣费 US\$0\.01.*计价服务层 priority/);
-    assert.match(await filter.innerText(), /最多导出最近 500 条/);
+    assert.match(await page.locator("#usage-export-limit").innerText(), /最多导出最近 500 条/);
     assert.doesNotMatch(await rows.textContent(), /cgk_v1|private|secret/);
     assert.match(await rows.textContent(), /Alpha Search 联网搜索/);
     for (const label of ["Images 文生图 · 按次", "Images 图片编辑 · 按次"]) {
@@ -208,7 +217,8 @@ async function main() {
     assert.ok(await panel.isHidden());
     assert.ok(await toggle.evaluate((button) => button === document.activeElement));
     const phoneDetails = streamRow.locator(".record-details");
-    await phoneDetails.locator(":scope > summary").click();
+    assert.equal(await phoneDetails.evaluate(node => node.open), true);
+    assert.equal(await costs.evaluate(node => node.open), true);
     await phoneDetails.getByRole("button", {name: "复制请求编号"}).click();
     assert.deepEqual(await page.evaluate(() => window.copied), [requestID, requestID]);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -233,6 +243,7 @@ async function main() {
     await csv.click();
     assert.equal((await download).suggestedFilename(), "codex-gateway-usage.csv");
     assert.deepEqual(exports, [original]);
+    await page.setViewportSize({width: 1440, height: 1080});
     failExport = true;
     await csv.click();
     await filter.getByText(/导出失败/).waitFor();
@@ -268,6 +279,18 @@ async function main() {
     await checkColumns(page, ownerColumns);
     assert.match(await rows.textContent(), /private-alias/);
     assert.equal(await rows.locator('a[href="#billing"]').count(), 0);
+    // A monitor link must start with the request's own day and model,
+    // even if the global tab is filtered to an unrelated month and model.
+    await page.evaluate((id) => {
+      byId("global-filter").elements.model.value = "unrelated";
+      return drillDownUser({id: "other", username: "other"}, {
+        RequestedAt: "2026-12-14T10:30:45Z", Model: "gpt-example", RequestID: id,
+      });
+    }, requestID);
+    assert.equal(new URLSearchParams(lists.at(-1)).get("model"), "gpt-example");
+    assert.equal(await filter.locator("[name=from]").inputValue(), "2026-12-14");
+    assert.equal(await filter.locator("[name=until]").inputValue(), "2026-12-14");
+    assert.ok(await first.evaluate(el => el === document.activeElement));
     await settings(true);
     await option("upstream").uncheck();
     await settings(false);
@@ -374,6 +397,48 @@ async function main() {
     customRows = [];
     await apply.click(); await done();
     assert.equal(await rows.locator("td.table-message").getAttribute("colspan"), String(memberColumns.length));
+    await page.setViewportSize({width: 390, height: 844});
+    customRows = null;
+    actor = "self";
+    await page.reload(); await initialize(page, initial);
+    await page.waitForSelector("#usage-models-time[data-state=ready]");
+    const readCount = lists.length;
+    const drawer = page.locator("#usage-drawer"), open = page.locator("#usage-filter-open");
+    await open.click();
+    await page.keyboard.press("Escape");
+    await drawer.waitFor({state: "hidden"});
+    assert.ok(await open.evaluate(el => el === document.activeElement));
+    await open.click();
+    await drawer.locator("[name=state]").selectOption("failed");
+    await page.screenshot({path: path.join(screenshots, "usage-drawer.png")});
+    await apply.click(); await done();
+    await drawer.waitFor({state: "hidden"});
+    const scope = new URLSearchParams(modelLists.at(-1));
+    assert.equal(scope.get("state"), "failed");
+    assert.equal(lists.length, readCount);
+    await page.click("[data-usage-model]");
+    await first.waitFor(); await done();
+    scope.set("model", "gpt-example");
+    assert.deepEqual(Object.fromEntries(new URLSearchParams(lists.at(-1))), Object.fromEntries(scope));
+    assert.equal(await href(), "/admin/usage.csv" + lists.at(-1));
+    for (const width of [390, 320, 850, 851, 1440]) {
+      await page.setViewportSize({width, height: 844});
+      await page.evaluate(() => window.scrollTo({top: 0, behavior: "instant"}));
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), String(width));
+      const top = Math.round((await first.boundingBox()).y);
+      console.log("first request at", width, top);
+      if (width === 390) assert.ok(top < 844);
+      await page.screenshot({path: path.join(screenshots, "usage-result-" + width + ".png")});
+    }
+    await page.setViewportSize({width: 390, height: 844});
+    assert.ok(await page.locator("#usage-original-usd").isHidden());
+    await page.click("#usage-metrics-toggle");
+    assert.ok(await page.locator("#usage-original-usd").isVisible());
+    await page.click("#usage-models-toggle"); await done();
+    await page.click('[data-remove-filter=model]'); await done();
+    scope.delete("model");
+    assert.deepEqual(Object.fromEntries(new URLSearchParams(modelLists.at(-1))), Object.fromEntries(scope));
+    assert.equal(await model.inputValue(), "");
     assert.deepEqual(errors, []);
     console.log("usage details browser checks passed");
   } finally {

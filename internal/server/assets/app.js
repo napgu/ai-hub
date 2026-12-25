@@ -134,11 +134,11 @@ let personalRequestSequence = 0;
 let appliedUsage = null;
 let usagePending = false;
 let usageExporting = false;
-let usageModelsSequence = 0;
-// The request list stays collapsed until asked for; it loads on first expand
-// and again whenever its scope changed while it was hidden.
+// The two panels share a committed scope and time window. Load only the
+// requested view, and invalidate the other when a new query succeeds.
 let usageDetailsOpen = false;
 let usageDetailsStale = true;
+let usageModelsStale = true;
 let globalRequestSequence = 0;
 let checkingSession = false;
 let loggingOut = false;
@@ -766,11 +766,13 @@ function bindModelCombobox(host, input, onChange) {
   input.addEventListener("input", () => { open(); onChange(input.value.trim()); });
   input.addEventListener("blur", close);
   input.addEventListener("keydown", (event) => {
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       if (!isOpen()) open();
       const step = event.key === "ArrowDown" ? 1 : -1;
-      highlight(options.length ? (active + step + options.length) % options.length : -1);
+      const index = active < 0 && step < 0 ? options.length - 1 : (active + step + options.length) % options.length;
+      highlight(options.length ? index : -1);
     } else if (event.key === "Enter" && isOpen() && active >= 0) {
       event.preventDefault();
       choose(options[active].dataset.value);
@@ -2856,21 +2858,37 @@ async function loadOverview() {
   await Promise.allSettled(tasks);
 }
 
-async function openOverviewUsage(model = "", keyID = "") {
+async function openOverviewUsage(model = "", keyID = "", requestID = "") {
   if (!state?.user?.id || loggingOut) return;
+  const period = overviewPeriod();
+  await openUsageRecords(null, period, model, keyID, requestID);
+}
+
+async function openUsageRecords(user, period, model, keyID, requestID) {
   location.hash = "usage";
   showUsageTab("personal");
-  setPersonalScope();
+  setPersonalScope(user);
   const form = byId("usage-filter");
-  const period = overviewPeriod();
+  initializeUsageDates("custom");
   form.elements.from.value = period.from;
   form.elements.until.value = period.until;
-  form.elements.model.value = model;
-  form.elements.api_key_id.value = keyID;
+  form.elements.model.value = model || "";
+  form.elements.api_key_id.value = keyID || "";
   form.elements.state.value = "";
   form.elements.status.value = "";
+  clearUsageResults();
   setUsageDetailsOpen(true);
-  await loadPersonalUsage(queryFromForm(form));
+  if (!await loadPersonalUsage(queryFromForm(form)) || !requestID) return;
+  const index = usageView.rows.findIndex(row => field(row, "request_id", "RequestID") === requestID);
+  const match = byId("usage-rows").rows[index];
+  if (!match) {
+    setLocalMessage(form, "当前返回的记录中没有这条请求，请缩小筛选范围后再试。");
+    return;
+  }
+  match.classList.add("usage-target");
+  match.tabIndex = -1;
+  match.focus({preventScroll: true});
+  match.scrollIntoView({block: "center"});
 }
 
 function bindOverview() {
@@ -4589,20 +4607,46 @@ function usageScopeID() {
   return isManagementOwner() ? byId("usage-filter").elements.user_id.value : "";
 }
 
-function usageFilters(query) {
+function usageFilters(query, previous = null) {
   const params = new URLSearchParams(query);
   const manage = isManagementOwner();
   params.set("scope", manage ? "manage" : "self");
   const userID = usageScopeID();
   params.delete("user_id");
   if (userID) params.set("user_id", userID);
-  const draft = params.toString();
-  // Empty date controls otherwise cause the server's rolling seven-day
-  // defaults to move between the request list and CSV download.
-  const until = Date.now() + 1000;
-  if (!params.has("from")) params.set("from", new Date(until - 7 * 86400000).toISOString());
-  if (!params.has("until")) params.set("until", new Date(until).toISOString());
-  return {userID, manage, draft, suffix: querySuffix(params)};
+  // Keep the draft independent of the clock. Both endpoints and CSV use
+  // the same frozen timestamps, even when a model is selected much later.
+  const draft = new URLSearchParams(params);
+  draft.sort();
+  if (!params.has("from") && !params.has("until")) {
+    const bounds = previous && new URLSearchParams(previous.suffix);
+    const until = Date.now() + 1000;
+    params.set("from", bounds?.get("from") || new Date(until - 86400000).toISOString());
+    params.set("until", bounds?.get("until") || new Date(until).toISOString());
+  }
+  return {userID, manage, draft: draft.toString(), suffix: querySuffix(params)};
+}
+
+function renderAppliedUsage(filters) {
+  const host = byId("usage-applied");
+  host.replaceChildren();
+  if (!filters) return;
+  const query = new URLSearchParams(filters.suffix);
+  const from = query.get("from"), until = query.get("until");
+  const range = new URLSearchParams(filters.draft).has("from")
+    ? periodLabel({from, until}) : `最近 24 小时 · 截至 ${formatDataTime(until)}`;
+  const interval = `${formatDataTime(from)} — ${formatDataTime(until)}`;
+  host.append(element("span", {className: "usage-window", text: range, attributes: {title: interval}}));
+  const names = usageNameMaps();
+  for (const [name, label] of [["api_key_id", "密钥"], ["project_id", "项目"], ["model", "模型"], ["state", "状态"], ["status", "HTTP"]]) {
+    const value = query.get(name);
+    if (!value) continue;
+    const display = name === "api_key_id" ? names.keys.get(value) : name === "project_id" ? names.projects.get(value)
+      : name === "state" ? statusLabel(value) : value;
+    const text = `${label} · ${display || value}`;
+    host.append(element("button", {type: "button", className: "usage-chip", text: text + " ×",
+      dataset: {removeFilter: name}, attributes: {"aria-label": "移除筛选 " + text}}));
+  }
 }
 
 function usageScopeCurrent(filters) {
@@ -4613,7 +4657,7 @@ function updateCSVLink() {
   const link = byId("csv-link");
   const ready = usageScopeCurrent(appliedUsage);
   const dirty = ready && usageFilters(queryFromForm(byId("usage-filter"))).draft !== appliedUsage.draft;
-  const enabled = ready && !usagePending && !usageExporting;
+  const enabled = ready && !usageDetailsStale && !usagePending && !usageExporting;
   link.setAttribute("aria-disabled", String(!enabled));
   if (enabled) link.setAttribute("href", `/admin/usage.csv${appliedUsage.suffix}`);
   else link.removeAttribute("href");
@@ -4624,7 +4668,7 @@ function updateCSVLink() {
 async function exportUsageCSV(event) {
   event.preventDefault();
   const snapshot = appliedUsage;
-  if (!usageScopeCurrent(snapshot) || usagePending || usageExporting) return;
+  if (!usageScopeCurrent(snapshot) || usageDetailsStale || usagePending || usageExporting) return;
   const form = byId("usage-filter");
   const current = () => snapshot === appliedUsage && usageScopeCurrent(snapshot);
   usageExporting = true;
@@ -10846,15 +10890,23 @@ function usageRecordCell(id, request, names, failure) {
 
 // The mobile disclosure is only populated when opened. This avoids duplicating
 // up to 500 rows of hidden controls and keeps copy buttons functional.
-function usageMobileDetails(columns, request, names) {
+function usageMobileDetails(columns, request, names, previous) {
   const details = element("details", {className: "record-details"}, element("summary", {text: "详情"}));
-  details.addEventListener("toggle", () => {
+  function populate(openRow) {
     if (!details.open || details.querySelector("dl")) return;
     details.append(element("dl", {}, ...columns.map(({id, label}) => {
+      // Retain open nested disclosures for columns that survived the edit.
+      const existing = openRow?.querySelector(`[data-detail="${id}"]`);
+      if (existing) return existing;
       const cell = usageRecordCell(id, request, names);
-      return element("div", {}, element("dt", {text: label}), element("dd", {}, ...cell.childNodes));
+      return element("div", {dataset: {detail: id}}, element("dt", {text: label}), element("dd", {}, ...cell.childNodes));
     })));
-  });
+  }
+  if (previous?.open) {
+    details.open = true;
+    populate(previous);
+  }
+  details.addEventListener("toggle", () => populate());
   return element("td", {className: "record-details-cell"}, details);
 }
 
@@ -10872,6 +10924,7 @@ function renderUsageRows({visible, rows, otherUser}, columnsOnly = false) {
     // On a column change retain existing cells, including open cost and error
     // details. New results and identity changes always get fresh rows.
     const tr = columnsOnly ? tbody.rows[index] : element("tr");
+    const previous = columnsOnly ? tr.querySelector(".record-details[open]") : null;
     if (columnsOnly) {
       for (const cell of Array.from(tr.cells)) {
         if (!selected.has(cell.dataset.column)) cell.remove();
@@ -10888,7 +10941,7 @@ function renderUsageRows({visible, rows, otherUser}, columnsOnly = false) {
       if (!primary) cell.classList.add("record-secondary");
       tr.insertBefore(cell, next || null);
     });
-    if (secondary.length) tr.append(usageMobileDetails(secondary, request, names));
+    if (secondary.length) tr.append(usageMobileDetails(secondary, request, names, previous));
     if (!columnsOnly) fresh.push(tr);
   });
   if (!columnsOnly) tbody.replaceChildren(...fresh);
@@ -10919,14 +10972,6 @@ function renderPersonalUsage(result, otherUser = false) {
   renderUsageRows(view);
 }
 
-function usageModelsQuery() {
-  const query = new URLSearchParams();
-  query.set("scope", isManagementOwner() ? "manage" : "self");
-  const userID = usageScopeID();
-  if (userID) query.set("user_id", userID);
-  return query;
-}
-
 function resetUsageModels(message = "正在加载…") {
   for (const id of ["usage-models-original", "usage-models-charged", "usage-models-requests", "usage-models-tokens", "usage-models-count"]) byId(id).textContent = "—";
   byId("usage-models-period").textContent = "统计区间：—";
@@ -10941,7 +10986,8 @@ function usageModelCharge(model) {
 const usageModelsVisible = 5;
 let usageModelsExpanded = false;
 
-function renderUsageModels(result, receivedAt = new Date()) {
+function renderUsageModels(result, receivedAt = new Date(), filters = null) {
+  const period = filters && [...new URLSearchParams(filters.draft).keys()].some(name => !["scope", "user_id"].includes(name)) ? "当前筛选范围内" : "最近 24 小时";
   const models = (Array.isArray(result?.models) ? result.models : []).filter((model) => model && typeof model === "object");
   const total = result?.total || {};
   const totalAmount = (key) => {
@@ -10962,10 +11008,10 @@ function renderUsageModels(result, receivedAt = new Date()) {
     .map((model) => ({key: model.model, label: model.model || "未知模型", value: Number(usageModelCharge(model)), exact: usageModelCharge(model), amount: formatUSD(usageModelCharge(model))}));
   const shown = foldShareItems(charged, {otherLabel: "其他模型", otherAmount: (rest) => formatUSD(sumDecimals(rest.map((item) => item.exact)))});
   const slots = shareSlots(shown.filter((item) => item.key !== "__other__").map((item) => item.key));
-  byId("usage-models-share").replaceChildren(shareBar({label: "各模型实际扣款占比", hint: "悬停或点击色块查看各模型的实际扣款和占比", items: shown, slots, emptyText: models.length ? "最近 24 小时的请求尚无已结算扣款。" : "最近 24 小时没有请求。"}));
+  byId("usage-models-share").replaceChildren(shareBar({label: "各模型实际扣款占比", hint: "悬停或点击色块查看各模型的实际扣款和占比", items: shown, slots, emptyText: models.length ? period + "的请求尚无已结算扣款。" : period + "没有请求。"}));
   const tbody = byId("usage-model-rows");
   if (!models.length) {
-    tbody.replaceChildren(tableMessage(6, "最近 24 小时没有请求记录。"));
+    tbody.replaceChildren(tableMessage(6, period + "没有请求记录。"));
     return;
   }
   const rows = models.map((model) => {
@@ -10973,7 +11019,11 @@ function renderUsageModels(result, receivedAt = new Date()) {
     const share = scale > 0 ? Math.min(100, Number(charge) / scale * 100) : 0;
     const notes = [model.errors ? `${formatInteger(model.errors)} 个失败` : "", model.in_progress ? `${formatInteger(model.in_progress)} 个进行中` : ""].filter(Boolean).join(" · ");
     return element("tr", {},
-      element("td", {}, element("span", {className: "usage-model-name"}, element("span", {className: "usage-model-swatch", dataset: {tone: slots.get(model.model) || "other"}, attributes: {"aria-hidden": "true"}}), element("code", {text: model.model || "未知模型"}))),
+      element("td", {}, element(model.model ? "button" : "span", {
+        className: "usage-model-name text-button", type: model.model ? "button" : null,
+        dataset: model.model ? {usageModel: model.model} : null,
+        attributes: {"aria-label": model.model ? `查看 ${model.model} 的请求明细` : null},
+      }, element("span", {className: "usage-model-swatch", dataset: {tone: slots.get(model.model) || "other"}, attributes: {"aria-hidden": "true"}}), element("code", {text: model.model || "未知模型"}))),
       element("td", {className: "money-cell", text: formatUSD(model.original_cost_usd)}),
       element("td", {className: "money-cell", text: formatUSD(charge)}),
       element("td", {className: "usage-model-share"}, element("span", {text: formatSharePercent(Number(charge), scale)}),
@@ -10999,59 +11049,50 @@ function renderUsageModels(result, receivedAt = new Date()) {
   tbody.replaceChildren(...rows, element("tr", {className: "usage-models-more"}, element("td", {attributes: {colspan: "6"}}, toggle)));
 }
 
-async function loadUsageModels() {
-  if (loggingOut || !state?.user?.id) return;
-  const sequence = ++usageModelsSequence;
-  const generation = identityGeneration;
-  const query = usageModelsQuery();
-  const current = () => sequence === usageModelsSequence && generation === identityGeneration && !loggingOut &&
-    Boolean(state?.user?.id) && (query.get("scope") === "manage") === isManagementOwner() &&
-    (query.get("user_id") || "") === usageScopeID();
-  const panel = byId("usage-models-panel");
-  panel.setAttribute("aria-busy", "true");
-  setQuotaFreshness("usage-models-time", null, {pending: "正在刷新…"});
-  try {
-    const result = await api(`/admin/usage/models${querySuffix(query)}`, undefined, current);
-    if (!current()) return;
-    if (!Array.isArray(result?.models)) throw new Error("模型用量响应格式无效。");
-    renderUsageModels(result, new Date());
-  } catch (error) {
-    if (!current()) return;
-    setQuotaFreshness("usage-models-time", null, {pending: "数据时间：加载失败"});
-    resetUsageModels(`模型用量加载失败：${friendlyError(error)}`);
-    throw error;
-  } finally {
-    if (current()) panel.setAttribute("aria-busy", "false");
-  }
-}
-
 function setUsageDetailsOpen(open) {
-  usageDetailsOpen = Boolean(open);
+  usageDetailsOpen = open;
   if (open) renderUsageColumns();
   else setUsagePickerOpen(false);
-  byId("usage-details").classList.toggle("hidden", !usageDetailsOpen);
-  const button = byId("usage-details-toggle");
-  button.setAttribute("aria-expanded", String(usageDetailsOpen));
-  button.textContent = usageDetailsOpen ? "收起请求明细" : "展开请求明细";
+  byId("usage-models-panel").classList.toggle("hidden", open);
+  for (const id of ["usage-details", "usage-list-actions"]) byId(id).classList.toggle("hidden", !open);
+  byId("usage-models-toggle").setAttribute("aria-pressed", String(!open));
+  byId("usage-details-toggle").setAttribute("aria-pressed", String(open));
 }
 
-async function toggleUsageDetails() {
-  setUsageDetailsOpen(!usageDetailsOpen);
-  if (usageDetailsOpen && usageDetailsStale && !usagePending) await loadPersonalUsage();
+async function switchUsageView(details) {
+  if (usageDetailsOpen === details) return;
+  // Supersede an in-flight application without committing its draft.
+  personalRequestSequence++;
+  usagePending = false;
+  hide("personal-loading");
+  byId("usage-models-panel").setAttribute("aria-busy", "false");
+  setLocalMessage(byId("usage-filter"));
+  setUsageDetailsOpen(details);
+  updateCSVLink();
+  if (details ? usageDetailsStale : usageModelsStale) await loadUsagePanel(details);
+}
+
+function clearUsageRows() {
+  if (usageView) usageView.rows = null;
+  usageDetailsStale = true;
+  resetPersonalUsageSummary();
+  byId("usage-rows").replaceChildren(tableMessage(usageColumnCount(), "请选择请求明细。"));
+  byId("usage-rows").closest("table")?.setAttribute("aria-busy", "false");
 }
 
 function clearUsageResults() {
   personalRequestSequence++;
-  if (usageView) usageView.rows = null;
   appliedUsage = null;
   usagePending = false;
   usageExporting = false;
-  usageDetailsStale = true;
+  usageModelsStale = true;
+  usageModelsExpanded = false;
+  byId("usage-models-panel").setAttribute("aria-busy", "false");
+  resetUsageModels();
   hide("personal-loading");
   setLocalMessage(byId("usage-filter"));
-  resetPersonalUsageSummary();
-  byId("usage-rows").replaceChildren(tableMessage(usageColumnCount(), "展开后加载请求明细。"));
-  byId("usage-rows").closest("table")?.setAttribute("aria-busy", "false");
+  renderAppliedUsage(null);
+  clearUsageRows();
   updateCSVLink();
 }
 
@@ -11069,63 +11110,111 @@ function resetUsageIdentity() {
   hide("personal-scope");
   clearUsageResults();
   setUsageDetailsOpen(false);
-  usageModelsSequence++;
+  if (form.elements?.from) initializeUsageDates();
+  if (byId("usage-drawer").open) byId("usage-drawer").close();
+  byId("usage-metrics-toggle").setAttribute("aria-expanded", "false");
+  byId("usage-metrics-toggle").textContent = "更多指标与费用分摊";
   resetUsageModels("进入使用统计后加载模型用量。");
   setQuotaFreshness("usage-models-time", null);
   clearGlobalUsageSummary();
   byId("global-rows").replaceChildren(tableMessage(7, "登录后加载全员汇总。"));
 }
 
-async function loadPersonalUsage(query) {
+function loadPersonalUsage(query) {
+  return loadUsagePanel(true, query && usageFilters(query));
+}
+
+function loadUsageModels(query) {
+  return loadUsagePanel(false, query && usageFilters(query));
+}
+
+// Fetch only the visible panel. Results, filter chips and export coordinates
+// are committed together after the response passes the current identity check.
+async function loadUsagePanel(details, requested) {
   if (!state?.user?.id || loggingOut) return false;
   const form = byId("usage-filter");
-  // A dashboard refresh (including re-opening a collapsed list) must not
-  // silently apply an unsubmitted draft.
-  const filters = !query && usageScopeCurrent(appliedUsage) ? appliedUsage : usageFilters(query || queryFromForm(form));
+  const filters = requested || (usageScopeCurrent(appliedUsage) ? appliedUsage : usageFilters(queryFromForm(form)));
   const sequence = ++personalRequestSequence;
   const generation = identityGeneration;
-  const current = () => sequence === personalRequestSequence && generation === identityGeneration &&
-    usageScopeCurrent(filters);
-  const loading = byId("personal-loading");
+  const current = () => sequence === personalRequestSequence && generation === identityGeneration && usageScopeCurrent(filters);
+  const hasResult = !(details ? usageDetailsStale : usageModelsStale);
+  const panel = byId("usage-models-panel");
   usagePending = true;
   updateCSVLink();
   setLocalMessage(form);
-  show(loading);
-  if (!appliedUsage) {
-    resetPersonalUsageSummary("加载中…", true);
-    setTableBusy(byId("usage-rows"), usageColumnCount(), "正在加载使用明细…");
+  if (details) {
+    show("personal-loading");
+    if (!hasResult) {
+      resetPersonalUsageSummary("加载中…", true);
+      setTableBusy(byId("usage-rows"), usageColumnCount(), "正在加载使用明细…");
+    }
+  } else {
+    panel.setAttribute("aria-busy", "true");
+    setQuotaFreshness("usage-models-time", null, {pending: "正在刷新…"});
+    if (!hasResult) resetUsageModels();
   }
   try {
-    const result = await api(`/admin/usage${filters.suffix}`, undefined, current);
+    const path = details ? "/admin/usage" : "/admin/usage/models";
+    const result = await api(path + filters.suffix, undefined, current);
     if (!current()) return false;
-    if (!Array.isArray(result?.requests) || !result.summary || result.requests.some((row) => {
-      const userID = field(row, "user_id", "UserID");
-      return !row || typeof row !== "object" || (userID && userID !== (filters.userID || state.user.id));
-    })) {
-      throw new Error("使用明细与当前查询不一致，请刷新后重试。");
+    const changed = filters.suffix !== appliedUsage?.suffix;
+    if (details) {
+      if (!Array.isArray(result?.requests) || !result.summary || result.requests.some(row => {
+        const userID = field(row, "user_id", "UserID");
+        return !row || typeof row !== "object" || (userID && userID !== (filters.userID || state.user.id));
+      })) throw new Error("使用明细与当前查询不一致，请刷新后重试。");
+      renderPersonalUsage(result, Boolean(filters.userID));
+      usageDetailsStale = false;
+      usageModelsStale = true;
+      if (changed) resetUsageModels();
+    } else {
+      if (!Array.isArray(result?.models)) throw new Error("模型用量数据不可用。");
+      if (changed) usageModelsExpanded = false;
+      renderUsageModels(result, new Date(), filters);
+      usageModelsStale = false;
+      if (changed) clearUsageRows();
     }
-    renderPersonalUsage(result, Boolean(filters.userID));
     appliedUsage = filters;
     usageExporting = false;
-    usageDetailsStale = false;
+    renderAppliedUsage(filters);
     return true;
   } catch (error) {
     if (!current()) return false;
-    if (error.status === 401 || error.status === 403) clearUsageResults();
-    if (!appliedUsage) {
+    const denied = error.status === 401 || error.status === 403;
+    if (denied) clearUsageResults();
+    if (!details) setQuotaFreshness("usage-models-time", null, {pending: "数据时间：加载失败"});
+    if (hasResult && !denied) throw new Error(`${friendlyError(error)} 仍显示上次成功查询的结果。`);
+    if (details) {
       resetPersonalUsageSummary();
       byId("usage-rows").closest("table")?.setAttribute("aria-busy", "false");
       byId("usage-rows").replaceChildren(tableMessage(usageColumnCount(), friendlyError(error)));
-    } else {
-      throw new Error(`${friendlyError(error)} 仍显示上次成功查询的结果。`);
-    }
+    } else resetUsageModels(`模型用量加载失败：${friendlyError(error)}`);
     throw error;
   } finally {
     if (current()) {
-      hide(loading);
+      hide("personal-loading");
+      panel.setAttribute("aria-busy", "false");
       usagePending = false;
       updateCSVLink();
     }
+  }
+}
+
+async function changeUsageFilter(name, value, details) {
+  if (!usageScopeCurrent(appliedUsage) || usagePending) return;
+  const field = byId("usage-filter").elements[name];
+  const before = field.value;
+  const draft = new URLSearchParams(appliedUsage.draft);
+  if (value) draft.set(name, value);
+  else draft.delete(name);
+  const filters = usageFilters(draft, appliedUsage);
+  if (await loadUsagePanel(details, filters)) {
+    if (field.value === before) field.value = value;
+    setUsageDetailsOpen(details);
+    updateCSVLink();
+    const target = byId(details ? "usage-details-toggle" : "usage-models-toggle");
+    target.focus();
+    target.scrollIntoView?.({block: "nearest"});
   }
 }
 
@@ -11160,7 +11249,6 @@ function setPersonalScope(user = null) {
   const isOtherUser = Boolean(isManagementOwner() && user?.id && user.id !== state.user.id);
   if (form.elements.user_id.value !== (isOtherUser ? user.id : "")) {
     clearUsageResults();
-    resetUsageModels();
     setQuotaFreshness("usage-models-time", null);
   }
   form.elements.user_id.value = isOtherUser ? user.id : "";
@@ -11178,24 +11266,21 @@ function setPersonalScope(user = null) {
   updateCSVLink();
 }
 
-async function drillDownUser(user) {
+async function drillDownUser(user, request = null) {
   if (!isManagementOwner() || loggingOut) return;
-  location.hash = "usage";
-  showUsageTab("personal");
-  setPersonalScope(user);
-  const model = byId("global-filter").elements.model.value.trim();
-  byId("usage-filter").elements.model.value = model;
-  byId("usage-filter").elements.state.value = "";
-  byId("usage-filter").elements.status.value = "";
-  const range = byId("global-filter").elements.range.value;
-  if (range !== "all") {
-    byId("usage-filter").elements.from.value = byId("global-filter").elements.from.value;
-    byId("usage-filter").elements.until.value = byId("global-filter").elements.until.value;
+  const global = byId("global-filter").elements;
+  let period = overviewPeriod();
+  let model = "";
+  if (request) {
+    const at = new Date(field(request, "requested_at", "RequestedAt"));
+    if (Number.isFinite(at.getTime())) period = {from: inputDate(at), until: inputDate(at)};
+    model = field(request, "model", "Model");
+  } else {
+    model = global.model.value.trim();
+    if (global.range.value !== "all") period = {from: global.from.value, until: global.until.value};
   }
-  const query = queryFromForm(byId("usage-filter"));
-  setUsageDetailsOpen(true);
-  await Promise.all([loadPersonalUsage(query), loadUsageModels()]);
   byId("content").focus({preventScroll: true});
+  await openUsageRecords(user, period, model, "", field(request, "request_id", "RequestID"));
 }
 
 function clearGlobalUsageSummary() {
@@ -17508,15 +17593,88 @@ function initializeDateFilters() {
   updateCSVLink();
 }
 
-function initializeUsageDates() {
-  const today = new Date();
-  const weekStart = new Date(today);
-  weekStart.setDate(weekStart.getDate() - 6);
-  const usageForm = byId("usage-filter");
-  usageForm.elements.from.value = inputDate(weekStart);
-  usageForm.elements.until.value = inputDate(today);
-  usageForm.elements.from.max = inputDate(today);
-  usageForm.elements.until.max = inputDate(today);
+function initializeUsageDates(range = "day") {
+  const form = byId("usage-filter");
+  const period = overviewPeriod();
+  byId("usage-range").value = range;
+  for (const name of ["from", "until"]) {
+    const input = form.elements[name];
+    input.disabled = range === "day";
+    input.value = input.disabled ? "" : period[name];
+    input.max = period.until;
+    input.closest?.("label")?.classList.toggle("hidden", range !== "custom");
+  }
+}
+
+function bindUsageViews() {
+  const form = byId("usage-filter");
+  const drawer = byId("usage-drawer");
+  const fields = byId("usage-filter-fields");
+  const message = form.querySelector(".form-message");
+  const report = error => setLocalMessage(form, friendlyError(error));
+  // Move the original controls into a native modal on narrow screens. No
+  // second draft, duplicate model picker, or manual focus trap is needed.
+  byId("usage-filter-open").addEventListener("click", () => {
+    drawer.append(fields, message);
+    drawer.showModal();
+    drawer.scrollTop = 0;
+    byId("usage-range").focus();
+  });
+  drawer.addEventListener("close", () => {
+    if (drawer.open) return;
+    drawer.before(fields);
+    drawer.after(message);
+  });
+  byId("usage-filter-close").addEventListener("click", () => drawer.close());
+  window.matchMedia("(max-width: 850px)").addEventListener("change", () => {
+    if (drawer.open) drawer.close();
+  });
+  byId("usage-range").addEventListener("change", event => initializeUsageDates(event.target.value));
+  byId("usage-metrics-toggle").addEventListener("click", ({currentTarget: button}) => {
+    const open = button.getAttribute("aria-expanded") !== "true";
+    button.setAttribute("aria-expanded", String(open));
+    button.textContent = open ? "收起更多指标" : "更多指标与费用分摊";
+  });
+  for (const details of [true, false]) {
+    byId(details ? "usage-details-toggle" : "usage-models-toggle").addEventListener("click", () => switchUsageView(details).catch(report));
+  }
+  byId("usage-model-rows").addEventListener("click", event => {
+    const button = event.target.closest("[data-usage-model]");
+    if (button) runButton(button, () => changeUsageFilter("model", button.dataset.usageModel, true).catch(report));
+  });
+  byId("usage-applied").addEventListener("click", event => {
+    const name = event.target.dataset.removeFilter;
+    if (name) changeUsageFilter(name, "", usageDetailsOpen).catch(report);
+  });
+  async function apply() {
+    if (await loadUsagePanel(usageDetailsOpen, usageFilters(queryFromForm(form)))) {
+      if (drawer.open) drawer.close();
+      announce("使用统计已更新。");
+    }
+  }
+  bindAsync("usage-filter", "submit", apply, "应用中…");
+  bindAsync("usage-reset", "click", () => {
+    initializeUsageDates();
+    for (const name of ["api_key_id", "project_id", "model", "state", "status"]) form.elements[name].value = "";
+    return apply();
+  }, "重置中…");
+  // Advance a rolling window on an explicit refresh. A pending edit keeps
+  // the last successful window and must never silently change the export.
+  function refresh() {
+    const clean = usageScopeCurrent(appliedUsage) && usageFilters(queryFromForm(form)).draft === appliedUsage.draft;
+    return loadUsagePanel(usageDetailsOpen, clean ? usageFilters(new URLSearchParams(appliedUsage.draft)) : null);
+  }
+  bindAsync("usage-refresh", "click", refresh, "刷新中…");
+  bindAsync("usage-models-refresh", "click", refresh, "刷新中…");
+  bindAsync("clear-user-filter", "click", () => {
+    setPersonalScope();
+    initializeUsageDates();
+    for (const name of ["model", "state", "status"]) form.elements[name].value = "";
+    return loadUsagePanel(usageDetailsOpen);
+  }, "加载中…");
+  form.addEventListener("input", updateCSVLink);
+  form.addEventListener("change", updateCSVLink);
+  byId("csv-link").addEventListener("click", exportUsageCSV);
 }
 
 function syncGlobalRange() {
@@ -17950,7 +18108,8 @@ function routeFromHash(focusContent = true, {deferPlanLoad = false} = {}) {
     return loadOverview();
   }
   // Errors are shown inside the panel, next to its data time.
-  if (section === "usage") loadUsageModels().catch(() => {});
+  if (section !== "usage" && byId("usage-drawer").open) byId("usage-drawer").close();
+  if (section === "usage" && !usageDetailsOpen) loadUsageModels().catch(error => setLocalMessage(byId("usage-filter"), friendlyError(error)));
   if (route === "billing" && !manage && focusContent && siteContent) loadSiteContent().catch(() => {});
   if (section === "plans") {
     if (isManagementOwner()) selectPlanCatalog(route === "official-plans" ? "official" : "regular");
@@ -19193,16 +19352,7 @@ function bindUI() {
     return invite("recovery", targetUserID, () => recoveryUserSearch?.selectedID() === targetUserID);
   }, "签发中…", invitationOwnerCurrent);
   bindUsageColumns();
-  bindAsync("usage-refresh", "click", () => loadPersonalUsage(), "刷新中…");
-  bindAsync("usage-reset", "click", () => {
-    const form = byId("usage-filter");
-    initializeUsageDates();
-    for (const name of ["api_key_id", "project_id", "model", "state", "status"]) form.elements[name].value = "";
-    return loadPersonalUsage(queryFromForm(form));
-  }, "重置中…");
-  bindAsync("usage-filter", "submit", async (event) => {
-    if (await loadPersonalUsage(queryFromForm(event.currentTarget))) announce("个人使用统计已更新。");
-  }, "应用中…");
+  bindUsageViews();
   bindAsync("global-filter", "submit", async () => {
     if (await loadGlobalUsage(globalQueryFromForm())) announce("全员使用统计已更新。");
   }, "聚合中…");
@@ -19284,21 +19434,6 @@ function bindUI() {
     location.hash = "usage";
     showUsageTab(button.dataset.usageTab);
   }));
-  byId("clear-user-filter").addEventListener("click", () => runButton(byId("clear-user-filter"), async () => {
-    setPersonalScope();
-    usageDetailsStale = true;
-    await Promise.all([usageDetailsOpen ? loadPersonalUsage() : null, loadUsageModels()]);
-  }, "加载中…"));
-  // Not runButton: the label flips between expand and collapse, and the list
-  // shows its own loading and error state.
-  byId("usage-details-toggle").addEventListener("click", () => toggleUsageDetails().catch((error) => {
-    setLocalMessage(byId("usage-filter"), friendlyError(error));
-  }));
-  byId("usage-models-refresh").addEventListener("click", (event) => runButton(event.currentTarget, loadUsageModels, "刷新中…"));
-
-  byId("usage-filter").addEventListener("input", updateCSVLink);
-  byId("usage-filter").addEventListener("change", updateCSVLink);
-  byId("csv-link").addEventListener("click", exportUsageCSV);
   byId("global-filter").elements.range.addEventListener("change", syncGlobalRange);
   byId("upstream-account-filter").elements.range.addEventListener("change", syncUpstreamAccountRange);
   byId("model-access-user-search").addEventListener("input", filterModelAccessUsers);

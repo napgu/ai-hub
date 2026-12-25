@@ -1434,66 +1434,66 @@ cli_auth_credentials_store = "file"</code></pre>
                 <span>正在查看 <strong id="personal-scope-name"></strong> 的明细</span>
                 <button id="clear-user-filter" type="button" class="text-button">返回我的明细</button>
               </div>
-              <article id="usage-models-panel" class="panel usage-models-panel" aria-labelledby="usage-models-title">
-                <div class="panel-heading">
-                  <div><h3 id="usage-models-title">最近 24 小时各模型用量</h3><p id="usage-models-period" class="muted">统计区间：—</p></div>
-                  <div class="quota-freshness"><time id="usage-models-time" class="quota-freshness-time">数据时间：尚未加载</time><button id="usage-models-refresh" type="button" class="text-button quota-refresh" aria-label="刷新最近 24 小时各模型用量">刷新</button></div>
-                </div>
-                <div class="metrics compact usage-models-metrics" aria-live="polite">
-                  <article><span>原价</span><strong id="usage-models-original">—</strong><small>不含模型和渠道倍率</small></article>
-                  <article><span>实际扣费（USD）</span><strong id="usage-models-charged">—</strong><small>含适用的模型和渠道倍率</small></article>
-                  <article><span>请求</span><strong id="usage-models-requests">—</strong><small id="usage-models-count">—</small></article>
-                  <article><span>Token</span><strong id="usage-models-tokens">—</strong><small>输入 + 输出</small></article>
-                </div>
-                <div id="usage-models-share" class="usage-models-share"></div>
-                <div class="table-wrap">
-                  <table class="usage-models-table">
-                    <caption>按实际扣费（USD）降序。金额只统计已结算请求。实际扣费含群组支付，不含自用和未覆盖金额。</caption>
-                    <thead><tr><th scope="col">模型</th><th scope="col">原价</th><th scope="col">实际扣款</th><th scope="col">扣款占比</th><th scope="col">请求</th><th scope="col">Token</th></tr></thead>
-                    <tbody id="usage-model-rows"><tr><td colspan="6" class="table-message">正在加载…</td></tr></tbody>
-                  </table>
-                </div>
-              </article>
-              <div class="usage-details-toggle">
-                <button id="usage-details-toggle" type="button" class="secondary" aria-expanded="false" aria-controls="usage-details">展开请求明细</button>
-                <small>按时间、Key、项目、模型与状态筛选，最多显示和导出 500 条。</small>
-              </div>
-              <div id="usage-details" class="usage-details hidden">
-              <details class="usage-missing">
-                <summary>找不到失败记录？</summary>
-                <p>请先核对筛选条件。请求在受理前被拒绝时，明细中可能没有记录。若客户端提示 401 或 403，请检查 <a href="#keys">API Key</a> 是否有效、已过期或限制了模型。若提示 429，请减少并发、稍后重试，并核对<a href="#billing">可用额度</a>。需要帮助时，可将网关请求编号提供给管理员，请勿发送密钥。</p>
-              </details>
-              <form id="usage-filter" class="filters">
+              <form id="usage-filter">
                 <input name="user_id" type="hidden">
-                <label>从
-                  <input name="from" type="date">
-                </label>
-                <label>至
-                  <input name="until" type="date">
-                </label>
-                <label>API Key
-                  <select name="api_key_id"><option value="">全部 Keys</option></select>
-                </label>
-                <label>项目
-                  <select name="project_id"><option value="">全部项目</option></select>
-                </label>
-                <label>模型
-                  <span id="usage-model-picker" class="model-combo">
-                    <input name="model" placeholder="全部模型" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="usage-model-menu" aria-label="查询模型 ID，可输入历史模型" autocomplete="off" spellcheck="false">
-                    <button type="button" class="model-combo-clear" aria-label="清除模型" tabindex="-1">×</button>
-                    <span id="usage-model-menu" class="model-combo-menu hidden" role="listbox" aria-label="候选模型"></span>
-                  </span>
-                </label>
-                <label>请求状态
-                  <select name="state"><option value="">全部状态</option><option value="completed">completed</option><option value="degraded">degraded（被降智）</option><option value="failed">failed</option><option value="cancelled">cancelled</option><option value="in_progress">in_progress</option></select>
-                </label>
-                <label>HTTP 状态
-                  <input name="status" inputmode="numeric" placeholder="例如 429 或 4xx">
-                </label>
-                <div class="filter-actions usage-actions">
-                  <button type="submit">应用筛选</button>
-                  <button type="button" class="secondary" id="usage-refresh">刷新</button>
-                  <button type="button" class="secondary" id="usage-reset">重置筛选</button>
+                <div class="usage-switch">
+                  <div class="usage-views" role="group" aria-label="统计方式">
+                    <button id="usage-models-toggle" type="button" aria-pressed="true" aria-controls="usage-models-panel">模型汇总</button>
+                    <button id="usage-details-toggle" type="button" aria-pressed="false" aria-controls="usage-details">请求明细</button>
+                  </div>
+                  <button id="usage-filter-open" type="button" class="secondary" aria-haspopup="dialog" aria-controls="usage-drawer">
+                    <svg width="16" height="16" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M6 12h12M10 18h4"/></svg>筛选
+                  </button>
+                </div>
+                <div id="usage-filter-fields" class="filters">
+                  <label>统计区间
+                    <select id="usage-range">
+                      <option value="day">最近 24 小时</option>
+                      <option value="week">近 7 天（含今天）</option>
+                      <option value="custom">自选日期</option>
+                    </select>
+                  </label>
+                  <label class="usage-date">从
+                    <input name="from" type="date" required>
+                  </label>
+                  <label class="usage-date">至
+                    <input name="until" type="date" required>
+                  </label>
+                  <label>API Key
+                    <select name="api_key_id"><option value="">全部 Keys</option></select>
+                  </label>
+                  <label>项目
+                    <select name="project_id"><option value="">全部项目</option></select>
+                  </label>
+                  <label>模型
+                    <span id="usage-model-picker" class="model-combo">
+                      <input name="model" placeholder="全部模型" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="usage-model-menu" aria-label="查询模型 ID，可输入历史模型" autocomplete="off" spellcheck="false">
+                      <button type="button" class="model-combo-clear" aria-label="清除模型" tabindex="-1">×</button>
+                      <span id="usage-model-menu" class="model-combo-menu hidden" role="listbox" aria-label="候选模型"></span>
+                    </span>
+                  </label>
+                  <label>请求状态
+                    <select name="state"><option value="">全部状态</option><option value="completed">completed</option><option value="degraded">degraded（被降智）</option><option value="failed">failed</option><option value="cancelled">cancelled</option><option value="in_progress">in_progress</option></select>
+                  </label>
+                  <label>HTTP 状态
+                    <input name="status" placeholder="例如 429 或 4xx">
+                  </label>
+                  <div class="filter-actions usage-actions">
+                    <button type="button" class="secondary" id="usage-reset">重置筛选</button>
+                    <button type="submit">应用筛选</button>
+                  </div>
+                </div>
+                <dialog id="usage-drawer" aria-labelledby="usage-drawer-title">
+                  <div class="dialog-heading">
+                    <h3 id="usage-drawer-title">筛选用量</h3>
+                    <button type="button" class="text-button" id="usage-filter-close">关闭</button>
+                  </div>
+                </dialog>
+                <p class="form-message hidden" role="alert"></p>
+                <div id="usage-applied" aria-label="已应用的筛选条件"></div>
+                <strong id="usage-filter-status" role="status"></strong>
+                <div id="usage-list-actions" class="usage-list-actions hidden">
+                  <button type="button" class="text-button" id="usage-refresh">刷新</button>
                   <div class="usage-column-picker">
                     <button type="button" class="secondary" id="usage-columns-toggle" aria-expanded="false" aria-controls="usage-columns-panel">
                       <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>
@@ -1509,31 +1509,53 @@ cli_auth_credentials_store = "file"</code></pre>
                   </div>
                   <a id="csv-link" class="button secondary" aria-disabled="true" aria-describedby="usage-filter-status usage-export-limit">导出 CSV</a>
                 </div>
-                <div class="usage-filter-hints">
-                  <strong id="usage-filter-status" role="status"></strong>
-                  <small id="usage-export-limit">CSV 按当前结果的筛选条件重新查询，最多导出最近 500 条。列设置仅影响页面显示。</small>
-                </div>
-                <p class="form-message hidden" role="alert"></p>
               </form>
-              <div id="personal-loading" class="inline-loading hidden" role="status">正在加载个人用量…</div>
-              <div id="personal-usage-metrics" class="metrics compact" aria-live="polite" aria-busy="true">
-                <article><span>请求</span><strong id="usage-requests">—</strong></article>
-                <article><span>Token</span><strong id="usage-tokens">—</strong><small>输入 + 输出</small></article>
-                <article><span>原价</span><strong id="usage-original-usd">—</strong><small>不含模型和渠道倍率</small></article>
-                <article><span>实际扣费（USD）</span><strong id="usage-charged-usd">—</strong><small>含适用的模型和渠道倍率</small></article>
-                <article><span>缓存率</span><strong id="metric-cache">—</strong></article>
-                <article><span>缓存写入 Token</span><strong id="metric-cache-write">—</strong><small id="metric-cache-write-detail">已观测缓存写入 TTL 分项</small></article>
-                <article><span>p95 TTFT</span><strong id="metric-ttft">—</strong></article>
-                <article><span>p95 耗时</span><strong id="metric-duration">—</strong></article>
-              </div>
-              <div id="usage-funding" class="usage-funding hidden" aria-live="polite"></div>
-              <div class="table-wrap panel">
-                <table class="responsive-record-table usage-record-table">
-                  <caption>汇总卡基于完整筛选区间，下表最多显示 500 条。费用明细中的“—”表示暂无结算记录。<span id="usage-account-note"></span></caption>
-                  <thead><tr id="usage-columns-head"></tr></thead>
-                  <tbody id="usage-rows"><tr><td class="table-message">展开后加载请求明细。</td></tr></tbody>
-                </table>
-              </div>
+              <article id="usage-models-panel" class="panel usage-models-panel" aria-labelledby="usage-models-title">
+                <div class="panel-heading">
+                  <div><h3 id="usage-models-title">各模型用量</h3><p id="usage-models-period" class="muted">统计区间：—</p></div>
+                  <div class="quota-freshness"><time id="usage-models-time" class="quota-freshness-time">数据时间：尚未加载</time><button id="usage-models-refresh" type="button" class="text-button quota-refresh" aria-label="刷新各模型用量">刷新</button></div>
+                </div>
+                <div class="metrics compact usage-models-metrics" aria-live="polite">
+                  <article><span>原价</span><strong id="usage-models-original">—</strong><small>不含模型和渠道倍率</small></article>
+                  <article><span>实际扣费（USD）</span><strong id="usage-models-charged">—</strong><small>含适用的模型和渠道倍率</small></article>
+                  <article><span>请求</span><strong id="usage-models-requests">—</strong><small id="usage-models-count">—</small></article>
+                  <article><span>Token</span><strong id="usage-models-tokens">—</strong><small>输入 + 输出</small></article>
+                </div>
+                <div id="usage-models-share" class="usage-models-share"></div>
+                <div class="table-wrap">
+                  <table class="usage-models-table">
+                    <caption>点模型查看请求。按实际扣费（USD）降序。金额只统计已结算请求。实际扣费含群组支付，不含自用和未覆盖金额。</caption>
+                    <thead><tr><th scope="col">模型</th><th scope="col">原价</th><th scope="col">实际扣款</th><th scope="col">扣款占比</th><th scope="col">请求</th><th scope="col">Token</th></tr></thead>
+                    <tbody id="usage-model-rows"><tr><td colspan="6" class="table-message">正在加载…</td></tr></tbody>
+                  </table>
+                </div>
+              </article>
+              <div id="usage-details" class="usage-details hidden">
+                <div id="personal-loading" class="inline-loading hidden" role="status">正在加载个人用量…</div>
+                <div id="personal-usage-metrics" class="metrics compact" aria-live="polite" aria-busy="true">
+                  <article><span>请求</span><strong id="usage-requests">—</strong></article>
+                  <article><span>Token</span><strong id="usage-tokens">—</strong><small>输入 + 输出</small></article>
+                  <article><span>原价</span><strong id="usage-original-usd">—</strong><small>不含模型和渠道倍率</small></article>
+                  <article><span>实际扣费（USD）</span><strong id="usage-charged-usd">—</strong><small>含适用的模型和渠道倍率</small></article>
+                  <article><span>缓存率</span><strong id="metric-cache">—</strong></article>
+                  <article><span>缓存写入 Token</span><strong id="metric-cache-write">—</strong><small id="metric-cache-write-detail">已观测缓存写入 TTL 分项</small></article>
+                  <article><span>p95 TTFT</span><strong id="metric-ttft">—</strong></article>
+                  <article><span>p95 耗时</span><strong id="metric-duration">—</strong></article>
+                </div>
+                <div id="usage-funding" class="usage-funding hidden" aria-live="polite"></div>
+                <button type="button" id="usage-metrics-toggle" class="text-button" aria-expanded="false" aria-controls="personal-usage-metrics usage-funding">更多指标与费用分摊</button>
+                <p id="usage-export-limit">CSV 按已应用条件重新查询，最多导出最近 500 条。</p>
+                <div class="table-wrap panel">
+                  <table class="responsive-record-table usage-record-table">
+                    <caption>汇总覆盖整个区间，明细仅列最近 500 条。“—”表示暂无结算记录。<span id="usage-account-note"></span></caption>
+                    <thead><tr id="usage-columns-head"></tr></thead>
+                    <tbody id="usage-rows"><tr><td class="table-message">切换到请求明细后加载。</td></tr></tbody>
+                  </table>
+                </div>
+                <details class="usage-missing">
+                  <summary>找不到失败记录？</summary>
+                  <p>请先核对筛选条件。请求在受理前被拒绝时，明细中可能没有记录。若客户端提示 401 或 403，请检查 <a href="#keys">API Key</a> 是否有效、已过期或限制了模型。若提示 429，请减少并发、稍后重试，并核对<a href="#billing">可用额度</a>。需要帮助时，可将网关请求编号提供给管理员，请勿发送密钥。</p>
+                </details>
               </div>
             </div>
 
