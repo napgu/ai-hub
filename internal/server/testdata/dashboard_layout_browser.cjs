@@ -186,7 +186,7 @@ async function main() {
     await capture({path: path.join(screenshots, "account-expanded-desktop.png"), fullPage: true});
     await page.setViewportSize({width: 320, height: 844}); await noOverflow("320 account details");
     await navigate("usage");
-    // The request list sits behind "展开请求明细"; the page opens on per-model usage.
+    // The page opens on per-model usage with a shared filter draft.
     await noOverflow("320 usage models");
     await page.locator("#usage-details-toggle").click();
     await page.locator("#usage-rows .record-details summary").first().waitFor();

@@ -380,7 +380,7 @@ async function main() {
 
     // Single mode shares the native radio keyboard contract in usage and identification.
     await page.evaluate(() => { location.hash = "usage"; loadUsageModelPickers(); });
-    // The request filters sit behind "展开请求明细" since the page opens on per-model usage.
+    // The two views share the same model filter.
     await page.locator("#usage-details-toggle").click();
     // The usage model filter is one field whose menu suggests catalog models.
     const usageModel = page.locator('#usage-filter [name="model"]');

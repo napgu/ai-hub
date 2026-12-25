@@ -48,6 +48,7 @@ async function main() {
   try {
     const page = await browser.newPage({viewport: {width: 1440, height: 1080}, locale: "zh-CN"});
     page.setDefaultTimeout(20000);
+    await page.clock.setFixedTime(new Date("2026-12-14T11:00:00Z"));
     const errors = [], lists = [], modelLists = [], exports = [];
     let actor = "self", failExport = false, failure = "", release, customRows;
     page.on("pageerror", (error) => errors.push(error.message));
@@ -402,6 +403,19 @@ async function main() {
     actor = "self";
     await page.reload(); await initialize(page, initial);
     await page.waitForSelector("#usage-models-time[data-state=ready]");
+    await page.click("#usage-details-toggle"); await done();
+    await page.evaluate(() => window.scrollTo({top: 0, behavior: "instant"}));
+    const unfiltered = Math.round((await first.boundingBox()).y);
+    console.log("first request before filters at 390", unfiltered);
+    assert.ok(unfiltered < 844);
+    await page.screenshot({path: path.join(screenshots, "usage-default-390.png")});
+    await page.click("#usage-models-toggle"); await done();
+    // A composing Enter must never select a suggestion or submit the drawer.
+    await page.evaluate(() => {
+      const host = byId("usage-model-picker");
+      bindModelCombobox(host, byId("usage-filter").elements.model, updateCSVLink);
+      host.comboModels = [{id: "gpt-example"}];
+    });
     const readCount = lists.length;
     const drawer = page.locator("#usage-drawer"), open = page.locator("#usage-filter-open");
     await open.click();
@@ -409,6 +423,19 @@ async function main() {
     await drawer.waitFor({state: "hidden"});
     assert.ok(await open.evaluate(el => el === document.activeElement));
     await open.click();
+    await page.setViewportSize({width: 320, height: 844});
+    await page.selectOption("#usage-range", "custom");
+    assert.ok(await drawer.locator("[name=from]").isVisible());
+    assert.ok(await drawer.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await page.selectOption("#usage-range", "day");
+    await page.setViewportSize({width: 390, height: 844});
+    await model.focus();
+    await model.press("ArrowUp");
+    await model.dispatchEvent("keydown", {key: "Enter", isComposing: true});
+    assert.equal(await model.inputValue(), "");
+    assert.equal(await model.getAttribute("aria-expanded"), "true");
+    await model.press("Escape");
+    assert.ok(await drawer.isVisible());
     await drawer.locator("[name=state]").selectOption("failed");
     await page.screenshot({path: path.join(screenshots, "usage-drawer.png")});
     await apply.click(); await done();
@@ -439,6 +466,11 @@ async function main() {
     scope.delete("model");
     assert.deepEqual(Object.fromEntries(new URLSearchParams(modelLists.at(-1))), Object.fromEntries(scope));
     assert.equal(await model.inputValue(), "");
+    await page.clock.setFixedTime(new Date("2026-12-14T11:15:00Z"));
+    await page.click("#usage-models-refresh"); await done();
+    const refreshed = new URLSearchParams(modelLists.at(-1));
+    assert.equal(refreshed.get("state"), "failed");
+    assert.equal(Date.parse(refreshed.get("until")) - Date.parse(scope.get("until")), 15 * 60000);
     assert.deepEqual(errors, []);
     console.log("usage details browser checks passed");
   } finally {

@@ -296,6 +296,22 @@ test("the usage page opens on 24-hour per-model charges and keeps the request li
   assert.equal(listReads(), 1, "reopening reuses the loaded list");
 });
 
+test("switching views during the initial load never applies an in-progress draft", async () => {
+  const ui = dashboard({role: "member"});
+  const form = usageForm(ui);
+  let finish;
+  ui.context.respond = () => new Promise(resolve => { finish = resolve; });
+  const late = ui.run("loadUsageModels()");
+  form.elements.model.value = "unsubmitted";
+  ui.context.respond = async () => ({summary: {requests: 5}, requests: []});
+  await ui.run("switchUsageView(true)");
+  finish(usageModels());
+  await late;
+  assert.doesNotMatch(ui.node("csv-link").getAttribute("href"), /unsubmitted/);
+  assert.match(ui.node("usage-filter-status").textContent, /尚未应用/);
+  assert.equal(ui.node("usage-requests").textContent, "5");
+});
+
 test("model drill-down keeps the applied interval and status, never a pending draft", async () => {
   const ui = dashboard({role: "member"});
   const form = usageForm(ui);
@@ -453,7 +469,7 @@ test("pending filters, late replies and changes to the owner drill-down cannot c
   ui.run('setPersonalScope({id:"member", username:"member"})');
   form.elements.model.value = "drill";
   ui.context.respond = async () => ({summary: {requests: 5}, requests: []});
-  await ui.run("loadPersonalUsage()");
+  await ui.run('loadPersonalUsage(queryFromForm(byId("usage-filter")))');
   const applied = csv();
   assert.match(applied, /model=drill.*user_id=member/);
   assert.equal(new URL(applied, "https://example.test").searchParams.get("scope"), "manage");

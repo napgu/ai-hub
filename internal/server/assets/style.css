@@ -5439,7 +5439,7 @@ button.share-bar-key:hover, .share-bar-key[aria-pressed="true"] { background: va
 .usage-views button[aria-pressed=true] { box-shadow: var(--shadow-sm); }
 #usage-filter-open, #usage-metrics-toggle { display: none; }
 #usage-filter-fields { margin-bottom: .65rem; }
-#usage-filter .usage-actions { justify-content: flex-end; grid-column: span 2; }
+#usage-filter .usage-actions { justify-content: flex-end; grid-column: -3 / -1; }
 #usage-filter .usage-actions > * { flex: none; }
 #usage-applied { gap: .35rem; margin-block: .4rem; }
 .usage-window { color: var(--muted); font-size: .84rem; margin-inline-end: .4rem; font-variant-numeric: tabular-nums; }
@@ -5456,9 +5456,6 @@ button.usage-model-name code { color: var(--accent-text); text-decoration: under
 .usage-target { outline: 2px solid var(--accent-text); outline-offset: -2px; background: var(--selected); }
 #usage-drawer .dialog-heading { display: flex; justify-content: space-between; align-items: center; }
 #usage-drawer .dialog-heading h3 { margin: 0; }
-@media (min-width: 1051px) {
-  #usage-filter .usage-actions { grid-column: span 1; }
-}
 @media (max-width: 850px) {
   #usage-filter > #usage-filter-fields { display: none; }
   #usage-filter-open, #usage-metrics-toggle { display: inline-flex; }

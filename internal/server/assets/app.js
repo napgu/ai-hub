@@ -2897,8 +2897,7 @@ async function loadOverview() {
 
 async function openOverviewUsage(model = "", keyID = "", requestID = "") {
   if (!state?.user?.id || loggingOut) return;
-  const period = overviewPeriod();
-  await openUsageRecords(null, period, model, keyID, requestID);
+  await openUsageRecords(null, overviewPeriod(), model, keyID, requestID);
 }
 
 async function openUsageRecords(user, period, model, keyID, requestID) {
@@ -11341,7 +11340,9 @@ function loadUsageModels(query) {
 async function loadUsagePanel(details, requested) {
   if (!state?.user?.id || loggingOut) return false;
   const form = byId("usage-filter");
-  const filters = requested || (usageScopeCurrent(appliedUsage) ? appliedUsage : usageFilters(queryFromForm(form)));
+  // A first read can fail or be superseded while the user is typing.
+  // Only an explicit apply or drill-down can promote those fields.
+  const filters = requested || (usageScopeCurrent(appliedUsage) ? appliedUsage : usageFilters());
   const sequence = ++personalRequestSequence;
   const generation = identityGeneration;
   const current = () => sequence === personalRequestSequence && generation === identityGeneration && usageScopeCurrent(filters);
@@ -13677,7 +13678,7 @@ function monitoringUser(request) {
 function monitoringUserLink(request) {
   const user = monitoringUser(request);
   const label = user.display_name || user.username || user.id || "未知用户";
-  if (!user.id && !user.username) return element("span", {text: label});
+  if (!user.id) return element("span", {text: label});
   const link = element("a", {className: "monitoring-user-link", text: label, attributes: {
     href: "#usage", "data-user-id": user.id, "aria-label": `查看用户 ${label} 的使用统计`,
   }});
@@ -17894,7 +17895,7 @@ function bindUsageViews() {
   // the last successful window and must never silently change the export.
   function refresh() {
     const clean = usageScopeCurrent(appliedUsage) && usageFilters(queryFromForm(form)).draft === appliedUsage.draft;
-    return loadUsagePanel(usageDetailsOpen, clean ? usageFilters(new URLSearchParams(appliedUsage.draft)) : null);
+    return loadUsagePanel(usageDetailsOpen, clean ? usageFilters(appliedUsage.draft) : null);
   }
   bindAsync("usage-refresh", "click", refresh, "刷新中…");
   bindAsync("usage-models-refresh", "click", refresh, "刷新中…");
