@@ -533,7 +533,7 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 	}
 	var mixed bool
 	if prepared.socket != nil {
-		result, failure = prepared.socket.forward(r.Context(), prepared, options)
+		result, failure = prepared.socket.forward(r.Context(), s, &prepared, options)
 	} else {
 		result, failure, mixed = s.forwardMixed(w, r, &prepared, provider, options, official)
 	}
