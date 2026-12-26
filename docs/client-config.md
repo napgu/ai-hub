@@ -103,14 +103,38 @@ API Key 隔离；即使不同 Key 使用相同会话 ID，也不会共享绑定�
 `X-Codex-Gateway-Affinity` 由 Gateway 生成，客户端无法覆盖；内部账号归因头也
 不会从客户端透传。
 
-`openai_base_url` 覆盖的是 Codex 内置 `openai` provider 的地址。Codex 可能在新
-会话开始时先用受同一 API Key 保护的 `GET /v1/responses` 探测 Responses
-WebSocket；Gateway 会返回一次 `426 responses_websocket_unsupported`，客户端随即
-改用正常的 `POST /v1/responses` HTTPS/SSE。这是预期的传输协商，不消耗配额、
-余额或并发名额，也不会产生 usage 记录或请求 sidecar。
+### Responses WebSocket
 
-Gateway 不实现真正的 WebSocket、Chat Completions 或任意 URL 代理。Codex 的
-文件读取、命令执行和代码修改仍发生在本地设备。
+`openai_base_url` 仍填上面的 HTTPS 地址。Codex 可以用同一 Bearer Key 对
+`wss://ai.xxx.xx/v1/responses` 发起 WebSocket 握手。默认返回
+`426 responses_websocket_unsupported`，支持回退的客户端可改用 `POST /v1/responses`。
+普通 WebSocket 库可能只报告握手失败，需要调用方自行发起 HTTPS/SSE 请求。
+握手不产生模型用量。
+
+部署方[开放原生 WebSocket](responses-websocket.md)后，符合条件的握手返回 `101`。
+首次请求用 `response.create` 指定已开放的 Codex 文本模型和 `input`。每个连接同时只能生成一轮。
+等 `response.completed` 后，可用本连接刚返回的响应 ID 作为 `previous_response_id`
+提交增量或工具结果。每轮独立检查权限、配额和费用。切换模型或连接断开后需重新连接，
+并在下一次请求提供完整上下文。遇到异常断线先核对“使用统计”，避免重复发起可能已执行的请求。
+仅需要普通 JSON 或 SSE 的客户端可以直接使用原有 POST。
+
+自行接入时，握手使用 `Authorization: Bearer <API Key>`，不要把 Key 放在 URL 中。
+以下两条 JSON 文本消息演示同一连接中的两轮对话。请先确认部署方已对该 Key 开放示例模型。
+
+```json
+{"type":"response.create","model":"gpt-5.4","input":[{"role":"user","content":"请给一个质数。"}],"store":false}
+```
+
+第一轮成功后，将 `resp_example` 替换为 `response.completed` 事件的 `response.id` 再发送下一条。
+
+```json
+{"type":"response.create","model":"gpt-5.4","previous_response_id":"resp_example","input":[{"role":"user","content":"它的下一个质数是多少？"}],"store":false}
+```
+
+也可用 `response.append` 续接当前连接的上一轮。需要中断本轮时可发送
+`{"type":"response.interrupt"}`。启用 `store:true`、`background:true` 或关闭流式输出的请求会被拒绝。
+
+Gateway 不提供 Chat Completions 或任意 URL 代理。Codex 的文件读取、命令执行和代码修改仍发生在本地设备。
 
 ### Images 图片生成与编辑
 

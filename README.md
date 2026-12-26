@@ -113,9 +113,9 @@ sidecar，不进入数据库或备份。
 “出口服务器”支持 Mihomo v1.19.32 的 24 种远端协议，包括 HTTP CONNECT（明文或 TLS）、Shadowsocks、SOCKS5、VLESS、Trojan、Hysteria2 和 WireGuard。可为 Codex、Antigravity、Anthropic 账号分别绑定节点，并在页面测试连通性。未绑定账号继承全局出口，已绑定账号经指定节点连接。
 配置、生效状态和升级步骤见[上游账号独立出口](docs/account-egress.md)。
 
-开放 Codex、AGY 所需的数据接口和 WebSocket 协商入口：
+Codex、AGY 可使用以下数据接口。
 
-- `GET /v1/responses`（仅协商；认证后固定返回 `426`）
+- `GET /v1/responses`（Codex 原生 WebSocket 升级，默认关闭）
 - `POST /v1/responses`
 - `POST /v1/responses/compact`
 - `POST /v1/alpha/search`（Codex 独立联网搜索，非流式 JSON）
@@ -125,18 +125,21 @@ sidecar，不进入数据库或备份。
 - `POST /v1beta/models/{model}:generateContent`
 - `POST /v1beta/models/{model}:streamGenerateContent?alt=sse`
 
-Responses 支持普通 JSON 和 SSE。Gateway 会丢弃客户端的 `Authorization`、
+`POST /v1/responses` 支持普通 JSON 和 SSE。Gateway 会丢弃客户端的 `Authorization`、
 Cookie、转发头及 hop-by-hop headers，使用内部固定 Bearer Token 调用 sidecar。
-不开放 WebSocket、Chat Completions 或任意 URL 反向代理。默认不启用 CORS。
+不开放 Chat Completions 或任意 URL 反向代理。默认不启用 CORS。
 
 本文档用 `ai.xxx.xx` 表示本站（管理台和 API 网关），用 `ai-browser.xxx.xx` 表示
 [网页工作台](docs/browser-cors.md)。部署时请将两个占位域名分别换成实际域名。
 启用一键接入后，由 Gateway 为工作台来源处理连接码兑换、模型列表和 Responses
 接口的 CORS，Caddy 无需添加响应头。
 
-Codex 首次尝试 Responses WebSocket 时，认证后的 `GET /v1/responses` 会返回一次
-`426 responses_websocket_unsupported`，让客户端立即改用 HTTPS/SSE；该协商请求
-不进入上游转发、配额、计费、并发租约或 usage 统计。
+默认情况下，Codex 探测 WebSocket 时，通过认证的 `GET /v1/responses` 返回
+`426 responses_websocket_unsupported`。支持回退的客户端可另发 HTTPS/SSE 请求。
+部署方可为指定的 Codex 文本模型和 API Key [启用原生 WebSocket](docs/responses-websocket.md)。
+升级成功后，Gateway 通过独立的 WS 连接访问 CPA，CPA 经账号出口用 WSS 访问上游。
+握手不计费，每轮生成单独鉴权、准入、归因和结算。Gateway 不会把已升级连接中的请求转发为模型 POST。
+启用混合供应商时保留原有 HTTPS/SSE 通道，拒绝 WS 升级。
 
 Owner 在“模型权限”页开启“模型协议转换”后，`claude-*` 模型除原生 `/v1/messages`
 外，也可以通过 `POST /v1/responses` 调用。该开关默认禁用；禁用时这类请求在转发和
@@ -178,7 +181,8 @@ Gateway key，重复或多来源凭据拒绝。它们共用现有权限、配额
 | `401` | API Key 无效或已过期 |
 | `403` | 用户或 Key 已禁用，或模型被 Key 白名单/管理员用户权限拒绝 |
 | `413 request_too_large` | 请求超过 64 MiB |
-| `426 responses_websocket_unsupported` | WebSocket 不受支持，客户端应改用 HTTPS/SSE |
+| `426 responses_websocket_unsupported` | 当前连接未开放 WebSocket 或 CPA 未就绪，可另发 HTTPS/SSE 请求 |
+| `429 ws_connection_limit` | WebSocket 连接已达全局或单 Key 上限，或网关正在排空连接 |
 | `429` | RPM、并发、每日请求或可用计费额度不足 |
 | `503 request_spool_busy` | 网关同时持有的请求体已达上限，按 `Retry-After` 稍后重试 |
 | `503 upstream_reauthentication_required` | 对应 Plus/Pro OAuth 账号需要重新登录 |
