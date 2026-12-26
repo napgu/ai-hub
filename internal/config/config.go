@@ -78,6 +78,14 @@ type Config struct {
 	OIDCClientID           string
 	OIDCClientSecret       string
 	OIDCProxyURL           *url.URL
+
+	// The Responses WebSocket allowlists only gate the optional upgrade path.
+	ResponsesWebSockets              bool
+	ResponsesWebSocketModels         []string
+	ResponsesWebSocketKeyIDs         []string
+	ResponsesWebSocketMaxConnections int
+	ResponsesWebSocketMaxPerKey      int
+	ResponsesWebSocketIdleTimeout    time.Duration
 }
 
 func Load() (Config, error) {
@@ -144,6 +152,9 @@ func Load() (Config, error) {
 		},
 	}
 	if err := cfg.loadEgress(); err != nil {
+		return Config{}, err
+	}
+	if err := cfg.loadResponsesWebSockets(); err != nil {
 		return Config{}, err
 	}
 
@@ -250,6 +261,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := c.validateEgress(); err != nil {
+		return err
+	}
+	if err := c.validateResponsesWebSockets(); err != nil {
 		return err
 	}
 	if err := c.validateRetiredCodexPricing(); err != nil {

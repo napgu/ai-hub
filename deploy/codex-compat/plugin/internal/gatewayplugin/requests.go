@@ -23,11 +23,12 @@ type attempt struct {
 
 // requestState tracks one Gateway request from interception to completion.
 type requestState struct {
-	token    string
-	generate bool
-	search   bool
-	created  time.Time
-	current  *attempt
+	token     string
+	generate  bool
+	search    bool
+	websocket *webSocketTurn
+	created   time.Time
+	current   *attempt
 }
 
 // finishedAttempt keeps what a late usage report needs after the request
@@ -40,9 +41,8 @@ type finishedAttempt struct {
 }
 
 // requestTable correlates the hooks of one request. The Gateway's request
-// token arrives in headers, which the scheduler and the before-auth
-// interceptor see; completion is keyed by the host request id and usage by the
-// selection id.
+// token arrives in headers or through a WebSocket claim at before-auth
+// interception. Completion is keyed by host request id and usage by selection id.
 type requestTable struct {
 	mu          sync.Mutex
 	byToken     map[string]*requestState
@@ -109,6 +109,9 @@ func (t *requestTable) begin(token, requestID string, generate bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	state := t.byToken[token]
+	if state != nil && state.websocket != nil {
+		return
+	}
 	if state == nil {
 		state = &requestState{token: token, created: t.now()}
 		t.byToken[token] = state
@@ -117,6 +120,54 @@ func (t *requestTable) begin(token, requestID string, generate bool) {
 	if requestID != "" {
 		t.byRequestID[requestID] = token
 	}
+}
+
+// Only the before hook can open a WebSocket turn. Repeated calls for the
+// same execution are idempotent, and can never reset a consumed claim.
+func (t *requestTable) beginWebSocket(token string, turn webSocketTurn) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	id := turn.claim.RequestID
+	if current := t.byToken[token]; current != nil {
+		return t.byRequestID[id] == token && current.websocket != nil &&
+			current.websocket.claim == turn.claim && current.websocket.groups == turn.groups
+	}
+	if t.byRequestID[id] != "" {
+		return false
+	}
+	t.byRequestID[id] = token
+	t.byToken[token] = &requestState{token: token, created: t.now(), generate: turn.claim.Generate, websocket: &turn}
+	return true
+}
+
+// Even parallel scheduler callbacks may spend a claim only once. A retry
+// cannot move an incremental turn to another account or reuse the token on
+// the ordinary HTTP path by dropping the WebSocket headers.
+func (t *requestTable) authorizePick(token string, turn *webSocketTurn) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	state := t.byToken[token]
+	if turn == nil {
+		return state == nil || state.websocket == nil
+	}
+	if state == nil || state.websocket == nil || state.websocket.picked ||
+		state.websocket.claim != turn.claim || state.websocket.groups != turn.groups {
+		return false
+	}
+	state.websocket.picked = true
+	return true
+}
+
+func (t *requestTable) attachWebSocket(token string, next *attempt) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	state := t.byToken[token]
+	if state == nil || state.websocket == nil || !state.websocket.picked || state.current != nil {
+		return false
+	}
+	state.current = next
+	t.bySelection[next.selectionID] = &finishedAttempt{token: token, attempt: next}
+	return true
 }
 
 // replace installs next as the request's live attempt and returns the one it

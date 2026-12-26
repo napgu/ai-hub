@@ -1,0 +1,195 @@
+package proxy
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
+)
+
+const maxSocketTurns = 2048
+
+const wsConnectionHeader = "X-Codex-Gateway-WS-Connection"
+
+// ResponseSocket is a dedicated link to CPA. The socket itself grants no
+// dispatch rights. A single pending turn is registered only after admission.
+type ResponseSocket struct {
+	Conn               *websocket.Conn
+	client             *Client
+	id, user, affinity string
+	// Accessed under ledger.mu. Bound the replay set by rotating long sessions.
+	used map[string]bool
+}
+
+type WebSocketClaim struct {
+	ConnectionID string `json:"connection_id"`
+	RequestID    string `json:"request_id"`
+	UserID       string `json:"user_id"`
+	Affinity     string `json:"affinity"`
+	Model        string `json:"model"`
+	Generate     *bool  `json:"generate"`
+}
+
+type WebSocketGrant struct {
+	Token  string `json:"token"`
+	Groups string `json:"groups"`
+}
+
+type SocketDispatch struct {
+	*dispatch
+	socket                   *ResponseSocket
+	model, groups, requestID string
+	generate                 bool
+}
+
+// WebSocketReady checks the live plugin and credential pool. Do not cache
+// across upgrades, credential changes or individual turns.
+func (c *Client) WebSocketReady(ctx context.Context) bool {
+	if c.AccountProvider() != "codex" || c.token == "" || c.ledger == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	var cap struct {
+		Protocol string `json:"protocol"`
+		Ready    bool   `json:"ready"`
+	}
+	return c.accountJSON(ctx, http.MethodGet, "websocket", &cap) == nil && cap.Protocol == "responses_websocket_v1" && cap.Ready
+}
+
+func (c *Client) DialResponsesWebSocket(ctx context.Context, src http.Header, user, affinity string) (*ResponseSocket, error) {
+	if c.AccountProvider() != "codex" || c.ledger == nil || !gatewayUserPattern.MatchString(user) || !affinityScopePattern.MatchString(affinity) {
+		return nil, errors.New("invalid websocket identity")
+	}
+	target := *c.baseURL
+	switch target.Scheme {
+	case "http":
+		target.Scheme = "ws"
+	case "https":
+		target.Scheme = "wss"
+	default:
+		return nil, errors.New("invalid sidecar scheme")
+	}
+	target.Path = strings.TrimRight(target.Path, "/") + "/v1/responses"
+	target.RawPath, target.RawQuery, target.Fragment = "", "", ""
+	var nonce [32]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return nil, err
+	}
+	id := base64.RawURLEncoding.EncodeToString(nonce[:])
+	h := make(http.Header)
+	c.copyAllowedHeaders(h, src)
+	for name := range h {
+		if strings.EqualFold(strings.ReplaceAll(name, "_", "-"), "X-Client-Request-Id") {
+			h.Del(name)
+		}
+	}
+	h.Del("Content-Type")
+	h.Del("Accept")
+	for _, name := range []string{"Version", "X-Codex-Turn-State"} {
+		if v := src.Get(name); v != "" && len(v) <= 4096 && !strings.ContainsAny(v, "\r\n") {
+			h.Set(name, v)
+		}
+	}
+	// CPA keys its tool-call repair cache by this header before considering
+	// session IDs. Never allow two API keys to choose the same cache key.
+	h.Set("X-Client-Request-Id", uuid.NewString())
+	h.Set("Authorization", "Bearer "+c.token)
+	h.Set(affinityHeader, affinity)
+	h.Set(gatewayUserHeader, user)
+	h.Set(wsConnectionHeader, id)
+	// Dial only the configured sidecar, without ambient proxies or redirects.
+	dialer := websocket.Dialer{HandshakeTimeout: 8 * time.Second}
+	conn, response, err := dialer.DialContext(ctx, target.String(), h)
+	if response != nil {
+		_ = response.Body.Close()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &ResponseSocket{Conn: conn, client: c, id: id, user: user, affinity: affinity, used: make(map[string]bool)}, nil
+}
+
+// Exhausted lets the handler retire a socket between admissions.
+func (s *ResponseSocket) Exhausted() bool {
+	s.client.ledger.mu.Lock()
+	defer s.client.ledger.mu.Unlock()
+	return len(s.used) >= maxSocketTurns
+}
+
+// Begin opens an ordinary, layer-scoped dispatch. A continuation may only be
+// reported on the account that owns the upstream context, even on a retry.
+func (s *ResponseSocket) Begin(ctx context.Context, options ForwardOptions, model string, generate bool, pinned string) (*SocketDispatch, error) {
+	c := s.client
+	if options.UserID != s.user || options.AffinityScope != s.affinity || model == "" || !c.WebSocketReady(ctx) {
+		return nil, ErrUnknownDispatch
+	}
+	if err := c.prepareAccountScope(ctx, &options); err != nil {
+		return nil, err
+	}
+	headers := make(http.Header)
+	if err := setGroupAccountScope(headers, options); err != nil {
+		return nil, err
+	}
+	d, err := c.openDispatch(headers, options)
+	if err != nil {
+		return nil, err
+	}
+	turn := &SocketDispatch{dispatch: d, socket: s, model: model, groups: headers.Get(gatewayGroupsHeader), generate: generate}
+	l := c.ledger
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.sockets[s.id] != nil || len(s.used) >= maxSocketTurns {
+		delete(l.entries, d.token)
+		return nil, ErrUnknownDispatch
+	}
+	l.entries[d.token].pinned = pinned
+	l.sockets[s.id] = turn
+	return turn, nil
+}
+
+// ClaimWebSocket binds the unique CPA execution ID to the one pending
+// generation. A retry of that callback is idempotent until Finish.
+func (l *AllocationLedger) ClaimWebSocket(req WebSocketClaim) (WebSocketGrant, bool) {
+	if l == nil || len(req.RequestID) != 36 || uuid.Validate(req.RequestID) != nil || req.Generate == nil {
+		return WebSocketGrant{}, false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	t := l.sockets[req.ConnectionID]
+	if t == nil || t.socket.user != req.UserID || t.socket.affinity != req.Affinity || t.model != req.Model || t.generate != *req.Generate {
+		return WebSocketGrant{}, false
+	}
+	if t.requestID == "" && !t.socket.used[req.RequestID] {
+		t.socket.used[req.RequestID] = true
+		t.requestID = req.RequestID
+	}
+	if t.requestID != req.RequestID {
+		return WebSocketGrant{}, false
+	}
+	return WebSocketGrant{Token: t.token, Groups: t.groups}, true
+}
+
+// Attribute rejects unclaimed, synthetic or unattributed successful events.
+func (t *SocketDispatch) Attribute(r *Result) bool {
+	t.apply(r)
+	return r.UpstreamAccountID != ""
+}
+
+// Finish invalidates the claim before the next turn can be admitted.
+func (t *SocketDispatch) Finish(r *Result, failure *Failure) *Failure {
+	l := t.ledger
+	l.mu.Lock()
+	delete(l.sockets, t.socket.id)
+	l.mu.Unlock()
+	t.apply(r)
+	failure = t.failure(failure, 0)
+	t.close()
+	return failure
+}

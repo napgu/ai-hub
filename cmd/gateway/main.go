@@ -147,30 +147,36 @@ func serve(ctx context.Context, cfg config.Config, repository *store.Store, logg
 	}()
 	select {
 	case <-ctx.Done():
+		// Keep the listener available for CPA attribution callbacks while
+		// existing WebSocket turns drain. Leave the normal HTTP grace intact.
+		wsContext, cancelWS := context.WithTimeout(context.Background(), 30*time.Second)
+		wsErr := handler.ShutdownWebSockets(wsContext, 20*time.Second)
+		cancelWS()
 		shutdownContext, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if err := httpServer.Shutdown(shutdownContext); err != nil {
 			_ = handler.StopModelIdentifications(shutdownContext)
-			return fmt.Errorf("graceful HTTP shutdown: %w", err)
+			return errors.Join(wsErr, fmt.Errorf("graceful HTTP shutdown: %w", err))
 		}
 		if err := handler.StopModelIdentifications(shutdownContext); err != nil {
-			return fmt.Errorf("stop model identifications: %w", err)
+			return errors.Join(wsErr, fmt.Errorf("stop model identifications: %w", err))
 		}
 		err := <-serveErrors
 		if errors.Is(err, http.ErrServerClosed) {
-			return nil
+			return wsErr
 		}
-		return err
+		return errors.Join(wsErr, err)
 	case err := <-serveErrors:
 		stopContext, stopCancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer stopCancel()
+		wsErr := handler.ShutdownWebSockets(stopContext, 0)
 		if stopErr := handler.StopModelIdentifications(stopContext); stopErr != nil {
-			return fmt.Errorf("stop model identifications: %w", stopErr)
+			return errors.Join(wsErr, fmt.Errorf("stop model identifications: %w", stopErr))
 		}
 		if errors.Is(err, http.ErrServerClosed) {
-			return nil
+			return wsErr
 		}
-		return err
+		return errors.Join(wsErr, err)
 	}
 }
 

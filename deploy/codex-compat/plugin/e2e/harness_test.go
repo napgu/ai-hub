@@ -91,6 +91,8 @@ type fakeGateway struct {
 	resolved map[string]int
 	// quotaPushes records each quota report the plugin delivered.
 	quotaPushes []quotaPush
+	wsClaims    []webSocketClaim
+	denyClaim   bool
 }
 
 type quotaPush struct {
@@ -156,6 +158,8 @@ func (g *fakeGateway) serve(w http.ResponseWriter, r *http.Request) {
 		return rows
 	}
 	switch action {
+	case "ws-claim":
+		g.claimWebSocket(w, prefix, body)
 	case "eligible":
 		_ = json.Unmarshal(body, &selection)
 		if selection.Groups != nil {
@@ -291,6 +295,7 @@ func (g *fakeGateway) reportsFor(token string) []attemptReport {
 // ---- fake provider behind a TLS-intercepting proxy -------------------------
 
 type upstreamCall struct {
+	Method  string
 	Via     string
 	Host    string
 	Path    string
@@ -313,6 +318,7 @@ type fakeProvider struct {
 	// behavior maps an access token to what the provider answers.
 	behavior map[string]string
 	calls    []upstreamCall
+	wsFrames []webSocketFrame
 	leaves   map[string]*tls.Certificate
 	// refused records CONNECTs refused because their route is down.
 	refused []upstreamCall
@@ -497,7 +503,7 @@ func (p *fakeProvider) serve(via, host, proxyAuth string, w http.ResponseWriter,
 	_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 8<<20))
 	bearer := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	p.mu.Lock()
-	p.calls = append(p.calls, upstreamCall{Via: via, Host: host, Path: r.URL.Path, Model: message.Model, Bearer: bearer, Headers: r.Header.Clone(), ProxyAuth: proxyAuth, Form: form})
+	p.calls = append(p.calls, upstreamCall{Method: r.Method, Via: via, Host: host, Path: r.URL.Path, Model: message.Model, Bearer: bearer, Headers: r.Header.Clone(), ProxyAuth: proxyAuth, Form: form})
 	behavior := p.behavior[bearer]
 	p.mu.Unlock()
 	if host == "api.anthropic.com" {
@@ -510,6 +516,10 @@ func (p *fakeProvider) serve(via, host, proxyAuth string, w http.ResponseWriter,
 	}
 	if host == antigravityHost {
 		p.serveAntigravity(r, w)
+		return
+	}
+	if host == "chatgpt.com" && r.Method == http.MethodGet && r.URL.Path == "/backend-api/codex/responses" {
+		p.serveWebSocket(w, r, behavior)
 		return
 	}
 	switch behavior {

@@ -1,0 +1,197 @@
+//go:build integration
+
+package server
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
+	gatewayproxy "github.com/wsw/codex-gateway/internal/proxy"
+	"github.com/wsw/codex-gateway/internal/store"
+)
+
+// A real network upgrade through the production middleware, PostgreSQL and
+// both authenticated allocation callbacks. CPA is the only test double.
+func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
+	const model = "gpt-5.4-mini"
+	const account = "1122334455667788"
+	f := newPerRequestHTTPFixture(t, model)
+	s, repo, ctx := f.s, f.s.store, t.Context()
+	s.config.SidecarToken = "internal"
+	s.config.SuppliersEnabled = false
+	s.config.ResponsesWebSockets = true
+	s.config.ResponsesWebSocketModels = []string{model}
+	s.config.ResponsesWebSocketKeyIDs = []string{f.keyID}
+	s.config.ResponsesWebSocketMaxConnections = 8
+	s.config.ResponsesWebSocketMaxPerKey = 4
+	s.config.ResponsesWebSocketIdleTimeout = 45 * time.Second
+	s.config.Limits.KeyRequestsPerDay = 20
+	if _, err := repo.DB().ExecContext(ctx, `INSERT INTO upstream_accounts(id,provider,status,credential_kind) VALUES($1,'codex','available','oauth')`, account); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.PutSubscription(ctx, store.PutSubscriptionParams{BillingWriteParams: store.BillingWriteParams{OperationID: uuid.NewString(), ActorUserID: f.owner.ID, Reason: "test"}, UserID: f.owner.ID, Name: "Test", ModelIDs: []string{model}, Tier: store.BillingTierDay, AllowanceUSD: "1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	var calls, upgrades atomic.Int32
+	var ready atomic.Bool
+	callback := func(path string, body any, want int) []byte {
+		data, _ := json.Marshal(body)
+		r := httptest.NewRequest(http.MethodPost, "/internal/upstream-accounts/"+path, bytes.NewReader(data))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer internal")
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if w.Code != want {
+			t.Errorf("callback %s: status=%d, want=%d body=%s", path, w.Code, want, w.Body)
+		}
+		return w.Body.Bytes()
+	}
+	cpa := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case pluginPath("upstream-accounts/websocket"):
+			writeJSON(w, 200, map[string]any{"protocol": "responses_websocket_v1", "ready": ready.Load()})
+		case pluginPath("upstream-accounts/capabilities"):
+			writeJSON(w, 200, map[string]string{"protocol": gatewayproxy.AccountAccessProtocolV1, "group_upstream_account_scope": gatewayproxy.GroupUpstreamAccountScopeV1})
+		case pluginPath("upstream-accounts/funding-layers"):
+			writeJSON(w, 200, map[string]string{"protocol": gatewayproxy.GroupUpstreamAccountLayersV1})
+		case pluginPath("upstream-accounts/quota"):
+			writeJSON(w, 409, map[string]string{"error": "quota_not_observed"})
+		case "/v1/responses":
+			if r.Method != "GET" || !websocket.IsWebSocketUpgrade(r) {
+				t.Error("unexpected HTTP generation")
+				http.Error(w, "not a websocket", 400)
+				return
+			}
+			id := r.Header.Get("X-Codex-Gateway-WS-Connection")
+			if len(id) != 43 || r.Header.Get("Authorization") != "Bearer internal" || r.Header.Get("X-Codex-Gateway-Request") != "" || r.Header.Get("Cookie") != "" || r.Header.Get("X-Client-Request-Id") == "untrusted" {
+				t.Error("invalid handshake headers")
+			}
+			c, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer c.Close()
+			upgrades.Add(1)
+			var lastToken string
+			var n int
+			for {
+				var msg struct {
+					Type, Model, Input string
+					Generate           *bool
+					Previous           string `json:"previous_response_id"`
+				}
+				if err := c.ReadJSON(&msg); err != nil {
+					return
+				}
+				calls.Add(1)
+				n++
+				if msg.Model != model || msg.Type != "response.create" {
+					t.Error("wrong WS model or type")
+				}
+				if msg.Input == "second" && msg.Previous != "resp_1" {
+					t.Error("continuation lost")
+				}
+				generate := msg.Generate == nil || *msg.Generate
+				claim := gatewayproxy.WebSocketClaim{ConnectionID: id, RequestID: uuid.NewString(), Model: model, Generate: &generate, UserID: f.owner.ID, Affinity: upstreamAffinityScope(s.config.KeyPepper, f.keyID)}
+				var grant gatewayproxy.WebSocketGrant
+				if json.Unmarshal(callback("ws-claim", claim, 200), &grant) != nil || grant.Token == "" || grant.Token == lastToken {
+					t.Error("invalid dispatch")
+					return
+				}
+				lastToken = grant.Token
+				callback("attempt", map[string]any{"request_token": grant.Token, "user_id": f.owner.ID, "account_id": account}, 204)
+				if msg.Input == "eof" {
+					return
+				}
+				rid := fmt.Sprintf("resp_%d", n)
+				response := map[string]any{"id": rid, "model": model, "status": "completed"}
+				if generate && msg.Input != "missing" {
+					response["usage"] = map[string]int{"input_tokens": 100, "output_tokens": 5, "total_tokens": 105}
+				}
+				if err := c.WriteJSON(map[string]any{"type": "response.completed", "response": response}); err != nil {
+					return
+				}
+			}
+		default:
+			t.Errorf("unexpected CPA request %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer cpa.Close()
+	base, _ := url.Parse(cpa.URL)
+	s.upstream = withManagement(gatewayproxy.New(base, "internal"))
+	useLedger(s, s.upstream)
+	gateway := httptest.NewServer(s.Handler())
+	defer gateway.Close()
+	addr := "ws" + strings.TrimPrefix(gateway.URL, "http") + "/v1/responses"
+	header := http.Header{"Authorization": {"Bearer " + f.token}, "Cookie": {"secret=value"}, "X-Codex-Gateway-Request": {"fake"}, "X-Client-Request-Id": {"untrusted"}}
+	if conn, resp, err := websocket.DefaultDialer.Dial(addr, header); err == nil || resp == nil || resp.StatusCode != 426 {
+		if conn != nil {
+			_ = conn.Close()
+		}
+		t.Fatalf("pool unavailable: got %v, %v", resp, err)
+	} else {
+		_ = resp.Body.Close()
+	}
+	ready.Store(true)
+	dial := func() *websocket.Conn {
+		t.Helper()
+		c, _, err := websocket.DefaultDialer.Dial(addr, header)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		_ = c.SetReadDeadline(time.Now().Add(45 * time.Second))
+		return c
+	}
+	send := func(c *websocket.Conn, body, want string) {
+		t.Helper()
+		if err := c.WriteMessage(websocket.TextMessage, []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+		_, data, err := c.ReadMessage()
+		if err != nil || !strings.Contains(string(data), want) {
+			t.Fatalf("want %q got %s, %v", want, data, err)
+		}
+	}
+	for _, mode := range []string{"missing", "eof"} {
+		c := dial()
+		send(c, fmt.Sprintf(`{"type":"response.create","model":"alias","input":%q}`, mode), `"type":"error"`)
+		_ = c.Close()
+	}
+	c := dial()
+	send(c, `{"type":"response.create","model":"alias","input":"warm","generate":false}`, "response.completed")
+	_ = c.Close()
+	c = dial()
+	send(c, `{"type":"response.create","model":"alias","input":"first"}`, "resp_1")
+	send(c, `{"type":"response.create","previous_response_id":"resp_1","input":"second"}`, "resp_2")
+	if _, _, err := repo.SetAPIKeyStatus(ctx, f.owner.ID, f.keyID, store.StatusDisabled, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	send(c, `{"type":"response.create","previous_response_id":"resp_2","input":"revoked"}`, "key_disabled")
+	if calls.Load() != 5 || upgrades.Load() != 4 {
+		t.Fatalf("calls=%d upgrades=%d", calls.Load(), upgrades.Load())
+	}
+	var total, settled, failed, billed, leases int
+	err := repo.DB().QueryRowContext(ctx, `SELECT count(*),
+ count(*) FILTER(WHERE u.state='completed' AND b.state='settled' AND u.input_tokens=100 AND u.output_tokens=5 AND u.model=$1 AND u.requested_model='alias' AND u.upstream_account_id=$2),
+ count(*) FILTER(WHERE u.state='failed' AND u.error_code IN ('upstream_usage_missing','ws_upstream_disconnected')),
+ (SELECT count(*) FROM billing_ledger_entries WHERE entry_type='usage_charge' AND amount_usd<>0),
+ (SELECT count(*) FROM concurrency_leases)
+ FROM usage_requests u JOIN billing_reservations b USING(request_id)`, model, account).Scan(&total, &settled, &failed, &billed, &leases)
+	if err != nil || total != 5 || settled != 2 || failed != 2 || billed != 2 || leases != 0 {
+		t.Fatalf("total=%d settled=%d failed=%d charged=%d leases=%d err=%v", total, settled, failed, billed, leases, err)
+	}
+}

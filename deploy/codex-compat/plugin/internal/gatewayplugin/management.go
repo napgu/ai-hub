@@ -73,6 +73,8 @@ func (p *Plugin) managementRoutes() managementRegistration {
 	}
 	routes = append(routes, managementRoute{http.MethodPost, managementPrefix + "upstream-accounts/quota", "Report one Codex account's quota as CPA observed it"},
 		managementRoute{http.MethodGet, managementPrefix + "upstream-accounts/alpha-search", "Report the Alpha Search protocol"},
+		managementRoute{http.MethodGet, managementPrefix + "upstream-accounts/websocket", "Report native Responses WebSocket readiness"},
+		managementRoute{http.MethodPut, managementPrefix + "upstream-accounts/websocket", "Set one Codex credential's WebSocket capability"},
 		managementRoute{http.MethodPost, managementPrefix + "upstream-accounts/alpha-search/complete", "Release one Alpha Search dispatch"},
 		managementRoute{http.MethodGet, managementPrefix + modelIdentificationPrefix + "capabilities", "Report the model identification protocol"},
 		managementRoute{http.MethodGet, managementPrefix + modelIdentificationPrefix + "accounts/models", "List the models CPA registered for one Codex account"},
@@ -221,6 +223,10 @@ func (p *Plugin) Management(method, path string, query url.Values, body []byte) 
 		return p.syncAccountEgress(provider, query, body)
 	case method == http.MethodPost && action == "quota" && provider == ProviderCodex:
 		return p.codexQuota(query, body)
+	case provider == ProviderCodex && method == http.MethodGet && action == "websocket" && len(query) == 0:
+		return managementJSON(http.StatusOK, map[string]any{"protocol": "responses_websocket_v1", "ready": p.webSocketReady("")})
+	case provider == ProviderCodex && method == http.MethodPut && action == "websocket":
+		return p.setWebSocket(query, body)
 	case provider == ProviderCodex && method == http.MethodGet && action == "alpha-search" && len(query) == 0:
 		return managementJSON(http.StatusOK, map[string]string{"protocol": "alpha_search_v1"})
 	case provider == ProviderCodex && method == http.MethodPost && action == "alpha-search/complete" && len(query) == 0:
