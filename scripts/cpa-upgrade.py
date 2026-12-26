@@ -222,24 +222,31 @@ def rewrite_pins(root, lock, tag, commit, catalog_sha256):
     return changed, image, notes
 
 
+def plugin_cpa_requirement(plugin):
+    """Read exactly one direct CPA dependency from gofmt-style require directives."""
+    go_mod = (plugin / "go.mod").read_text(encoding="utf-8")
+    directives = re.findall(r"^require (?:\(\n(.*?)^\)|([^\n]+))$", go_mod, flags=re.M | re.S)
+    lines = "\n".join(block or single for block, single in directives)
+    matches = re.findall(r"^[ \t]*(github\.com/router-for-me/CLIProxyAPI/v\d+) (v\S+)$", lines, flags=re.M)
+    if len(matches) != 1:
+        raise UpgradeError("the plugin go.mod must require CPA directly exactly once")
+    return matches[0]
+
+
 def update_plugin_module(root, tag):
     """Move the plugin's CPA requirement to the tag; go.sum comes from the checksum DB."""
     plugin = root / PLUGIN
-    go_mod = (plugin / "go.mod").read_text(encoding="utf-8")
-    module = re.search(r"^require (github\.com/router-for-me/CLIProxyAPI/v\d+) v\S+$", go_mod, flags=re.M)
-    if not module:
-        raise UpgradeError("the plugin go.mod no longer requires CPA on one line")
+    module, _ = plugin_cpa_requirement(plugin)
     # Resolve with exactly the locked toolchain: a newer Go requirement upstream
     # must be a reviewed toolchain bump, not a silent download.
     toolchain = re.search(r"^toolchain (go\S+)$", (root / "go.mod").read_text(encoding="utf-8"), flags=re.M)
     if not toolchain:
         raise UpgradeError("go.mod has no toolchain line")
     env = dict(os.environ, GOTOOLCHAIN=toolchain.group(1), GOFLAGS="-mod=mod")
-    run(["go", "get", f"{module.group(1)}@{tag}"], cwd=plugin, env=env)
+    run(["go", "get", f"{module}@{tag}"], cwd=plugin, env=env)
     run(["go", "mod", "tidy"], cwd=plugin, env=env)
-    go_mod = (plugin / "go.mod").read_text(encoding="utf-8")
-    if f"require {module.group(1)} {tag}\n" not in go_mod:
-        raise UpgradeError(f"plugin go.mod does not require {module.group(1)} {tag} after go get")
+    if plugin_cpa_requirement(plugin) != (module, tag):
+        raise UpgradeError(f"plugin go.mod does not require {module} {tag} after go get")
     return [PLUGIN / "go.mod", PLUGIN / "go.sum"]
 
 

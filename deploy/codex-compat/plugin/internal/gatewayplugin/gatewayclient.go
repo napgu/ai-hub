@@ -57,6 +57,8 @@ type LayerCandidates struct {
 
 // Allocator is the Gateway's side of account allocation.
 type Allocator interface {
+	// ClaimWebSocket obtains one admitted turn's request token and funding scope.
+	ClaimWebSocket(ctx context.Context, claim WebSocketClaim) (token, groups string, err error)
 	// ResolveEgress returns the egress the account is bound to right now.
 	ResolveEgress(ctx context.Context, provider, accountID string) (Egress, error)
 	// Eligible returns the subset of accounts the user may use right now.

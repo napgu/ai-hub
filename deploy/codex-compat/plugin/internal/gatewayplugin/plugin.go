@@ -39,8 +39,10 @@ type Plugin struct {
 	bindings    *Bindings
 	roots       *RootRegistry
 	requests    *requestTable
-	loopback    *http.Client
-	now         func() time.Time
+	// Serialize credential opt-in changes with live WebSocket readiness checks.
+	wsCredentialMu sync.RWMutex
+	loopback       *http.Client
+	now            func() time.Time
 	// applyProxy writes a credential's egress; see loopbackApplyProxy.
 	applyProxy func(context.Context, Account, string) error
 	// observeCredential reads passive quota observations; see
@@ -215,6 +217,18 @@ func (p *Plugin) handleFrontendAuth(raw []byte) []byte {
 	if !response.Authenticated {
 		return okEnvelope(response)
 	}
+	if request.Headers.Get(HeaderWSConnection) != "" {
+		// CPA authenticates the original GET, then a POST clone without the
+		// upgrade headers for every turn, before its local prewarm shortcut.
+		if request.Path != "/v1/responses" ||
+			!(request.Method == http.MethodGet && webSocketUpgrade(request.Headers) ||
+				request.Method == http.MethodPost && request.Headers.Get("Upgrade") == "") ||
+			!p.webSocketReady("") {
+			return okEnvelope(pluginapi.FrontendAuthResponse{DenyStatusCode: http.StatusServiceUnavailable, DenyMessage: "websocket_unavailable"})
+		}
+	} else if webSocketUpgrade(request.Headers) || request.Method == http.MethodGet && strings.HasSuffix(request.Path, "/responses") {
+		return okEnvelope(pluginapi.FrontendAuthResponse{DenyStatusCode: http.StatusBadRequest, DenyMessage: "missing_websocket_identity"})
+	}
 	search := request.Path == "/v1/alpha/search"
 	marked := request.Headers.Get(HeaderAlphaSearch) == "1"
 	if search != marked || search && (request.Method != http.MethodPost || !p.requests.beginSearch(request.Headers.Get(HeaderRequest))) {
@@ -269,6 +283,9 @@ func (p *Plugin) handleInterceptBefore(raw []byte) []byte {
 	var request interceptRequest
 	if json.Unmarshal(raw, &request) != nil {
 		return okEnvelope(pluginapi.RequestInterceptResponse{})
+	}
+	if len(request.Headers.Values(HeaderWSConnection)) != 0 || webSocketUpgrade(request.Headers) {
+		return okEnvelope(p.claimWebSocket(request.RequestInterceptRequest))
 	}
 	if token, present, ok := singleHeader(request.Headers, HeaderRequest); present && ok && validRequestToken(token) {
 		generate, _ := request.Metadata[metadataGenerate].(bool)

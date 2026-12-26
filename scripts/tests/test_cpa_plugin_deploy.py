@@ -122,14 +122,20 @@ class CPAPluginDeploymentTests(unittest.TestCase):
         self.assertIn(f'PluginVersion = "{version}"', source)
         self.assertIn(f"plugin_file=${{plugin_dir}}/codex-gateway-v{version}.so", self.entrypoint)
         go_mod = read(PLUGIN / "go.mod")
-        self.assertIn("github.com/router-for-me/CLIProxyAPI/v8 {}".format(self.lock["tag"]), go_mod)
-        # The plugin itself depends only on the CPA module that defines the
-        # plugin interface. Since v8.0.76 that interface encodes JSON with
-        # MoeForge/moego (MIT, no dependencies of its own), which therefore
-        # appears as the single indirect requirement.
+        # Production uses only CPA and its JSON codec. The real WebSocket
+        # client/server is confined to the end-to-end test harness.
+        websocket = "github.com/gorilla/websocket"
         requirements = re.findall(r"^\s*(?:require\s+)?(\S+/\S+) (v\S+)( // indirect)?$", go_mod, flags=re.M)
-        self.assertEqual([(module, bool(indirect)) for module, _, indirect in requirements],
-                         [("github.com/router-for-me/CLIProxyAPI/v8", False), ("github.com/MoeForge/moego", True)])
+        self.assertCountEqual(requirements, [
+            ("github.com/router-for-me/CLIProxyAPI/v8", self.lock["tag"], ""),
+            ("github.com/MoeForge/moego", "v0.1.0-alpha.6", " // indirect"),
+            (websocket, "v1.5.3", ""),
+        ])
+        sources = [path for path in PLUGIN.rglob("*.go") if websocket in read(path)]
+        self.assertTrue(sources)
+        for path in sources:
+            self.assertEqual(path.parent, PLUGIN / "e2e", path)
+            self.assertTrue(path.name.endswith("_test.go"), path)
 
     def test_entrypoint_writes_fail_closed_configuration(self):
         for script in (self.entrypoint, self.healthcheck):
@@ -147,6 +153,8 @@ class CPAPluginDeploymentTests(unittest.TestCase):
             "  bootstrap-retries: 0\n",
             "passthrough-headers: false\n",
             "request-log: false\n",
+            "ws-auth: true\n",
+            "codex:\n  response-steering: false\n",
             'remote-management:\n  allow-remote: true\n  secret-key: "${management_key}"\n'
             "  disable-control-panel: true\n  disable-auto-update-panel: true\n",
             'api-keys:\n  - "${internal_key}"\n',

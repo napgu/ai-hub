@@ -52,6 +52,8 @@ type AuthEntry struct {
 	CreatedAt   time.Time `json:"created_at"`
 	LastRefresh time.Time `json:"last_refresh"`
 	AccountType string    `json:"account_type"`
+	Websockets  bool      `json:"websockets"`
+	BaseURL     string    `json:"base_url"`
 }
 
 // Host is the part of the CPA host this plugin calls back into.
@@ -75,6 +77,8 @@ type Account struct {
 	// AuthIndex addresses the credential in host callbacks.
 	AuthIndex   string
 	Name        string
+	AccountType string
+	BaseURL     string
 	Email       string
 	Plan        string
 	Status      string
@@ -542,6 +546,7 @@ func (inv *Inventory) refreshLocked(now time.Time) error {
 		}
 		next[entry.ID] = &Account{
 			ID: identity.id, Provider: provider, AuthID: entry.ID, AuthIndex: entry.AuthIndex, Name: entry.Name,
+			AccountType: entry.AccountType, BaseURL: entry.BaseURL,
 			Email: identity.email, Plan: identity.plan, Status: entry.Status, Disabled: entry.Disabled,
 			Unavailable: entry.Unavailable, LastRefresh: entry.LastRefresh, UpdatedAt: entry.UpdatedAt, CreatedAt: entry.CreatedAt,
 			ProxyURL: identity.proxy,

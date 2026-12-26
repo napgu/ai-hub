@@ -90,7 +90,8 @@ func (h *fakeHost) addCodex(name, accountID string, lastRefresh time.Time) strin
 
 // fakeAllocator plays the Gateway's allocation callbacks.
 type fakeAllocator struct {
-	mu sync.Mutex
+	mu    sync.Mutex
+	claim func(WebSocketClaim) (string, string, error)
 	// permitted lists the accounts each user may use; nil means every account.
 	permitted map[string]map[string]bool
 	limits    map[string]int64
@@ -131,6 +132,13 @@ type fakeAllocator struct {
 type quotaCall struct {
 	provider string
 	report   QuotaReport
+}
+
+func (a *fakeAllocator) ClaimWebSocket(_ context.Context, claim WebSocketClaim) (string, string, error) {
+	if a.claim == nil {
+		return "", "", ErrUnavailable
+	}
+	return a.claim(claim)
 }
 
 func (a *fakeAllocator) ReportQuota(_ context.Context, provider string, report QuotaReport) error {
