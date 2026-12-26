@@ -197,6 +197,7 @@ Current migrations:
 - `internal/store/migrations/0079_subscription_covers.sql` adds a cover level to billing plans. All existing plans remain in the ordinary catalog at level 0. Platform plans with levels 1 through 6 appear as official subscriptions, ordered by level and then display order. Member plans always use 0. This does not change pricing, discounts, or previously purchased rights.
 - `internal/store/migrations/0080_supplier_combinations.sql` adds OAuth routing rules and combination attribution. Physical accounts retain their usage.
 - `internal/store/migrations/0081_supplier_combination_access.sql` adds logical accounts, enforces member access restrictions and indexes allocation costs.
+- `internal/store/migrations/0082_supplier_responses_websocket.sql` adds an opt-in for native Responses WebSocket on each API key supplier. Existing and new suppliers default to off.
 
 Run migrations through `store.Migrate`; do not execute copied, out-of-band SQL.
 The runner verifies the SHA-256 checksum of every migration that has already

@@ -16,6 +16,10 @@ func (c *Config) loadResponsesWebSockets() error {
 		return errors.New("GATEWAY_RESPONSES_WEBSOCKETS must be a boolean")
 	}
 	c.ResponsesWebSockets = enabled
+	c.ResponsesWebSocketSuppliers, err = strconv.ParseBool(envDefault("GATEWAY_RESPONSES_WEBSOCKET_SUPPLIERS", "false"))
+	if err != nil {
+		return errors.New("GATEWAY_RESPONSES_WEBSOCKET_SUPPLIERS must be a boolean")
+	}
 	c.ResponsesWebSocketModels = webSocketList("GATEWAY_RESPONSES_WEBSOCKET_MODELS")
 	c.ResponsesWebSocketKeyIDs = webSocketList("GATEWAY_RESPONSES_WEBSOCKET_KEY_IDS")
 	c.ResponsesWebSocketMaxConnections = 64

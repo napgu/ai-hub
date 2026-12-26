@@ -23,6 +23,7 @@ async function exercise(browser, role, viewport) {
   const suppliers = ["普通对话", "视频请求"].map((alias, index) => ({
     ...common, id: `b00000000000000${index}`, display_name: `supplier-b00000000000000${index}`, alias,
     credential_kind: "supplier", supplier_revision: 3, supplier_rule: {}, supplier_models: models,
+    responses_ws_available: true, responses_ws_enabled: index === 0,
     request_count: index ? 20 : 80, input_tokens: 123, output_tokens: 456, equivalent_cost_usd: index ? "2" : "8",
     access_mode: index ? "shared" : "exclusive", authorized_user_ids: index ? [] : [role],
   }));
@@ -59,6 +60,10 @@ async function exercise(browser, role, viewport) {
     }
     if (target === prefix + "/suppliers/simulate") {
       return send({results: [{id: "", matched_id: suppliers[0].id, eligible: true, reason: "命中规则"}]});
+    }
+    if (target === `${prefix}/suppliers/${suppliers[0].id}/websocket`) {
+      suppliers[0].responses_ws_enabled = data.enabled;
+      return send({status: "ok", account_id: suppliers[0].id, revision: ++suppliers[0].supplier_revision, responses_ws_enabled: data.enabled});
     }
     if (target === groups + "/preview") {
       if (data.members.every((item) => item.rule)) return send({valid: true});
@@ -132,9 +137,12 @@ async function exercise(browser, role, viewport) {
   assert.equal(await rule("model-mode").inputValue(), "exclude_models");
   assert.ok(await model.isChecked());
   await rule("preview").click();
+  await rule("websocket").check();
   await rule("apply").click();
   await rule("results").getByText(/匹配成员 普通对话/).waitFor();
   const simulation = writes.at(-1)[2];
+  assert.equal(simulation.websocket, true);
+  assert.deepEqual(simulation.features, ["responses", "stream"]);
   assert.deepEqual(simulation.member_ids, suppliers.map((item) => item.id));
   assert.deepEqual(simulation.rules[0].rule.only_models, [models[0]]);
   await rule("preview").click();
@@ -162,16 +170,27 @@ async function exercise(browser, role, viewport) {
   for (const supplier of suppliers) assert.equal(await card(supplier.id).count(), 0);
   await members.first().locator("summary").click();
   await members.first().locator(".supplier-rule-open").waitFor();
+  assert.equal(await groupCard.locator(".supplier-ws-switch").count(), 2);
+  assert.equal(await members.first().getByRole("switch", {name: /普通对话/}).getAttribute("aria-checked"), "true");
+  assert.equal(await members.last().locator(".supplier-ws-switch").getAttribute("aria-checked"), "false");
   assert.match(await members.first().innerText(), /579/);
   await fits(groupCard);
   await members.first().scrollIntoViewIfNeeded();
   await shot("usage");
+  if (process.env.SCREENSHOT_DIR && !owner && viewport.width === 390) {
+    await page.locator("#notice").waitFor({state: "hidden"});
+    await members.first().locator(".supplier-ws").evaluate(el => el.scrollIntoView({block: "center"}));
+    await page.screenshot({path: path.join(process.env.SCREENSHOT_DIR, "supplier-websocket-combination-member.png")});
+  }
+  await members.first().getByRole("switch").click();
+  await members.first().locator("summary").getByText(/WS 已关闭/).waitFor();
+  assert.deepEqual(writes.at(-1), [`${prefix}/suppliers/${suppliers[0].id}/websocket`, "PUT", {revision: 4, enabled: false}]);
   await groupCard.locator(".combination-edit").click();
   await group("name").fill("新版组合");
   await group("save").click();
   await groupCard.getByText("新版组合", {exact: true}).first().waitFor();
   assert.deepEqual(writes.at(-1), [groups + "/" + id, "PUT", {name: "新版组合", revision: 1,
-    members: suppliers.map(({id}) => ({id, revision: 4}))}]);
+    members: suppliers.map(({id}, index) => ({id, revision: index === 0 ? 5 : 4}))}]);
   await groupCard.locator(".combination-edit").click();
   await group("remove").click();
   await group("impact").getByText(owner ? /成员将停用，仅授权给你/ : /成员将停用，仍归你所有/).waitFor();

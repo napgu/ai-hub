@@ -49,7 +49,7 @@ func (s *Server) claimWebSocket(w http.ResponseWriter, r *http.Request) {
 func (s *Server) responsesWebSocket(w http.ResponseWriter, r *http.Request) {
 	key := apiKeyFrom(r.Context())
 	cfg := &s.config
-	if !cfg.ResponsesWebSockets || cfg.SuppliersEnabled ||
+	if !cfg.ResponsesWebSockets || (cfg.SuppliersEnabled && !cfg.ResponsesWebSocketSuppliers) ||
 		!slices.ContainsFunc(cfg.ResponsesWebSocketModels, func(m string) bool { return modelAllowed(m, key.ModelAllowlist) }) ||
 		(len(cfg.ResponsesWebSocketKeyIDs) > 0 && !slices.Contains(cfg.ResponsesWebSocketKeyIDs, key.ID)) ||
 		r.Method != http.MethodGet || !websocket.IsWebSocketUpgrade(r) {
@@ -68,16 +68,35 @@ func (s *Server) responsesWebSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer unregister()
-	if !s.upstream.WebSocketReady(ctx) {
-		s.responsesWebSocketUnsupported(w, r)
-		return
+	session := wsSession{ctx: ctx, cancel: cancel, headers: r.Header}
+	defer func() {
+		if session.peer != nil {
+			_ = session.peer.Close()
+		}
+		if session.supplier != nil {
+			s.unwatchSupplierSocket(session.supplier.watch)
+		}
+	}()
+	// Keep the original CPA-only handshake (and its HTTP error semantics).
+	// Mixed pools cannot select the executor until the first admitted frame.
+	if cfg.SuppliersEnabled {
+		if !s.hasSocketSupplier(ctx, key) && (s.upstream == nil || !s.upstream.WebSocketReady(ctx)) {
+			s.responsesWebSocketUnsupported(w, r)
+			return
+		}
+	} else {
+		if !s.upstream.WebSocketReady(ctx) {
+			s.responsesWebSocketUnsupported(w, r)
+			return
+		}
+		cpa, err := s.upstream.DialResponsesWebSocket(ctx, r.Header, key.UserID, upstreamAffinityScope(cfg.KeyPepper, key.ID))
+		if err != nil {
+			httpx.WriteError(w, r, 502, "upstream_error", "ws_upstream_unavailable", "上游 WebSocket 暂时不可用")
+			return
+		}
+		session.cpa = cpa
+		session.attach(cpa.Conn)
 	}
-	upstream, err := s.upstream.DialResponsesWebSocket(ctx, r.Header, key.UserID, upstreamAffinityScope(cfg.KeyPepper, key.ID))
-	if err != nil {
-		httpx.WriteError(w, r, 502, "upstream_error", "ws_upstream_unavailable", "上游 WebSocket 暂时不可用")
-		return
-	}
-	defer upstream.Conn.Close()
 	upgrader := websocket.Upgrader{HandshakeTimeout: wsWriteTimeout, CheckOrigin: func(req *http.Request) bool {
 		origin := req.Header.Get("Origin")
 		return origin == "" || origin == s.browserClientOrigin()
@@ -89,35 +108,50 @@ func (s *Server) responsesWebSocket(w http.ResponseWriter, r *http.Request) {
 	defer client.Close()
 	// Force blocked reads and writes to unblock during shutdown, leaving the
 	// remaining grace period for the detached terminal usage transaction.
-	stop := context.AfterFunc(ctx, func() {
-		_ = client.Close()
-		_ = upstream.Conn.Close()
-	})
-	defer stop()
-	session := wsSession{client: client, upstream: upstream}
-	session.in = readSocket(ctx, client, min(cfg.BodyLimit, wsClientLimit))
-	session.out = readSocket(ctx, upstream.Conn, wsSidecarLimit)
-	go pingSockets(ctx, cancel, client, upstream.Conn)
+	context.AfterFunc(ctx, func() { _ = client.Close() })
+	session.client = client
+	// After HTTP hijacking the request context cannot reliably detect EOF.
+	// Cancel pending admission and upstream handshakes on client disconnect.
+	session.in = readSocket(ctx, client, min(cfg.BodyLimit, wsClientLimit), cancel)
+	go pingSockets(ctx, cancel, client)
 	s.serveSocket(ctx, r, &session)
 }
 
 type wsSession struct {
-	client         *websocket.Conn
-	upstream       *gatewayproxy.ResponseSocket
+	ctx            context.Context
+	cancel         context.CancelFunc
+	headers        http.Header
+	client, peer   *websocket.Conn
+	cpa            *gatewayproxy.ResponseSocket
+	supplier       *supplierSocket
+	retired        <-chan struct{}
 	in, out        <-chan []byte
 	history        wsHistory
 	account, model string
+	turns          int
+}
+
+// Use connection lifetime, not the first turn's context. No background
+// goroutine needs to access mutable session state during shutdown.
+func (session *wsSession) attach(peer *websocket.Conn) {
+	session.peer = peer
+	context.AfterFunc(session.ctx, func() { _ = peer.Close() })
+	session.out = readSocket(session.ctx, peer, wsSidecarLimit, nil)
+	go pingSockets(session.ctx, session.cancel, peer)
 }
 
 // One reader per peer and no unbounded queues. Only the handler writes data
 // frames. Gorilla permits concurrent control frames and Close.
-func readSocket(ctx context.Context, conn *websocket.Conn, limit int64) <-chan []byte {
+func readSocket(ctx context.Context, conn *websocket.Conn, limit int64, onDisconnect context.CancelFunc) <-chan []byte {
 	messages := make(chan []byte)
 	conn.SetReadLimit(limit)
 	extend := func(string) error { return conn.SetReadDeadline(time.Now().Add(75 * time.Second)) }
 	conn.SetPongHandler(extend)
 	go func() {
 		defer close(messages)
+		if onDisconnect != nil {
+			defer onDisconnect()
+		}
 		for {
 			if extend("") != nil {
 				return
@@ -173,6 +207,9 @@ func (s *Server) serveSocket(ctx context.Context, r *http.Request, session *wsSe
 	defer idle.Stop()
 	for {
 		select {
+		case <-session.retired:
+			closeSocket(session.client, websocket.CloseGoingAway)
+			return
 		case <-s.webSocketDrainSignal():
 			closeSocket(session.client, websocket.CloseGoingAway)
 			return
@@ -183,7 +220,7 @@ func (s *Server) serveSocket(ctx context.Context, r *http.Request, session *wsSe
 			closeSocket(session.client, websocket.CloseNormalClosure)
 			return
 		case <-session.out:
-			// Unsolicited data or a lost CPA connection invalidates incremental state.
+			// Unsolicited data or a lost upstream connection invalidates incremental state.
 			closeSocket(session.client, websocket.CloseInternalServerErr)
 			return
 		case raw, ok := <-session.in:
@@ -260,7 +297,7 @@ func (s *Server) runSocketTurn(ctx context.Context, r *http.Request, session *ws
 	}
 	s.logger.Info("responses websocket turn", "connection_request_id", httpx.RequestID(ctx), "request_id", httpx.RequestID(turnCtx),
 		"result", code, "generate", turn.generate, "duration_ms", time.Since(started).Milliseconds(), "settlement_failed", exchange.settlementFailed)
-	if code == "completed" && !exchange.settlementFailed && session.upstream.Exhausted() {
+	if code == "completed" && !exchange.settlementFailed && session.turns >= gatewayproxy.MaxSocketTurns {
 		closeSocket(session.client, websocket.CloseNormalClosure)
 		return false
 	}
@@ -285,7 +322,7 @@ type wsExchange struct {
 
 func (s *Server) allowSocketModel(w http.ResponseWriter, r *http.Request, p preparedAPIRequest) bool {
 	if !slices.Contains(s.config.ResponsesWebSocketModels, p.model) || config.ModelFamilyOf(p.model) != config.ModelFamilyGPT ||
-		!s.config.UsagePricing.IsManageableModel(p.model) || config.IsImageModel(p.model) || config.IsAntigravityModel(p.model) || s.config.SuppliersEnabled {
+		!s.config.UsagePricing.IsManageableModel(p.model) || config.IsImageModel(p.model) || config.IsAntigravityModel(p.model) || (s.config.SuppliersEnabled && !s.config.ResponsesWebSocketSuppliers) {
 		httpx.WriteError(w, r, 400, "invalid_request_error", "ws_model_unsupported", "此模型不支持原生 WebSocket，请使用 HTTPS/SSE")
 		return false
 	}
@@ -308,28 +345,57 @@ func (x *wsExchange) forward(ctx context.Context, s *Server, p *preparedAPIReque
 	if err != nil || len(body) > wsClientLimit {
 		return result, wsFailure(413, "request_too_large", "请求过大或读取失败")
 	}
-	if p.oauthRouting {
-		if failure := s.routeSocketOAuth(ctx, p, &options, x.account); failure != nil {
-			return result, failure
+	if s.config.SuppliersEnabled || p.oauthRouting {
+		return x.routeSocket(ctx, s, p, options, body)
+	}
+	return x.forwardCPA(ctx, s, p, options, body)
+}
+
+func (x *wsExchange) forwardCPA(ctx context.Context, s *Server, p *preparedAPIRequest, options gatewayproxy.ForwardOptions, body []byte) (result gatewayproxy.Result, failure *gatewayproxy.Failure) {
+	cpa := x.cpa
+	if cpa == nil {
+		var err error
+		cpa, err = s.upstream.DialResponsesWebSocket(ctx, x.headers, options.UserID, options.AffinityScope)
+		if err != nil {
+			return result, wsFailure(502, "ws_upstream_unavailable", "上游 WebSocket 暂时不可用")
 		}
 	}
-	d, err := x.upstream.Begin(ctx, options, p.model, x.turn.generate, x.account)
+	d, err := cpa.Begin(ctx, options, p.model, x.turn.generate, x.account)
 	if err != nil {
+		if x.cpa == nil {
+			_ = cpa.Conn.Close()
+		}
 		return result, wsFailure(503, "ws_dispatch_unavailable", "无法为本轮分配原生 WebSocket 账号")
 	}
+	if x.cpa == nil {
+		x.cpa = cpa
+		x.attach(cpa.Conn)
+	}
 	defer func() { failure = d.Finish(&result, failure) }()
-	if ctx.Err() != nil || writeSocket(x.upstream.Conn, body) != nil {
+	return x.relay(ctx, p, options, body, d, result)
+}
+
+// No caller may retry after entering relay, even if the first write fails.
+// CPA must authenticate the attempt via its ledger. A supplier has already
+// been acquired and attributed locally before the write.
+func (x *wsExchange) relay(ctx context.Context, p *preparedAPIRequest, options gatewayproxy.ForwardOptions, body []byte, d *gatewayproxy.SocketDispatch, result gatewayproxy.Result) (gatewayproxy.Result, *gatewayproxy.Failure) {
+	x.turns++
+	x.turn.supplier = x.supplier != nil
+	if ctx.Err() != nil {
+		return result, wsCancellation(ctx)
+	}
+	if writeSocket(x.peer, body) != nil {
 		return result, wsFailure(502, "ws_upstream_disconnected", "上游连接已断开")
 	}
 	result.StatusCode = http.StatusOK
 	for {
 		select {
 		case <-ctx.Done():
-			_ = x.upstream.Conn.Close()
-			return result, wsFailure(504, "ws_turn_timeout", "请求已中止或超时")
+			_ = x.peer.Close()
+			return result, wsCancellation(ctx)
 		case control, ok := <-x.in:
 			if !ok {
-				_ = x.upstream.Conn.Close()
+				_ = x.peer.Close()
 				return result, wsFailure(499, "client_disconnected", "客户端已断开")
 			}
 			// Never forward another create on the current grant. Only an interrupt
@@ -340,7 +406,13 @@ func (x *wsExchange) forward(ctx context.Context, s *Server, p *preparedAPIReque
 				}
 				continue
 			}
-			if writeSocket(x.upstream.Conn, control) != nil {
+			// The public Responses API has no portable interrupt event.
+			// Close instead of sending a CPA-specific control to a supplier.
+			if x.supplier != nil {
+				_ = x.peer.Close()
+				return result, wsFailure(499, "response_cancelled", "上游响应已取消")
+			}
+			if writeSocket(x.peer, control) != nil {
 				return result, wsFailure(502, "ws_upstream_disconnected", "上游连接已断开")
 			}
 		case raw, ok := <-x.out:
@@ -348,11 +420,13 @@ func (x *wsExchange) forward(ctx context.Context, s *Server, p *preparedAPIReque
 				return result, wsFailure(502, "ws_upstream_disconnected", "上游响应未完整结束")
 			}
 			if result.FirstByteAt.IsZero() {
-				if !d.Attribute(&result) {
+				if (d != nil && !d.Attribute(&result)) || result.UpstreamAccountID == "" {
 					return result, wsFailure(502, "ws_attribution_missing", "上游未确认本次调度")
 				}
 				result.FirstByteAt = time.Now().UTC()
-				options.OnUpstreamAccount(result.UpstreamAccountID)
+				if d != nil {
+					options.OnUpstreamAccount(result.UpstreamAccountID)
+				}
 				if result.ConversationHash != "" {
 					options.OnConversation(result.ConversationHash)
 				}
@@ -361,6 +435,9 @@ func (x *wsExchange) forward(ctx context.Context, s *Server, p *preparedAPIReque
 			if observeErr != nil {
 				var event *wsEventError
 				if errors.As(observeErr, &event) {
+					if x.supplier != nil && event.status == http.StatusTooManyRequests {
+						return result, wsFailure(429, "supplier_rate_limited", event.message)
+					}
 					return result, wsFailure(event.status, event.code, event.message)
 				}
 				return result, wsFailure(502, "invalid_ws_response", "上游响应无效")
@@ -380,6 +457,13 @@ func (x *wsExchange) forward(ctx context.Context, s *Server, p *preparedAPIReque
 			}
 		}
 	}
+}
+
+func wsCancellation(ctx context.Context) *gatewayproxy.Failure {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return wsFailure(499, "client_disconnected", "客户端已断开")
+	}
+	return wsFailure(504, "ws_turn_timeout", "请求已中止或超时")
 }
 
 func (x *wsExchange) interrupt(raw []byte) []byte {

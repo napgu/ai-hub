@@ -503,8 +503,8 @@ func (upstreamSummaryConn) QueryContext(_ context.Context, query string, _ []dri
 		}, nil
 	}
 	if strings.Contains(query, "a.oauth_rule") {
-		return &upstreamAuditRows{columns: make([]string, 14), values: []driver.Value{
-			"0123456789abcdef", "codex", "", nil, nil, true, int64(1), false, []byte("{}"), true, "", "", int64(0), false,
+		return &upstreamAuditRows{columns: make([]string, 15), values: []driver.Value{
+			"0123456789abcdef", "codex", "", nil, nil, true, int64(1), false, []byte("{}"), true, "", "", int64(0), false, false,
 		}}, nil
 	}
 	if !strings.Contains(query, "WITH usage_source AS") {

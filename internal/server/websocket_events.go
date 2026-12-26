@@ -24,7 +24,7 @@ type wsHistory struct {
 type wsTurn struct {
 	body                                []byte
 	model, tier, previousID, responseID string
-	generate                            bool
+	generate, supplier                  bool
 	lastID                              string
 	created, finished, completed        bool
 	producedOutput                      bool
@@ -267,13 +267,17 @@ func wsUsage(raw json.RawMessage) (gatewayproxy.Usage, error) {
 	return u, nil
 }
 
-func wsUpstreamError(o, response wsFields) error {
+func (t *wsTurn) upstreamError(o, response wsFields) error {
 	failure := wsObject(o["error"])
 	if failure == nil {
 		failure = wsObject(response["error"])
 	}
 	// The client recognizes these codes and can reconnect with full history.
 	switch wsString(failure["code"]) {
+	case "rate_limit_exceeded":
+		if t.supplier {
+			return &wsEventError{429, "upstream_rate_limited", "上游请求受限，请稍后重试"}
+		}
 	case "previous_response_not_found":
 		return wsMissingPrevious
 	case "websocket_connection_limit_reached":
@@ -405,7 +409,7 @@ func (t *wsTurn) observe(raw []byte, result *gatewayproxy.Result) (send []byte, 
 			response["usage"] = wsPublicUsage(usage)
 		}
 		if failed || wsHasError(o) || wsHasError(response) {
-			return nil, true, wsUpstreamError(o, response)
+			return nil, true, t.upstreamError(o, response)
 		}
 		if v := response["status"]; v != nil && wsString(v) != "completed" {
 			return nil, true, wsInvalidResponse

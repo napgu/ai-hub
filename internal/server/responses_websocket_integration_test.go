@@ -21,6 +21,131 @@ import (
 	"github.com/wsw/codex-gateway/internal/store"
 )
 
+type wsIntegrationCPA struct {
+	calls, upgrades atomic.Int32
+	ready, routed   atomic.Bool
+}
+
+func startWSIntegrationCPA(t *testing.T, f alphaSearchHTTPFixture, model, account, other string) *wsIntegrationCPA {
+	t.Helper()
+	s := f.s
+	stub := &wsIntegrationCPA{}
+	callback := func(path string, body any, want int) []byte {
+		data, _ := json.Marshal(body)
+		r := httptest.NewRequest(http.MethodPost, "/internal/upstream-accounts/"+path, bytes.NewReader(data))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer internal")
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if w.Code != want {
+			t.Errorf("callback %s: status=%d, want=%d body=%s", path, w.Code, want, w.Body)
+		}
+		return w.Body.Bytes()
+	}
+	cpa := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case pluginPath("upstream-accounts"):
+			if !stub.routed.Load() {
+				t.Error("unrestricted WS performed account discovery")
+			}
+			var accounts []gatewayproxy.UpstreamAccount
+			for _, id := range []string{account, other} {
+				if id == "" {
+					continue
+				}
+				accounts = append(accounts, gatewayproxy.UpstreamAccount{ID: id, DisplayName: "official", MaskedEmail: "o***@example.com", Plan: "unknown", Status: "available", CliproxyStatus: "active", GatewayManualStatus: "enabled", GatewayQuotaStatus: "available", LastSyncedAt: time.Now().UTC()})
+			}
+			writeJSON(w, 200, map[string]any{"accounts": accounts})
+		case pluginPath("upstream-accounts/websocket"):
+			writeJSON(w, 200, map[string]any{"protocol": "responses_websocket_v1", "ready": stub.ready.Load()})
+		case pluginPath("upstream-accounts/capabilities"):
+			writeJSON(w, 200, map[string]string{"protocol": gatewayproxy.AccountAccessProtocolV1, "group_upstream_account_scope": gatewayproxy.GroupUpstreamAccountScopeV1})
+		case pluginPath("upstream-accounts/funding-layers"):
+			writeJSON(w, 200, map[string]string{"protocol": gatewayproxy.GroupUpstreamAccountLayersV1})
+		case pluginPath("upstream-accounts/quota"):
+			writeJSON(w, 409, map[string]string{"error": "quota_not_observed"})
+		case "/v1/responses":
+			if r.Method != "GET" || !websocket.IsWebSocketUpgrade(r) {
+				t.Error("unexpected HTTP generation")
+				http.Error(w, "not a websocket", 400)
+				return
+			}
+			id := r.Header.Get("X-Codex-Gateway-WS-Connection")
+			if len(id) != 43 || r.Header.Get("Authorization") != "Bearer internal" || r.Header.Get("X-Codex-Gateway-Request") != "" || r.Header.Get("Cookie") != "" || r.Header.Get("X-Client-Request-Id") == "untrusted" {
+				t.Error("invalid handshake headers")
+			}
+			c, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer c.Close()
+			stub.upgrades.Add(1)
+			var lastToken string
+			var n int
+			for {
+				var msg struct {
+					Type, Model, Input string
+					Generate           *bool
+					Previous           string `json:"previous_response_id"`
+				}
+				if err := c.ReadJSON(&msg); err != nil {
+					return
+				}
+				stub.calls.Add(1)
+				n++
+				if msg.Model != model || msg.Type != "response.create" {
+					t.Error("wrong WS model or type")
+				}
+				if msg.Input == "second" && msg.Previous != "resp_1" {
+					t.Error("continuation lost")
+				}
+				generate := msg.Generate == nil || *msg.Generate
+				claim := gatewayproxy.WebSocketClaim{ConnectionID: id, RequestID: uuid.NewString(), Model: model, Generate: &generate, UserID: f.owner.ID, Affinity: upstreamAffinityScope(s.config.KeyPepper, f.keyID)}
+				var grant gatewayproxy.WebSocketGrant
+				if json.Unmarshal(callback("ws-claim", claim, 200), &grant) != nil || grant.Token == "" || grant.Token == lastToken {
+					t.Error("invalid dispatch")
+					return
+				}
+				lastToken = grant.Token
+				want, denied := account, other
+				if msg.Input == "video" {
+					want, denied = other, account
+				}
+				if stub.routed.Load() {
+					var scope []gatewayproxy.AllocationGroup
+					if json.Unmarshal([]byte(grant.Groups), &scope) != nil || len(scope) != 1 || len(scope[0].AccountIDs) != 1 || scope[0].AccountIDs[0] != want {
+						t.Errorf("unexpected WS account grant: %s", grant.Groups)
+					}
+					if denied != "" {
+						callback("attempt", map[string]any{"request_token": grant.Token, "user_id": f.owner.ID, "account_id": denied}, 403)
+					}
+				}
+				callback("attempt", map[string]any{"request_token": grant.Token, "user_id": f.owner.ID, "account_id": want}, 204)
+				if msg.Input == "eof" {
+					return
+				}
+				rid := fmt.Sprintf("resp_%d", n)
+				response := map[string]any{"id": rid, "model": model, "status": "completed"}
+				if generate && msg.Input != "missing" {
+					response["usage"] = map[string]int{"input_tokens": 100, "output_tokens": 5, "total_tokens": 105}
+				}
+				if err := c.WriteJSON(map[string]any{"type": "response.completed", "response": response}); err != nil {
+					return
+				}
+			}
+		default:
+			t.Errorf("unexpected CPA request %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(cpa.Close)
+	base, _ := url.Parse(cpa.URL)
+	s.upstream = withManagement(gatewayproxy.New(base, "internal"))
+	useLedger(s, s.upstream)
+	return stub
+}
+
 // A real network upgrade through the production middleware, PostgreSQL and
 // both authenticated allocation callbacks. CPA is the only test double.
 func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
@@ -44,116 +169,7 @@ func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var calls, upgrades atomic.Int32
-	var ready, routed atomic.Bool
-	callback := func(path string, body any, want int) []byte {
-		data, _ := json.Marshal(body)
-		r := httptest.NewRequest(http.MethodPost, "/internal/upstream-accounts/"+path, bytes.NewReader(data))
-		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set("Authorization", "Bearer internal")
-		w := httptest.NewRecorder()
-		s.Handler().ServeHTTP(w, r)
-		if w.Code != want {
-			t.Errorf("callback %s: status=%d, want=%d body=%s", path, w.Code, want, w.Body)
-		}
-		return w.Body.Bytes()
-	}
-	cpa := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case pluginPath("upstream-accounts"):
-			if !routed.Load() {
-				t.Error("unrestricted WS performed account discovery")
-			}
-			var accounts []gatewayproxy.UpstreamAccount
-			for _, id := range []string{account, other} {
-				accounts = append(accounts, gatewayproxy.UpstreamAccount{ID: id, DisplayName: "official", MaskedEmail: "o***@example.com", Plan: "unknown", Status: "available", CliproxyStatus: "active", GatewayManualStatus: "enabled", GatewayQuotaStatus: "available", LastSyncedAt: time.Now().UTC()})
-			}
-			writeJSON(w, 200, map[string]any{"accounts": accounts})
-		case pluginPath("upstream-accounts/websocket"):
-			writeJSON(w, 200, map[string]any{"protocol": "responses_websocket_v1", "ready": ready.Load()})
-		case pluginPath("upstream-accounts/capabilities"):
-			writeJSON(w, 200, map[string]string{"protocol": gatewayproxy.AccountAccessProtocolV1, "group_upstream_account_scope": gatewayproxy.GroupUpstreamAccountScopeV1})
-		case pluginPath("upstream-accounts/funding-layers"):
-			writeJSON(w, 200, map[string]string{"protocol": gatewayproxy.GroupUpstreamAccountLayersV1})
-		case pluginPath("upstream-accounts/quota"):
-			writeJSON(w, 409, map[string]string{"error": "quota_not_observed"})
-		case "/v1/responses":
-			if r.Method != "GET" || !websocket.IsWebSocketUpgrade(r) {
-				t.Error("unexpected HTTP generation")
-				http.Error(w, "not a websocket", 400)
-				return
-			}
-			id := r.Header.Get("X-Codex-Gateway-WS-Connection")
-			if len(id) != 43 || r.Header.Get("Authorization") != "Bearer internal" || r.Header.Get("X-Codex-Gateway-Request") != "" || r.Header.Get("Cookie") != "" || r.Header.Get("X-Client-Request-Id") == "untrusted" {
-				t.Error("invalid handshake headers")
-			}
-			c, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			defer c.Close()
-			upgrades.Add(1)
-			var lastToken string
-			var n int
-			for {
-				var msg struct {
-					Type, Model, Input string
-					Generate           *bool
-					Previous           string `json:"previous_response_id"`
-				}
-				if err := c.ReadJSON(&msg); err != nil {
-					return
-				}
-				calls.Add(1)
-				n++
-				if msg.Model != model || msg.Type != "response.create" {
-					t.Error("wrong WS model or type")
-				}
-				if msg.Input == "second" && msg.Previous != "resp_1" {
-					t.Error("continuation lost")
-				}
-				generate := msg.Generate == nil || *msg.Generate
-				claim := gatewayproxy.WebSocketClaim{ConnectionID: id, RequestID: uuid.NewString(), Model: model, Generate: &generate, UserID: f.owner.ID, Affinity: upstreamAffinityScope(s.config.KeyPepper, f.keyID)}
-				var grant gatewayproxy.WebSocketGrant
-				if json.Unmarshal(callback("ws-claim", claim, 200), &grant) != nil || grant.Token == "" || grant.Token == lastToken {
-					t.Error("invalid dispatch")
-					return
-				}
-				lastToken = grant.Token
-				want, denied := account, other
-				if msg.Input == "video" {
-					want, denied = other, account
-				}
-				if routed.Load() {
-					var scope []gatewayproxy.AllocationGroup
-					if json.Unmarshal([]byte(grant.Groups), &scope) != nil || len(scope) != 1 || len(scope[0].AccountIDs) != 1 || scope[0].AccountIDs[0] != want {
-						t.Errorf("unexpected WS account grant: %s", grant.Groups)
-					}
-					callback("attempt", map[string]any{"request_token": grant.Token, "user_id": f.owner.ID, "account_id": denied}, 403)
-				}
-				callback("attempt", map[string]any{"request_token": grant.Token, "user_id": f.owner.ID, "account_id": want}, 204)
-				if msg.Input == "eof" {
-					return
-				}
-				rid := fmt.Sprintf("resp_%d", n)
-				response := map[string]any{"id": rid, "model": model, "status": "completed"}
-				if generate && msg.Input != "missing" {
-					response["usage"] = map[string]int{"input_tokens": 100, "output_tokens": 5, "total_tokens": 105}
-				}
-				if err := c.WriteJSON(map[string]any{"type": "response.completed", "response": response}); err != nil {
-					return
-				}
-			}
-		default:
-			t.Errorf("unexpected CPA request %s", r.URL.Path)
-			http.NotFound(w, r)
-		}
-	}))
-	defer cpa.Close()
-	base, _ := url.Parse(cpa.URL)
-	s.upstream = withManagement(gatewayproxy.New(base, "internal"))
-	useLedger(s, s.upstream)
+	stub := startWSIntegrationCPA(t, f, model, account, other)
 	gateway := httptest.NewServer(s.Handler())
 	defer gateway.Close()
 	addr := "ws" + strings.TrimPrefix(gateway.URL, "http") + "/v1/responses"
@@ -166,7 +182,7 @@ func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
 	} else {
 		_ = resp.Body.Close()
 	}
-	ready.Store(true)
+	stub.ready.Store(true)
 	dial := func() *websocket.Conn {
 		t.Helper()
 		c, _, err := websocket.DefaultDialer.Dial(addr, header)
@@ -202,8 +218,8 @@ func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	send(c, `{"type":"response.create","previous_response_id":"resp_2","input":"revoked"}`, "key_disabled")
-	if calls.Load() != 5 || upgrades.Load() != 4 {
-		t.Fatalf("calls=%d upgrades=%d", calls.Load(), upgrades.Load())
+	if stub.calls.Load() != 5 || stub.upgrades.Load() != 4 {
+		t.Fatalf("calls=%d upgrades=%d", stub.calls.Load(), stub.upgrades.Load())
 	}
 	var total, settled, failed, billed, leases int
 	err := repo.DB().QueryRowContext(ctx, `SELECT count(*),
@@ -232,7 +248,7 @@ func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
 	if err := repo.ReplaceOAuthRule(ctx, other, 1, feature.Rule{Only: []string{"video_read"}, Policy: "strict"}, actor); err != nil {
 		t.Fatal(err)
 	}
-	routed.Store(true)
+	stub.routed.Store(true)
 	c = dial()
 	send(c, `{"type":"response.create","model":"alias","input":"warm","generate":false}`, "resp_1")
 	send(c, `{"type":"response.create","previous_response_id":"resp_1","input":"second"}`, "resp_2")
@@ -258,7 +274,7 @@ func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
 		count(*) FILTER (WHERE state='failed' AND error_code IN ('upstream_resource_conflict','upstream_feature_unavailable')),
 		(SELECT count(*) FROM concurrency_leases)
 		FROM usage_requests`, account, other).Scan(&matched, &protected, &blocked, &leases)
-	if err != nil || matched != 2 || protected != 1 || blocked != 3 || leases != 0 || calls.Load() != 8 {
-		t.Fatalf("routed WS matched=%d protected=%d blocked=%d leases=%d forwarded=%d err=%v", matched, protected, blocked, leases, calls.Load(), err)
+	if err != nil || matched != 2 || protected != 1 || blocked != 3 || leases != 0 || stub.calls.Load() != 8 {
+		t.Fatalf("routed WS matched=%d protected=%d blocked=%d leases=%d forwarded=%d err=%v", matched, protected, blocked, leases, stub.calls.Load(), err)
 	}
 }

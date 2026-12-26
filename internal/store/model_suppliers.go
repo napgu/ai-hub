@@ -25,6 +25,7 @@ type ModelSupplier struct {
 	Ciphertext          []byte       `json:"-"`
 	Models              []string     `json:"models"`
 	Enabled             bool         `json:"enabled"`
+	ResponsesWSEnabled  bool         `json:"responses_ws_enabled"`
 	Revision            int64        `json:"-"`
 	Rule                feature.Rule `json:"-"`
 }
@@ -95,8 +96,48 @@ func (s *Store) CreateModelSupplier(ctx context.Context, value ModelSupplier, no
 	})
 }
 
-// ReplaceModelSupplierRule locks both rows so an ownership transfer cannot
-// race a detached editor. The caller must provide the revision it displayed.
+// Serialize edits with the combination and credential owners. A detached
+// editor must provide the revision it displayed before either row can change.
+func (s *Store) lockSupplierRevision(ctx context.Context, tx *sql.Tx, id string, revision int64) (string, error) {
+	parent, err := s.lockSupplierParent(ctx, tx, id)
+	if err != nil {
+		return "", err
+	}
+	var current int64
+	// #nosec G202 -- accountScopeSQL is fixed SQL. All request values are bound.
+	err = tx.QueryRowContext(ctx, `SELECT m.revision FROM model_suppliers m
+		JOIN upstream_accounts a ON a.id=m.account_id
+		WHERE a.id=$1 AND a.provider=$2 AND a.credential_kind='supplier'
+		  AND a.credential_removed_at IS NULL AND `+accountScopeSQL("a", "$3")+`
+		FOR UPDATE OF m,a`, id, s.upstreamProviderName(), s.upstreamOwnerArg()).Scan(&current)
+	if err != nil {
+		return "", mapDBError("lock supplier revision", err)
+	}
+	if current != revision {
+		return "", ErrConflict
+	}
+	return parent, nil
+}
+
+// UpdateSupplierWebSocket changes the transport capability independently of
+// the feature rule. A combination still has to match a unique member.
+func (s *Store) UpdateSupplierWebSocket(ctx context.Context, id string, revision int64, enabled bool, actor EgressActor) error {
+	if revision <= 0 || actor.UserID == "" || s.upstreamProviderName() != UpstreamProviderCodex {
+		return ErrInvalid
+	}
+	return s.withTx(ctx, nil, func(tx *sql.Tx) error {
+		if _, err := s.lockSupplierRevision(ctx, tx, id, revision); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE model_suppliers SET responses_ws_enabled=$1, revision=revision+1 WHERE account_id=$2`, enabled, id); err != nil {
+			return mapDBError("update supplier WebSocket capability", err)
+		}
+		return auditSupplierChange(ctx, tx, actor, id, "upstream_account.supplier_websocket_updated", map[string]any{
+			"provider": UpstreamProviderCodex, "revision": revision + 1, "responses_ws_enabled": enabled,
+		})
+	})
+}
+
 func (s *Store) ReplaceModelSupplierRule(ctx context.Context, id string, revision int64, rule feature.Rule, actor EgressActor) error {
 	if revision <= 0 || actor.UserID == "" || rule.Validate(s.upstreamProviderName()) != nil {
 		return ErrInvalid
@@ -106,22 +147,9 @@ func (s *Store) ReplaceModelSupplierRule(ctx context.Context, id string, revisio
 		return err
 	}
 	return s.withTx(ctx, nil, func(tx *sql.Tx) error {
-		parent, lockErr := s.lockSupplierParent(ctx, tx, id)
-		if lockErr != nil {
-			return lockErr
-		}
-		var current int64
-		// #nosec G202 -- accountScopeSQL is fixed SQL. All request values are bound.
-		err := tx.QueryRowContext(ctx, `SELECT m.revision FROM model_suppliers m
-			JOIN upstream_accounts a ON a.id=m.account_id
-			WHERE a.id=$1 AND a.provider=$2 AND a.credential_kind='supplier'
-			  AND a.credential_removed_at IS NULL AND `+accountScopeSQL("a", "$3")+`
-			FOR UPDATE OF m,a`, id, s.upstreamProviderName(), s.upstreamOwnerArg()).Scan(&current)
+		parent, err := s.lockSupplierRevision(ctx, tx, id, revision)
 		if err != nil {
-			return mapDBError("lock supplier feature rule", err)
-		}
-		if current != revision {
-			return ErrConflict
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE model_suppliers SET feature_rule=$1::jsonb, revision=revision+1 WHERE account_id=$2`, string(raw), id); err != nil {
 			return mapDBError("update supplier feature rule", err)
@@ -135,19 +163,23 @@ func (s *Store) ReplaceModelSupplierRule(ctx context.Context, id string, revisio
 
 // The audit record intentionally omits custom tool names and the credential.
 func auditSupplierRule(ctx context.Context, tx *sql.Tx, actor EgressActor, provider, id string, revision int64, rule feature.Rule) error {
-	metadata, err := marshalSafeMetadata(map[string]any{
+	return auditSupplierChange(ctx, tx, actor, id, "upstream_account.supplier_rule_updated", map[string]any{
 		"provider": provider, "revision": revision, "match": rule.Match, "policy": rule.Policy,
 		"only_count": len(rule.Only), "exclude_count": len(rule.Exclude),
 		"only_model_count": len(rule.OnlyModels), "exclude_model_count": len(rule.ExcludeModels),
 	})
+}
+
+func auditSupplierChange(ctx context.Context, tx *sql.Tx, actor EgressActor, id, event string, fields map[string]any) error {
+	metadata, err := marshalSafeMetadata(fields)
 	if err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO audit_events
 		(occurred_at, actor_user_id, actor_session_id, event_type, severity, success, source_ip, subject_type, subject_id, request_id, metadata)
-		VALUES(now(),$1::uuid,$2::uuid,'upstream_account.supplier_rule_updated','info',true,$3::inet,'upstream_account',$4,$5,$6::jsonb)`,
-		valueOrNil(actor.UserID), valueOrNil(actor.SessionID), valueOrNil(actor.SourceIP), id, valueOrNil(actor.RequestID), metadata)
-	return mapDBError("audit supplier feature rule", err)
+		VALUES(now(),$1::uuid,$2::uuid,$3,'info',true,$4::inet,'upstream_account',$5,$6,$7::jsonb)`,
+		valueOrNil(actor.UserID), valueOrNil(actor.SessionID), event, valueOrNil(actor.SourceIP), id, valueOrNil(actor.RequestID), metadata)
+	return mapDBError("audit supplier change", err)
 }
 
 func (s *Store) ReplaceModelSupplierKey(ctx context.Context, value ModelSupplier) error {

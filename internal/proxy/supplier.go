@@ -119,7 +119,7 @@ func ForwardSupplier(ctx context.Context, w http.ResponseWriter, outgoing *http.
 			(response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusMethodNotAllowed || response.StatusCode == http.StatusNotImplemented) {
 			return result, &Failure{Status: http.StatusBadGateway, Code: "supplier_endpoint_unsupported", Type: "upstream_error", Message: "供应商不支持上下文压缩接口"}
 		}
-		return result, sanitizeSupplierFailure(response)
+		return result, SanitizeSupplierFailure(response)
 	}
 	if images {
 		return forwardImagesResponse(ctx, w, response, result, path, nil)
@@ -146,7 +146,8 @@ func ForwardSupplier(ctx context.Context, w http.ResponseWriter, outgoing *http.
 	}
 }
 
-func sanitizeSupplierFailure(response *http.Response) *Failure {
+// SanitizeSupplierFailure maps a refused HTTP request or WSS upgrade without exposing provider details.
+func SanitizeSupplierFailure(response *http.Response) *Failure {
 	status := response.StatusCode
 	if status == 429 {
 		return &Failure{Status: status, Code: "supplier_rate_limited", Type: "rate_limit_error", Message: "供应商暂时限流", RetryAfter: parseRetryAfter(response.Header.Get("Retry-After"))}

@@ -13207,9 +13207,15 @@ function syncUpstreamAccountControls() {
     if (combinationEdit) combinationEdit.disabled = credentialBlocked || account.can_manage !== true;
     for (const node of account.members ? card.querySelectorAll(".combination-member") : [card]) {
       const target = account.members?.find((item) => item.id === node.dataset.memberId) || account;
-      for (const selector of [".supplier-rule-open", ".upstream-supplier-rotate", ".upstream-supplier-models-refresh"]) {
+      for (const selector of [".supplier-rule-open", ".supplier-ws-switch", ".upstream-supplier-rotate", ".upstream-supplier-models-refresh"]) {
         const control = node.querySelector(selector);
         if (control) control.disabled = credentialBlocked || target.can_manage !== true;
+      }
+      const websocket = node.querySelector(".supplier-ws-switch");
+      if (websocket) {
+        const saving = upstreamAccountOperation?.id === target.id && upstreamAccountOperation.kind === "websocket";
+        websocket.textContent = saving ? "保存中…" : target.responses_ws_enabled ? "已开启" : "已关闭";
+        websocket.setAttribute("aria-busy", String(saving));
       }
       const refreshModels = node.querySelector(".upstream-supplier-models-refresh");
       if (!refreshModels) continue;
@@ -14938,6 +14944,8 @@ function providerAccountCard(account) {
   }
   if (account.supplier_rule) card.append(supplierRuleCaption(account));
   if (supplier) {
+    const ws = supplierWebSocketControl("member", account);
+    if (ws) card.append(ws);
     appendProviderSupplierActions(account, actions);
   } else {
     const refresh = element("button", {type: "button", className: "secondary", text: "刷新凭据"});
@@ -15303,11 +15311,13 @@ function combinationMembers(scope, account) {
     const actions = owner ? upstreamCredentialBlock(member, true) : element("div", {className: "actions"});
     if (!owner) appendProviderSupplierActions(member, actions);
     const status = providerAccountStatus(member).text;
+    const wsStatus = member.responses_ws_available ? (member.responses_ws_enabled ? " · WS 已开启" : " · WS 已关闭") : "";
     return element("details", {className: "combination-member", dataset: {memberId: member.id}},
       element("summary", {}, upstreamAccountLabel(member),
-        element("small", {text: `${status} · ${formatInteger(member.request_count)} 次请求 · 原价 ${formatUSD(member.equivalent_cost_usd)}`})),
+        element("small", {text: `${status}${wsStatus} · ${formatInteger(member.request_count)} 次请求 · 原价 ${formatUSD(member.equivalent_cost_usd)}`})),
       element("p", {className: "muted", text: (member.supplier_models || []).join("、")}),
-      supplierRuleCaption(member), actions, owner ? upstreamEgressBlock(member) : providerEgressForm(member),
+      supplierRuleCaption(member), supplierWebSocketControl(scope, member), actions,
+      owner ? upstreamEgressBlock(member) : providerEgressForm(member),
       upstreamAccountStats(member, account.provider || upstreamAccountProvider));
   });
   return element("section", {className: "combination-members"},
@@ -15559,6 +15569,46 @@ function supplierRuleCaption(account) {
   return element("small", {className: "supplier-rule-caption", text: `功能路由 · ${supplierRuleSummary(account.supplier_rule)}`});
 }
 
+// The transport belongs to the actual credential. Copying rules, editing a
+// combination or selecting "stream" must never opt a supplier into WSS.
+function supplierWebSocketControl(scopeName, account) {
+  const owner = scopeName === "owner";
+  const provider = owner ? upstreamAccountProvider : account.provider;
+  const revision = account.supplier_revision;
+  if (provider !== "codex" || account.credential_kind !== "supplier" || account.responses_ws_available !== true ||
+      !account.id || !Number.isSafeInteger(revision) || revision < 1 || (!owner && !myProviders?.member_suppliers)) return null;
+  const scope = credentialScope(scopeName);
+  const current = scope.identity();
+  const label = upstreamAccountLabel(account);
+  const enabled = account.responses_ws_enabled === true;
+  const button = element("button", {className: "secondary supplier-ws-switch", type: "button", text: enabled ? "已开启" : "已关闭",
+    attributes: {role: "switch", "aria-label": `${label} 的 Responses WebSocket`, "aria-checked": String(enabled)}});
+  button.disabled = account.can_manage !== true;
+  const save = async (current) => {
+    const body = JSON.stringify({revision, enabled: !enabled});
+    const saved = await api(`${scope.base}/codex/suppliers/${encodeURIComponent(account.id)}/websocket`, {method: "PUT", body}, current);
+    if (saved?.status !== "ok" || saved.account_id !== account.id || saved.revision !== revision + 1 || saved.responses_ws_enabled !== !enabled) {
+      throw new Error("无法确认 WebSocket 设置，请刷新列表后核对。");
+    }
+  };
+  button.addEventListener("click", () => {
+    if (button.disabled || !current() || !scope.holds({provider})) return;
+    const success = `${label} 已${enabled ? "关闭" : "开启"} Responses WebSocket。`;
+    if (owner) return runUpstreamCredentialOperation(account, "websocket", save, success, "WebSocket 设置未保存");
+    return runButton(button, async () => {
+      await sensitiveAction(() => save(current), current);
+      if (!current()) return;
+      try { await scope.reload(); }
+      catch (error) { if (current()) notice(`设置已保存，刷新列表失败。${friendlyError(error)}`, "error"); return; }
+      if (current()) notice(success, "ok");
+    }, "保存中…");
+  });
+  return element("div", {className: "supplier-ws"},
+    element("div", {}, element("strong", {text: "Responses WebSocket"}),
+      element("small", {text: "开启前请确认外部供应商支持原生 WSS。仅适用于网关已开放的 Codex 文本模型和调用方 Key。"})),
+    button);
+}
+
 function supplierRuleButton(scope, account) {
   const button = element("button", {type: "button", className: "secondary supplier-rule-open", text: "功能路由",
     attributes: {"aria-haspopup": "dialog"}});
@@ -15701,6 +15751,18 @@ function supplierRuleColumns(view) {
   return view.simulating ? {features: "实际使用", declared: "仅声明"} : {only: "仅接受", exclude: "排除"};
 }
 
+function websocketFixedFeature(id) {
+  return ["responses", "stream", "responses_compact", "images_edits", "images_generations"].includes(id) || id.startsWith("alpha_");
+}
+
+// Show the same derived request that the simulator will receive. Keep HTTP
+// endpoint choices intact when switching back from the WebSocket preview.
+function supplierRuleChoices(view) {
+  if (!view.simulating) return view.rule;
+  if (!view.request.websocket) return view.request;
+  return {...view.request, features: ["responses", "stream", ...view.request.features.filter((id) => !websocketFixedFeature(id))]};
+}
+
 function setSupplierRuleFeature(view, key, id, checked) {
   const draft = view.simulating ? view.request : view.rule;
   for (const field of Object.keys(supplierRuleColumns(view))) {
@@ -15742,7 +15804,7 @@ function renderSupplierRuleCatalog(view) {
     if (!groups.has(entry.group)) groups.set(entry.group, []);
     groups.get(entry.group).push(entry);
   }
-  const draft = view.simulating ? view.request : view.rule;
+  const draft = supplierRuleChoices(view);
   view.groups = Array.from(groups, ([name, items], index) => {
     const badge = element("small");
     const section = element("details", {className: "supplier-rule-group"},
@@ -15809,8 +15871,15 @@ function filterSupplierRules(view) {
 function syncSupplierRuleChoices(view) {
   setLocalMessage(ruleNode("dialog"));
   ruleNode("results").replaceChildren();
-  const {rule, request} = view;
-  const draft = view.simulating ? request : rule;
+  const {rule} = view;
+  const model = ruleNode("model").value;
+  const canSimulateWS = view.provider === "codex" && !model.startsWith("gpt-image-");
+  if (!canSimulateWS) delete view.request.websocket;
+  ruleNode("ws-option").classList.toggle("hidden", view.provider !== "codex");
+  ruleNode("websocket").disabled = !canSimulateWS;
+  ruleNode("websocket").checked = Boolean(view.request.websocket);
+  ruleNode("ws-note").classList.toggle("hidden", !view.request.websocket);
+  const draft = supplierRuleChoices(view);
   if (!rule.only.length) rule.policy = "mixed";
   ruleNode("policy").disabled = !rule.only.length;
   ruleNode("policy").value = rule.policy;
@@ -15819,12 +15888,13 @@ function syncSupplierRuleChoices(view) {
     strict: "同一账号池中，供应商须在「仅接受」中列出请求命中的全部指定功能。停用后仍限制分流，官方账号不参与。",
     fallback: "同一账号池中，优先选择明确接受全部指定功能的供应商，无法匹配时再尝试获授权的官方账号。停用后仍限制分流。",
   }[rule.policy];
-  ruleNode("summary").textContent = view.simulating ? `已选 ${request.features.length + request.declared.length} 项` : supplierRuleSummary(rule);
+  ruleNode("summary").textContent = view.simulating ? `已选 ${draft.features.length + draft.declared.length} 项` : supplierRuleSummary(rule);
   for (const {rows, badge} of view.groups) {
     let count = 0;
     for (const {id, row, inputs} of rows) {
       let selected = false;
       for (const [key, input] of Object.entries(inputs)) {
+        input.disabled = Boolean(view.simulating && draft.websocket && websocketFixedFeature(id));
         input.checked = draft[key].includes(id);
         if (input.checked) selected = true;
       }
@@ -15882,7 +15952,7 @@ async function applySupplierRules(view) {
   setBusy(ruleNode("apply"), true, simulating ? "模拟中…" : "保存中…");
   try {
     if (simulating) {
-      const preview = {id, rule, model: ruleNode("model").value, ...view.request};
+      const preview = {id, rule, model: ruleNode("model").value, ...supplierRuleChoices(view)};
       if (view.combination) {
         const {account, selected, drafts} = view.combination;
         if (selected.size < 2) throw new Error("请先为组合勾选至少两个成员。");
@@ -15940,7 +16010,12 @@ function bindSupplierRules() {
   });
   ruleNode("query").addEventListener("input", () => filterSupplierRules(supplierRuleView));
   ruleNode("selected").addEventListener("change", () => filterSupplierRules(supplierRuleView));
-  ruleNode("model").addEventListener("change", () => ruleNode("results").replaceChildren());
+  ruleNode("model").addEventListener("change", () => syncSupplierRuleChoices(supplierRuleView));
+  ruleNode("websocket").addEventListener("change", (event) => {
+    if (event.target.checked) supplierRuleView.request.websocket = true;
+    else delete supplierRuleView.request.websocket;
+    syncSupplierRuleChoices(supplierRuleView);
+  });
   ruleNode("model-mode").addEventListener("change", (event) => {
     const view = supplierRuleView;
     const {rule} = view;
@@ -16156,6 +16231,7 @@ function upstreamCredentialBlock(account, member = false) {
   actions.append(remove, cancel);
   return element("div", {className: "upstream-credentials-row"},
     account.supplier_rule ? supplierRuleCaption(account) : null,
+    supplierWebSocketControl("owner", account),
     actions, confirm);
 }
 

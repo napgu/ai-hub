@@ -349,7 +349,11 @@ func (s *Server) saveEgressServer(w http.ResponseWriter, r *http.Request) {
 	}
 	applied, status, _ := s.syncAccountEgress(r.Context())
 	// Editing a node changes the route of every account on it.
-	s.pushPluginEgress(r.Context(), nodeBindings(applied, saved.ID))
+	bindings := nodeBindings(applied, saved.ID)
+	for _, binding := range bindings {
+		s.invalidateSupplierSockets(binding.AccountID)
+	}
+	s.pushPluginEgress(r.Context(), bindings)
 	code := http.StatusOK
 	if create {
 		code = http.StatusCreated
@@ -464,7 +468,9 @@ func (s *Server) setAccountEgress(w http.ResponseWriter, r *http.Request) {
 	if binding.Provider == "" {
 		binding.Provider = attemptProvider(r)
 	}
-	if !supplier {
+	if supplier {
+		s.invalidateSupplierSockets(binding.AccountID)
+	} else {
 		s.pushPluginEgress(r.Context(), []store.EgressBinding{binding})
 	}
 	writeJSON(w, 200, map[string]any{"id": binding.AccountID, "egress_server_id": binding.NodeID, "egress_revision": binding.Revision, "runtime": publicEgressStatus(status), "saved": true})

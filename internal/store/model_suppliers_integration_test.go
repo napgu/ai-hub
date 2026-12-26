@@ -13,6 +13,65 @@ import (
 	"github.com/wsw/codex-gateway/internal/feature"
 )
 
+func TestSupplierWebSocketRevisionPostgres(t *testing.T) {
+	ctx := t.Context()
+	repo := informationIntegrationStore(t, ctx)
+	actor := EgressActor{UserID: usageSummaryUser(t, ctx, repo, "socket-owner").ID}
+	const a, b = "a700000000000001", "a700000000000002"
+	for _, id := range []string{a, b} {
+		value := ModelSupplier{ID: id, BaseURL: "https://supplier.example/v1", Ciphertext: []byte("opaque"), Models: []string{"gpt-test"}}
+		if err := repo.CreateModelSupplier(ctx, value, "", actor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	input := SupplierCombination{Name: "对话", Members: []SupplierMember{
+		{ID: a, Revision: 1, Rule: &feature.Rule{Only: []string{"input_audio"}}},
+		{ID: b, Revision: 1, Rule: &feature.Rule{Exclude: []string{"input_audio"}}},
+	}}
+	combo, err := repo.SaveSupplierCombination(ctx, input, false, false, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(revision int64, enabled bool) ModelSupplier {
+		t.Helper()
+		values, err := repo.RoutableModelSuppliers(ctx, nil)
+		if err != nil || len(values) != 2 || values[0].ID != a || values[0].ResponsesWSEnabled != enabled ||
+			values[0].Revision != revision || values[0].CombinationRevision != revision-1 || values[0].CombinationID != combo.ID ||
+			!slices.Equal(values[0].Rule.Only, []string{"input_audio"}) || values[1].ResponsesWSEnabled || values[1].Revision != 2 {
+			t.Fatalf("unexpected member state: %+v, %v", values, err)
+		}
+		return values[0]
+	}
+	check(2, false)
+	if err := repo.WithUpstreamProvider(UpstreamProviderAnthropic).UpdateSupplierWebSocket(ctx, a, 2, true, actor); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("cross-protocol opt-in: %v", err)
+	}
+	if err := repo.UpdateSupplierWebSocket(ctx, a, 2, true, EgressActor{UserID: uuid.NewString()}); err == nil {
+		t.Fatal("accepted unaudited update")
+	}
+	check(2, false)
+	if err := repo.UpdateSupplierWebSocket(ctx, a, 2, true, actor); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.UpdateSupplierWebSocket(ctx, a, 2, false, actor); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale update: %v", err)
+	}
+	v := check(3, true)
+	v.Ciphertext = []byte("replacement")
+	if err := repo.ReplaceModelSupplierKey(ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	v = check(4, true)
+	if err := repo.ReplaceModelSupplierModels(ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	check(5, true)
+	if err := repo.UpdateSupplierWebSocket(ctx, a, 5, false, actor); err != nil {
+		t.Fatal(err)
+	}
+	check(6, false)
+}
+
 func TestModelSupplierPostgresLifecycle(t *testing.T) {
 	ctx := t.Context()
 	// The corrupt-rule check must not interfere with unrelated readers.

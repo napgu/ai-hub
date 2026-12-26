@@ -81,6 +81,7 @@ type Config struct {
 
 	// The Responses WebSocket allowlists only gate the optional upgrade path.
 	ResponsesWebSockets              bool
+	ResponsesWebSocketSuppliers      bool
 	ResponsesWebSocketModels         []string
 	ResponsesWebSocketKeyIDs         []string
 	ResponsesWebSocketMaxConnections int

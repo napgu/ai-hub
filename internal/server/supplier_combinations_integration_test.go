@@ -78,8 +78,10 @@ func TestCombinationManagementPostgresIntegration(t *testing.T) {
 				CanManage bool  `json:"can_manage"`
 				Revision  int64 `json:"combination_revision"`
 				Members   []struct {
-					ID       string
-					Revision int64 `json:"supplier_revision"`
+					ID          string
+					Revision    int64 `json:"supplier_revision"`
+					WSAvailable bool  `json:"responses_ws_available"`
+					WSEnabled   *bool `json:"responses_ws_enabled"`
 				}
 			}
 		}
@@ -89,6 +91,11 @@ func TestCombinationManagementPostgresIntegration(t *testing.T) {
 		item := result.Accounts[0]
 		if item.ID != id || item.Alias != "日常对话" || !item.CanManage || item.Revision != 1 || len(item.Members) != 2 || item.Members[0].Revision != 2 {
 			t.Fatalf("incomplete management response: %+v", item)
+		}
+		for _, m := range item.Members {
+			if !m.WSAvailable || m.WSEnabled == nil || *m.WSEnabled {
+				t.Fatalf("missing or unsafe WebSocket default for %s", m.ID)
+			}
 		}
 		if tc.owner == "" {
 			if accounts, err := repo.EligibleUpstreamAccounts(ctx, alice.ID, []string{id}); err != nil || len(accounts) != 0 {

@@ -100,6 +100,7 @@ type upstreamAccountUsageDTO struct {
 }
 
 type upstreamAccountDTO struct {
+	supplierWebSocketDTO
 	SupplierRevision    int64                `json:"supplier_revision,omitempty"`
 	CombinationRevision int64                `json:"combination_revision,omitempty"`
 	Members             []upstreamAccountDTO `json:"members,omitempty"`
@@ -346,7 +347,8 @@ func (s *Server) upstreamAccountsJSON(w http.ResponseWriter, r *http.Request) {
 			quotaGuard = upstreamQuotaGuardView(state, present)
 		}
 		dto := upstreamAccountDTO{SupplierRevision: supplier.Revision,
-			CredentialKind: row.CredentialKind, SupplierModels: supplier.Models, SupplierRule: supplierRule,
+			supplierWebSocketDTO: s.supplierWebSocketView(supplier),
+			CredentialKind:       row.CredentialKind, SupplierModels: supplier.Models, SupplierRule: supplierRule,
 			QuotaGuard:       quotaGuard,
 			EgressServerID:   egressBindings[*row.AccountID].NodeID,
 			EgressServerName: egressNames[egressBindings[*row.AccountID].NodeID],
@@ -526,6 +528,7 @@ func (s *Server) setUpstreamAccountStatus(w http.ResponseWriter, r *http.Request
 			s.storeWriteError(w, r, "set supplier status", err)
 			return
 		}
+		s.invalidateSupplierSockets(supplier.ID)
 		resultCode, resultStatus, success = "ok", http.StatusOK, true
 		status, host := "unavailable", "disabled"
 		if enabled {

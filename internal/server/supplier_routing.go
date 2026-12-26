@@ -153,6 +153,9 @@ func (p preparedAPIRequest) acceptsSupplier(value store.ModelSupplier) bool {
 		!value.Rule.AllowsModel(p.model) || !value.Rule.AllowsEndpoint(p.features) {
 		return false
 	}
+	if p.socket != nil && (!value.ResponsesWSEnabled || value.OwnQuota || value.Provider != store.UpstreamProviderCodex) {
+		return false
+	}
 	// Compact requests carry the full conversation and are supported only by
 	// Codex API Key suppliers that explicitly opt in through their feature rule.
 	// A seller-quota loopback is not an external supplier capability.
@@ -396,7 +399,11 @@ func (s *Server) officialCandidates(ctx context.Context, provider string) []stri
 }
 
 func (s *Server) responseSupplierCatalog(ctx context.Context, user string, allowed map[string]struct{}) []string {
-	if !s.config.SuppliersEnabled {
+	return s.supplierCatalog(ctx, user, allowed, false)
+}
+
+func (s *Server) supplierCatalog(ctx context.Context, user string, allowed map[string]struct{}, socket bool) []string {
+	if !s.config.SuppliersEnabled || s.store == nil {
 		return nil
 	}
 	repo := s.store.WithUpstreamProvider(store.UpstreamProviderCodex)
@@ -416,6 +423,9 @@ func (s *Server) responseSupplierCatalog(ctx context.Context, user string, allow
 	usable := make(map[string]bool)
 	for _, value := range values {
 		if value.OAuth || !value.Enabled || value.CombinationID != "" && !value.CombinationEnabled {
+			continue
+		}
+		if socket && (!value.ResponsesWSEnabled || !s.supplierWebSocketAvailable(value) || slices.Contains(value.Rule.Exclude, "stream")) {
 			continue
 		}
 		id := supplierAllocationID(value)
@@ -495,6 +505,96 @@ func (s *Server) supportsMixedRequest(prepared preparedAPIRequest, provider stri
 		(prepared.upstreamPath == "/v1/responses" || prepared.upstreamPath == "/v1/responses/compact")
 }
 
+// Keep every authorized policy in the candidate set until protection has
+// been computed. Transport support is checked only on matching executors.
+func (prepared *preparedAPIRequest) routingCandidates(ctx context.Context, repo *store.Store, options gatewayproxy.ForwardOptions, includeSuppliers bool) (map[string]store.ModelSupplier, []string, error) {
+	// OAuth routing is independent of the API key feature switch. A
+	// translated Responses request can use only the target CPA provider.
+	load := repo.RoutableOAuthRules
+	if includeSuppliers {
+		load = repo.RoutableModelSuppliers
+	}
+	values, err := load(ctx, memberLayerAccounts(options.Groups))
+	if err != nil {
+		return nil, nil, err
+	}
+	suppliers := make(map[string]store.ModelSupplier)
+	var candidates []string
+	for _, value := range values {
+		// Authorization must precede policy evaluation. A disabled supplier
+		// can still reserve a feature, but can never acquire a slot.
+		if value.OwnQuota {
+			if prepared.socket != nil || prepared.upstreamPath == gatewayproxy.AlphaSearchPath || gatewayproxy.IsImagesPath(prepared.upstreamPath) || prepared.upstreamPath == "/v1/responses/compact" {
+				continue
+			}
+		} else if !value.OAuth && (!slices.Contains(value.Models, prepared.model) ||
+			(!value.Enabled && value.CombinationID == "" && value.Rule.Policy != "strict" && value.Rule.Policy != "fallback")) {
+			continue
+		}
+		// A model-denied OAuth rule must remain represented here: otherwise
+		// CPA discovery would add it back as an unrestricted official account.
+		suppliers[value.ID] = value
+		if id := supplierAllocationID(value); !slices.Contains(candidates, id) {
+			candidates = append(candidates, id)
+		}
+	}
+	return suppliers, candidates, nil
+}
+
+// Both HTTP and native WebSocket turns use exactly the same funding order,
+// permissions, feature protection and combination resolution.
+func (s *Server) resolveMixedSelection(ctx context.Context, repo *store.Store, provider string, prepared *preparedAPIRequest, options *gatewayproxy.ForwardOptions, suppliers map[string]store.ModelSupplier, candidates []string) (mixedSelection, *gatewayproxy.Failure) {
+	officialIDs := s.officialCandidates(ctx, provider)
+	for id, value := range suppliers {
+		if value.OAuth {
+			value.Enabled = slices.Contains(officialIDs, id)
+			suppliers[id] = value
+		}
+	}
+	for _, id := range officialIDs {
+		if !slices.Contains(candidates, id) {
+			candidates = append(candidates, id)
+		}
+	}
+	chain := supplierChain(ctx)
+
+	ordinary := 0
+	for _, id := range candidates {
+		if !suppliers[id].OwnQuota {
+			ordinary++
+		}
+	}
+	if len(candidates) == 0 || ordinary > store.MaxUpstreamAllocationCandidates {
+		return mixedSelection{}, mixedUnavailable()
+	}
+	// Eligibility is judged per funding layer, exactly as for CPA's own
+	// accounts: a member's supplier or account only in the layer that pays.
+	groups := options.Groups
+	if len(groups) == 0 {
+		groups = []gatewayproxy.AllocationGroup{{GroupID: gatewayproxy.PersonalLayerID, AccountIDs: []string{}, AllAccounts: true}}
+	}
+	asked := make([]store.UpstreamAllocationGroup, 0, len(groups))
+	for _, group := range groups {
+		var ids []string
+		for _, candidate := range candidates {
+			if group.AllAccounts && !suppliers[candidate].OwnQuota || slices.Contains(group.AccountIDs, candidate) {
+				ids = append(ids, candidate)
+			}
+		}
+		asked = append(asked, store.UpstreamAllocationGroup{GroupID: group.GroupID, AccountIDs: ids})
+	}
+	eligible, err := repo.LayerEligibleAccounts(ctx, options.UserID, asked)
+	if err != nil {
+		return mixedSelection{}, mixedUnavailable()
+	}
+	options.Groups = groups
+	selection, rejected := prepared.mixedSelection(eligible, suppliers, chain)
+	for _, id := range selection.conflicts {
+		s.logCombinationConflict(ctx, id)
+	}
+	return selection, rejected
+}
+
 func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared *preparedAPIRequest, provider string, options gatewayproxy.ForwardOptions, official func(http.ResponseWriter, *http.Request, gatewayproxy.ForwardOptions) (gatewayproxy.Result, *gatewayproxy.Failure)) (gatewayproxy.Result, *gatewayproxy.Failure, bool) {
 	if r.Method != http.MethodPost {
 		return gatewayproxy.Result{}, nil, false
@@ -513,35 +613,9 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared *
 		defer cancel()
 	}
 	repo := s.store.WithUpstreamProvider(provider)
-	// OAuth routing is independent of the API key feature switch. A
-	// translated Responses request can use only the target CPA provider.
-	load := repo.RoutableOAuthRules
-	if includeSuppliers {
-		load = repo.RoutableModelSuppliers
-	}
-	values, err := load(ctx, memberLayerAccounts(options.Groups))
+	suppliers, candidates, err := prepared.routingCandidates(ctx, repo, options, includeSuppliers)
 	if err != nil {
 		return gatewayproxy.Result{}, mixedUnavailable(), true
-	}
-	suppliers := make(map[string]store.ModelSupplier)
-	var candidates []string
-	for _, value := range values {
-		// Authorization must precede policy evaluation. A disabled supplier
-		// can still reserve a feature, but can never acquire a slot.
-		if value.OwnQuota {
-			if search || images || prepared.upstreamPath == "/v1/responses/compact" {
-				continue
-			}
-		} else if !value.OAuth && (!slices.Contains(value.Models, prepared.model) ||
-			(!value.Enabled && value.CombinationID == "" && value.Rule.Policy != "strict" && value.Rule.Policy != "fallback")) {
-			continue
-		}
-		// A model-denied OAuth rule must remain represented here: otherwise
-		// CPA discovery would add it back as an unrestricted official account.
-		suppliers[value.ID] = value
-		if id := supplierAllocationID(value); !slices.Contains(candidates, id) {
-			candidates = append(candidates, id)
-		}
 	}
 	if prepared.body == nil || prepared.body.replay == nil {
 		if len(candidates) > 0 || checkResources {
@@ -565,54 +639,8 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared *
 	// can need it, rather than when the streamed response ends.
 	replay := newMixedReplay(prepared.body)
 	defer replay.finish()
-	officialIDs := s.officialCandidates(ctx, provider)
-	for id, value := range suppliers {
-		if value.OAuth {
-			value.Enabled = slices.Contains(officialIDs, id)
-			suppliers[id] = value
-		}
-	}
-	for _, id := range officialIDs {
-		if !slices.Contains(candidates, id) {
-			candidates = append(candidates, id)
-		}
-	}
-	chain := supplierChain(ctx)
-
-	ordinary := 0
-	for _, id := range candidates {
-		if !suppliers[id].OwnQuota {
-			ordinary++
-		}
-	}
-	if len(candidates) == 0 || ordinary > store.MaxUpstreamAllocationCandidates {
-		return gatewayproxy.Result{}, mixedUnavailable(), true
-	}
-	// Eligibility is judged per funding layer, exactly as for CPA's own
-	// accounts: a member's supplier or account only in the layer that pays.
+	selection, rejected := s.resolveMixedSelection(ctx, repo, provider, prepared, &options, suppliers, candidates)
 	groups := options.Groups
-	if len(groups) == 0 {
-		groups = []gatewayproxy.AllocationGroup{{GroupID: gatewayproxy.PersonalLayerID, AccountIDs: []string{}, AllAccounts: true}}
-	}
-	asked := make([]store.UpstreamAllocationGroup, 0, len(groups))
-	for _, group := range groups {
-		var ids []string
-		for _, candidate := range candidates {
-			if group.AllAccounts && !suppliers[candidate].OwnQuota || slices.Contains(group.AccountIDs, candidate) {
-				ids = append(ids, candidate)
-			}
-		}
-		asked = append(asked, store.UpstreamAllocationGroup{GroupID: group.GroupID, AccountIDs: ids})
-	}
-	eligible, err := repo.LayerEligibleAccounts(ctx, options.UserID, asked)
-	if err != nil {
-		return gatewayproxy.Result{}, mixedUnavailable(), true
-	}
-	options.Groups = groups
-	selection, rejected := prepared.mixedSelection(eligible, suppliers, chain)
-	for _, id := range selection.conflicts {
-		s.logCombinationConflict(ctx, id)
-	}
 	if rejected != nil {
 		return gatewayproxy.Result{}, rejected, true
 	}

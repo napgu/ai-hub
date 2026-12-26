@@ -13,6 +13,94 @@ import (
 	"github.com/wsw/codex-gateway/internal/store"
 )
 
+func TestSupplierWebSocketSettingsPostgresIntegration(t *testing.T) {
+	f := newInvitationHTTPFixture(t)
+	s, ctx := f.s, t.Context()
+	alice, _, cookie := profileHTTPMember(t, f, "ws-alice")
+	_, _, other := profileHTTPMember(t, f, "ws-bob")
+	s.config.SuppliersEnabled = true
+	s.config.EgressControlKey = strings.Repeat("k", 32)
+	if _, err := s.store.DB().ExecContext(ctx, "UPDATE marketplace_settings SET enabled=true, allow_member_suppliers=true"); err != nil {
+		t.Fatal(err)
+	}
+	const admin = "/admin/cpa/api/codex/suppliers"
+	const member = "/admin/me/providers/codex/suppliers"
+	const platformID, aliceID, localID = "a000000000000001", "b000000000000002", "c000000000000003"
+	const remote = "https://supplier.example.com/compatible/v1"
+	for _, tc := range []struct{ id, owner, base string }{
+		{platformID, "", remote}, {aliceID, alice.ID, remote}, {localID, "", "https://gateway.example:443/v1/"},
+	} {
+		value := store.ModelSupplier{ID: tc.id, BaseURL: tc.base, Models: []string{"gpt-test"}, Ciphertext: []byte("opaque")}
+		if err := s.store.WithUpstreamOwner(tc.owner).CreateModelSupplier(ctx, value, "", store.EgressActor{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	optIn := map[string]any{"revision": 1, "enabled": true}
+	platformPath := admin + "/" + platformID + "/websocket"
+	alicePath := member + "/" + aliceID + "/websocket"
+	f.send(t, "PUT", alicePath, optIn, other, 404)
+	f.send(t, "PUT", platformPath, optIn, cookie, 403)
+	f.send(t, "PUT", admin+"/"+aliceID+"/websocket", optIn, f.cookie, 404)
+	f.send(t, "PUT", member+"/"+platformID+"/websocket", optIn, cookie, 404)
+	f.send(t, "PUT", admin+"/"+localID+"/websocket", optIn, f.cookie, 400)
+	f.send(t, "PUT", strings.Replace(platformPath, "codex", "anthropic", 1), optIn, f.cookie, 404)
+	for _, invalid := range []string{
+		`{"revision":1}`, `{"enabled":true}`, `{"enabled":null,"revision":1}`,
+		`{"enabled":false,"enabled":true,"revision":1}`, `{"enabled":true,"revision":1,"url":"https://other.example"}`,
+	} {
+		f.send(t, "PUT", platformPath, json.RawMessage(invalid), f.cookie, 400)
+	}
+	for _, tc := range []struct{ id, path, session, actor string }{
+		{platformID, admin, f.cookie, f.owner.ID}, {aliceID, member, cookie, alice.ID},
+	} {
+		path := tc.path + "/" + tc.id + "/websocket"
+		result := invitationResponse(t, f.send(t, "PUT", path, optIn, tc.session, 200))
+		if result["account_id"] != tc.id || result["revision"] != float64(2) || result["responses_ws_enabled"] != true {
+			t.Fatalf("invalid opt-in reply: %v", result)
+		}
+		watch := s.watchSupplierSocket(tc.id, "")
+		f.send(t, "PUT", path, optIn, tc.session, 409)
+		list := f.send(t, "GET", tc.path+"/rules", nil, tc.session, 200)
+		var data struct{ Suppliers []supplierRuleDTO }
+		if err := json.Unmarshal(list.Body.Bytes(), &data); err != nil || len(data.Suppliers) == 0 ||
+			data.Suppliers[0].ID != tc.id || !data.Suppliers[0].ResponsesWSAvailable || !data.Suppliers[0].ResponsesWSEnabled ||
+			data.Suppliers[0].Revision != 2 || strings.Contains(list.Body.String(), "supplier.example.com") {
+			t.Fatalf("invalid supplier view: %s", list.Body)
+		}
+		if tc.id == platformID && (len(data.Suppliers) != 2 || data.Suppliers[1].ResponsesWSAvailable || data.Suppliers[1].ResponsesWSEnabled) {
+			t.Fatalf("local supplier offered WS: %s", list.Body)
+		}
+		preview := map[string]any{"model": "gpt-test", "websocket": true}
+		w := f.send(t, "POST", tc.path+"/simulate", preview, tc.session, 200)
+		var sim struct{ Results []supplierPreview }
+		if err := json.Unmarshal(w.Body.Bytes(), &sim); err != nil || len(sim.Results) != len(data.Suppliers) ||
+			!sim.Results[0].Eligible || len(sim.Results) == 2 && sim.Results[1].Eligible {
+			t.Fatalf("unexpected WS preview: %s", w.Body)
+		}
+		events, err := s.store.ListAuditEvents(ctx, store.AuditFilter{ActorUserID: tc.actor, EventType: "upstream_account.supplier_websocket_updated"})
+		if err != nil || len(events) != 1 || events[0].SubjectID != tc.id {
+			t.Fatalf("opt-in audit: %+v, %v", events, err)
+		}
+		select {
+		case <-watch.retired:
+			t.Fatal("a rejected update or preview retired the connection")
+		default:
+		}
+		f.send(t, "PUT", path, map[string]any{"revision": 2, "enabled": false}, tc.session, 200)
+		select {
+		case <-watch.retired:
+		default:
+			t.Fatal("disable did not retire the connection")
+		}
+	}
+	if _, err := s.store.DB().ExecContext(ctx, "UPDATE marketplace_settings SET allow_member_suppliers=false"); err != nil {
+		t.Fatal(err)
+	}
+	f.send(t, "PUT", alicePath, optIn, cookie, 403)
+	s.config.SuppliersEnabled = false
+	f.send(t, "PUT", platformPath, optIn, f.cookie, 404)
+}
+
 func TestSupplierRulesHTTPPostgresIntegration(t *testing.T) {
 	f := newInvitationHTTPFixture(t)
 	s, ctx := f.s, t.Context()
