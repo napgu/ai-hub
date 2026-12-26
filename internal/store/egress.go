@@ -318,7 +318,7 @@ func (s *Store) SetEgressBinding(ctx context.Context, accountID, nodeID string, 
 		}
 		// Only the scope's own accounts, and only nodes of the same owner.
 		var inScope bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM upstream_accounts WHERE id=$1 AND `+accountScopeSQL("", "$2")+`)`, accountID, s.upstreamOwnerArg()).Scan(&inScope); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM upstream_accounts WHERE id=$1 AND credential_kind<>'combination' AND `+accountScopeSQL("", "$2")+`)`, accountID, s.upstreamOwnerArg()).Scan(&inScope); err != nil {
 			return mapDBError("find egress account owner", err)
 		}
 		if !inScope {

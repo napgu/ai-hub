@@ -80,8 +80,15 @@ type preparedAPIRequest struct {
 	searchID     string
 	features     feature.Facts
 	routeReason  string
-	body         *countingBody
-	gemini       bool
+	// The admitted revision freezes membership. Preserve both identities on
+	// completion: the actual account for usage and the logical account for
+	// allocation, settlement and display.
+	combinationRevisions map[string]int64
+	oauthRouting         bool
+	combinationID        string
+	combinationName      string
+	body                 *countingBody
+	gemini               bool
 	// anthropic marks the native Messages routes; claude marks every claude-*
 	// request, including OpenAI Responses requests that CPA translates.
 	anthropic   bool
@@ -213,7 +220,8 @@ func (s *Server) processCodex(w http.ResponseWriter, r *http.Request, prepared p
 				return
 			}
 			replay := io.NopCloser(bytes.NewReader(data))
-			prepared.body = &countingBody{reader: replay, closer: replay}
+			prepared.body = &countingBody{reader: replay, closer: replay,
+				replay: func() io.Reader { return bytes.NewReader(data) }, replayBytes: int64(len(data))}
 			r.Body, r.ContentLength = prepared.body, int64(len(data))
 		}
 	}
@@ -444,6 +452,8 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 		internalError(s, w, r, "reserve quota", err)
 		return
 	}
+	prepared.combinationRevisions = admission.CombinationRevisions
+	prepared.oauthRouting = admission.OAuthRouting
 	usageStore := s.store.WithUpstreamProvider(provider)
 	allocationGroups := []gatewayproxy.AllocationGroup{}
 	if policyMethod == http.MethodPost && key.UserID != "" && admission.Billing != nil {
@@ -516,11 +526,14 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 		if prepared.gemini {
 			return upstreams.ForwardGemini(request.Context(), w, request, model, upstreamPath, options)
 		}
-		return s.upstream.ForwardWithOptions(request.Context(), w, request, upstreamPath, options)
+		if prepared.claude {
+			return s.anthropic.ForwardWithOptions(request.Context(), w, request, upstreamPath, options)
+		}
+		return upstreams.ForwardWithOptions(request.Context(), w, request, model, upstreamPath, options)
 	}
 	var mixed bool
 	if prepared.socket != nil {
-		result, failure = prepared.socket.forward(r.Context(), prepared, options)
+		result, failure = prepared.socket.forward(r.Context(), s, &prepared, options)
 	} else {
 		result, failure, mixed = s.forwardMixed(w, r, &prepared, provider, options, official)
 	}
@@ -581,6 +594,7 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 				upstreams = gatewayproxy.NewRouter(s.upstream, nil, s.config.AntigravityModelRoutes)
 			}
 		}
+		s.filterOAuthCatalog(r.Context(), key.UserID, allowedModels, supplierModels)
 		if len(supplierModels) != 0 {
 			result, failure = s.upstream.ForwardModelsWithSuppliers(r.Context(), w, r, allowedModels, options, supplierModels)
 		} else {
@@ -681,7 +695,8 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 		OutputTokens:            result.Usage.OutputTokens, ReasoningTokens: result.Usage.ReasoningTokens,
 		RequestBytes: actualRequestBytes, ResponseBytes: result.BytesOut, UpstreamRequestID: result.UpstreamRequestID,
 		UpstreamAccountID: result.UpstreamAccountID,
-		RouteFeatures:     prepared.features.SafeIDs(), RouteReason: prepared.routeReason,
+		CombinationID:     prepared.combinationID, CombinationName: prepared.combinationName,
+		RouteFeatures: prepared.features.SafeIDs(), RouteReason: prepared.routeReason,
 		ActualModel:       recordedUpstreamModel(result.Model),
 		ActualServiceTier: recordedUpstreamServiceTier(result.ServiceTier),
 	}

@@ -451,6 +451,94 @@ test("a late feature catalog cannot restore a previous identity's supplier data"
   assert.equal(ui.node("supplier-rule-apply").classList.contains("hidden"), true);
 });
 
+for (const role of ["member", "owner"]) test(role + " can restrict OAuth models with API Key suppliers switched off", async () => {
+  const ui = supplierRulesUI(role);
+  const id = listing.accounts[0].id;
+  const prefix = (role === "member" ? "/admin/me/providers" : "/admin/cpa/api") + "/codex/oauth-accounts";
+  ui.responses.push({catalog: featureCatalog, models: ["gpt-current"], suppliers: [
+    {id, revision: 2, rule: {only_models: ["gpt-legacy"]}},
+  ]});
+  await ui.run(`openSupplierRules("${role}", "codex", "${id}", {oauth: true})`);
+  assert.equal(ui.calls[0].path, prefix + "/rules");
+  const mode = ui.node("supplier-rule-model-mode");
+  assert.equal(mode.value, "only_models");
+  // A disappearing model may not silently turn a saved allow list into all models.
+  assert.equal(ui.node("supplier-rule-model-list").modelPicker.values().join(), "gpt-legacy");
+  mode.listeners.change({target: {value: "exclude_models"}});
+  ui.responses.push({status: "ok", account_id: id, revision: 3});
+  await ui.button("apply");
+  assert.deepEqual(ui.calls.at(-1), {path: `${prefix}/${id}/rule`, method: "PUT", body: {revision: 2,
+    rule: {only: [], exclude: [], match: "declared", policy: "mixed", exclude_models: ["gpt-legacy"]}}});
+});
+
+function combinationFixture(role) {
+  const ui = dashboard(role);
+  const node = name => ui.node("combination-" + name);
+  const dialog = node("dialog");
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = () => { dialog.open = false; };
+  const base = {...listing.accounts[0], credential_kind: "supplier", supplier_revision: 6, supplier_rule: {}, supplier_models: ["gpt-test"]};
+  const suppliers = [base, {...base, id: "b000000000000002", alias: "备用"}];
+  const entries = [...suppliers, {...base, id: "c000000000000003", status: "unavailable"},
+    {...base, id: "d000000000000004", credential_kind: "oauth"}];
+  if (role === "member") entries.push({...base, id: "e000000000000005", provider: "anthropic"});
+  ui.node("provider-add-provider").value = "codex";
+  ui.context.entries = entries;
+  ui.run('upstreamAccountProvider = "codex"; upstreamAccounts = entries; myProviders = {member_suppliers:true, accounts:entries}; bindCombinations();');
+  ui.run(`openCombination("${role}")`);
+  const options = node("candidates").children;
+  assert.equal(options.length, 2);
+  node("name").value = "分流组合";
+  const choose = (index) => {
+    const input = options[index].querySelector("input");
+    input.checked = !input.checked;
+    input.listeners.change();
+  };
+  return {...ui, node, choose, suppliers};
+}
+
+for (const role of ["owner", "member"]) test(role + " previews one revisioned combination and invalidates it after logout", async () => {
+  const ui = combinationFixture(role);
+  const preview = ui.node("preview").listeners.click;
+  ui.choose(0);
+  await preview();
+  assert.equal(ui.calls.length, 0);
+  ui.choose(1);
+  ui.run('combinationView.drafts.set(entries[0].id, {exclude: ["input_audio"]}); combinationView.drafts.set(entries[1].id, {only: ["input_audio"]})');
+  ui.responses.push({valid: true});
+  await preview();
+  const prefix = role === "owner" ? "/admin/cpa/api" : "/admin/me/providers";
+  assert.deepEqual(ui.calls.at(-1), {path: prefix + "/codex/supplier-combinations/preview", method: "POST", body: {
+    name: "分流组合", access_mode: role === "owner" ? "exclusive" : "shared",
+    members: [{id: ui.suppliers[0].id, revision: 6, rule: {exclude: ["input_audio"]}}, {id: ui.suppliers[1].id, revision: 6, rule: {only: ["input_audio"]}}],
+  }});
+  assert.deepEqual(ui.suppliers[0].supplier_rule, {});
+  ui.run("identityGeneration++");
+  await ui.node("save").listeners.click();
+  assert.equal(ui.calls.length, 1);
+});
+
+test("tenant combinations expose member usage but only one set of allocation controls", async () => {
+  const ui = dashboard();
+  const members = [20, 80].map((request_count, index) => ({...listing.accounts[0], credential_kind: "supplier",
+    id: `b00000000000000${index}`, request_count, supplier_rule: {}, supplier_revision: 1}));
+  const account = {...listing.accounts[0], credential_kind: "combination", alias: "分流组合", display_name: "分流组合", members};
+  ui.responses.push({...listing, member_suppliers: true, account_count: 2, accounts: [account]});
+  await ui.run("loadMyProviders()");
+  const card = ui.node("providers-list").querySelector(".provider-card");
+  assert.equal(card.querySelector("h3").textContent, "分流组合");
+  assert.equal(card.querySelectorAll(".combination-member").length, 2);
+  assert.match(card.textContent, /20 次请求/);
+  assert.match(card.textContent, /80 次请求/);
+  assert.doesNotMatch(card.textContent, /100 次请求/);
+  assert.equal(card.querySelectorAll("input").filter(node => node.attributes.name === "concurrent_limit").length, 1);
+  const weight = card.querySelectorAll("input").find(node => node.attributes.name === "allocation_weight");
+  weight.value = "0";
+  ui.responses.push({status: "ok"}, {...listing, accounts: [account]});
+  await weight.parent.parent.listeners.submit({preventDefault() {}});
+  assert.deepEqual(ui.calls[1], {path: `/admin/me/providers/codex/accounts/${account.id}/allocation-weight`, method: "PUT", body: {weight: 0}});
+});
+
 test("usage details show recorded feature identifiers and explain strict routing misses", () => {
   const ui = dashboard();
   assert.equal(ui.run("usageRouteDetails({})"), null);

@@ -195,6 +195,8 @@ Current migrations:
 - `internal/store/migrations/0077_app_authorizations.sql` adds a unique per-user application ID for authorized API keys. The new `one_time_codes` table stores purpose-bound digests and resource references. Removing an app key also removes its codes.
 - `internal/store/migrations/0078_images.sql` adds `images.generations` and `images.edits` to usage details and rollups. The two endpoints share an audited price setting, initially USD 0.05 per successful request. Each reservation and ledger entry snapshots that price independently of Alpha Search.
 - `internal/store/migrations/0079_subscription_covers.sql` adds a cover level to billing plans. All existing plans remain in the ordinary catalog at level 0. Platform plans with levels 1 through 6 appear as official subscriptions, ordered by level and then display order. Member plans always use 0. This does not change pricing, discounts, or previously purchased rights.
+- `internal/store/migrations/0080_supplier_combinations.sql` adds OAuth routing rules and combination attribution. Physical accounts retain their usage.
+- `internal/store/migrations/0081_supplier_combination_access.sql` adds logical accounts, enforces member access restrictions and indexes allocation costs.
 
 Run migrations through `store.Migrate`; do not execute copied, out-of-band SQL.
 The runner verifies the SHA-256 checksum of every migration that has already

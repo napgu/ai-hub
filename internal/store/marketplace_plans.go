@@ -338,7 +338,7 @@ func (s *Store) planProviderSummaries(ctx context.Context, planIDs []string) (ma
 		LEFT JOIN billing_channels c ON c.id = p.channel_id
 		LEFT JOIN billing_plan_provider_scopes sc ON sc.plan_id = p.id
 		JOIN upstream_accounts a ON a.owner_user_id IS NOT DISTINCT FROM p.seller_user_id
-			AND NOT a.admin_suspended AND a.credential_removed_at IS NULL
+			AND a.combination_id IS NULL AND NOT a.admin_suspended AND a.credential_removed_at IS NULL
 		WHERE p.id = ANY($1::uuid[])
 		  AND (p.channel_id IS NULL OR CASE a.provider
 			WHEN 'codex' THEN c.gpt_enabled WHEN 'antigravity' THEN c.gemini_enabled
@@ -432,11 +432,12 @@ func (s *Store) MarketPlans(ctx context.Context, viewerUserID string) ([]MarketP
 // Missing supplier metadata and an empty pool cannot qualify for a waiver.
 func planSupplierTypesTx(ctx context.Context, tx *sql.Tx, planID string, localBases []string) (thirdParty, localOnly bool, err error) {
 	err = tx.QueryRowContext(ctx, `SELECT COALESCE(bool_or(a.credential_kind <> 'oauth' AND NOT a.admin_suspended), false),
-		COALESCE(bool_and(a.credential_kind='plan_quota' OR (a.credential_kind = 'supplier' AND COALESCE(m.base_url = ANY($2::text[]), false))), false)
+		COALESCE(bool_and(a.credential_kind='plan_quota' OR (a.credential_kind IN ('supplier','combination') AND COALESCE(m.base_url = ANY($2::text[]), false))), false)
 		FROM billing_plans p
 		LEFT JOIN billing_plan_provider_scopes sc ON sc.plan_id = p.id
-		JOIN upstream_accounts a ON a.owner_user_id = p.seller_user_id AND a.credential_removed_at IS NULL
-		LEFT JOIN model_suppliers m ON m.account_id = a.id
+		JOIN upstream_accounts a ON a.owner_user_id = p.seller_user_id AND a.combination_id IS NULL AND a.credential_removed_at IS NULL
+		LEFT JOIN upstream_accounts child ON child.combination_id=a.id
+        LEFT JOIN model_suppliers m ON m.account_id=COALESCE(child.id,a.id)
 		WHERE p.id = $1 AND `+planScopeAccountSQL, planID, localBases).Scan(&thirdParty, &localOnly)
 	return thirdParty, localOnly, mapDBError("check plan supplier types", err)
 }
@@ -961,7 +962,8 @@ type SellerPlanUsage struct {
 }
 
 // SellerPlanUsage aggregates usage charged to subscriptions bought from one of
-// the seller's plans, by account.
+// the seller's plans, by account. Keep the ledger ID after an account changes
+// hands, but only show live account metadata while the seller still owns it.
 func (s *Store) SellerPlanUsage(ctx context.Context, sellerUserID, planID string) (SellerPlanUsage, error) {
 	plan, err := s.SellerPlan(ctx, sellerUserID, planID)
 	if err != nil {
@@ -980,7 +982,8 @@ func (s *Store) SellerPlanUsage(ctx context.Context, sellerUserID, planID string
 			sum(c.amount)::numeric(30,12)::text
 		FROM charged c JOIN billing_ledger_entries l ON l.request_id = c.request_id AND l.entry_type = 'usage_charge'
 		LEFT JOIN upstream_accounts u ON u.id = l.upstream_account_id
-		GROUP BY 1, 2, 3 ORDER BY 7 DESC, 1`, planID)
+			AND u.owner_user_id = $2 AND u.credential_removed_at IS NULL
+		GROUP BY 1, 2, 3 ORDER BY 7 DESC, 1`, planID, sellerUserID)
 	if err != nil {
 		return usage, mapDBError("aggregate seller plan usage", err)
 	}

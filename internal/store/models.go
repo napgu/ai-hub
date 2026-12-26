@@ -350,6 +350,7 @@ type GlobalPricingBreakdownRow struct {
 // compatibility sidecar. MaskedEmail is empty for a trace-created placeholder
 // that has not yet appeared in a metadata synchronization snapshot.
 type UpstreamAccount struct {
+	CredentialKind   string `json:"-"`
 	ID               string
 	DisplayName      string
 	Alias            string
@@ -380,6 +381,8 @@ type UpstreamAccountSnapshot struct {
 // AccountID is nil for the synthetic unattributed row. EquivalentCostUSD
 // sums original ledger prices before model and channel multipliers.
 type UpstreamAccountSummary struct {
+	CombinationID      string
+	RoutingRevision    int64
 	AccountID          *string
 	CredentialKind     string
 	DisplayName        string

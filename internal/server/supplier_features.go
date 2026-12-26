@@ -3,7 +3,6 @@ package server
 import (
 	"net/http"
 	"slices"
-	"strings"
 
 	"github.com/wsw/codex-gateway/internal/config"
 	"github.com/wsw/codex-gateway/internal/feature"
@@ -21,40 +20,68 @@ type featurePolicy struct {
 }
 
 func (p *featurePolicy) include(rule feature.Rule, facts feature.Facts) {
-	if rule.Policy != "strict" && rule.Policy != "fallback" {
-		return
+	if rule.Policy == "strict" || rule.Policy == "fallback" {
+		p.reserve(rule.Policy, rule.Hits(facts))
 	}
-	for _, id := range rule.Hits(facts) {
+}
+
+func (p *featurePolicy) includeOAuth(rule feature.Rule, facts feature.Facts) {
+	if rule.Policy == "strict" || rule.Policy == "fallback" {
+		p.reserve(rule.Policy, rule.OAuthHits(facts))
+	}
+}
+
+func (p *featurePolicy) reserve(policy string, hits []string) {
+	for _, id := range hits {
 		if p.required == nil {
 			p.required = make(map[string]bool)
 		}
 		p.required[id] = true
-		p.strict = p.strict || rule.Policy == "strict"
+		p.strict = p.strict || policy == "strict"
 	}
 }
 
 // decision returns the audit reason, or "" when the supplier cannot serve
 // this request. The simulator and live scheduler use the same decision.
 func (p featurePolicy) decision(rule feature.Rule, facts feature.Facts) string {
-	if !rule.Allows(facts) {
+	if !rule.AllowsEndpoint(facts) {
 		return ""
 	}
 	if len(p.required) > 0 {
-		hits := rule.Hits(facts)
-		for id := range p.required {
-			if !slices.Contains(hits, id) {
-				return ""
-			}
-		}
-		if p.strict {
-			return "strict"
-		}
-		return "preferred"
+		return p.protected(rule.Hits(facts))
 	}
 	if len(rule.Only) > 0 {
 		return "matched"
 	}
 	return "supplier"
+}
+
+func (p featurePolicy) protected(hits []string) string {
+	for id := range p.required {
+		if !slices.Contains(hits, id) {
+			return ""
+		}
+	}
+	if p.strict {
+		return "strict"
+	}
+	return "preferred"
+}
+
+// An official account may explicitly protect or cover a route. Otherwise
+// it can only serve in the official pool, and never against its own rule.
+func (p featurePolicy) oauth(rule feature.Rule, facts feature.Facts) string {
+	if !rule.AllowsOAuth(facts) {
+		return ""
+	}
+	if len(p.required) > 0 {
+		if reason := p.protected(rule.OAuthHits(facts)); reason != "" {
+			return reason
+		}
+	} else if len(rule.Only) > 0 {
+		return "matched"
+	}
+	return p.official()
 }
 
 func (p featurePolicy) official() string {
@@ -74,34 +101,35 @@ func featureUnavailable() *gatewayproxy.Failure {
 // A supplier reserved exclusively for standalone endpoints must not
 // advertise ordinary Responses models.
 func offersResponses(rule feature.Rule) bool {
-	if slices.Contains(rule.Exclude, "responses") {
-		return false
-	}
-	for _, id := range rule.Only {
-		if id != "responses_compact" && id != "images_generations" && id != "images_edits" && !strings.HasPrefix(id, "alpha_") {
-			return true
-		}
-	}
-	return len(rule.Only) == 0
+	return rule.OffersGeneration(store.UpstreamProviderCodex)
 }
 
 func offersImages(rule feature.Rule) bool {
-	return rule.Allows(feature.ImagesFacts("images.generations", false)) ||
-		rule.Allows(feature.ImagesFacts("images.edits", false))
+	return rule.AllowsEndpoint(feature.ImagesFacts("images.generations", false)) ||
+		rule.AllowsEndpoint(feature.ImagesFacts("images.edits", false))
+}
+
+type supplierDraft struct {
+	ID   string        `json:"id"`
+	Rule *feature.Rule `json:"rule"`
 }
 
 type simulateSupplierInput struct {
-	Model    string        `json:"model"`
-	Features []string      `json:"features"`
-	Declared []string      `json:"declared"`
-	ID       string        `json:"id"`
-	Rule     *feature.Rule `json:"rule"`
+	CombinationID string          `json:"combination_id"`
+	MemberIDs     []string        `json:"member_ids"`
+	Rules         []supplierDraft `json:"rules"`
+	Model         string          `json:"model"`
+	Features      []string        `json:"features"`
+	Declared      []string        `json:"declared"`
+	ID            string          `json:"id"`
+	Rule          *feature.Rule   `json:"rule"`
 }
 
 type supplierPreview struct {
-	ID       string `json:"id"`
-	Eligible bool   `json:"eligible"`
-	Reason   string `json:"reason"`
+	MatchedID string `json:"matched_id,omitempty"`
+	ID        string `json:"id"`
+	Eligible  bool   `json:"eligible"`
+	Reason    string `json:"reason"`
 }
 
 func (in simulateSupplierInput) facts(provider string) (feature.Facts, bool) {
@@ -137,14 +165,14 @@ func (in simulateSupplierInput) facts(provider string) (feature.Facts, bool) {
 
 // Preview is limited to one owner's configured accounts. It deliberately
 // consults neither the upstream nor live funding, capacity or usage data.
-func (s *Server) simulateSupplierRules(w http.ResponseWriter, r *http.Request) {
+func (h ruleHandler) simulate(w http.ResponseWriter, r *http.Request) {
 	provider := r.PathValue("provider")
-	if !s.config.SuppliersEnabled || s.store == nil || !cpaProvider(provider) {
+	if !h.available(r) {
 		http.NotFound(w, r)
 		return
 	}
 	var in simulateSupplierInput
-	if !cpaJSON(w, r, &in, 96<<10, "model", "features", "declared", "id", "rule") {
+	if !cpaJSON(w, r, &in, 1<<20, "model", "features", "declared", "id", "rule", "rules", "combination_id", "member_ids") {
 		return
 	}
 	f, ok := in.facts(provider)
@@ -153,68 +181,191 @@ func (s *Server) simulateSupplierRules(w http.ResponseWriter, r *http.Request) {
 		invalidSupplierRule(w, r)
 		return
 	}
-	values, err := s.store.WithUpstreamProvider(provider).WithUpstreamOwner(requestTenant(r)).ModelSuppliers(r.Context())
+	values, err := h.accounts(r)
 	if err != nil {
-		internalError(s, w, r, "preview supplier rules", err)
+		internalError(h.Server, w, r, "preview upstream routing rules", err)
 		return
 	}
-	found := in.ID == ""
-	for i := range values {
-		if values[i].ID == in.ID {
-			found = true
-			if in.Rule != nil {
-				values[i].Rule = *in.Rule
-			}
+	values, err = in.drafts(provider, h.oauth, values)
+	switch err {
+	case store.ErrNotFound:
+		httpx.WriteError(w, r, 404, "invalid_request_error", "supplier_not_found", "找不到上游账号或组合")
+		return
+	case nil:
+	default:
+		invalidSupplierRule(w, r)
+		return
+	}
+	// Drafts can only address accounts of the selected credential type.
+	// Include the other pool only when this operator can manage it too.
+	other := ruleHandler{h.Server, !h.oauth}
+	if other.available(r) {
+		accounts, err := other.accounts(r)
+		if err != nil {
+			internalError(h.Server, w, r, "preview upstream routing rules", err)
+			return
 		}
-	}
-	if !found {
-		httpx.WriteError(w, r, 404, "invalid_request_error", "supplier_not_found", "找不到供应商")
-		return
-	}
-	if in.ID == "" && in.Rule != nil {
-		values = append(values, store.ModelSupplier{Models: []string{in.Model}, Enabled: true, Rule: *in.Rule})
+		values = append(values, accounts...)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"results": previewSuppliers(in.Model, f, values)})
 }
 
+// This marker is internal and cannot collide with a persisted account ID.
+// The blank result ID denotes a new, unsaved supplier or combination.
+const previewCombinationID = "draft-combination"
+
+func (in simulateSupplierInput) drafts(provider string, oauth bool, values []store.ModelSupplier) ([]store.ModelSupplier, error) {
+	if oauth && (len(in.MemberIDs) > 0 || in.CombinationID != "" || in.ID == "" && in.Rule != nil) {
+		return nil, store.ErrInvalid
+	}
+	byID := make(map[string]*store.ModelSupplier, len(values))
+	for i := range values {
+		byID[values[i].ID] = &values[i]
+	}
+	seen := make(map[string]bool)
+	for _, draft := range in.Rules {
+		if !validUpstreamAccountID(draft.ID) || seen[draft.ID] || draft.Rule == nil || draft.Rule.Validate(provider) != nil {
+			return nil, store.ErrInvalid
+		}
+		if byID[draft.ID] == nil {
+			return nil, store.ErrNotFound
+		}
+		seen[draft.ID] = true
+		byID[draft.ID].Rule = *draft.Rule
+	}
+	if in.ID != "" {
+		if byID[in.ID] == nil {
+			return nil, store.ErrNotFound
+		}
+		if in.Rule != nil {
+			byID[in.ID].Rule = *in.Rule
+		}
+	}
+	if len(in.MemberIDs) > 0 {
+		if len(in.MemberIDs) < 2 || in.ID == "" && in.Rule != nil {
+			return nil, store.ErrInvalid
+		}
+		id, enabled := in.CombinationID, true
+		if id == "" {
+			id = previewCombinationID
+		} else {
+			found := false
+			for i := range values {
+				if values[i].CombinationID == id {
+					enabled, found = values[i].CombinationEnabled, true
+					// Removed members leave the combination disabled.
+					values[i].CombinationID = ""
+					if !slices.Contains(in.MemberIDs, values[i].ID) {
+						values[i].Enabled = false
+					}
+				}
+			}
+			if !found {
+				return nil, store.ErrNotFound
+			}
+		}
+		for _, member := range in.MemberIDs {
+			v := byID[member]
+			if v == nil {
+				return nil, store.ErrNotFound
+			}
+			if v.CombinationID != "" {
+				return nil, store.ErrInvalid
+			}
+			v.CombinationID, v.CombinationEnabled = id, enabled
+		}
+	} else if in.CombinationID != "" {
+		return nil, store.ErrInvalid
+	}
+	if in.ID == "" && in.Rule != nil {
+		values = append(values, store.ModelSupplier{Models: []string{in.Model}, Enabled: true, Rule: *in.Rule})
+	}
+	return values, nil
+}
+
 func previewSuppliers(model string, f feature.Facts, values []store.ModelSupplier) []supplierPreview {
 	var policy featurePolicy
+	var order []string
+	accounts := make(supplierMembers)
 	for _, v := range values {
-		if slices.Contains(v.Models, model) {
+		id := supplierAllocationID(v)
+		if len(accounts[id]) == 0 {
+			order = append(order, id)
+		}
+		accounts[id] = append(accounts[id], v)
+		if !v.Rule.AllowsModel(model) || !slices.Contains(v.Models, model) {
+			continue
+		}
+		if v.OAuth {
+			policy.includeOAuth(v.Rule, f)
+		} else {
 			policy.include(v.Rule, f)
 		}
 	}
-	results := make([]supplierPreview, 0, len(values))
-	for _, v := range values {
-		entry := supplierPreview{ID: v.ID}
-		switch {
-		case !v.Enabled:
-			entry.Reason = "供应商已停用"
-		case !slices.Contains(v.Models, model):
-			entry.Reason = "模型不在供应商范围内"
-		case v.Rule.Excludes(f):
-			entry.Reason = "命中排除功能"
-		case f.ImagesEndpoint() != "" && !slices.Contains(v.Rule.Only, f.ImagesEndpoint()):
-			entry.Reason = "未在仅接受中选择该 Images 接口"
-		case !v.Rule.Allows(f):
-			entry.Reason = "未命中仅接受的功能"
-		default:
-			reason := policy.decision(v.Rule, f)
-			entry.Eligible = reason != ""
-			switch reason {
-			case "strict":
-				entry.Reason = "符合严格分流规则"
-			case "preferred":
-				entry.Reason = "优先使用，官方账号可兜底"
-			case "matched":
-				entry.Reason = "命中仅接受的功能"
-			case "supplier":
-				entry.Reason = "符合规则，可参与常规调度"
-			default:
-				entry.Reason = "未明确接受全部指定功能"
+	results := make([]supplierPreview, 0, len(order))
+	p := preparedAPIRequest{model: model, features: f}
+	for _, id := range order {
+		members := accounts[id]
+		v := members[0]
+		entry := supplierPreview{ID: id}
+		if v.CombinationID != "" {
+			if id == previewCombinationID {
+				entry.ID = ""
 			}
+			match, _, conflict := p.matchSupplier(members)
+			switch {
+			case conflict:
+				entry.Reason = "组合中有多个成员匹配，请调整规则"
+			case !v.CombinationEnabled:
+				entry.Reason = "组合已停用"
+			case match.ID == "":
+				entry.Reason = "组合中没有同时支持该模型和请求功能的成员"
+			default:
+				entry.MatchedID = match.ID
+				v = match
+			}
+		}
+		if entry.Reason == "" {
+			entry.Eligible, entry.Reason = policy.preview(v, model, f)
 		}
 		results = append(results, entry)
 	}
 	return results
+}
+
+func (p featurePolicy) preview(v store.ModelSupplier, model string, f feature.Facts) (bool, string) {
+	switch {
+	case !v.Enabled:
+		return false, "账号已停用"
+	case !slices.Contains(v.Models, model):
+		return false, "模型不在账号范围内"
+	case !v.Rule.AllowsModel(model):
+		return false, "模型不符合路由规则"
+	case v.Rule.Excludes(f):
+		return false, "命中排除功能"
+	case !v.OAuth && f.ImagesEndpoint() != "" && !slices.Contains(v.Rule.Only, f.ImagesEndpoint()):
+		return false, "未在仅接受中选择该 Images 接口"
+	case !v.OAuth && f.Present["responses_compact"] && !slices.Contains(v.Rule.Only, "responses_compact"):
+		return false, "未在仅接受中选择上下文压缩"
+	case !v.Rule.AllowsOAuth(f):
+		return false, "未命中仅接受的功能"
+	}
+	reason := p.decision(v.Rule, f)
+	if v.OAuth {
+		reason = p.oauth(v.Rule, f)
+	}
+	switch reason {
+	case "strict":
+		return true, "符合严格分流规则"
+	case "preferred":
+		return true, "优先使用，官方账号可兜底"
+	case "fallback":
+		return true, "仅在优先账号不可用时兜底"
+	case "matched":
+		return true, "命中仅接受的功能"
+	case "supplier", "official":
+		return true, "符合规则，可参与常规调度"
+	default:
+		return false, "未明确接受全部指定功能"
+	}
 }

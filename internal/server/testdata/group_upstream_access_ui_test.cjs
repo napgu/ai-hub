@@ -124,6 +124,26 @@ test("one aggregate read renders collapsible provider rows with the shared picke
   assert.equal(ui.form().querySelector("select").disabled, false);
 });
 
+test("group permissions name and select the combination once without expanding members", async () => {
+  const ui = dashboard();
+  const data = snapshot();
+  data.providers[0].accounts = [{id: "c1", credential_kind: "combination", alias: "日常组合", display_name: "日常组合",
+    status: "available", members: [{id: "a1", alias: "仅用于维护的账号"}]}];
+  ui.context.api = async (url, options) => {
+    ui.calls.push({url, options});
+    return options ? ui.respond(url, options) : data;
+  };
+  await ui.select();
+  ui.edit("mode", "selected");
+  const choices = ui.form().querySelectorAll(".upstream-scope-choice");
+  assert.equal(choices.length, 1);
+  assert.equal(choices[0].textContent, "日常组合可用");
+  ui.check("c1", true);
+  ui.edit("reason", "授权组合");
+  await ui.submit();
+  assert.deepEqual(JSON.parse(ui.writes()[0].options.body).account_ids, ["c1"]);
+});
+
 test("collapsed summary follows the draft and open rows survive a refresh", async () => {
   const ui = dashboard(); await ui.select();
   ui.edit("mode", "selected"); ui.check("c2", true); ui.edit("reason", "keep");

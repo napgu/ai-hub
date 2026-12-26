@@ -163,11 +163,16 @@ func (s *Store) GroupUsageBreakdown(ctx context.Context, groupID, periodID strin
 
 // groupUsageAccounts fills result.Accounts for the accounts in the group's
 // selected pools plus any account the group paid for in the period.
+// Expand the current pool to physical accounts. Historical charges stay with
+// the executing member even if the group no longer selects it.
 func (s *Store) groupUsageAccounts(ctx context.Context, result *GroupUsageBreakdown, members map[string]bool) error {
 	rows, err := s.db.QueryContext(ctx, `WITH pool AS (
-			SELECT ga.upstream_account_id id FROM group_upstream_account_policies gp
+			SELECT a.id FROM group_upstream_account_policies gp
 			JOIN group_upstream_accounts ga ON ga.group_id=gp.group_id AND ga.provider=gp.provider
-			WHERE gp.group_id=$1 AND gp.strategy='selected'),
+			JOIN upstream_accounts a ON a.provider=ga.provider AND
+				(a.combination_id=ga.upstream_account_id OR (a.combination_id IS NULL AND a.id=ga.upstream_account_id))
+			WHERE gp.group_id=$1 AND gp.strategy='selected'
+				AND a.owner_user_id IS NULL AND a.credential_kind<>'combination'),
 		paid AS (SELECT DISTINCT l.upstream_account_id id FROM billing_ledger_entries l
 			WHERE l.group_period_id=$2 AND l.entry_type='usage_charge' AND l.upstream_account_id IS NOT NULL),
 		accounts AS (SELECT id FROM pool UNION SELECT id FROM paid),

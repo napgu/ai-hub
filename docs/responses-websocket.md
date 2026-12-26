@@ -5,6 +5,18 @@
 明确开放的 Codex 文本模型。`POST /v1/responses`、`/compact`、搜索、图片、Claude 和
 Gemini 保留原有传输方式。启用 `SUPPLIERS_ENABLED` 时，Gateway 拒绝 WS 升级，以免绕过供应商分流策略。
 
+## OAuth 功能路由
+
+关闭 `SUPPLIERS_ENABLED` 后，Codex OAuth 账号上的功能和模型条件仍然生效。WS 不使用 API Key
+供应商、供应商组合或卖家自有额度。当前请求可用的账号都没有 OAuth 规则时，继续由 CPA 按原流程选号。
+
+- `response.create`、`response.append` 和 `generate:false` 预热每轮都要重新准入。匹配使用别名映射后的
+  目标模型及本轮实际功能。WS 属于流式 Responses，客户端省略 `stream` 时也会命中流式条件。
+- 有适用的 OAuth 规则时，Gateway 在本轮可用的扣费范围内按现有严格分流、官方兜底和分配权重选号，
+  只给 CPA 授权该账号。CPA 最终上报账号时，Gateway 再核对权限和规则版本。
+- 同一连接后续轮次固定使用首次成功的账号。更改规则或撤销授权会影响下一轮。
+  原账号不再符合条件时，即使另一个账号能处理，也不会切换账号或重放本轮。请新建连接并发送完整上下文。
+
 ## 先验证账号与出口
 
 1. 在测试环境部署同一版本的 Gateway 和 `codex-compat`，保持 `GATEWAY_RESPONSES_WEBSOCKETS=false`。
@@ -124,6 +136,8 @@ GATEWAY_RESPONSES_WEBSOCKET_IDLE_TIMEOUT=5m
 | 握手返回 `429 ws_connection_limit` | 全局或单 Key 连接数、是否正在停机 |
 | 握手返回 `502 ws_upstream_unavailable` | Gateway 到 CPA 的网络、内部认证和升级能力 |
 | 升级后报 `ws_model_unsupported` | 路由后的模型是否在允许列表中 |
+| 升级后报 `upstream_feature_unavailable` | 检查 OAuth 账号对目标模型、流式 Responses 及本轮工具等功能的允许和排除条件 |
+| 升级后报 `upstream_resource_conflict` | 检查固定账号权限和规则是否变化，或文件等资源是否绑定到其他账号 |
 | 升级后报 `previous_response_not_found` | 是否跨连接、跨模型或使用了旧响应 ID |
 | 升级后报 `response_in_progress` | 等待当前轮次终态后再发下一轮 |
 

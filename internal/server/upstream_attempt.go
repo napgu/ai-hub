@@ -96,10 +96,24 @@ func (s *Server) recordUpstreamAttempt(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteError(w, r, http.StatusServiceUnavailable, "server_error", "upstream_allocation_unavailable", "暂时无法查询上游账号权限")
 			return
 		}
+		// A direct CPA dispatch has no pinned revision. It may only use
+		// accounts that still have no OAuth rule. Compare against the same
+		// snapshot as the live eligibility check, immediately before use.
+		var expected int64
+		if revision := layers[0].OAuthRuleRevision; revision != nil {
+			expected = *revision
+		}
 		permitted := false
 		for _, layer := range eligible {
 			for _, account := range layer.Accounts {
-				permitted = permitted || account.ID == report.AccountID
+				if account.ID != report.AccountID {
+					continue
+				}
+				if account.OAuthRuleRevision != expected {
+					httpx.WriteError(w, r, http.StatusServiceUnavailable, "server_error", "upstream_allocation_unavailable", "上游路由已变更或暂不可用，请重新请求")
+					return
+				}
+				permitted = true
 			}
 		}
 		if !permitted {

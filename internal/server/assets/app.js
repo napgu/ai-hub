@@ -541,7 +541,7 @@ function renderModelPicker(host, candidates, options = {}) {
   selectAll.addEventListener("change", () => selectCatalog(selectAll.checked));
   const groupNames = ["GPT", "Gemini", "Claude"];
   if (models.some((item) => !groupNames.includes(item.group))) groupNames.push("其他");
-  const sections = groupNames.map((brand) => {
+  const sections = groupNames.filter((brand) => !options.compact || models.some((item) => item.group === brand)).map((brand) => {
     // Display order only; saved values keep the catalog order.
     const members = models.filter((item) => (groupNames.includes(item.group) ? item.group : "其他") === brand)
       .sort((a, b) => compareModels(a.id, b.id));
@@ -562,7 +562,7 @@ function renderModelPicker(host, candidates, options = {}) {
       rows.push({id: item.id, name: modelDisplayName(item.id), input, label, brand});
       return label;
     });
-    const pending = modelsPendingPricing.filter((id) => !available.has(id) && modelFamilyGroupOf(id) === brand).sort(compareModels).map((id) => {
+    const pending = (options.compact ? [] : modelsPendingPricing).filter((id) => !available.has(id) && modelFamilyGroupOf(id) === brand).sort(compareModels).map((id) => {
       const label = element("label", {className: "model-picker-choice model-picker-pending", dataset: {model: id}, attributes: {title: "上游已提供，待 Gateway 定价后可选"}},
         element("input", {type: single ? "radio" : "checkbox", attributes: {disabled: "", "aria-disabled": "true", tabindex: "-1"}}),
         element("span", {className: "model-picker-label"}, ...modelChoiceText(id), element("small", {className: "model-pending-badge", text: "待定价"})));
@@ -579,7 +579,7 @@ function renderModelPicker(host, candidates, options = {}) {
       element("span", {text: `${family.label}（自动包含以后新增的 ${brand} 模型）`})) : null;
     const familyGroup = element("div", {className: "model-picker-family-group"}, familyChoice, section);
     // Groups start closed so long catalogs stay short; the summary shows what is selected.
-    section.open = false;
+    section.open = Boolean(options.compact);
     const ids = members.map((item) => item.id);
     toggle.addEventListener("change", () => selectRange(ids, toggle.checked));
     // Leaving a family keeps today's models selected one by one, so the scope
@@ -1524,6 +1524,10 @@ function selectUpstreamAccountProvider(section) {
   if (matchCount) matchCount.textContent = "";
   byId("upstream-account-no-match")?.classList.add("hidden");
   return true;
+}
+
+function gatewayManagedAccount(account) {
+  return ["supplier", "combination"].includes(account?.credential_kind);
 }
 
 function upstreamStatusKnown(account) {
@@ -3104,6 +3108,11 @@ function renderSelects() {
   fillSelect(keyProject, "未分配", activeProjects, (item) => `${item.name} (${item.slug})`);
 
   const usageForm = byId("usage-filter");
+  const execution = usageForm.elements.upstream_account_id;
+  if (execution) {
+    execution.disabled = !isManagementOwner();
+    if (execution.disabled) execution.value = "";
+  }
   fillSelect(usageForm.elements.api_key_id, "全部 Keys", state.api_keys, (item) => `${item.name} · ${item.key_prefix}`);
   fillSelect(usageForm.elements.project_id, "全部项目", state.projects, (item) => `${item.name} (${item.slug})`);
   updateCSVLink();
@@ -4783,6 +4792,9 @@ function usageFilters(query, previous = null) {
   const params = new URLSearchParams(query);
   const manage = isManagementOwner();
   params.set("scope", manage ? "manage" : "self");
+  const execution = params.get("upstream_account_id")?.trim();
+  if (manage && execution) params.set("upstream_account_id", execution.toLowerCase());
+  else params.delete("upstream_account_id");
   const userID = usageScopeID();
   params.delete("user_id");
   if (userID) params.set("user_id", userID);
@@ -4810,7 +4822,7 @@ function renderAppliedUsage(filters) {
   const interval = `${formatDataTime(from)} — ${formatDataTime(until)}`;
   host.append(element("span", {className: "usage-window", text: range, attributes: {title: interval}}));
   const names = usageNameMaps();
-  for (const [name, label] of [["api_key_id", "密钥"], ["project_id", "项目"], ["model", "模型"], ["state", "状态"], ["status", "HTTP"]]) {
+  for (const [name, label] of [["api_key_id", "密钥"], ["project_id", "项目"], ["model", "模型"], ["state", "状态"], ["status", "HTTP"], ["upstream_account_id", "执行账号"]]) {
     const value = query.get(name);
     if (!value) continue;
     const display = name === "api_key_id" ? names.keys.get(value) : name === "project_id" ? names.projects.get(value)
@@ -5684,7 +5696,7 @@ function upstreamScopeForm(row, draft, {name, subject, className, dataset, empty
     return element("label", {className: "user-check-row upstream-scope-choice", dataset: {
       accountId: account.id, search: upstreamAccountSearchText(account),
     }}, checkbox, element("span", {}, element("strong", {text: upstreamAccountLabel(account)}),
-      element("small", {text: account.email_masked || "未提供脱敏邮箱"}),
+      account.credential_kind === "combination" ? null : element("small", {text: account.email_masked || "未提供脱敏邮箱"}),
       element("small", {text: upstreamFinalStatusLabels[account.status] || "状态未知"})));
   });
   const reason = element("input", {type: "text", attributes: {name: "reason", required: "", maxlength: "500", autocomplete: "off", "aria-label": `${name} 操作原因`}});
@@ -5923,6 +5935,7 @@ function userUpstreamAccountMatches() {
 // An alias sits beside, never replaces, what the account showed before, so
 // two accounts given the same alias stay distinguishable.
 function upstreamAccountLabel(account, base = account?.display_name || account?.email_masked || account?.id || "") {
+  if (account?.credential_kind === "combination" || account?.alias === base) return account?.alias || base;
   return account?.alias ? `${account.alias}（${base}）` : base;
 }
 
@@ -5960,7 +5973,8 @@ function syncUserUpstreamControls() {
     new Map(userUpstreamUsers.map((user) => [user.id, accessUserLabel(user)])), locked);
   syncAccessReview("user-upstream-account", userUpstreamSelectedAccounts, accountMatches.map((account) => account.id),
     new Map((userUpstreamSnapshot?.providers || []).flatMap((row) => row.accounts.map((account) =>
-      [account.id, `${upstreamScopeProviderNames[row.provider]} · ${upstreamAccountLabel(account)} · ${account.email_masked || account.id}`]))), locked, draft.action === "all");
+      [account.id, [upstreamScopeProviderNames[row.provider], upstreamAccountLabel(account),
+        account.credential_kind === "combination" ? "" : account.email_masked || account.id].filter(Boolean).join(" · ")]))), locked, draft.action === "all");
   syncUserUpstreamSelectAll("user-upstream-user-select-all", userMatches, userUpstreamSelectedUsers);
   syncUserUpstreamSelectAll("user-upstream-account-select-all", accountMatches, userUpstreamSelectedAccounts);
   if (byId("user-upstream-user-select-all")) byId("user-upstream-user-select-all").disabled = locked || !userMatches.length;
@@ -6035,7 +6049,7 @@ function renderUserUpstreamAccounts() {
       const allowed = users.filter((userID) => userUpstreamAllows(userUpstreamSnapshot, userID, row.provider, account.id)).length;
       return element("label", {className: "user-check-row user-upstream-account", dataset: {accountId: account.id, provider: row.provider}}, checkbox,
         element("span", {}, element("strong", {text: upstreamAccountLabel(account)}),
-          element("small", {text: account.email_masked || "未提供脱敏邮箱"}),
+          account.credential_kind === "combination" ? null : element("small", {text: account.email_masked || "未提供脱敏邮箱"}),
           element("small", {text: [upstreamFinalStatusLabels[account.status] || "状态未知", users.length ? `已允许 ${allowed} / ${users.length} 人` : ""].filter(Boolean).join(" · ")})));
     });
     return element("section", {className: "user-upstream-account-group", dataset: {provider: row.provider}},
@@ -11281,6 +11295,7 @@ async function switchUsageView(details) {
 
 function clearUsageRows() {
   if (usageView) usageView.rows = null;
+  byId("usage-execution-accounts")?.replaceChildren();
   usageDetailsStale = true;
   resetPersonalUsageSummary();
   byId("usage-rows").replaceChildren(tableMessage(usageColumnCount(), "请选择请求明细。"));
@@ -11309,9 +11324,9 @@ function resetUsageIdentity() {
   byId("usage-columns-head").replaceChildren();
   byId("usage-account-note").textContent = "";
   const form = byId("usage-filter");
-  for (const name of ["user_id", "model", "state", "status", "api_key_id", "project_id"]) {
+  for (const name of ["user_id", "model", "state", "status", "api_key_id", "project_id", "upstream_account_id"]) {
     const input = form.elements?.[name];
-    if (input) { input.value = ""; input.disabled = false; }
+    if (input) { input.value = ""; input.disabled = name === "upstream_account_id" && !isManagementOwner(); }
   }
   byId("personal-scope-name").textContent = "";
   hide("personal-scope");
@@ -11461,6 +11476,7 @@ function setPersonalScope(user = null) {
     setQuotaFreshness("usage-models-time", null);
   }
   form.elements.user_id.value = isOtherUser ? user.id : "";
+  if (form.elements.upstream_account_id) form.elements.upstream_account_id.value = "";
   for (const name of ["api_key_id", "project_id"]) {
     form.elements[name].value = "";
     form.elements[name].disabled = isOtherUser;
@@ -12821,7 +12837,7 @@ function upstreamAccessBlock(account) {
 }
 
 async function openUpstreamAccess(account) {
-  if (loggingOut || state?.user?.role !== "owner" || upstreamAccountOperation || (!upstreamAccountSyncHealthy && account.credential_kind !== "supplier") || !upstreamAccounts.includes(account)) return;
+  if (loggingOut || state?.user?.role !== "owner" || upstreamAccountOperation || (!upstreamAccountSyncHealthy && !gatewayManagedAccount(account)) || !upstreamAccounts.includes(account)) return;
   const sequence = ++upstreamAccessSequence;
   const generation = identityGeneration;
   const identityCurrent = groupIdentityCurrent();
@@ -12956,7 +12972,7 @@ function upstreamAccountStat(label, value, detail = "") {
   return element("div", {className: "upstream-account-stat"}, ...children);
 }
 
-function upstreamAccountStats(account) {
+function upstreamAccountStats(account, provider = upstreamAccountProvider) {
   const inputTokens = Number(account?.input_tokens || 0);
   const outputTokens = Number(account?.output_tokens || 0);
   const tokens = Number.isFinite(inputTokens + outputTokens) ? formatInteger(inputTokens + outputTokens) : "—";
@@ -12967,7 +12983,7 @@ function upstreamAccountStats(account) {
     upstreamAccountStat("输入 Token", formatInteger(account?.input_tokens)),
     upstreamAccountStat("缓存输入", formatInteger(account?.cached_input_tokens), "输入 Token 的子集"),
     upstreamAccountStat("缓存写入", formatInteger(account?.cache_write_tokens)),
-    ...(upstreamAccountProvider === "anthropic" ? [upstreamAccountStat("缓存写入 · 5 分钟", account?.cache_write_5m_tokens == null ? "未知" : formatInteger(account.cache_write_5m_tokens)), upstreamAccountStat("缓存写入 · 1 小时", account?.cache_write_1h_tokens == null ? "未知" : formatInteger(account.cache_write_1h_tokens))] : []),
+    ...(provider === "anthropic" ? [upstreamAccountStat("缓存写入 · 5 分钟", account?.cache_write_5m_tokens == null ? "未知" : formatInteger(account.cache_write_5m_tokens)), upstreamAccountStat("缓存写入 · 1 小时", account?.cache_write_1h_tokens == null ? "未知" : formatInteger(account.cache_write_1h_tokens))] : []),
     upstreamAccountStat("输出 Token", formatInteger(account?.output_tokens)),
     upstreamAccountStat("推理 Token", formatInteger(account?.reasoning_tokens), "输出 Token 的子集"),
     upstreamAccountStat("原价", formatUSD(account?.equivalent_cost_usd), "已结算 · 不含模型和渠道倍率"),
@@ -13164,7 +13180,7 @@ function syncUpstreamAccountControls() {
   for (const card of all(".upstream-account-card[data-account-id]")) {
     const account = upstreamAccounts.find((item) => item.id === card.dataset.accountId);
     const accessButton = card.querySelector(".upstream-access-button");
-    if (accessButton) accessButton.disabled = !account?.id || (!upstreamAccountSyncHealthy && account.credential_kind !== "supplier") || upstreamAccountListLoading || Boolean(upstreamAccountOperation) || loggingOut || state?.user?.role !== "owner";
+    if (accessButton) accessButton.disabled = !account?.id || (!upstreamAccountSyncHealthy && !gatewayManagedAccount(account)) || upstreamAccountListLoading || Boolean(upstreamAccountOperation) || loggingOut || state?.user?.role !== "owner";
     const button = card.querySelector(".upstream-account-status-button");
     const badge = card.querySelector(".upstream-account-status");
     const cliproxyBadge = card.querySelector(".upstream-account-cliproxy-status");
@@ -13187,14 +13203,17 @@ function syncUpstreamAccountControls() {
       deleteCredential.textContent = credentialPending === "delete" ? "删除中…" : deleteCredential.dataset.confirm === "true" ? "确认删除" : "删除凭据";
       deleteCredential.setAttribute("aria-busy", String(credentialPending === "delete"));
     }
-    const routeButton = card.querySelector(".supplier-rule-open");
-    if (routeButton) routeButton.disabled = credentialBlocked || account.can_manage !== true;
-    const rotateKey = card.querySelector(".upstream-supplier-rotate");
-    if (rotateKey) rotateKey.disabled = credentialBlocked || account.can_manage !== true;
-    const refreshModels = card.querySelector(".upstream-supplier-models-refresh");
-    if (refreshModels) {
-      const pending = credentialPending === "models";
-      refreshModels.disabled = credentialBlocked || account.can_manage !== true;
+    const combinationEdit = card.querySelector(".combination-edit");
+    if (combinationEdit) combinationEdit.disabled = credentialBlocked || account.can_manage !== true;
+    for (const node of account.members ? card.querySelectorAll(".combination-member") : [card]) {
+      const target = account.members?.find((item) => item.id === node.dataset.memberId) || account;
+      for (const selector of [".supplier-rule-open", ".upstream-supplier-rotate", ".upstream-supplier-models-refresh"]) {
+        const control = node.querySelector(selector);
+        if (control) control.disabled = credentialBlocked || target.can_manage !== true;
+      }
+      const refreshModels = node.querySelector(".upstream-supplier-models-refresh");
+      if (!refreshModels) continue;
+      const pending = upstreamAccountOperation?.id === target.id && upstreamAccountOperation.kind === "models";
       refreshModels.textContent = pending ? "获取中…" : "获取可用模型";
       refreshModels.setAttribute("aria-busy", String(pending));
     }
@@ -13216,12 +13235,13 @@ function syncUpstreamAccountControls() {
       guardButton.setAttribute("aria-busy", String(switchingGuard));
     }
     const knownStatus = upstreamStatusKnown(account) && ["available", "unavailable"].includes(account.status);
-    const canManage = Boolean(account.id) && account.can_manage === true && knownStatus && (upstreamAccountSyncHealthy || account.credential_kind === "supplier");
+    const canManage = Boolean(account.id) && account.can_manage === true && knownStatus && (upstreamAccountSyncHealthy || gatewayManagedAccount(account));
     button.disabled = !canManage || upstreamAccountListLoading || Boolean(upstreamAccountOperation) ||
       loggingOut || state?.user?.role !== "owner";
     // Gateway bindings remain editable when CPA no longer lists an account.
-    const egressForm = card.querySelector(".upstream-egress-form");
-    if (egressForm) for (const control of egressForm.querySelectorAll("select, button")) control.disabled = !account.id || !egressLoaded || upstreamAccountListLoading || Boolean(upstreamAccountOperation) || loggingOut || state?.user?.role !== "owner";
+    for (const egressForm of card.querySelectorAll(".upstream-egress-form")) {
+      for (const control of egressForm.querySelectorAll("select, button")) control.disabled = credentialBlocked || !egressLoaded;
+    }
     // Aliases are Gateway-owned too, so they need neither CPA nor a healthy sync.
     const aliasInput = card.querySelector(".upstream-alias-input");
     const aliasButton = card.querySelector(".upstream-alias-save");
@@ -13300,7 +13320,7 @@ function syncUpstreamAccountControls() {
 
 async function saveUpstreamConcurrentLimit(account, form) {
   if (upstreamAccountOperation || upstreamAccountListLoading || loggingOut || state?.user?.role !== "owner" ||
-      (!upstreamAccountSyncHealthy && account.credential_kind !== "supplier") || account.can_manage !== true || !account.id || !upstreamAccounts.includes(account) ||
+      (!upstreamAccountSyncHealthy && !gatewayManagedAccount(account)) || account.can_manage !== true || !account.id || !upstreamAccounts.includes(account) ||
       !upstreamStatusKnown(account) || !["available", "unavailable"].includes(account.status)) return;
   const input = form.querySelector(".upstream-concurrency-limit-input");
   const raw = String(input.value || "").trim();
@@ -13501,7 +13521,7 @@ async function saveUpstreamQuotaGuardSettings(event) {
 
 async function changeUpstreamAccountStatus(account) {
   if (upstreamAccountOperation || upstreamAccountListLoading || loggingOut || state?.user?.role !== "owner" ||
-      (!upstreamAccountSyncHealthy && account.credential_kind !== "supplier") || account.can_manage !== true || !account.id ||
+      (!upstreamAccountSyncHealthy && !gatewayManagedAccount(account)) || account.can_manage !== true || !account.id ||
       !upstreamAccounts.includes(account) || !upstreamStatusKnown(account) || !["available", "unavailable"].includes(account.status)) return;
   const operation = {id: account.id, kind: "status", enabled: upstreamAccountManuallyBlocked(account)};
   upstreamAccountOperation = operation;
@@ -13553,7 +13573,7 @@ async function changeUpstreamAccountStatus(account) {
 
 async function saveUpstreamAllocationWeight(account, form) {
   if (upstreamAccountOperation || upstreamAccountListLoading || loggingOut || state?.user?.role !== "owner" ||
-      (!upstreamAccountSyncHealthy && account.credential_kind !== "supplier") || account.can_manage !== true || !account.id ||
+      (!upstreamAccountSyncHealthy && !gatewayManagedAccount(account)) || account.can_manage !== true || !account.id ||
       !upstreamAccounts.includes(account) || !upstreamStatusKnown(account) || !["available", "unavailable"].includes(account.status)) return;
   const input = form.querySelector(".upstream-allocation-input");
   const raw = String(input.value || "").trim();
@@ -14735,7 +14755,7 @@ function providersIdentityCurrent() {
 }
 
 function cpaErrorsButton(account, member = false) {
-  if (account.credential_kind === "supplier") return null;
+  if (gatewayManagedAccount(account)) return null;
   const button = element("button", {type: "button", className: "secondary", text: "CPA 报错",
     attributes: {"aria-haspopup": "dialog"}});
   button.disabled = !account.id;
@@ -14819,6 +14839,7 @@ async function loadCPAErrors(view, download = false) {
 
 function resetMyProviders() {
   if (supplierRuleView?.scope.name === "member") ruleNode("dialog").close();
+  if (combinationView?.scope.name === "member") combinationNode("dialog").close();
   if (byId("provider-supplier-dialog")?.open && byId("provider-supplier-form")?.dataset.scope === "member") {
     byId("provider-supplier-dialog").close();
     newSupplierRule = null;
@@ -14830,6 +14851,7 @@ function resetMyProviders() {
   byId("providers-list")?.replaceChildren();
   byId("provider-supplier-hint")?.classList.add("hidden");
   byId("provider-supplier-open")?.classList.add("hidden");
+  byId("provider-combination-open")?.classList.add("hidden");
   const summary = byId("providers-summary");
   if (summary) summary.textContent = "正在加载…";
 }
@@ -14871,6 +14893,7 @@ function renderMyProviders() {
     button.title = full && id === "provider-supplier-open" ? "已达到可添加的数量上限" : "";
   }
   byId("provider-supplier-open").classList.toggle("hidden", !result.member_suppliers);
+  byId("provider-combination-open").classList.toggle("hidden", !result.member_suppliers || !result.providers.length);
   byId("provider-supplier-hint").classList.toggle("hidden", !result.member_suppliers || full || !result.providers.length);
   syncProviderImportAvailability();
   const host = byId("providers-list");
@@ -14888,50 +14911,40 @@ function syncProviderImportAvailability() {
 
 function providerAccountCard(account) {
   const status = providerAccountStatus(account);
+  const combination = account.credential_kind === "combination";
   const supplier = account.credential_kind === "supplier";
   const enabled = account.gateway_manual_status !== "manual_disabled";
   const card = element("article", {className: "panel provider-card", dataset: {accountId: account.id, provider: account.provider}},
     element("div", {className: "panel-heading"},
       element("h3", {text: upstreamAccountLabel(account)}),
       element("span", {className: "status-badge", dataset: {status: status.status}, text: status.text})),
+    combination ? element("p", {className: "muted", text: `${providerNames[account.provider] || account.provider} · 供应商组合 · ${account.members?.length || 0} 个成员`}) :
     element("p", {className: "muted", text: [providerNames[account.provider] || account.provider, supplier ? "API Key 供应商" : "OAuth 账号",
       account.email_masked, supplier ? (account.supplier_models || []).join("、") : account.plan !== "unknown" && account.plan].filter(Boolean).join(" · ")}),
-    element("p", {className: "muted", text: `本月请求 ${formatInteger(account.request_count)} 次 · 原价 ${formatUSD(account.equivalent_cost_usd)} · 出口：${account.egress_server_name || (account.egress_server_id ? "已绑定节点" : "全局出口")}`}));
+    combination ? null : element("p", {className: "muted", text: `本月请求 ${formatInteger(account.request_count)} 次 · 原价 ${formatUSD(account.equivalent_cost_usd)} · 出口：${account.egress_server_name || (account.egress_server_id ? "已绑定节点" : "全局出口")}`}));
   if (account.admin_suspended) card.append(element("p", {className: "callout", text: "管理员已停用这个账号，你不能自行启用。"}));
 
   const toggle = element("button", {type: "button", className: "secondary", text: enabled ? "停用" : "启用"});
   toggle.disabled = !account.can_manage || (!enabled && account.admin_suspended);
   toggle.addEventListener("click", () => runButton(toggle, () => providerAccountWrite(account, "status", {enabled: !enabled}, enabled ? "账号已停用。" : "账号已启用。"), "保存中…"));
   const actions = element("div", {className: "actions"}, toggle);
+  if (combination) {
+    if (myProviders?.member_suppliers) actions.append(combinationEditButton("member", account));
+    card.append(actions,
+      element("details", {className: "provider-settings"}, element("summary", {text: "组合设置"}),
+        providerNumberForm(account, true), providerNumberForm(account, false)),
+      combinationMembers("member", account));
+    return card;
+  }
+  if (account.supplier_rule) card.append(supplierRuleCaption(account));
   if (supplier) {
-    const refreshModels = element("button", {type: "button", className: "secondary", text: "获取可用模型"});
-    refreshModels.disabled = !account.can_manage;
-    refreshModels.addEventListener("click", () => runButton(refreshModels, async () => {
-      const current = providersIdentityCurrent();
-      await sensitiveAction(() => api(`/admin/me/providers/${encodeURIComponent(account.provider)}/suppliers/${encodeURIComponent(account.id)}/models/refresh`,
-        {method: "POST", body: "{}"}, current), current);
-      if (!current()) return;
-      await loadMyProviders();
-      notice("可用模型已更新。", "ok");
-    }, "获取中…"));
-    actions.append(refreshModels);
-    if (account.supplier_rule) card.append(supplierRuleCaption(account));
-    if (myProviders?.member_suppliers) {
-      actions.append(supplierRuleButton("member", account));
-      const rotate = element("button", {type: "button", className: "secondary", text: "更换 API Key"});
-      rotate.disabled = !account.can_manage;
-      rotate.addEventListener("click", () => {
-        try { openProviderSupplier("member", {provider: account.provider, id: account.id, label: upstreamAccountLabel(account)}); }
-        catch (error) { notice(friendlyError(error), "error"); }
-      });
-      actions.append(rotate);
-    }
+    appendProviderSupplierActions(account, actions);
   } else {
     const refresh = element("button", {type: "button", className: "secondary", text: "刷新凭据"});
     refresh.addEventListener("click", () => runButton(refresh, () => providerAccountWrite(account, "refresh", {}, "凭据已刷新。", "POST"), "刷新中…"));
     const quota = element("button", {type: "button", className: "secondary", text: "查看额度"});
     quota.addEventListener("click", () => runButton(quota, () => providerAccountQuota(account, card), "查询中…"));
-    actions.append(refresh, quota, cpaErrorsButton(account, true));
+    actions.append(supplierRuleButton("member", account), refresh, quota, cpaErrorsButton(account, true));
   }
   const remove = element("button", {type: "button", className: "secondary danger", text: "删除"});
   remove.addEventListener("click", () => {
@@ -14948,14 +14961,53 @@ function providerAccountCard(account) {
     event.preventDefault();
     runButton(aliasForm.querySelector("button"), () => providerAccountWrite(account, "alias", {alias: alias.value.trim()}, "别名已保存。"), "保存中…");
   });
-  const limit = element("input", {type: "number", attributes: {name: "concurrent_limit", min: "1", step: "1", "aria-label": "并发上限"}});
-  limit.value = String(account.concurrent_limit ?? defaultUpstreamConcurrentLimit(account));
-  const limitForm = element("form", {className: "provider-inline-form"}, element("label", {text: "并发上限"}, limit),
-    element("button", {type: "submit", className: "secondary", text: "保存上限"}));
-  limitForm.addEventListener("submit", (event) => {
+  card.append(actions,
+    element("details", {className: "provider-settings"}, element("summary", {text: "账号设置"}), aliasForm, providerNumberForm(account, false), providerEgressForm(account)),
+    element("div", {className: "provider-quota", attributes: {"aria-live": "polite"}}),
+    element("p", {className: "form-message hidden", attributes: {role: "alert"}}));
+  return card;
+}
+
+function appendProviderSupplierActions(account, actions) {
+  const refreshModels = element("button", {type: "button", className: "secondary", text: "获取可用模型"});
+  refreshModels.disabled = !account.can_manage;
+  refreshModels.addEventListener("click", () => runButton(refreshModels, async () => {
+    const current = providersIdentityCurrent();
+    await sensitiveAction(() => api(`/admin/me/providers/${encodeURIComponent(account.provider)}/suppliers/${encodeURIComponent(account.id)}/models/refresh`,
+      {method: "POST", body: "{}"}, current), current);
+    if (!current()) return;
+    await loadMyProviders();
+    notice("可用模型已更新。", "ok");
+  }, "获取中…"));
+  actions.append(refreshModels);
+  if (myProviders?.member_suppliers) {
+    actions.append(supplierRuleButton("member", account));
+    const rotate = element("button", {type: "button", className: "secondary", text: "更换 API Key"});
+    rotate.disabled = !account.can_manage;
+    rotate.addEventListener("click", () => {
+      try { openProviderSupplier("member", {provider: account.provider, id: account.id, label: upstreamAccountLabel(account)}); }
+      catch (error) { notice(friendlyError(error), "error"); }
+    });
+    actions.append(rotate);
+  }
+}
+
+function providerNumberForm(account, weight) {
+  const name = weight ? "allocation_weight" : "concurrent_limit";
+  const label = weight ? "分配系数" : "并发上限";
+  const input = element("input", {type: "number", attributes: {name, min: weight ? "0" : "1", max: "2147483647", step: "1", required: "", "aria-label": label}});
+  input.value = String(account[name] ?? (weight ? 1 : defaultUpstreamConcurrentLimit(account)));
+  const form = element("form", {className: "provider-inline-form"}, element("label", {text: label}, input),
+    element("button", {type: "submit", className: "secondary", text: weight ? "保存系数" : "保存上限"}));
+  form.addEventListener("submit", (event) => {
     event.preventDefault();
-    runButton(limitForm.querySelector("button"), () => providerAccountWrite(account, "concurrent-limit", {concurrent_limit: Number(limit.value)}, "并发上限已保存。"), "保存中…");
+    runButton(form.querySelector("button"), () => providerAccountWrite(account, weight ? "allocation-weight" : "concurrent-limit",
+      {[weight ? "weight" : name]: Number(input.value)}, weight ? "分配系数已保存。" : "并发上限已保存。"), "保存中…");
   });
+  return form;
+}
+
+function providerEgressForm(account) {
   const egress = element("select", {className: "provider-egress-select", attributes: {"aria-label": "出口服务器"}});
   populateEgressSelect(egress, account.egress_server_id || "");
   const egressForm = element("form", {className: "provider-inline-form"}, element("label", {text: "出口"}, egress),
@@ -14964,15 +15016,11 @@ function providerAccountCard(account) {
     event.preventDefault();
     runButton(egressForm.querySelector("button"), () => providerAccountWrite(account, "egress", {egress_server_id: egress.value || null}, "出口已保存。"), "保存中…");
   });
-  card.append(actions,
-    element("details", {className: "provider-settings"}, element("summary", {text: "账号设置"}), aliasForm, limitForm, egressForm),
-    element("div", {className: "provider-quota", attributes: {"aria-live": "polite"}}),
-    element("p", {className: "form-message hidden", attributes: {role: "alert"}}));
-  return card;
+  return egressForm;
 }
 
 function defaultUpstreamConcurrentLimit(account) {
-  return account?.credential_kind === "supplier" ? 10000 : 3;
+  return ["supplier", "combination"].includes(account?.credential_kind) ? 10000 : 3;
 }
 
 function providerAccountPath(account, action = "") {
@@ -15247,24 +15295,264 @@ async function submitProviderImport(event) {
   await scope.reload();
 }
 
+// Members retain their own credentials, exits and usage. All allocation
+// controls, including access and concurrency, belong to the combination.
+function combinationMembers(scope, account) {
+  const owner = scope === "owner";
+  const members = (account.members || []).map((member) => {
+    const actions = owner ? upstreamCredentialBlock(member, true) : element("div", {className: "actions"});
+    if (!owner) appendProviderSupplierActions(member, actions);
+    const status = providerAccountStatus(member).text;
+    return element("details", {className: "combination-member", dataset: {memberId: member.id}},
+      element("summary", {}, upstreamAccountLabel(member),
+        element("small", {text: `${status} · ${formatInteger(member.request_count)} 次请求 · 原价 ${formatUSD(member.equivalent_cost_usd)}`})),
+      element("p", {className: "muted", text: (member.supplier_models || []).join("、")}),
+      supplierRuleCaption(member), actions, owner ? upstreamEgressBlock(member) : providerEgressForm(member),
+      upstreamAccountStats(member, account.provider || upstreamAccountProvider));
+  });
+  return element("section", {className: "combination-members"},
+    element("div", {className: "combination-member-heading"}, element("strong", {text: "成员维护与用量"})),
+    element("p", {className: "muted", text: `${owner ? "所选区间" : "本月"}用量按执行账号分别记录。展开成员可管理凭据、出口和功能路由。`}),
+    ...members);
+}
+
+function combinationEditButton(scope, account) {
+  const button = element("button", {type: "button", className: "secondary combination-edit", text: "编辑组合", attributes: {"aria-haspopup": "dialog"}});
+  button.disabled = !account.can_manage || account.admin_suspended === true;
+  button.addEventListener("click", () => openCombination(scope, account));
+  return button;
+}
+
+let combinationView = null;
+const combinationNode = (name) => byId(`combination-${name}`);
+
+function combinationCurrent(view) {
+  return view && view === combinationView && view.current() && combinationNode("dialog").open;
+}
+
+function openCombination(scopeName, account = null) {
+  const scope = credentialScope(scopeName);
+  const current = scope.identity();
+  if (!current() || combinationNode("dialog").open) return;
+  const owner = scopeName === "owner";
+  const provider = owner ? upstreamAccountProvider : account?.provider || byId("provider-add-provider").value;
+  const accounts = owner ? upstreamAccounts : myProviders?.accounts || [];
+  if (!provider || (account && !accounts.includes(account))) return;
+  const members = account?.members || [];
+  const available = accounts.filter((item) => item.credential_kind === "supplier" && item.can_manage &&
+    item.status === "available" && !item.admin_suspended && (owner || item.provider === provider));
+  const view = {
+    scope, current, account, provider, candidates: [...members, ...available], selected: new Set(members.map((item) => item.id)),
+    path: `${scope.base}/${encodeURIComponent(provider)}/supplier-combinations`, drafts: new Map(), pending: false, removing: false,
+  };
+  combinationView = view;
+  combinationNode("intro").textContent = `${providerNames[provider]} · 组合统一分配，成员分别计量`;
+  combinationNode("name").value = account?.alias || account?.display_name || "";
+  combinationNode("access-label").classList.toggle("hidden", !owner || Boolean(account));
+  combinationNode("access").value = owner ? "exclusive" : "shared";
+  combinationNode("search").value = "";
+  combinationNode("search").classList.toggle("hidden", view.candidates.length < 5);
+  for (const name of ["remove", "save", "preview", "cancel"]) setBusy(combinationNode(name), false);
+  combinationNode("fields").disabled = false;
+  combinationNode("candidates").replaceChildren(...view.candidates.map((candidate) => {
+    const id = candidate.id;
+    const label = upstreamAccountLabel(candidate);
+    const input = element("input", {type: "checkbox", attributes: {value: id, "aria-label": `选择 ${label}`}});
+    input.checked = view.selected.has(id);
+    input.addEventListener("change", () => {
+      if (input.checked) view.selected.add(id); else view.selected.delete(id);
+      renderCombinationSelection(view);
+    });
+    const edit = element("button", {type: "button", className: "secondary", text: "编辑规则", attributes: {"aria-haspopup": "dialog"}});
+    edit.addEventListener("click", () => openSupplierRules(scopeName, provider, id, {combination: view}));
+    const models = (candidate.supplier_models || []).join("、");
+    return element("div", {className: "combination-option", dataset: {memberId: id}},
+      element("label", {}, input, element("span", {}, element("strong", {text: label}),
+        element("small", {text: models}), element("small", {className: "combination-coverage"}))), edit);
+  }));
+  renderCombinationSelection(view);
+  openDialog("combination-dialog");
+  combinationNode("fields").scrollTop = 0;
+}
+
+function filterCombinationCandidates(view) {
+  const query = combinationNode("search").value.trim().toLowerCase();
+  let count = 0;
+  const rows = combinationNode("candidates").children;
+  view.candidates.forEach((item, index) => {
+    const match = !query || [upstreamAccountSearchText(item), ...(item.supplier_models || [])].join(" ").toLowerCase().includes(query);
+    rows[index].classList.toggle("hidden", !match);
+    if (match) count++;
+  });
+  const empty = combinationNode("empty");
+  empty.textContent = view.candidates.length < 2 ? "此协议下可选供应商不足两个。请先添加或启用未入组的 API Key 供应商。" : "没有匹配的供应商。";
+  empty.classList.toggle("hidden", count > 0 && view.candidates.length >= 2);
+}
+
+function combinationRuleText(rule) {
+  const rows = [["only_models", "仅限模型"], ["exclude_models", "禁止模型"], ["only", "仅接受"], ["exclude", "排除"]];
+  return rows.filter(([key]) => rule?.[key]?.length).map(([key, label]) => `${label} ${rule[key].join("、")}`).join(" · ") || "不限制";
+}
+
+function renderCombinationSelection(view) {
+  const {account, removing, selected, drafts} = view;
+  const rows = combinationNode("candidates").children;
+  const original = new Set((account?.members || []).map((item) => item.id));
+  const changes = [];
+  for (const [index, item] of view.candidates.entries()) {
+    const row = rows[index];
+    row.classList.remove("combination-conflict");
+    const chosen = selected.has(item.id);
+    row.querySelector("button").disabled = !chosen;
+    const rule = drafts.get(item.id) || item.supplier_rule;
+    row.querySelector(".combination-coverage").textContent = (chosen && drafts.has(item.id) ? "草稿 · " : "") + combinationRuleText(rule);
+    const label = item.alias || item.display_name || item.id;
+    if (original.has(item.id) && (!chosen || removing)) changes.push(`移出 ${label}`);
+    if (chosen && !removing && !original.has(item.id)) {
+      const previous = item.access_mode === "exclusive" ? `（原专属 ${item.authorized_user_ids?.length || 0} 人）` : item.access_mode === "shared" ? "（原共享）" : "";
+      changes.push(`加入 ${label}${previous}`);
+    }
+  }
+  filterCombinationCandidates(view);
+  combinationNode("title").textContent = removing ? "确认解散组合" : account ? "编辑供应商组合" : "创建供应商组合";
+  combinationNode("count").textContent = `已选 ${selected.size} / ${view.candidates.length}`;
+  combinationNode("edit").classList.toggle("hidden", removing);
+  combinationNode("remove").classList.toggle("hidden", !account);
+  combinationNode("remove").textContent = removing ? "返回编辑" : "解散组合";
+  combinationNode("preview").classList.toggle("hidden", removing);
+  combinationNode("save").textContent = removing ? "确认解散" : account ? "保存组合" : "创建组合";
+  combinationNode("save").classList.toggle("danger", removing);
+  const impact = combinationNode("impact");
+  impact.dataset.remove = String(removing);
+  const title = removing ? `解散「${upstreamAccountLabel(account)}」将移出全部成员` :
+    account ? "沿用组合现有权限" : view.scope.name === "member" ? "成员统一使用组合的套餐范围" :
+      combinationNode("access").value === "shared" ? "新组合将共享，仍受用户账号权限限制" : "新组合将仅限自己使用，之后可在组合详情授权";
+  const detached = view.scope.name === "member" ? "移出的成员将停用，仍归你所有。" : "移出的成员将停用，仅授权给你。";
+  impact.replaceChildren(element("strong", {text: title}),
+    changes.length ? element("p", {text: changes.join("、")}) : null,
+    element("p", {text: (removing ? "" : "入组后，成员原有授权和指定范围将清除，改用组合设置。") +
+      detached + "重新启用前请核对使用权限。历史用量不变。"}));
+  setLocalMessage(combinationNode("dialog"));
+}
+
+function combinationError(view, error) {
+  const message = friendlyError(error);
+  if (error.code !== "supplier_overlap") return message;
+  // Use only the two IDs returned by the server. Custom tool names later
+  // in the error may themselves include ID-like strings.
+  const ids = message.match(/[a-f0-9]{16}/g)?.slice(0, 2) || [];
+  combinationNode("search").value = "";
+  filterCombinationCandidates(view);
+  const rows = combinationNode("candidates").children;
+  view.candidates.forEach((item, index) => rows[index].classList.toggle("combination-conflict", ids.includes(item.id)));
+  combinationNode("candidates").querySelector(".combination-conflict")?.scrollIntoView({block: "nearest"});
+  let matched = 0;
+  return message.replace(/[a-f0-9]{16}/g, (id) => {
+    if (matched++ >= 2) return id;
+    return view.candidates.find((candidate) => candidate.id === id)?.alias || id;
+  });
+}
+
+function combinationPayload(view) {
+  const {account, drafts, selected} = view;
+  if (account && (!Number.isSafeInteger(account.combination_revision) || account.combination_revision < 1)) throw new Error("组合版本缺失，请刷新列表后重试。");
+  if (view.removing) return {revision: account.combination_revision};
+  const name = combinationNode("name").value.trim();
+  if (!name || !validUpstreamAccountAlias(name)) throw new Error("请输入 1 至 40 个字符的组合名称，不能含 @ 或控制字符。");
+  if (selected.size < 2) throw new Error("请至少选择两个供应商。");
+  const members = view.candidates.filter((item) => selected.has(item.id)).map(({id, supplier_revision: revision}) => {
+    if (!Number.isSafeInteger(revision) || revision < 1) throw new Error("成员版本已失效，请刷新列表后重试。");
+    return {id, revision, ...(drafts.has(id) ? {rule: drafts.get(id)} : {})};
+  });
+  return {name, members, ...(account ? {revision: account.combination_revision} : {access_mode: combinationNode("access").value})};
+}
+
+async function submitCombination(view, preview = false) {
+  if (!combinationCurrent(view) || view.pending) return;
+  const {account, removing, path} = view;
+  const current = () => combinationCurrent(view);
+  const button = combinationNode(preview ? "preview" : "save");
+  view.pending = true;
+  setLocalMessage(combinationNode("dialog"));
+  for (const name of ["fields", "remove", "save", "cancel", "preview"]) combinationNode(name).disabled = true;
+  setBusy(button, true, preview ? "检查中…" : removing ? "解散中…" : "保存中…");
+  try {
+    const payload = combinationPayload(view);
+    if (preview) {
+      const result = await api(path + "/preview", {method: "POST", body: JSON.stringify({...payload, id: account?.id})}, current);
+      if (!current()) return;
+      if (result?.valid !== true) throw new Error("未能确认路由检查结果，请重试。");
+      setLocalMessage(combinationNode("dialog"), "所选成员的功能路由互不重合。可在「编辑规则」中模拟具体请求。", "ok");
+      return;
+    }
+    const target = account ? `${path}/${encodeURIComponent(account.id)}` : path;
+    const method = removing ? "DELETE" : account ? "PUT" : "POST";
+    const saved = await sensitiveAction(() => api(target, {method, body: JSON.stringify(payload)}, current), current);
+    if (!current()) return;
+    if (!saved?.id || (account && saved.id !== account.id) || saved.revision !== (account?.combination_revision || 0) + 1) {
+      throw new Error("无法确认组合保存结果，请刷新列表核对。");
+    }
+    combinationNode("dialog").close();
+    notice(removing ? "组合已解散，原成员已停用。" : account ? "组合已更新。" : "组合已创建。", "ok");
+    try { await view.scope.reload(); }
+    catch (error) { if (view.current()) notice(`操作成功，刷新列表失败。${friendlyError(error)}`, "error"); }
+  } catch (error) {
+    if (current()) setLocalMessage(combinationNode("dialog"), combinationError(view, error));
+  } finally {
+    view.pending = false;
+    if (view === combinationView) {
+      setBusy(button, false);
+      for (const name of ["fields", "remove", "save", "cancel", "preview"]) combinationNode(name).disabled = false;
+    }
+  }
+}
+
+function bindCombinations() {
+  byId("provider-combination-open").addEventListener("click", () => openCombination("member"));
+  byId("upstream-combination-open").addEventListener("click", () => openCombination("owner"));
+  combinationNode("search").addEventListener("input", () => filterCombinationCandidates(combinationView));
+  combinationNode("name").addEventListener("input", () => setLocalMessage(combinationNode("dialog")));
+  combinationNode("access").addEventListener("change", () => renderCombinationSelection(combinationView));
+  combinationNode("remove").addEventListener("click", () => {
+    combinationView.removing = !combinationView.removing;
+    renderCombinationSelection(combinationView);
+  });
+  combinationNode("preview").addEventListener("click", () => submitCombination(combinationView, true));
+  combinationNode("save").addEventListener("click", () => submitCombination(combinationView));
+  combinationNode("dialog").addEventListener("cancel", (event) => { if (combinationView?.pending) event.preventDefault(); });
+  combinationNode("dialog").addEventListener("close", () => {
+    if (combinationNode("dialog").open) return;
+    combinationView = null;
+    for (const name of ["candidates", "impact", "intro", "count"]) combinationNode(name).replaceChildren();
+    combinationNode("name").value = combinationNode("search").value = "";
+    setLocalMessage(combinationNode("dialog"));
+  });
+}
+
 // One dialog edits a single supplier's draft or simulates a request against
 // that draft and the scope's other saved rules. Credentials never enter it.
 let supplierRuleView = null;
 let newSupplierRule = null;
 
 function supplierRuleDraft(rule = {}, invert = false) {
+  const onlyModels = invert ? rule.exclude_models : rule.only_models;
+  const excludeModels = invert ? rule.only_models : rule.exclude_models;
   return {
     only: [...(invert ? rule.exclude || [] : rule.only || [])],
     exclude: [...(invert ? rule.only || [] : rule.exclude || [])],
+    ...(onlyModels?.length ? {only_models: [...onlyModels]} : {}),
+    ...(excludeModels?.length ? {exclude_models: [...excludeModels]} : {}),
     match: rule.match || "declared",
     policy: invert ? "mixed" : rule.policy || "mixed",
   };
 }
 
 function supplierRuleSummary(rule) {
-  if (!rule?.only?.length && !rule?.exclude?.length) return "不限制";
-  return [rule.only?.length ? `仅接受 ${rule.only.length} 项` : "", rule.exclude?.length ? `排除 ${rule.exclude.length} 项` : "",
-    rule.policy === "strict" ? "严格分流" : rule.policy === "fallback" ? "官方兜底" : ""].filter(Boolean).join(" · ");
+  if (!rule) return "不限制";
+  return [rule.only_models?.length ? `仅允许 ${rule.only_models.length} 个模型` : "",
+    rule.exclude_models?.length ? `禁止 ${rule.exclude_models.length} 个模型` : "",
+    rule.only?.length ? `仅接受 ${rule.only.length} 项` : "", rule.exclude?.length ? `排除 ${rule.exclude.length} 项` : "",
+    rule.policy === "strict" ? "严格分流" : rule.policy === "fallback" ? "官方兜底" : ""].filter(Boolean).join(" · ") || "不限制";
 }
 
 function supplierRuleCaption(account) {
@@ -15277,7 +15565,7 @@ function supplierRuleButton(scope, account) {
   button.disabled = !account.can_manage;
   button.addEventListener("click", () => {
     if (button.disabled || loggingOut) return;
-    openSupplierRules(scope, scope === "owner" ? upstreamAccountProvider : account.provider, account.id);
+    openSupplierRules(scope, scope === "owner" ? upstreamAccountProvider : account.provider, account.id, {oauth: account.credential_kind === "oauth"});
   });
   return button;
 }
@@ -15286,32 +15574,38 @@ const ruleNode = (name) => byId(`supplier-rule-${name}`);
 
 function supplierRuleCurrent(view) {
   return view && view === supplierRuleView && ruleNode("dialog").open && view.current() &&
+    (!view.combination || combinationCurrent(view.combination)) &&
     (Boolean(view.id) || byId("provider-supplier-dialog").open);
 }
 
 function clearSupplierRules() {
   supplierRuleView?.controller.abort();
   supplierRuleView = null;
-  for (const name of ["catalog", "source", "model", "account", "results", "summary"]) ruleNode(name).replaceChildren();
+  for (const name of ["catalog", "source", "model", "model-list", "account", "results", "summary"]) ruleNode(name).replaceChildren();
+  ruleNode("model-list").modelPicker = null;
   ruleNode("name").value = ruleNode("query").value = "";
   hide(ruleNode("fields"));
 }
 
 function supplierRuleLabel(view, id) {
+  if (view.combination && id === (view.combination.account?.id || "")) return combinationNode("name").value.trim() || "新组合";
   if (!id) return "新供应商（模拟）";
   const account = view.accounts.find((item) => item.id === id);
+  if (account?.credential_kind === "combination") return upstreamAccountLabel(account);
   const alias = account && upstreamAccountLabel(account);
   return alias && !alias.includes(id) ? `${alias} · ${id}` : alias || id;
 }
 
-async function openSupplierRules(scopeName, provider, id = "") {
+async function openSupplierRules(scopeName, provider, id = "", {oauth = false, combination = null} = {}) {
   const scope = credentialScope(scopeName);
   const current = scope.identity();
   if (!current() || !scope.holds({provider}) || ruleNode("dialog").open) return;
   clearSupplierRules();
+  const accounts = scopeName === "owner" ? upstreamAccounts : myProviders?.accounts || [];
   const view = {
-    current, scope, id, provider, path: `${scope.base}/${encodeURIComponent(provider)}/suppliers`,
-    accounts: scopeName === "owner" ? upstreamAccounts : myProviders?.accounts || [],
+    current, scope, id, provider, oauth, combination,
+    path: `${scope.base}/${encodeURIComponent(provider)}/${oauth ? "oauth-accounts" : "suppliers"}`,
+    accounts: accounts.flatMap((account) => [account, ...(account.members || [])]),
     controller: new AbortController(), simulating: false, request: {features: [], declared: []},
   };
   supplierRuleView = view;
@@ -15319,7 +15613,9 @@ async function openSupplierRules(scopeName, provider, id = "") {
   ruleNode("summary").textContent = "正在加载规则…";
   ruleNode("cancel").disabled = false;
   setBusy(ruleNode("apply"), false);
-  ruleNode("title").textContent = "供应商功能路由";
+  view.title = oauth ? "OAuth 账号功能路由" : "供应商功能路由";
+  ruleNode("title").textContent = view.title;
+  ruleNode("endpoints").classList.toggle("hidden", oauth || provider !== "codex");
   for (const name of ["preview", "reset", "apply"]) hide(ruleNode(name));
   openDialog("supplier-rule-dialog");
   try {
@@ -15327,19 +15623,24 @@ async function openSupplierRules(scopeName, provider, id = "") {
     if (!supplierRuleCurrent(view)) return;
     if (!Array.isArray(data?.catalog) || !data.catalog.length || !Array.isArray(data.suppliers)) throw new Error("功能目录加载失败。");
     const selected = data.suppliers.find((supplier) => supplier.id === id);
-    if (id && !selected) throw new Error("找不到该供应商，请刷新列表。");
+    if (id && !selected) throw new Error("找不到该账号，请刷新列表。");
     if (id && (!Number.isSafeInteger(selected.revision) || selected.revision < 1 || !selected.rule)) {
       throw new Error("供应商规则加载不完整，请刷新后重试。");
     }
     view.revision = selected?.revision;
-    view.rule = supplierRuleDraft(id ? selected.rule : newSupplierRule || {});
+    if (combination && selected.revision !== combination.candidates.find((item) => item.id === id)?.supplier_revision) {
+      throw new Error("成员配置已变化，请关闭组合并刷新列表。");
+    }
+    view.rule = supplierRuleDraft(id ? combination?.drafts.get(id) || selected.rule : newSupplierRule || {});
     view.catalog = data.catalog;
-    view.sources = data.suppliers.filter((item) => item.id !== id);
+    view.sources = data.suppliers.filter((item) => item.id !== id).map((item) =>
+      ({...item, rule: combination?.drafts.get(item.id) || item.rule}));
     ruleNode("copy").classList.toggle("hidden", !view.sources.length);
     ruleNode("copy").open = ruleNode("custom").open = false;
     ruleNode("source").replaceChildren(...view.sources.map((item) =>
       element("option", {text: supplierRuleLabel(view, item.id), attributes: {value: item.id}})));
-    const models = new Set([...(selected?.models || (!id && providerSupplierModels) || []), ...view.sources.flatMap((item) => item.models || [])]);
+    const models = new Set([...(selected?.models || (!id && providerSupplierModels) || []), ...(data.models || []), ...view.sources.flatMap((item) => item.models || [])]);
+    view.models = [...models];
     ruleNode("model").replaceChildren(...Array.from(models, (model) => element("option", {text: model})));
     const kinds = {function: "函数名"};
     if (provider !== "antigravity") Object.assign(kinds, {tool: "工具类型", content: "内容类型", mcp: "MCP 服务名"});
@@ -15361,12 +15662,13 @@ async function openSupplierRules(scopeName, provider, id = "") {
 
 function renderSupplierRuleMode(view) {
   const preview = view.simulating;
-  ruleNode("title").textContent = preview ? "路由模拟器" : "供应商功能路由";
+  ruleNode("title").textContent = preview ? "路由模拟器" : view.title;
   ruleNode("preview").textContent = preview ? "返回规则" : "路由模拟器";
   ruleNode("editor").classList.toggle("hidden", preview);
   ruleNode("simulator").classList.toggle("hidden", !preview);
   ruleNode("reset").textContent = preview ? "清空选择" : "恢复默认";
-  ruleNode("apply").textContent = preview ? "模拟请求" : view.id ? "保存规则" : "使用此规则";
+  ruleNode("apply").textContent = preview ? "模拟请求" : view.combination ? "应用到组合草稿" : view.id ? "保存规则" : "使用此规则";
+  if (!preview) renderSupplierRuleModels(view);
   ruleNode("match").value = view.rule.match;
   ruleNode("query").value = "";
   ruleNode("selected").checked = false;
@@ -15374,6 +15676,25 @@ function renderSupplierRuleMode(view) {
   setLocalMessage(ruleNode("dialog"));
   renderSupplierRuleCatalog(view);
   ruleNode("fields").scrollTop = 0;
+}
+
+function renderSupplierRuleModels(view) {
+  const {rule, models} = view;
+  const mode = rule.only_models ? "only_models" : rule.exclude_models ? "exclude_models" : "all";
+  const host = ruleNode("model-list");
+  ruleNode("model-mode").value = mode;
+  host.classList.toggle("hidden", mode === "all");
+  if (mode === "all") {
+    host.replaceChildren();
+    host.modelPicker = null;
+    return;
+  }
+  // Keep saved entries even if a refresh no longer advertises those models.
+  const choices = [...new Set([...models, ...rule[mode]])].map((id) => ({id, group: modelFamilyGroupOf(id) || "其他"}));
+  renderModelPicker(host, choices, {compact: true, selected: rule[mode], onChange(ids) {
+    rule[mode] = ids;
+    syncSupplierRuleChoices(view);
+  }});
 }
 
 function supplierRuleColumns(view) {
@@ -15535,8 +15856,15 @@ function addSupplierRuleFeature(view) {
 
 async function applySupplierRules(view) {
   if (!supplierRuleCurrent(view) || !view.rule || view.pending) return;
+  if (!validateSupplierRuleModels(view.rule)) return;
   if (view.rule.only.length + view.rule.exclude.length > 128) {
     setLocalMessage(ruleNode("dialog"), "功能规则合计不能超过 128 项。");
+    return;
+  }
+  if (view.combination && !view.simulating) {
+    view.combination.drafts.set(view.id, view.rule);
+    renderCombinationSelection(view.combination);
+    ruleNode("dialog").close();
     return;
   }
   if (!view.id && !view.simulating) {
@@ -15554,14 +15882,22 @@ async function applySupplierRules(view) {
   setBusy(ruleNode("apply"), true, simulating ? "模拟中…" : "保存中…");
   try {
     if (simulating) {
-      const body = JSON.stringify({id, rule, model: ruleNode("model").value, ...view.request});
+      const preview = {id, rule, model: ruleNode("model").value, ...view.request};
+      if (view.combination) {
+        const {account, selected, drafts} = view.combination;
+        if (selected.size < 2) throw new Error("请先为组合勾选至少两个成员。");
+        preview.member_ids = [...selected];
+        preview.combination_id = account?.id || "";
+        preview.rules = [...drafts].filter(([key]) => key !== id && selected.has(key)).map(([id, rule]) => ({id, rule}));
+      }
+      const body = JSON.stringify(preview);
       const result = await api(view.path + "/simulate", {method: "POST", body, signal: view.controller.signal}, current);
       if (!current()) return;
-      ruleNode("results").replaceChildren(...result.results.map(({id: target, eligible, reason}) =>
+      ruleNode("results").replaceChildren(...result.results.map(({id: target, matched_id, eligible, reason}) =>
         element("div", {className: "supplier-rule-result"},
           element("strong", {text: supplierRuleLabel(view, target)}),
           element("span", {className: "status-badge", dataset: {status: eligible ? "available" : "degraded"}, text: eligible ? "可选" : "跳过"}),
-          element("small", {text: reason}))));
+          element("small", {text: matched_id ? `${reason} · 匹配成员 ${supplierRuleLabel(view, matched_id)}` : reason}))));
       ruleNode("fields").scrollTop = 0;
       return;
     }
@@ -15576,7 +15912,7 @@ async function applySupplierRules(view) {
     try { await scope.reload(); }
     catch (error) { if (view.current()) notice(`规则已保存，刷新列表失败。${friendlyError(error)}`, "error"); }
   } catch (error) {
-    if (current()) setLocalMessage(ruleNode("dialog"), error.status === 409 ? "供应商信息已变更。请关闭后重新打开，核对最新规则。" : friendlyError(error));
+    if (current()) setLocalMessage(ruleNode("dialog"), error.code === "supplier_changed" ? "供应商信息已变更。请关闭后重新打开，核对最新规则。" : friendlyError(error));
   } finally {
     view.pending = false;
     if (current()) {
@@ -15584,6 +15920,13 @@ async function applySupplierRules(view) {
       setBusy(ruleNode("apply"), false);
     }
   }
+}
+
+function validateSupplierRuleModels(rule) {
+  const selected = rule.only_models || rule.exclude_models;
+  if (!selected || (selected.length && selected.length <= 128)) return true;
+  setLocalMessage(ruleNode("dialog"), selected.length ? "模型规则不能超过 128 项。" : "请至少勾选一个模型，或将模型范围改为「不限制」。");
+  return false;
 }
 
 function bindSupplierRules() {
@@ -15598,6 +15941,16 @@ function bindSupplierRules() {
   ruleNode("query").addEventListener("input", () => filterSupplierRules(supplierRuleView));
   ruleNode("selected").addEventListener("change", () => filterSupplierRules(supplierRuleView));
   ruleNode("model").addEventListener("change", () => ruleNode("results").replaceChildren());
+  ruleNode("model-mode").addEventListener("change", (event) => {
+    const view = supplierRuleView;
+    const {rule} = view;
+    const chosen = rule.only_models || rule.exclude_models || [];
+    delete rule.only_models;
+    delete rule.exclude_models;
+    if (event.target.value !== "all") rule[event.target.value] = chosen;
+    renderSupplierRuleModels(view);
+    syncSupplierRuleChoices(view);
+  });
   for (const key of ["match", "policy"]) ruleNode(key).addEventListener("change", (event) => {
     supplierRuleView.rule[key] = event.target.value;
     syncSupplierRuleChoices(supplierRuleView);
@@ -15611,6 +15964,7 @@ function bindSupplierRules() {
   });
   ruleNode("add").addEventListener("click", () => addSupplierRuleFeature(supplierRuleView));
   ruleNode("preview").addEventListener("click", () => {
+    if (!supplierRuleView.simulating && !validateSupplierRuleModels(supplierRuleView.rule)) return;
     supplierRuleView.simulating = !supplierRuleView.simulating;
     renderSupplierRuleMode(supplierRuleView);
   });
@@ -15729,6 +16083,7 @@ function syncUpstreamCredentialForm(result = null) {
   const title = byId("upstream-add-title");
   if (title) title.textContent = `添加 ${providerNames[upstreamAccountProvider] || upstreamAccountProvider} 账号`;
   byId("upstream-supplier-open")?.classList.toggle("hidden", !upstreamSuppliersEnabled);
+  byId("upstream-combination-open")?.classList.toggle("hidden", !upstreamSuppliersEnabled);
   populateUpstreamAddEgress();
 }
 
@@ -15736,6 +16091,7 @@ function syncUpstreamCredentialForm(result = null) {
 // previous provider or identity.
 function resetUpstreamCredentials() {
   if (supplierRuleView?.scope.name === "owner") ruleNode("dialog").close();
+  if (combinationView?.scope.name === "owner") combinationNode("dialog").close();
   if (providerOAuth?.scope === "owner") stopProviderOAuth();
   for (const name of ["provider-import", "provider-supplier"]) {
     const dialog = byId(`${name}-dialog`);
@@ -15750,14 +16106,18 @@ function resetUpstreamCredentials() {
   syncUpstreamCredentialForm();
 }
 
-function upstreamCredentialBlock(account) {
+function listedUpstreamCredential(account) {
+  return upstreamAccounts.some((item) => item === account || item.members?.includes(account));
+}
+
+function upstreamCredentialBlock(account, member = false) {
   const supplier = account.credential_kind === "supplier";
   const label = upstreamAccountLabel(account, account.display_name || account.email_masked || account.id || "该账号");
   const actions = element("div", {className: "actions upstream-credential-actions"});
   if (supplier) {
     const rotate = element("button", {type: "button", className: "secondary upstream-supplier-rotate", text: "更换 API Key"});
     rotate.addEventListener("click", () => {
-      if (rotate.disabled || upstreamAccountOperation || !upstreamAccounts.includes(account)) return;
+      if (rotate.disabled || upstreamAccountOperation || !listedUpstreamCredential(account)) return;
       try { openProviderSupplier("owner", {provider: upstreamAccountProvider, id: account.id, label}); }
       catch (error) { setUpstreamAccountMessage("upstream-account-action-message", friendlyError(error)); }
     });
@@ -15767,8 +16127,9 @@ function upstreamCredentialBlock(account) {
   } else {
     const refresh = element("button", {type: "button", className: "secondary upstream-credential-refresh", text: "刷新凭据"});
     refresh.addEventListener("click", () => refreshUpstreamCredential(account));
-    actions.append(refresh);
+    actions.append(supplierRuleButton("owner", account), refresh);
   }
+  if (member) return actions;
   const remove = element("button", {type: "button", className: "secondary danger upstream-credential-delete", text: "删除凭据"});
   const cancel = element("button", {type: "button", className: "secondary upstream-credential-delete-cancel hidden", text: "取消"});
   const confirm = element("p", {className: "upstream-credential-delete-note hidden", attributes: {role: "note"}, text: supplier ?
@@ -15794,7 +16155,7 @@ function upstreamCredentialBlock(account) {
   cancel.addEventListener("click", resetConfirm);
   actions.append(remove, cancel);
   return element("div", {className: "upstream-credentials-row"},
-    supplier && account.supplier_rule ? supplierRuleCaption(account) : null,
+    account.supplier_rule ? supplierRuleCaption(account) : null,
     actions, confirm);
 }
 
@@ -15802,7 +16163,7 @@ function upstreamCredentialBlock(account) {
 // verification, then reload the list the operation changed.
 async function runUpstreamCredentialOperation(account, kind, request, success, failure) {
   if (upstreamAccountOperation || upstreamAccountListLoading || loggingOut || state?.user?.role !== "owner" ||
-      !account.id || !upstreamAccounts.includes(account)) return;
+      !account.id || !listedUpstreamCredential(account)) return;
   const operation = {id: account.id, kind};
   const identity = upstreamCredentialsIdentityCurrent();
   const current = () => identity() && upstreamAccountOperation === operation;
@@ -15906,6 +16267,7 @@ function renderTenantProviders() {
   if (!result) return;
   const body = byId("tenant-providers-body");
   body.replaceChildren(...result.accounts.map((account) => {
+    const combination = account.credential_kind === "combination";
     const suspend = element("button", {type: "button", className: "secondary", text: account.admin_suspended ? "恢复" : "停用"});
     suspend.addEventListener("click", () => runButton(suspend, () => setTenantProviderSuspension(account, !account.admin_suspended), "保存中…"));
     const transfer = element("button", {type: "button", className: "secondary", text: "转移归属"});
@@ -15917,8 +16279,8 @@ function renderTenantProviders() {
       element("td", {text: `${upstreamAccountLabel(account)}${account.credential_kind === "supplier" ? " · API Key" : ""}`}),
       element("td", {}, element("span", {className: "status-badge", dataset: {status: account.admin_suspended ? "unavailable" : account.status === "available" ? "available" : "degraded"},
         text: account.admin_suspended ? "已停用（管理员）" : upstreamFinalStatusLabels[account.status] || "状态未知"})),
-      element("td", {text: account.egress_server_name || "全局出口"}),
-      element("td", {}, element("div", {className: "actions"}, cpaErrorsButton(account), suspend, transfer)));
+      element("td", {text: combination ? "按成员出口" : account.egress_server_name || "全局出口"}),
+      element("td", {}, element("div", {className: "actions"}, cpaErrorsButton(account), suspend, combination ? null : transfer)));
   }));
   if (!result.accounts.length) body.append(element("tr", {}, element("td", {attributes: {colspan: "6"}, className: "empty", text: "成员还没有添加账号。"})));
   const nodes = byId("tenant-egress-body");
@@ -16542,7 +16904,7 @@ function upstreamEgressBlock(account) {
 }
 
 async function saveUpstreamEgress(account, form, nodeID) {
-  if (upstreamAccountOperation || !egressLoaded || upstreamAccountListLoading || !account.id || !upstreamAccounts.includes(account) || loggingOut || state?.user?.role !== "owner") return;
+  if (upstreamAccountOperation || !egressLoaded || upstreamAccountListLoading || !account.id || !listedUpstreamCredential(account) || loggingOut || state?.user?.role !== "owner") return;
   const identity = egressIdentityCurrent();
   const operation = {id: account.id, kind: "egress"};
   const provider = upstreamAccountProvider;
@@ -16601,7 +16963,8 @@ function upstreamAccountCard(account) {
       element("span", {className: "upstream-quota-guard-detail"}), guardButton);
   }
   const supplier = account.credential_kind === "supplier";
-  const quotaBars = !supplier && upstreamQuotaBarProviders.includes(upstreamAccountProvider) && account.id
+  const combination = account.credential_kind === "combination";
+  const quotaBars = !combination && !supplier && upstreamQuotaBarProviders.includes(upstreamAccountProvider) && account.id
     ? element("div", {className: "upstream-quota-bars", attributes: {"aria-label": "5 小时与周额度"}}) : null;
   if (quotaBars) {
     quotaBars.queryQuota = () => loadUpstreamQuota(account, quotaBlock, quotaResult);
@@ -16609,24 +16972,24 @@ function upstreamAccountCard(account) {
   }
   const details = element("details", {className: "upstream-account-details"},
     element("summary", {text: "账号详情与设置"}),
-    element("div", {className: "upstream-account-full-status"}, ...(guarded ? [upstreamQuotaGuardBadge(account)] : []), ...(supplier ? [badges[1]] : badges.slice(0, 3))),
-    ...(account.display_name ? [element("p", {className: "upstream-account-name", text: `账号名称：${account.display_name}`})] : []),
-    element("p", {className: "muted", text: supplier ? `API Key 供应商${account.supplier_models?.length ? ` · ${account.supplier_models.join("、")}` : ""}` : `${String(account.plan || "套餐未知")} · 最后同步 ${formatDateTime(account.last_synced_at, "从未同步")}`}),
+    element("div", {className: "upstream-account-full-status"}, ...(guarded ? [upstreamQuotaGuardBadge(account)] : []), ...(supplier || combination ? [badges[1]] : badges.slice(0, 3))),
+    ...(!combination && account.display_name ? [element("p", {className: "upstream-account-name", text: `账号名称：${account.display_name}`})] : []),
+    combination ? null : element("p", {className: "muted", text: supplier ? `API Key 供应商${account.supplier_models?.length ? ` · ${account.supplier_models.join("、")}` : ""}` : `${String(account.plan || "套餐未知")} · 最后同步 ${formatDateTime(account.last_synced_at, "从未同步")}`}),
     ...(account.id ? [element("p", {className: "muted upstream-account-id"}, element("span", {text: "账号 ID："}), element("code", {text: account.id}))] : []),
     cpaErrorsButton(account),
-    upstreamAliasBlock(account),
+    combination ? null : upstreamAliasBlock(account),
     element("div", {className: "upstream-concurrency", attributes: {"aria-live": "polite"}},
       element("span", {text: upstreamAccountLanguage("活跃 root 对话数", "活跃对话名额")}),
       element("strong", {className: "upstream-concurrency-count", text: "暂不可用"}),
       element("small", {text: upstreamAccountLanguage("同一 root 的重叠请求共享名额", "同一 API Key 的同对话重叠请求共享名额；未识别的请求独占")}),
     ),
-    upstreamEgressBlock(account),
+    combination ? null : upstreamEgressBlock(account),
     upstreamAccessBlock(account),
-    ...(account.id ? [upstreamOwnerTransferBlock(account)] : []),
+    ...(account.id && !combination ? [upstreamOwnerTransferBlock(account)] : []),
     upstreamAllocationBlock(account),
-    element("h4", {className: "upstream-history-heading", text: "历史区间统计"}),
-    upstreamAccountStats(account),
-    ...(supplier || upstreamAccountProvider === "antigravity" ? [] : [quotaBlock]),
+    ...(combination ? [combinationMembers("owner", account)] : [
+      element("h4", {className: "upstream-history-heading", text: "历史区间统计"}), upstreamAccountStats(account)]),
+    ...(combination || supplier || upstreamAccountProvider === "antigravity" ? [] : [quotaBlock]),
   );
   const provider = upstreamAccountProvider;
   const generation = identityGeneration;
@@ -16635,7 +16998,7 @@ function upstreamAccountCard(account) {
     // Detached details can emit a final toggle after logout; do not recreate cleared state.
     if (details.isConnected && generation === identityGeneration && state?.user?.role === "owner" && !loggingOut) upstreamAccountRowState(account.id, provider).expanded = details.open;
   });
-  const identity = [account.alias, account.display_name, account.email_masked || "邮箱不可用"].filter(Boolean);
+  const identity = combination ? [upstreamAccountLabel(account)] : [account.alias, account.display_name, account.email_masked || "邮箱不可用"].filter(Boolean);
   return element("article", {className: "panel upstream-account-card", dataset: {accountId: account.id || ""}},
     element("div", {className: "upstream-account-summary"},
       element("div", {className: "upstream-account-identity"},
@@ -16656,7 +17019,9 @@ function upstreamAccountCard(account) {
     element("p", {className: "upstream-account-manage-note hidden muted"}),
     element("p", {className: "upstream-summary-allocation-state hidden"}),
     element("small", {className: "upstream-status-impact", text: "禁用后停止分配新请求，已开始的请求继续执行。"}),
-    ...(account.id ? [upstreamCredentialBlock(account)] : []),
+    ...(combination ? [element("div", {className: "combination-member-heading"},
+      element("strong", {text: `供应商组合 · ${account.members?.length || 0} 个成员`}), combinationEditButton("owner", account))] :
+      account.id ? [upstreamCredentialBlock(account)] : []),
     details,
   );
 }
@@ -17839,8 +18204,30 @@ function initializeUsageDates(range = "day") {
   }
 }
 
+// This filter is query-only. Offer known physical credentials on demand
+// without fetching account management data or listing a logical combination.
+function suggestUsageAccounts() {
+  const host = byId("usage-execution-accounts");
+  const choices = new Map();
+  if (isManagementOwner()) {
+    for (const row of usageView?.rows || []) {
+      const id = row.upstream_account_id;
+      if (/^[a-f0-9]{16}$/.test(id)) choices.set(id, row.upstream_alias || row.upstream_display_name || row.upstream_masked_email || id);
+    }
+    for (const account of upstreamAccounts) {
+      for (const item of account.credential_kind === "combination" ? account.members || [] : [account]) {
+        if (!/^[a-f0-9]{16}$/.test(item.id) || choices.has(item.id)) continue;
+        const label = item.alias || item.display_name || item.email_masked || item.id;
+        choices.set(item.id, item === account ? label : `${upstreamAccountLabel(account)} · ${label}`);
+      }
+    }
+  }
+  host.replaceChildren(...Array.from(choices, ([value, label]) => element("option", {attributes: {value, label}})));
+}
+
 function bindUsageViews() {
   const form = byId("usage-filter");
+  form.elements.upstream_account_id?.addEventListener("focus", suggestUsageAccounts);
   const drawer = byId("usage-drawer");
   const fields = byId("usage-filter-fields");
   const message = form.querySelector(".form-message");
@@ -17888,7 +18275,7 @@ function bindUsageViews() {
   bindAsync("usage-filter", "submit", apply, "应用中…");
   bindAsync("usage-reset", "click", () => {
     initializeUsageDates();
-    for (const name of ["api_key_id", "project_id", "model", "state", "status"]) form.elements[name].value = "";
+    for (const name of ["api_key_id", "project_id", "model", "state", "status", "upstream_account_id"]) form.elements[name].value = "";
     return apply();
   }, "重置中…");
   // Advance a rolling window on an explicit refresh. A pending edit keeps
@@ -19445,6 +19832,7 @@ function bindUI() {
     if (form.elements.file) form.elements.file.value = "";
   });
   bindSupplierRules();
+  bindCombinations();
   byId("provider-supplier-dialog").addEventListener("close", () => {
     byId("provider-supplier-form").elements.api_key.value = "";
     newSupplierRule = null;

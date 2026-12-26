@@ -1525,6 +1525,12 @@ cli_auth_credentials_store = "file"</code></pre>
                   <label>HTTP 状态
                     <input name="status" placeholder="例如 429 或 4xx">
                   </label>
+                  <label class="owner-only hidden usage-execution-filter">执行账号 ID
+                    <input type="search" name="upstream_account_id" list="usage-execution-accounts" placeholder="全部执行账号"
+                      pattern="[a-fA-F0-9]{16}" title="输入 16 位十六进制账号 ID。查询组合成员用量时，填写实际执行请求的成员 ID。"
+                      autocomplete="off" spellcheck="false" disabled>
+                    <datalist id="usage-execution-accounts"></datalist>
+                  </label>
                   <div class="filter-actions usage-actions">
                     <button type="button" class="secondary" id="usage-reset">重置筛选</button>
                     <button type="submit">应用筛选</button>
@@ -2137,7 +2143,7 @@ cli_auth_credentials_store = "file"</code></pre>
                 <label>协议<select name="provider" id="provider-add-provider"></select></label>
                 <label>出口<select name="egress_server_id" id="provider-add-egress" class="provider-egress-select"></select></label>
               </div>
-              <div class="actions"><button type="button" id="provider-oauth-start">授权登录</button><button type="button" id="provider-import-open" class="secondary">导入凭据</button><button type="button" id="provider-supplier-open" class="secondary hidden">添加 API Key 供应商</button></div>
+              <div class="actions"><button type="button" id="provider-oauth-start">授权登录</button><button type="button" id="provider-import-open" class="secondary">导入凭据</button><button type="button" id="provider-supplier-open" class="secondary hidden">添加 API Key 供应商</button><button type="button" id="provider-combination-open" class="secondary hidden" aria-haspopup="dialog">创建供应商组合</button></div>
               <p class="form-message hidden" role="alert"></p>
             </form>
             <section id="provider-oauth" class="tool-block hidden" aria-labelledby="provider-oauth-title">
@@ -2327,7 +2333,7 @@ cli_auth_credentials_store = "file"</code></pre>
                 <p class="muted upstream-add-intro">授权登录或导入凭据；同一账号重新授权或重新导入会更新凭据，保留本站的权限、别名和调度设置。</p>
                 <div class="upstream-add-row">
                   <label>新增凭据使用的出口<select name="egress_server_id" id="upstream-add-egress"></select></label>
-                  <div class="actions"><button type="button" id="upstream-oauth-start">授权登录</button><button type="button" id="upstream-import-open" class="secondary">导入凭据</button><button type="button" id="upstream-supplier-open" class="secondary hidden">添加 API Key 供应商</button></div>
+                  <div class="actions"><button type="button" id="upstream-oauth-start">授权登录</button><button type="button" id="upstream-import-open" class="secondary">导入凭据</button><button type="button" id="upstream-supplier-open" class="secondary hidden">添加 API Key 供应商</button><button type="button" id="upstream-combination-open" class="secondary hidden" aria-haspopup="dialog">创建供应商组合</button></div>
                 </div>
                 <small class="muted">服务器端授权与凭据校验使用所选出口，成功后自动绑定；浏览器打开的授权页面使用你本地的网络。<a href="#egress-servers">管理出口服务器</a></small>
                 <p class="form-message hidden" role="alert"></p>
@@ -2486,6 +2492,40 @@ cli_auth_credentials_store = "file"</code></pre>
     </form>
   </dialog>
 
+  <dialog id="combination-dialog" aria-labelledby="combination-title" aria-describedby="combination-intro">
+    <header class="supplier-rule-header">
+      <div class="dialog-heading"><h2 id="combination-title">创建供应商组合</h2><p id="combination-intro"></p></div>
+      <button type="button" class="secondary danger" id="combination-remove">解散组合</button>
+    </header>
+    <fieldset id="combination-fields" aria-label="组合设置">
+      <div id="combination-edit">
+        <div class="combination-settings">
+          <label>组合名称<input id="combination-name" placeholder="例如，日常对话" required maxlength="40" autocomplete="off" autofocus></label>
+          <label id="combination-access-label">初始使用权限<select id="combination-access">
+            <option value="exclusive">专属 · 仅限自己</option>
+            <option value="shared">共享 · 遵循用户权限</option>
+          </select></label>
+        </div>
+        <div class="combination-heading">
+          <h3>选择成员</h3><strong id="combination-count" role="status"></strong>
+        </div>
+        <p class="muted">至少选择两个功能互补的 API Key 供应商。每次请求最多匹配一个成员，允许部分请求没有匹配。可以同时调整多条规则，保存组合后一起生效。</p>
+        <input type="search" id="combination-search" placeholder="搜索别名、账号 ID 或模型" aria-label="筛选组合成员" autocomplete="off">
+        <div id="combination-candidates"></div>
+        <p id="combination-empty" class="muted"></p>
+      </div>
+      <div id="combination-impact" class="callout" aria-live="polite"></div>
+    </fieldset>
+    <footer class="supplier-rule-footer">
+      <p class="form-message hidden" role="alert"></p>
+      <div class="supplier-rule-buttons">
+        <button type="button" id="combination-preview" class="secondary">检查路由冲突</button>
+        <button type="button" id="combination-cancel" class="secondary" data-close>取消</button>
+        <button type="button" id="combination-save">保存组合</button>
+      </div>
+    </footer>
+  </dialog>
+
   <dialog id="supplier-rule-dialog" aria-labelledby="supplier-rule-title" aria-describedby="supplier-rule-account">
     <header class="supplier-rule-header">
       <div class="dialog-heading"><h2 id="supplier-rule-title">供应商功能路由</h2><p id="supplier-rule-account"></p></div>
@@ -2493,24 +2533,33 @@ cli_auth_credentials_store = "file"</code></pre>
     </header>
     <fieldset id="supplier-rule-fields" class="hidden" aria-label="功能选择">
       <div id="supplier-rule-editor">
-        <p>勾选「仅接受」后，请求须命中其中至少一项。命中任一「排除」项时，跳过此供应商。Codex 供应商要接收 Images 文生图、图片编辑或上下文压缩请求，须在「仅接受」中分别勾选对应接口。</p>
+        <p>勾选「仅接受」后，请求须命中其中至少一项。命中任一「排除」项时，跳过此账号。<span id="supplier-rule-endpoints">Codex API Key 供应商要接收 Images 文生图、图片编辑或上下文压缩请求，须在「仅接受」中分别勾选对应接口。</span></p>
+        <div class="supplier-rule-models">
+          <label>模型范围<select id="supplier-rule-model-mode">
+            <option value="all">不限制</option>
+            <option value="only_models">仅允许所选模型</option>
+            <option value="exclude_models">禁止所选模型</option>
+          </select></label>
+          <small class="muted">按映射后的目标模型精确匹配。模型还需满足账号实际支持范围和调用方权限。</small>
+          <div id="supplier-rule-model-list" class="hidden"></div>
+        </div>
         <div class="supplier-rule-options">
           <label>工具匹配方式<select id="supplier-rule-match"><option value="declared">含工具声明</option><option value="used">忽略仅声明的工具</option></select></label>
           <label>命中「仅接受」时<select id="supplier-rule-policy"><option value="mixed">与其他账号共同调度</option><option value="strict">严格分流</option><option value="fallback">允许官方账号兜底</option></select></label>
         </div>
         <p id="supplier-rule-policy-note" class="muted"></p>
         <details id="supplier-rule-copy">
-          <summary>复制同协议供应商的规则</summary>
+          <summary>复制同协议账号的规则</summary>
           <div class="supplier-rule-inline">
             <select id="supplier-rule-source" aria-label="复制来源"></select>
             <button type="button" class="secondary" id="supplier-rule-clone">复制</button>
             <button type="button" class="secondary" id="supplier-rule-invert">反向复制</button>
           </div>
-          <small class="muted">复制会替换当前草稿。反向复制会交换「仅接受」与「排除」，调度策略恢复为共同调度。</small>
+          <small class="muted">复制会替换当前草稿。反向复制会同时交换功能的仅接受与排除、模型的允许与禁止，调度策略恢复为共同调度。</small>
         </details>
       </div>
       <div id="supplier-rule-simulator" class="hidden">
-        <p>用当前草稿和其他供应商已保存的规则模拟筛选，不调用上游，不产生费用。每次可选一个接口，留空时自动推断。新供应商按支持所选模型预估。模拟 Images 时，请选择 GPT Image 模型和对应的图片接口。</p>
+        <p>根据当前草稿和其他账号已保存的规则预览筛选结果，不调用上游，不产生费用。每次可选一个接口，留空时自动推断。新供应商按支持所选模型预估。模拟 Images 时，请选择 GPT Image 模型和对应的图片接口。</p>
         <label>目标模型<select id="supplier-rule-model"></select></label>
         <div id="supplier-rule-results" aria-live="polite"></div>
       </div>

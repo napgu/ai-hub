@@ -180,6 +180,13 @@ func (s *Server) usageFilter(r *http.Request) (store.UsageFilter, error) {
 		ProjectID: query.Get("project_id"), Model: query.Get("model"), State: query.Get("state"),
 		Limit: 500,
 	}
+	if ids := query["upstream_account_id"]; len(ids) != 0 {
+		// A hidden upstream column must not be inferable from counts or CSV.
+		if !managementUsage(r) || len(ids) != 1 || !validUpstreamAccountID(ids[0]) {
+			return store.UsageFilter{}, errors.New("invalid execution account filter")
+		}
+		filter.UpstreamAccountID = ids[0]
+	}
 	if status := query.Get("status"); status != "" {
 		if len(status) == 3 && status[1:] == "xx" && status[0] >= '1' && status[0] <= '5' {
 			filter.StatusClass = int(status[0] - '0')

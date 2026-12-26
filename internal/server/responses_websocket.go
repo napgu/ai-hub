@@ -302,11 +302,16 @@ func wsFailure(status int, code, message string) *gatewayproxy.Failure {
 
 // forward is the only execution path after WS admission. Neither the client
 // event nor upstream data enters the HTTP supplier/router code.
-func (x *wsExchange) forward(ctx context.Context, p preparedAPIRequest, options gatewayproxy.ForwardOptions) (result gatewayproxy.Result, failure *gatewayproxy.Failure) {
+func (x *wsExchange) forward(ctx context.Context, s *Server, p *preparedAPIRequest, options gatewayproxy.ForwardOptions) (result gatewayproxy.Result, failure *gatewayproxy.Failure) {
 	defer func() { x.failure = failure }()
 	body, err := io.ReadAll(io.LimitReader(p.body, wsClientLimit+1))
 	if err != nil || len(body) > wsClientLimit {
 		return result, wsFailure(413, "request_too_large", "请求过大或读取失败")
+	}
+	if p.oauthRouting {
+		if failure := s.routeSocketOAuth(ctx, p, &options, x.account); failure != nil {
+			return result, failure
+		}
 	}
 	d, err := x.upstream.Begin(ctx, options, p.model, x.turn.generate, x.account)
 	if err != nil {

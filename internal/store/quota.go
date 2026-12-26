@@ -60,9 +60,11 @@ type AdmitRequestParams struct {
 }
 
 type RequestAdmission struct {
-	Quota   QuotaReservation
-	Usage   UsageRequest
-	Billing *BillingReservation
+	CombinationRevisions map[string]int64
+	OAuthRouting         bool
+	Quota                QuotaReservation
+	Usage                UsageRequest
+	Billing              *BillingReservation
 }
 
 // AdmitRequest makes quota admission, optional billing-source binding, and
@@ -154,6 +156,12 @@ func (s *Store) AdmitRequest(ctx context.Context, params AdmitRequestParams) (Re
 		admission.Quota, txErr = reserveQuotaLockedTx(ctx, tx, quota)
 		if txErr != nil {
 			return txErr
+		}
+		if params.UpstreamProvider != "" && usage.Endpoint != "models" {
+			admission.CombinationRevisions, admission.OAuthRouting, txErr = routingSnapshot(ctx, tx, params.UpstreamProvider, quota.UserID, admission.Billing)
+			if txErr != nil {
+				return txErr
+			}
 		}
 		admission.Usage, txErr = beginUsageRequestTx(ctx, tx, usage)
 		return txErr

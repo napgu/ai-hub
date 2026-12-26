@@ -55,6 +55,7 @@ func TestBillingRefundMigrationBackfillsHistoricalSalesPostgresIntegration(t *te
 		t.Fatalf("apply %s: %v", displayOrder.Name, err)
 	}
 	billingIntegrationHelperMigration(t, ctx, s, "0079_subscription_covers.sql")
+	billingIntegrationHelperMigration(t, ctx, s, "0080_supplier_combinations.sql")
 
 	billingIntegrationModelScopes(t, ctx, s, "billing-priced-model")
 	now := time.Now().UTC().Truncate(time.Microsecond)

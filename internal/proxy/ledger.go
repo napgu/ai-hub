@@ -197,7 +197,7 @@ func (l *AllocationLedger) DispatchLayers(provider, token, userID, accountID str
 		}
 		for _, id := range layer.AccountIDs {
 			if id == accountID {
-				layers = append(layers, AllocationGroup{GroupID: layer.GroupID, AccountIDs: []string{accountID}, Tenant: layer.Tenant})
+				layers = append(layers, AllocationGroup{GroupID: layer.GroupID, AccountIDs: []string{accountID}, Tenant: layer.Tenant, OAuthRuleRevision: layer.OAuthRuleRevision})
 				break
 			}
 		}

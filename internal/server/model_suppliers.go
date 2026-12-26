@@ -420,6 +420,13 @@ func (s *Server) supplierAccount(r *http.Request, id string) (store.ModelSupplie
 	if !s.config.SuppliersEnabled || s.store == nil {
 		return store.ModelSupplier{}, false, nil
 	}
+	owner, err := s.store.UpstreamAccountOwnership(r.Context(), id)
+	if err != nil {
+		return store.ModelSupplier{}, false, err
+	}
+	if owner.CredentialKind == "combination" && owner.InScope(requestTenant(r)) && owner.Provider == attemptProvider(r) && !owner.CredentialRemoved {
+		return store.ModelSupplier{ID: id}, true, nil
+	}
 	value, err := s.findScopedModelSupplier(r, attemptProvider(r), id)
 	if errors.Is(err, store.ErrNotFound) {
 		return store.ModelSupplier{}, false, nil

@@ -129,7 +129,7 @@ func (s *Server) usageAccountMetadata(ctx context.Context, rows []store.UsageReq
 		return result, nil
 	}
 	for _, provider := range []string{store.UpstreamProviderCodex, store.UpstreamProviderAntigravity, store.UpstreamProviderAnthropic} {
-		accounts, err := s.store.WithUpstreamProvider(provider).ListUpstreamAccounts(ctx)
+		accounts, err := s.store.WithUpstreamProvider(provider).UsageAccounts(ctx)
 		if err != nil {
 			return nil, err
 		}

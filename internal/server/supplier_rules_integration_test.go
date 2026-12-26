@@ -146,3 +146,57 @@ func TestSupplierRulesHTTPPostgresIntegration(t *testing.T) {
 	f.send(t, "GET", memberPath+"/rules", nil, aliceCookie, 403)
 	f.send(t, "PUT", memberRule, save, aliceCookie, 403)
 }
+
+func TestOAuthRuleHTTPPostgresIntegration(t *testing.T) {
+	f := newInvitationHTTPFixture(t)
+	s, ctx := f.s, t.Context()
+	alice, _, aliceCookie := profileHTTPMember(t, f, "oauth-rules-alice")
+	const ownerPath = "/admin/cpa/api/codex/oauth-accounts"
+	const memberPath = "/admin/me/providers/codex/oauth-accounts"
+	const platformID, memberID = "af00000000000001", "bf00000000000002"
+	s.config.SuppliersEnabled = false
+	s.config.EgressControlKey = strings.Repeat("k", 32)
+	if _, err := s.store.DB().ExecContext(ctx, "UPDATE marketplace_settings SET enabled=true, allow_member_suppliers=false"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.store.DB().ExecContext(ctx, `INSERT INTO upstream_accounts (id,provider,status,credential_kind,owner_user_id)
+	VALUES ($1,'codex','available','oauth',NULL),($2,'codex','available','oauth',$3)`, platformID, memberID, alice.ID); err != nil {
+		t.Fatal(err)
+	}
+	save := map[string]any{"revision": 1, "rule": feature.Rule{OnlyModels: []string{"gpt-test"}, Exclude: []string{"input_audio"}}}
+	f.send(t, "PUT", memberPath+"/"+platformID+"/rule", save, aliceCookie, 404)
+	f.send(t, "PUT", ownerPath+"/"+memberID+"/rule", save, f.cookie, 404)
+	f.send(t, "GET", ownerPath+"/rules", nil, aliceCookie, 403)
+	for _, tc := range []struct{ path, id, cookie string }{
+		{ownerPath, platformID, f.cookie}, {memberPath, memberID, aliceCookie},
+	} {
+		endpoint := tc.path + "/" + tc.id + "/rule"
+		f.send(t, "PUT", endpoint, save, tc.cookie, 200)
+		f.send(t, "PUT", endpoint, save, tc.cookie, 409)
+		list := f.send(t, "GET", tc.path+"/rules", nil, tc.cookie, 200)
+		var data struct {
+			Suppliers []supplierRuleDTO `json:"suppliers"`
+		}
+		if err := json.Unmarshal(list.Body.Bytes(), &data); err != nil || len(data.Suppliers) != 1 ||
+			data.Suppliers[0].ID != tc.id || data.Suppliers[0].Revision != 2 ||
+			!slices.Equal(data.Suppliers[0].Rule.OnlyModels, []string{"gpt-test"}) ||
+			!slices.Contains(data.Suppliers[0].Models, "gpt-test") {
+			t.Fatalf("invalid OAuth view: %s", list.Body)
+		}
+		preview := map[string]any{"model": "gpt-test", "features": []string{"input_audio"}, "id": tc.id}
+		for _, want := range []bool{false, true} {
+			if want {
+				preview["rule"] = feature.Rule{}
+			}
+			result := f.send(t, "POST", tc.path+"/simulate", preview, tc.cookie, 200)
+			var sim struct {
+				Results []supplierPreview `json:"results"`
+			}
+			if err := json.Unmarshal(result.Body.Bytes(), &sim); err != nil || len(sim.Results) != 1 ||
+				sim.Results[0].ID != tc.id || sim.Results[0].Eligible != want {
+				t.Fatalf("invalid OAuth preview: %s", result.Body)
+			}
+		}
+		f.send(t, "PUT", endpoint, map[string]any{"revision": 2, "rule": feature.Rule{}}, tc.cookie, 200)
+	}
+}

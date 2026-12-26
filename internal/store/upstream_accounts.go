@@ -70,7 +70,7 @@ func scanUpstreamAccount(row rowScanner) (UpstreamAccount, error) {
 	var lastSynced sql.NullTime
 	err := row.Scan(&value.ID, &value.DisplayName, &value.MaskedEmail, &value.Plan, &value.Status,
 		&lastSynced, &value.CreatedAt, &value.UpdatedAt, &value.AllocationWeight,
-		&value.ConcurrentLimit, &value.Alias, &value.AdminSuspended)
+		&value.ConcurrentLimit, &value.Alias, &value.AdminSuspended, &value.CredentialKind)
 	if lastSynced.Valid {
 		value.LastSyncedAt = &lastSynced.Time
 	}
@@ -78,7 +78,7 @@ func scanUpstreamAccount(row rowScanner) (UpstreamAccount, error) {
 }
 
 const upstreamAccountColumns = `id, display_name, masked_email, plan, status,
-	last_synced_at, created_at, updated_at, allocation_weight, concurrent_limit, alias, admin_suspended`
+	last_synced_at, created_at, updated_at, allocation_weight, concurrent_limit, alias, admin_suspended, credential_kind`
 
 // EnsureUpstreamAccount creates a metadata-free placeholder for a recognized,
 // opaque tracing ID. Synchronization later replaces its display metadata. It
@@ -227,11 +227,20 @@ func (s *Store) SyncUpstreamAccounts(ctx context.Context, accounts []UpstreamAcc
 
 // ListUpstreamAccounts lists the accounts of the store's owner scope.
 func (s *Store) ListUpstreamAccounts(ctx context.Context) ([]UpstreamAccount, error) {
+	return s.listOwnedAccounts(ctx, false)
+}
+
+// UsageAccounts also includes physical members, whose identities own usage.
+func (s *Store) UsageAccounts(ctx context.Context) ([]UpstreamAccount, error) {
+	return s.listOwnedAccounts(ctx, true)
+}
+
+func (s *Store) listOwnedAccounts(ctx context.Context, includeMembers bool) ([]UpstreamAccount, error) {
 	// #nosec G202 -- the column list and accountScopeSQL are fixed SQL over placeholder names; every value is a bound parameter.
 	rows, err := s.db.QueryContext(ctx, `SELECT `+upstreamAccountColumns+`
-		FROM upstream_accounts WHERE provider = $1 AND `+accountScopeSQL("", "$2")+`
+		FROM upstream_accounts WHERE provider = $1 AND ($3 OR combination_id IS NULL) AND (credential_kind<>'combination' OR credential_removed_at IS NULL) AND `+accountScopeSQL("", "$2")+`
 		ORDER BY CASE status WHEN 'available' THEN 0 ELSE 1 END,
-			lower(masked_email), id`, s.upstreamProviderName(), s.upstreamOwnerArg())
+			lower(masked_email), id`, s.upstreamProviderName(), s.upstreamOwnerArg(), includeMembers)
 	if err != nil {
 		return nil, mapDBError("list upstream accounts", err)
 	}
@@ -348,7 +357,7 @@ func (s *Store) SummarizeUpstreamAccounts(ctx context.Context, filter UpstreamAc
 	// legacy Codex bucket; do not present those global totals as AGY usage.
 	// Each owner scope sees only its own accounts; the unattributed bucket
 	// belongs to the platform view.
-	providerClause := `(a.provider = ` + providerArg + ` AND ` + accountScopeSQL("a", ownerArg) + `) OR (d.upstream_account_id IS NULL AND ` +
+	providerClause := `(a.provider = ` + providerArg + ` AND (a.credential_kind<>'combination' OR a.credential_removed_at IS NULL) AND ` + accountScopeSQL("a", ownerArg) + `) OR (d.upstream_account_id IS NULL AND ` +
 		providerArg + ` = 'codex' AND ` + ownerArg + `::uuid IS NULL)`
 	// #nosec G202 -- SQL fragments are fixed; interval and provider values are bound parameters.
 	query := `WITH usage_source AS (` + usageSource + `), usage_totals AS (
@@ -372,7 +381,7 @@ func (s *Store) SummarizeUpstreamAccounts(ctx context.Context, filter UpstreamAc
 		UNION SELECT upstream_account_id FROM ledger_totals
 	)
 	SELECT d.upstream_account_id, COALESCE(a.display_name, ''), COALESCE(a.alias, ''), COALESCE(a.masked_email, ''),
-		COALESCE(a.plan, 'unknown'), COALESCE(a.status, 'unattributed'), COALESCE(a.credential_kind, ''),
+		COALESCE(a.plan, 'unknown'), COALESCE(a.status, 'unattributed'), COALESCE(a.credential_kind, ''),COALESCE(a.combination_id,''),COALESCE(a.routing_revision,0),
 		COALESCE(a.concurrent_limit, 1), a.last_synced_at, COALESCE(u.request_count, 0), COALESCE(u.error_count, 0),
 		COALESCE(u.input_tokens, 0), COALESCE(u.cached_input_tokens, 0),
 		COALESCE(u.cache_write_tokens, 0), COALESCE(u.cache_write_5m_tokens, 0), COALESCE(u.cache_write_1h_tokens, 0), COALESCE(u.output_tokens, 0),
@@ -395,7 +404,7 @@ func (s *Store) SummarizeUpstreamAccounts(ctx context.Context, filter UpstreamAc
 		var value UpstreamAccountSummary
 		var accountID sql.NullString
 		var lastSynced sql.NullTime
-		if err := rows.Scan(&accountID, &value.DisplayName, &value.Alias, &value.MaskedEmail, &value.Plan, &value.Status, &value.CredentialKind,
+		if err := rows.Scan(&accountID, &value.DisplayName, &value.Alias, &value.MaskedEmail, &value.Plan, &value.Status, &value.CredentialKind, &value.CombinationID, &value.RoutingRevision,
 			&value.ConcurrentLimit, &lastSynced, &value.RequestCount, &value.ErrorCount, &value.InputTokens,
 			&value.CachedInputTokens, &value.CacheWriteTokens, &value.CacheWrite5mTokens, &value.CacheWrite1hTokens, &value.OutputTokens,
 			&value.ReasoningTokens, &value.EquivalentCostUSD); err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/wsw/codex-gateway/internal/feature"
@@ -12,15 +13,20 @@ import (
 const modelSupplierDefaultConcurrentLimit = 10000
 
 type ModelSupplier struct {
-	OwnQuota   bool         `json:"-"`
-	ID         string       `json:"id"`
-	Provider   string       `json:"-"`
-	BaseURL    string       `json:"-"`
-	Ciphertext []byte       `json:"-"`
-	Models     []string     `json:"models"`
-	Enabled    bool         `json:"enabled"`
-	Revision   int64        `json:"-"`
-	Rule       feature.Rule `json:"-"`
+	CombinationID       string       `json:"-"`
+	CombinationName     string       `json:"-"`
+	CombinationRevision int64        `json:"-"`
+	CombinationEnabled  bool         `json:"-"`
+	OAuth               bool         `json:"-"`
+	OwnQuota            bool         `json:"-"`
+	ID                  string       `json:"id"`
+	Provider            string       `json:"-"`
+	BaseURL             string       `json:"-"`
+	Ciphertext          []byte       `json:"-"`
+	Models              []string     `json:"models"`
+	Enabled             bool         `json:"enabled"`
+	Revision            int64        `json:"-"`
+	Rule                feature.Rule `json:"-"`
 }
 
 // Keep management and live routing on the same validation path. A malformed
@@ -29,36 +35,13 @@ func (v *ModelSupplier) decodeConfig(models, rule []byte) error {
 	if v.OwnQuota {
 		return nil
 	}
-	if json.Unmarshal(models, &v.Models) != nil {
+	if !v.OAuth && json.Unmarshal(models, &v.Models) != nil {
 		return fmt.Errorf("invalid stored supplier catalog")
 	}
 	if json.Unmarshal(rule, &v.Rule) != nil || v.Rule.Validate(v.Provider) != nil {
 		return fmt.Errorf("invalid stored supplier feature rule")
 	}
 	return nil
-}
-
-func (s *Store) ModelSuppliers(ctx context.Context) ([]ModelSupplier, error) {
-	// #nosec G202 -- accountScopeSQL is fixed SQL over a placeholder name; the owner and every other value are bound parameters.
-	rows, err := s.db.QueryContext(ctx, `SELECT a.id, a.provider, m.base_url, m.key_ciphertext, m.models, a.status='available', m.revision, m.feature_rule
-		FROM model_suppliers m JOIN upstream_accounts a ON a.id=m.account_id WHERE a.provider=$1 AND `+accountScopeSQL("a", "$2")+` ORDER BY a.id`, s.upstreamProviderName(), s.upstreamOwnerArg())
-	if err != nil {
-		return nil, mapDBError("list model suppliers", err)
-	}
-	defer rows.Close()
-	var values []ModelSupplier
-	for rows.Next() {
-		var value ModelSupplier
-		var models, rule []byte
-		if err := rows.Scan(&value.ID, &value.Provider, &value.BaseURL, &value.Ciphertext, &models, &value.Enabled, &value.Revision, &rule); err != nil {
-			return nil, mapDBError("read model supplier", err)
-		}
-		if err := value.decodeConfig(models, rule); err != nil {
-			return nil, err
-		}
-		values = append(values, value)
-	}
-	return values, rows.Err()
 }
 
 // CreateModelSupplier adds an API key supplier owned by the store's scope: a
@@ -97,7 +80,7 @@ func (s *Store) CreateModelSupplier(ctx context.Context, value ModelSupplier, no
 			VALUES($1,$2,$3,$4::jsonb,$5::jsonb)`, value.ID, value.BaseURL, value.Ciphertext, string(models), string(rule)); err != nil {
 			return mapDBError("store model supplier", err)
 		}
-		if len(value.Rule.Only)+len(value.Rule.Exclude) != 0 {
+		if value.Rule.Configured() {
 			if err := auditSupplierRule(ctx, tx, actor, s.upstreamProviderName(), value.ID, 1, value.Rule); err != nil {
 				return err
 			}
@@ -123,6 +106,10 @@ func (s *Store) ReplaceModelSupplierRule(ctx context.Context, id string, revisio
 		return err
 	}
 	return s.withTx(ctx, nil, func(tx *sql.Tx) error {
+		parent, lockErr := s.lockSupplierParent(ctx, tx, id)
+		if lockErr != nil {
+			return lockErr
+		}
 		var current int64
 		// #nosec G202 -- accountScopeSQL is fixed SQL. All request values are bound.
 		err := tx.QueryRowContext(ctx, `SELECT m.revision FROM model_suppliers m
@@ -139,6 +126,9 @@ func (s *Store) ReplaceModelSupplierRule(ctx context.Context, id string, revisio
 		if _, err := tx.ExecContext(ctx, `UPDATE model_suppliers SET feature_rule=$1::jsonb, revision=revision+1 WHERE account_id=$2`, string(raw), id); err != nil {
 			return mapDBError("update supplier feature rule", err)
 		}
+		if err := validateSavedMembers(ctx, tx, s.upstreamProviderName(), parent); err != nil {
+			return err
+		}
 		return auditSupplierRule(ctx, tx, actor, s.upstreamProviderName(), id, revision+1, rule)
 	})
 }
@@ -148,6 +138,7 @@ func auditSupplierRule(ctx context.Context, tx *sql.Tx, actor EgressActor, provi
 	metadata, err := marshalSafeMetadata(map[string]any{
 		"provider": provider, "revision": revision, "match": rule.Match, "policy": rule.Policy,
 		"only_count": len(rule.Only), "exclude_count": len(rule.Exclude),
+		"only_model_count": len(rule.OnlyModels), "exclude_model_count": len(rule.ExcludeModels),
 	})
 	if err != nil {
 		return err
@@ -160,41 +151,40 @@ func auditSupplierRule(ctx context.Context, tx *sql.Tx, actor EgressActor, provi
 }
 
 func (s *Store) ReplaceModelSupplierKey(ctx context.Context, value ModelSupplier) error {
-	models, err := json.Marshal(value.Models)
-	if err != nil {
-		return err
-	}
-	// #nosec G202 -- accountScopeSQL is fixed SQL over a placeholder name; the owner and every other value are bound parameters.
-	result, err := s.db.ExecContext(ctx, `UPDATE model_suppliers m SET key_ciphertext=$1, models=$2::jsonb, revision=revision+1
-		FROM upstream_accounts a WHERE m.account_id=a.id AND a.id=$3 AND a.provider=$4 AND `+accountScopeSQL("a", "$6")+` AND m.revision=$5`, value.Ciphertext, string(models), value.ID, s.upstreamProviderName(), value.Revision, s.upstreamOwnerArg())
-	return supplierWriteResult(result, err)
+	return s.updateSupplierCatalog(ctx, value, true)
 }
 
-// ReplaceModelSupplierModels updates a discovered catalog only if neither the
-// saved key nor the model list changed while discovery was in flight.
 func (s *Store) ReplaceModelSupplierModels(ctx context.Context, value ModelSupplier) error {
+	return s.updateSupplierCatalog(ctx, value, false)
+}
+
+// A key/catalog refresh shares the same optimistic revision as rule edits.
+func (s *Store) updateSupplierCatalog(ctx context.Context, value ModelSupplier, replaceKey bool) error {
 	if value.Revision < 1 || len(value.Models) == 0 {
-		return fmt.Errorf("%w: supplier model refresh requires a revision and non-empty catalog", ErrInvalid)
+		return ErrInvalid
 	}
 	models, err := json.Marshal(value.Models)
 	if err != nil {
 		return err
 	}
-	// #nosec G202 -- accountScopeSQL is fixed SQL over a placeholder name; values are bound parameters.
-	result, err := s.db.ExecContext(ctx, `UPDATE model_suppliers m SET models=$1::jsonb, revision=revision+1
-		FROM upstream_accounts a WHERE m.account_id=a.id AND a.id=$2 AND a.provider=$3 AND `+accountScopeSQL("a", "$5")+` AND m.revision=$4`,
-		string(models), value.ID, s.upstreamProviderName(), value.Revision, s.upstreamOwnerArg())
-	if err != nil {
-		return mapDBError("refresh model supplier catalog", err)
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if count != 1 {
-		return ErrConflict
-	}
-	return nil
+	return s.withTx(ctx, nil, func(tx *sql.Tx) error {
+		parent, err := s.lockSupplierParent(ctx, tx, value.ID)
+		if err != nil {
+			return err
+		}
+		// #nosec G202 -- scoped to the account owner at write time.
+		result, err := tx.ExecContext(ctx, `UPDATE model_suppliers m SET models=$1::jsonb, revision=revision+1,
+    key_ciphertext=CASE WHEN $6 THEN $7 ELSE m.key_ciphertext END FROM upstream_accounts a
+    WHERE m.account_id=a.id AND a.id=$2 AND a.provider=$3 AND m.revision=$4 AND `+accountScopeSQL("a", "$5"),
+			string(models), value.ID, s.upstreamProviderName(), value.Revision, s.upstreamOwnerArg(), replaceKey, value.Ciphertext)
+		if err := supplierWriteResult(result, err); err != nil {
+			if !replaceKey && errors.Is(err, ErrNotFound) {
+				return ErrConflict
+			}
+			return err
+		}
+		return validateSavedMembers(ctx, tx, s.upstreamProviderName(), parent)
+	})
 }
 
 func (s *Store) SetModelSupplierEnabled(ctx context.Context, id string, enabled bool) error {
@@ -204,7 +194,7 @@ func (s *Store) SetModelSupplierEnabled(ctx context.Context, id string, enabled 
 	}
 	// #nosec G202 -- accountScopeSQL is fixed SQL over a placeholder name; the owner and every other value are bound parameters.
 	result, err := s.db.ExecContext(ctx, `UPDATE upstream_accounts SET status=$1, updated_at=now()
-		WHERE id=$2 AND provider=$3 AND credential_kind='supplier' AND `+accountScopeSQL("", "$4")+` AND EXISTS(SELECT 1 FROM model_suppliers WHERE account_id=$2)`, status, id, s.upstreamProviderName(), s.upstreamOwnerArg())
+		WHERE id=$2 AND provider=$3 AND combination_id IS NULL AND credential_removed_at IS NULL AND `+accountScopeSQL("", "$4")+` AND (credential_kind='combination' OR EXISTS(SELECT 1 FROM model_suppliers WHERE account_id=$2))`, status, id, s.upstreamProviderName(), s.upstreamOwnerArg())
 	return supplierWriteResult(result, err)
 }
 
@@ -217,7 +207,7 @@ func (s *Store) DeleteModelSupplier(ctx context.Context, id string) error {
 		}
 		// #nosec G202 -- accountScopeSQL is fixed SQL over a placeholder name; the owner and every other value are bound parameters.
 		result, err := tx.ExecContext(ctx, `DELETE FROM model_suppliers m USING upstream_accounts a
-			WHERE m.account_id=a.id AND a.id=$1 AND a.provider=$2 AND `+accountScopeSQL("a", "$3")+` AND a.status='unavailable'`, id, s.upstreamProviderName(), s.upstreamOwnerArg())
+			WHERE m.account_id=a.id AND a.id=$1 AND a.provider=$2 AND `+accountScopeSQL("a", "$3")+` AND a.combination_id IS NULL AND a.status='unavailable'`, id, s.upstreamProviderName(), s.upstreamOwnerArg())
 		if err := supplierWriteResult(result, err); err != nil {
 			return err
 		}

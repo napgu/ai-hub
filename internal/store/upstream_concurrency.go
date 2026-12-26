@@ -15,7 +15,14 @@ const MaxUpstreamConcurrentLimit = 1<<31 - 1
 type UpstreamAccountEligibility struct {
 	ID              string
 	ConcurrentLimit int
+	// Zero for unconfigured or newly discovered accounts. Never sent to CPA.
+	OAuthRuleRevision int64 `json:"-"`
 }
+
+// Read the version in the same query that rechecks the dispatch entitlement.
+// This covers the first rule added to a previously unrestricted CPA route.
+const eligibleOAuthRevisionSQL = `CASE WHEN a.credential_kind='oauth' AND a.credential_removed_at IS NULL
+	AND a.oauth_rule <> '{}'::jsonb THEN a.routing_revision ELSE 0 END`
 
 type SetUpstreamAccountConcurrentLimitParams struct {
 	AccountID      string
@@ -49,7 +56,7 @@ func (s *Store) SetUpstreamAccountConcurrentLimit(ctx context.Context, params Se
 		}
 		var previousLimit int
 		if err := tx.QueryRowContext(ctx, `SELECT concurrent_limit FROM upstream_accounts
-			WHERE id = $1 AND provider = $2 AND `+accountScopeSQL("", "$3")+` FOR UPDATE`, params.AccountID, s.upstreamProviderName(), s.upstreamOwnerArg()).Scan(&previousLimit); err != nil {
+			WHERE id = $1 AND provider = $2 AND combination_id IS NULL AND (credential_kind<>'combination' OR credential_removed_at IS NULL) AND `+accountScopeSQL("", "$3")+` FOR UPDATE`, params.AccountID, s.upstreamProviderName(), s.upstreamOwnerArg()).Scan(&previousLimit); err != nil {
 			return mapDBError("lock upstream account concurrent limit", err)
 		}
 		var err error
@@ -95,8 +102,9 @@ func (s *Store) EligibleUpstreamAccountLimits(ctx context.Context, userID string
 	}
 	args = append(args, s.upstreamProviderName())
 	providerArg := fmt.Sprintf("$%d", len(args))
-	rows, err := s.db.QueryContext(ctx, `WITH candidates(id) AS (VALUES `+strings.Join(values, ",")+
-		`) SELECT c.id, COALESCE(a.concurrent_limit, 1) FROM candidates c
+	// #nosec G202 -- generated placeholders and fixed SQL, all request values are bound.
+	return s.scanEligibility(ctx, "read upstream account eligibility limits", `WITH candidates(id) AS (VALUES `+strings.Join(values, ",")+
+		`) SELECT c.id, COALESCE(a.concurrent_limit, 1), `+eligibleOAuthRevisionSQL+` FROM candidates c
 		LEFT JOIN upstream_accounts a ON a.id=c.id
 		WHERE EXISTS(SELECT 1 FROM users WHERE id=$1::uuid AND status='active')
 		AND (a.id IS NULL OR a.provider=`+providerArg+`)
@@ -106,20 +114,4 @@ func (s *Store) EligibleUpstreamAccountLimits(ctx context.Context, userID string
 		AND `+platformAccountSQL("a")+`
 		AND NOT `+upstreamQuotaGuardHeld("c.id", "now()")+`
 		ORDER BY c.id`, args...)
-	if err != nil {
-		return nil, mapDBError("read upstream account eligibility limits", err)
-	}
-	defer rows.Close()
-	result := make([]UpstreamAccountEligibility, 0)
-	for rows.Next() {
-		var item UpstreamAccountEligibility
-		if err := rows.Scan(&item.ID, &item.ConcurrentLimit); err != nil {
-			return nil, fmt.Errorf("scan upstream eligibility limit: %w", err)
-		}
-		if item.ConcurrentLimit < 1 || item.ConcurrentLimit > MaxUpstreamConcurrentLimit {
-			return nil, fmt.Errorf("%w: invalid upstream concurrent limit", ErrInvalid)
-		}
-		result = append(result, item)
-	}
-	return result, rows.Err()
 }

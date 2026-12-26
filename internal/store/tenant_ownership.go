@@ -18,5 +18,5 @@ const marketplaceEnabledSQL = `COALESCE((SELECT ms.enabled FROM marketplace_sett
 func platformAccountSQL(alias string) string {
 	return `(CASE WHEN ` + alias + `.id IS NULL THEN NOT ` + marketplaceEnabledSQL +
 		` ELSE ` + alias + `.owner_user_id IS NULL AND NOT ` + alias + `.admin_suspended AND ` +
-		alias + `.credential_removed_at IS NULL END)`
+		alias + `.credential_removed_at IS NULL AND ` + alias + `.combination_id IS NULL END)`
 }

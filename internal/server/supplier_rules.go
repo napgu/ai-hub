@@ -9,43 +9,72 @@ import (
 	"github.com/wsw/codex-gateway/internal/store"
 )
 
+// The credential type is fixed at route registration, never supplied by the
+// browser. OAuth management stays available with API Key suppliers disabled.
+type ruleHandler struct {
+	*Server
+	oauth bool
+}
+
+func (h ruleHandler) available(r *http.Request) bool {
+	return h.store != nil && cpaProvider(r.PathValue("provider")) && (h.oauth ||
+		h.config.SuppliersEnabled && (requestTenant(r) == "" || marketplaceFrom(r.Context()).AllowMemberSuppliers))
+}
+
+func (h ruleHandler) accounts(r *http.Request) ([]store.ModelSupplier, error) {
+	provider := r.PathValue("provider")
+	repo := h.store.WithUpstreamProvider(provider).WithUpstreamOwner(requestTenant(r))
+	if !h.oauth {
+		return repo.ModelSuppliers(r.Context())
+	}
+	values, err := repo.OAuthRules(r.Context())
+	// CPA validates real-time availability. The offline editor may only
+	// offer models configured for this protocol.
+	models := h.supplierModels(provider)
+	for i := range values {
+		values[i].Models = models
+	}
+	return values, err
+}
+
 // Keep the management response explicit. The underlying supplier also holds
 // its base URL and encrypted key, neither of which belongs in the rule editor.
 type supplierRuleDTO struct {
-	ID       string       `json:"id"`
-	Models   []string     `json:"models"`
-	Enabled  bool         `json:"enabled"`
-	Revision int64        `json:"revision"`
-	Rule     feature.Rule `json:"rule"`
+	ID            string       `json:"id"`
+	Models        []string     `json:"models"`
+	Enabled       bool         `json:"enabled"`
+	Revision      int64        `json:"revision"`
+	Rule          feature.Rule `json:"rule"`
+	CombinationID string       `json:"combination_id,omitempty"`
 }
 
-func (s *Server) listSupplierRules(w http.ResponseWriter, r *http.Request) {
+func (h ruleHandler) list(w http.ResponseWriter, r *http.Request) {
 	provider := r.PathValue("provider")
-	if !s.config.SuppliersEnabled || s.store == nil || !cpaProvider(provider) || r.URL.RawQuery != "" {
+	if !h.available(r) || r.URL.RawQuery != "" {
 		http.NotFound(w, r)
 		return
 	}
-	values, err := s.store.WithUpstreamProvider(provider).WithUpstreamOwner(requestTenant(r)).ModelSuppliers(r.Context())
+	values, err := h.accounts(r)
 	if err != nil {
-		internalError(s, w, r, "read API key supplier rules", err)
+		internalError(h.Server, w, r, "read upstream routing rules", err)
 		return
 	}
 	suppliers := make([]supplierRuleDTO, 0, len(values))
 	for _, v := range values {
 		suppliers = append(suppliers, supplierRuleDTO{
-			ID: v.ID, Models: v.Models, Enabled: v.Enabled, Revision: v.Revision, Rule: v.Rule,
+			ID: v.ID, Models: v.Models, Enabled: v.Enabled, Revision: v.Revision, Rule: v.Rule, CombinationID: v.CombinationID,
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"catalog": feature.Catalog(provider), "suppliers": suppliers})
+	writeJSON(w, http.StatusOK, map[string]any{"catalog": feature.Catalog(provider), "models": h.supplierModels(provider), "suppliers": suppliers})
 }
 
 func invalidSupplierRule(w http.ResponseWriter, r *http.Request) {
-	httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid_supplier_rule", "供应商功能路由无效，请检查功能、匹配方式和调度策略")
+	httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid_supplier_rule", "功能路由无效，请检查模型、功能、匹配方式和调度策略")
 }
 
-func (s *Server) saveSupplierRule(w http.ResponseWriter, r *http.Request) {
+func (h ruleHandler) save(w http.ResponseWriter, r *http.Request) {
 	provider, id := r.PathValue("provider"), r.PathValue("id")
-	if !s.config.SuppliersEnabled || s.store == nil || !cpaProvider(provider) || !validUpstreamAccountID(id) {
+	if !h.available(r) || !validUpstreamAccountID(id) {
 		http.NotFound(w, r)
 		return
 	}
@@ -62,14 +91,21 @@ func (s *Server) saveSupplierRule(w http.ResponseWriter, r *http.Request) {
 		invalidSupplierRule(w, r)
 		return
 	}
-	repo := s.store.WithUpstreamProvider(provider).WithUpstreamOwner(requestTenant(r))
-	err := repo.ReplaceModelSupplierRule(r.Context(), id, input.Revision, *input.Rule, egressActor(r))
+	repo := h.store.WithUpstreamProvider(provider).WithUpstreamOwner(requestTenant(r))
+	save := repo.ReplaceModelSupplierRule
+	if h.oauth {
+		save = repo.ReplaceOAuthRule
+	}
+	err := save(r.Context(), id, input.Revision, *input.Rule, egressActor(r))
+	if writeSupplierOverlap(w, r, err) {
+		return
+	}
 	if errors.Is(err, store.ErrConflict) {
-		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "supplier_changed", "供应商配置已变化，请刷新页面后重试")
+		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "supplier_changed", "账号配置已变化，请刷新页面后重试")
 		return
 	}
 	if err != nil {
-		s.storeWriteError(w, r, "save API key supplier rule", err)
+		h.storeWriteError(w, r, "save upstream routing rule", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

@@ -217,7 +217,7 @@ func TestUpstreamAccountsManageabilityAndStatusSerialization(t *testing.T) {
 			summaryStarted, releaseSummary := make(chan struct{}), make(chan struct{})
 			capture := &upstreamAuditCapture{}
 			db := sql.OpenDB(statusTestConnector{conn: &statusTestConn{query: func(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-				if strings.Contains(query, "a.access_mode") || strings.Contains(query, "WITH account_costs AS") || strings.Contains(query, "upstream_quota_guard_") {
+				if strings.Contains(query, "a.access_mode") || strings.Contains(query, "WITH account_costs AS") || strings.Contains(query, "upstream_quota_guard_") || strings.Contains(query, "a.oauth_rule") {
 					return (upstreamSummaryConn{}).QueryContext(ctx, query, args)
 				}
 				if strings.Contains(query, "WITH usage_source AS") {

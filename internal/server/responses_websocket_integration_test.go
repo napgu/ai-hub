@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
+	"github.com/wsw/codex-gateway/internal/feature"
 	gatewayproxy "github.com/wsw/codex-gateway/internal/proxy"
 	"github.com/wsw/codex-gateway/internal/store"
 )
@@ -24,7 +25,7 @@ import (
 // both authenticated allocation callbacks. CPA is the only test double.
 func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
 	const model = "gpt-5.4-mini"
-	const account = "1122334455667788"
+	const account, other = "1122334455667788", "2233445566778899"
 	f := newPerRequestHTTPFixture(t, model)
 	s, repo, ctx := f.s, f.s.store, t.Context()
 	s.config.SidecarToken = "internal"
@@ -44,7 +45,7 @@ func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
 	}
 
 	var calls, upgrades atomic.Int32
-	var ready atomic.Bool
+	var ready, routed atomic.Bool
 	callback := func(path string, body any, want int) []byte {
 		data, _ := json.Marshal(body)
 		r := httptest.NewRequest(http.MethodPost, "/internal/upstream-accounts/"+path, bytes.NewReader(data))
@@ -59,6 +60,15 @@ func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
 	}
 	cpa := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case pluginPath("upstream-accounts"):
+			if !routed.Load() {
+				t.Error("unrestricted WS performed account discovery")
+			}
+			var accounts []gatewayproxy.UpstreamAccount
+			for _, id := range []string{account, other} {
+				accounts = append(accounts, gatewayproxy.UpstreamAccount{ID: id, DisplayName: "official", MaskedEmail: "o***@example.com", Plan: "unknown", Status: "available", CliproxyStatus: "active", GatewayManualStatus: "enabled", GatewayQuotaStatus: "available", LastSyncedAt: time.Now().UTC()})
+			}
+			writeJSON(w, 200, map[string]any{"accounts": accounts})
 		case pluginPath("upstream-accounts/websocket"):
 			writeJSON(w, 200, map[string]any{"protocol": "responses_websocket_v1", "ready": ready.Load()})
 		case pluginPath("upstream-accounts/capabilities"):
@@ -111,7 +121,18 @@ func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
 					return
 				}
 				lastToken = grant.Token
-				callback("attempt", map[string]any{"request_token": grant.Token, "user_id": f.owner.ID, "account_id": account}, 204)
+				want, denied := account, other
+				if msg.Input == "video" {
+					want, denied = other, account
+				}
+				if routed.Load() {
+					var scope []gatewayproxy.AllocationGroup
+					if json.Unmarshal([]byte(grant.Groups), &scope) != nil || len(scope) != 1 || len(scope[0].AccountIDs) != 1 || scope[0].AccountIDs[0] != want {
+						t.Errorf("unexpected WS account grant: %s", grant.Groups)
+					}
+					callback("attempt", map[string]any{"request_token": grant.Token, "user_id": f.owner.ID, "account_id": denied}, 403)
+				}
+				callback("attempt", map[string]any{"request_token": grant.Token, "user_id": f.owner.ID, "account_id": want}, 204)
 				if msg.Input == "eof" {
 					return
 				}
@@ -193,5 +214,51 @@ func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
  FROM usage_requests u JOIN billing_reservations b USING(request_id)`, model, account).Scan(&total, &settled, &failed, &billed, &leases)
 	if err != nil || total != 5 || settled != 2 || failed != 2 || billed != 2 || leases != 0 {
 		t.Fatalf("total=%d settled=%d failed=%d charged=%d leases=%d err=%v", total, settled, failed, billed, leases, err)
+	}
+
+	// Once OAuth rules exist, check the effective model and the normalized
+	// stream event on every turn. A connection cannot move to the account
+	// protecting a newly requested feature, even if that account is ready.
+	if _, _, err := repo.SetAPIKeyStatus(ctx, f.owner.ID, f.keyID, store.StatusActive, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.DB().ExecContext(ctx, `INSERT INTO upstream_accounts(id,provider,status,credential_kind) VALUES($1,'codex','available','oauth')`, other); err != nil {
+		t.Fatal(err)
+	}
+	actor := store.EgressActor{UserID: f.owner.ID}
+	if err := repo.ReplaceOAuthRule(ctx, account, 1, feature.Rule{Only: []string{"stream"}, OnlyModels: []string{model}}, actor); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.ReplaceOAuthRule(ctx, other, 1, feature.Rule{Only: []string{"video_read"}, Policy: "strict"}, actor); err != nil {
+		t.Fatal(err)
+	}
+	routed.Store(true)
+	c = dial()
+	send(c, `{"type":"response.create","model":"alias","input":"warm","generate":false}`, "resp_1")
+	send(c, `{"type":"response.create","previous_response_id":"resp_1","input":"second"}`, "resp_2")
+	send(c, `{"type":"response.append","tools":[{"type":"video_read"}],"input":"video"}`, "upstream_resource_conflict")
+	_ = c.Close()
+	c = dial()
+	send(c, `{"type":"response.create","model":"alias","tools":[{"type":"video_read"}],"input":"video"}`, "resp_1")
+	if err := repo.ReplaceOAuthRule(ctx, other, 2, feature.Rule{ExcludeModels: []string{model}}, actor); err != nil {
+		t.Fatal(err)
+	}
+	send(c, `{"type":"response.append","input":"now denied"}`, "upstream_resource_conflict")
+	_ = c.Close()
+	if err := repo.ReplaceOAuthRule(ctx, account, 2, feature.Rule{ExcludeModels: []string{model}}, actor); err != nil {
+		t.Fatal(err)
+	}
+	c = dial()
+	send(c, `{"type":"response.create","model":"alias","input":"warm","generate":false}`, "upstream_feature_unavailable")
+	_ = c.Close()
+	var matched, protected, blocked int
+	err = repo.DB().QueryRowContext(ctx, `SELECT
+		count(*) FILTER (WHERE upstream_account_id=$1 AND route_reason='matched' AND 'stream'=ANY(route_features)),
+		count(*) FILTER (WHERE upstream_account_id=$2 AND route_reason='strict' AND 'video_read'=ANY(route_features)),
+		count(*) FILTER (WHERE state='failed' AND error_code IN ('upstream_resource_conflict','upstream_feature_unavailable')),
+		(SELECT count(*) FROM concurrency_leases)
+		FROM usage_requests`, account, other).Scan(&matched, &protected, &blocked, &leases)
+	if err != nil || matched != 2 || protected != 1 || blocked != 3 || leases != 0 || calls.Load() != 8 {
+		t.Fatalf("routed WS matched=%d protected=%d blocked=%d leases=%d forwarded=%d err=%v", matched, protected, blocked, leases, calls.Load(), err)
 	}
 }
