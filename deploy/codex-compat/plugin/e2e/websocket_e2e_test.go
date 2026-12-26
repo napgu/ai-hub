@@ -177,8 +177,11 @@ func (h *harness) checkWebSocketReady(want bool) {
 func TestResponsesWebSocket(t *testing.T) {
 	t.Run("native_prewarm_and_incremental_turns", func(t *testing.T) {
 		h := newHarness(t)
-		account := h.addAccount("a", map[string]any{"websockets": true})
-		h.gateway.routes[account.id] = h.route("route-a", "secret-a")
+		// Start with the bound route already persisted. Otherwise the first
+		// pick can race the startup reconciliation and correctly fail closed.
+		route := h.route("route-a", "secret-a")
+		account := h.addAccount("a", map[string]any{"websockets": true, "proxy_url": route})
+		h.gateway.routes[account.id] = route
 		h.start()
 		h.checkWebSocketReady(true)
 		c := h.dialResponses(true)
@@ -240,8 +243,8 @@ func TestResponsesWebSocket(t *testing.T) {
 	})
 	t.Run("credential_opt_in_does_not_convert_http", func(t *testing.T) {
 		h := newHarness(t)
-		account := h.addAccount("a", nil)
-		h.addAccount("b", map[string]any{"websockets": true})
+		account := h.addAccount("a", map[string]any{"proxy_url": h.proxy})
+		h.addAccount("b", map[string]any{"websockets": true, "proxy_url": h.proxy})
 		h.gateway.prefer = []string{account.id}
 		h.start()
 		h.checkWebSocketReady(false)
@@ -281,12 +284,16 @@ func TestResponsesWebSocket(t *testing.T) {
 	for _, mode := range []string{"denyws", "denyclaim", "deadroute"} {
 		t.Run(mode, func(t *testing.T) {
 			h := newHarness(t)
-			account := h.addAccount("a", map[string]any{"websockets": true})
+			route := h.proxy
+			if mode == "deadroute" {
+				route = h.route(deadRouteUser, "secret-a")
+			}
+			account := h.addAccount("a", map[string]any{"websockets": true, "proxy_url": route})
+			if route != h.proxy {
+				h.gateway.routes[account.id] = route
+			}
 			h.provider.set(account.token, mode)
 			h.gateway.denyClaim = mode == "denyclaim"
-			if mode == "deadroute" {
-				h.gateway.routes[account.id] = h.route(deadRouteUser, "secret-a")
-			}
 			h.start()
 			responseTurn(t, h.dialResponses(true), "", true, false)
 			if !h.alive() {
