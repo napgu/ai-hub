@@ -10,16 +10,21 @@ import (
 	"github.com/wsw/codex-gateway/internal/store"
 )
 
-// This is a coarse preflight only. A 101 must never grant access to a model,
-// subscription or account. The first frame supplies the actual route facts.
-func (s *Server) hasSocketSupplier(ctx context.Context, key store.APIKey) bool {
+func (s *Server) socketModelAllowed(model string) bool {
+	return s.config.UsagePricing.IsCodexTextModel(model) && modelAllowed(model, s.config.ResponsesWebSocketModels)
+}
+
+// The WS list and the caller's key can each narrow the priced catalog.
+// This is only a preflight. Each turn still checks the routed model, user
+// permissions, funding and executor eligibility before dispatch.
+func (s *Server) socketModelsForKey(keyModels []string) map[string]struct{} {
 	allowed := make(map[string]struct{})
-	for _, model := range s.config.ResponsesWebSocketModels {
-		if modelAllowed(model, key.ModelAllowlist) {
+	for model := range s.config.UsagePricing.Models {
+		if s.socketModelAllowed(model) && modelAllowed(model, keyModels) {
 			allowed[model] = struct{}{}
 		}
 	}
-	return len(s.supplierCatalog(ctx, key.UserID, allowed, true)) > 0
+	return allowed
 }
 
 func (x *wsExchange) routeSocket(ctx context.Context, s *Server, p *preparedAPIRequest, options gatewayproxy.ForwardOptions, body []byte) (gatewayproxy.Result, *gatewayproxy.Failure) {

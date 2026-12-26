@@ -1,7 +1,7 @@
 # 原生 Responses WebSocket 运维
 
 `GET /v1/responses` 的 WebSocket 升级默认关闭。保持关闭时，原有 Codex 客户端仍可在收到
-`426 responses_websocket_unsupported` 后改用 HTTPS/SSE。只开放指定的 Codex 文本模型。
+`426 responses_websocket_unsupported` 后改用 HTTPS/SSE。WS 仅支持已定价的 Codex 文本模型。
 `POST /v1/responses`、`/compact`、独立搜索、Images、Claude 和 Gemini 保留原有传输方式。
 
 ## 混合供应商模式
@@ -108,15 +108,19 @@ responses_ws_account
 
 ```dotenv
 GATEWAY_RESPONSES_WEBSOCKETS=true
-GATEWAY_RESPONSES_WEBSOCKET_MODELS=gpt-5.4
+GATEWAY_RESPONSES_WEBSOCKET_MODELS=
 GATEWAY_RESPONSES_WEBSOCKET_KEY_IDS=81f14db1-b748-4399-8b4f-f8a673fab031
 GATEWAY_RESPONSES_WEBSOCKET_MAX_CONNECTIONS=64
 GATEWAY_RESPONSES_WEBSOCKET_MAX_PER_KEY=4
 GATEWAY_RESPONSES_WEBSOCKET_IDLE_TIMEOUT=5m
 ```
 
-模型和 Key 列表都用逗号分隔。模型必填，按路由后的精确模型 ID 判断，且必须有文本价格。
-**Key 列表留空即对全部符合其他条件的 Key 开放**。连接数和空闲超时示例为默认值，
+**模型列表留空或省略时，允许全部符合条件的 Codex 文本模型使用 WS**，包括以后加入价格目录的模型。
+网关仍逐轮检查路由后的目标模型、用户权限、调用方 Key、计费和上游能力。图片、内部治理、Claude、Gemini 和未定价模型不在范围内。
+如需限制范围，填写精确的目标模型 ID，例如 `GATEWAY_RESPONSES_WEBSOCKET_MODELS=gpt-5.4,gpt-5.4-mini`。
+不支持 `*`、`family:gpt` 或带空项的列表。
+
+**Key 列表留空即对全部符合其他条件的 Key 开放**。多个 Key ID 用逗号分隔。连接数和空闲超时示例为默认值，
 与每轮的请求频率、并发及计费限制分开。空闲超时按 Go 时长填写，如 `90s` 或 `5m`。
 
 执行配置检查并重建 Gateway 以读取新的环境变量。
@@ -157,7 +161,7 @@ GATEWAY_RESPONSES_WEBSOCKET_IDLE_TIMEOUT=5m
 | 握手返回 `502 ws_upstream_unavailable` | Gateway 到 CPA 的网络、内部认证和升级能力 |
 | 升级后报 `supplier_egress_unavailable` | 核对供应商出口、TLS 证书和 WSS 支持，失败不会绕过指定出口 |
 | 升级后报 `supplier_rate_limited` | 实际执行成员进入冷却，组合其他成员不受该次限流影响 |
-| 升级后报 `ws_model_unsupported` | 路由后的模型是否在允许列表中 |
+| 升级后报 `ws_model_unsupported` | 检查路由后的目标是否为已定价的 Codex 文本模型。若配置了模型列表，还需核对精确 ID |
 | 升级后报 `upstream_feature_unavailable` | 检查账号的 WS 能力及对目标模型、流式 Responses 及本轮工具等功能的允许和排除条件 |
 | 升级后报 `upstream_resource_conflict` | 检查固定账号权限和规则是否变化，或文件等资源是否绑定到其他账号 |
 | 升级后报 `previous_response_not_found` | 是否跨连接、跨模型或使用了旧响应 ID |

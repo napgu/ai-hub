@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/wsw/codex-gateway/internal/config"
 	"github.com/wsw/codex-gateway/internal/cpaprotocol"
 	"github.com/wsw/codex-gateway/internal/httpx"
 	gatewayproxy "github.com/wsw/codex-gateway/internal/proxy"
@@ -50,9 +49,13 @@ func (s *Server) responsesWebSocket(w http.ResponseWriter, r *http.Request) {
 	key := apiKeyFrom(r.Context())
 	cfg := &s.config
 	if !cfg.ResponsesWebSockets || (cfg.SuppliersEnabled && !cfg.ResponsesWebSocketSuppliers) ||
-		!slices.ContainsFunc(cfg.ResponsesWebSocketModels, func(m string) bool { return modelAllowed(m, key.ModelAllowlist) }) ||
 		(len(cfg.ResponsesWebSocketKeyIDs) > 0 && !slices.Contains(cfg.ResponsesWebSocketKeyIDs, key.ID)) ||
 		r.Method != http.MethodGet || !websocket.IsWebSocketUpgrade(r) {
+		s.responsesWebSocketUnsupported(w, r)
+		return
+	}
+	allowed := s.socketModelsForKey(key.ModelAllowlist)
+	if len(allowed) == 0 {
 		s.responsesWebSocketUnsupported(w, r)
 		return
 	}
@@ -80,7 +83,7 @@ func (s *Server) responsesWebSocket(w http.ResponseWriter, r *http.Request) {
 	// Keep the original CPA-only handshake (and its HTTP error semantics).
 	// Mixed pools cannot select the executor until the first admitted frame.
 	if cfg.SuppliersEnabled {
-		if !s.hasSocketSupplier(ctx, key) && (s.upstream == nil || !s.upstream.WebSocketReady(ctx)) {
+		if len(s.supplierCatalog(ctx, key.UserID, allowed, true)) == 0 && (s.upstream == nil || !s.upstream.WebSocketReady(ctx)) {
 			s.responsesWebSocketUnsupported(w, r)
 			return
 		}
@@ -321,8 +324,7 @@ type wsExchange struct {
 }
 
 func (s *Server) allowSocketModel(w http.ResponseWriter, r *http.Request, p preparedAPIRequest) bool {
-	if !slices.Contains(s.config.ResponsesWebSocketModels, p.model) || config.ModelFamilyOf(p.model) != config.ModelFamilyGPT ||
-		!s.config.UsagePricing.IsManageableModel(p.model) || config.IsImageModel(p.model) || config.IsAntigravityModel(p.model) || (s.config.SuppliersEnabled && !s.config.ResponsesWebSocketSuppliers) {
+	if !s.socketModelAllowed(p.model) || (s.config.SuppliersEnabled && !s.config.ResponsesWebSocketSuppliers) {
 		httpx.WriteError(w, r, 400, "invalid_request_error", "ws_model_unsupported", "此模型不支持原生 WebSocket，请使用 HTTPS/SSE")
 		return false
 	}

@@ -21,6 +21,10 @@ func TestResponsesWebSocketConfig(t *testing.T) {
 	const keyID = "81f14db1-b748-4399-8b4f-f8a673fab031"
 	t.Setenv("GATEWAY_RESPONSES_WEBSOCKETS", "true")
 	t.Setenv("GATEWAY_RESPONSES_WEBSOCKET_SUPPLIERS", "true")
+	cfg, err = Load()
+	if err != nil || !cfg.ResponsesWebSockets || len(cfg.ResponsesWebSocketModels) != 0 {
+		t.Fatalf("empty WS model list should allow all eligible models, err=%v", err)
+	}
 	t.Setenv("GATEWAY_RESPONSES_WEBSOCKET_MODELS", "gpt-5.4, gpt-5.4-mini")
 	t.Setenv("GATEWAY_RESPONSES_WEBSOCKET_KEY_IDS", " "+keyID+" ")
 	t.Setenv("GATEWAY_RESPONSES_WEBSOCKET_MAX_CONNECTIONS", "12")
@@ -40,7 +44,8 @@ func TestResponsesWebSocketConfig(t *testing.T) {
 	for _, tt := range []struct{ name, value string }{
 		{"GATEWAY_RESPONSES_WEBSOCKETS", "yes"},
 		{"GATEWAY_RESPONSES_WEBSOCKET_SUPPLIERS", "yes"},
-		{"GATEWAY_RESPONSES_WEBSOCKET_MODELS", ""},
+		{"GATEWAY_RESPONSES_WEBSOCKET_MODELS", "*"},
+		{"GATEWAY_RESPONSES_WEBSOCKET_MODELS", " , "},
 		{"GATEWAY_RESPONSES_WEBSOCKET_MODELS", "gpt-5.4,"},
 		{"GATEWAY_RESPONSES_WEBSOCKET_MODELS", "family:gpt"},
 		{"GATEWAY_RESPONSES_WEBSOCKET_MODELS", "gpt-unknown"},

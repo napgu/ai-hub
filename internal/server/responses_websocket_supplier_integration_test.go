@@ -23,9 +23,10 @@ import (
 )
 
 const (
-	wsSupplierID = "a000000000000001"
-	wsOAuthID    = "a000000000000002"
-	wsFirstTurn  = `{"type":"response.create","model":"alias","input":"first"}`
+	wsSupplierID     = "a000000000000001"
+	wsOAuthID        = "a000000000000002"
+	wsFirstTurn      = `{"type":"response.create","model":"alias","input":"first"}`
+	wsOtherModelTurn = `{"type":"response.create","model":"` + searchTestDeniedModel + `","input":"other"}`
 )
 
 type wsSupplierFixture struct {
@@ -255,6 +256,7 @@ func (f *wsSupplierFixture) assertSettled(t *testing.T, wantCharges int) {
 func TestResponsesWebSocketSupplierCombinationPostgresIntegration(t *testing.T) {
 	runSupplierTLSTest(t, func(t *testing.T) {
 		f := newWSSupplierFixture(t)
+		f.s.config.ResponsesWebSocketModels = nil
 		ctx, repo := t.Context(), f.s.store.WithUpstreamProvider("codex")
 		const video = "a000000000000003"
 		f.addSupplier(t, wsSupplierID, "", feature.Rule{Only: []string{"stream"}, Exclude: []string{"video_read"}}, true)
@@ -266,8 +268,9 @@ func TestResponsesWebSocketSupplierCombinationPostgresIntegration(t *testing.T) 
 			t.Fatal(err)
 		}
 
-		// The OAuth pool is not ready. A supplier must still be able to run a
-		// native prewarm followed by real turns on the same WSS connection.
+		// With CPA unavailable, an empty WS list must admit the supplier
+		// while preserving the API key's own model restrictions.
+		supplierTurn(t, f.dial(t, f.token), wsOtherModelTurn, "model_not_allowed")
 		c := f.dial(t, f.token)
 		if f.handshakes.Load() != 0 {
 			t.Fatal("upstream dialed before admission")
@@ -319,6 +322,10 @@ func TestResponsesWebSocketSupplierPolicyPostgresIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.cpa.ready.Store(true)
+		// An explicit WS list still excludes other eligible models even
+		// when the client key itself is unrestricted.
+		other := invitationResponse(t, f.send(t, "POST", "/admin/api-keys", map[string]any{"name": "Unrestricted WS key"}, f.cookie, 201))
+		supplierTurn(t, f.dial(t, other["api_key"].(string)), wsOtherModelTurn, "ws_model_unsupported")
 		// No opt-in means the supplier cannot execute, but its authorized
 		// strict policy must still prevent a disclosure to an ordinary OAuth account.
 		turn := func(body, want string) {

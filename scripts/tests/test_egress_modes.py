@@ -210,6 +210,11 @@ sys.exit("unexpected daemon operation in egress test")
         gateway = services["gateway"]["environment"]
         self.assertEqual({key: gateway[key] for key in settings}, settings)
         self.assertTrue(settings.keys().isdisjoint(services["codex-compat"]["environment"]))
+        settings["GATEWAY_RESPONSES_WEBSOCKET_MODELS"] = ""
+        config = self.assert_valid(self.run_script(settings, GATEWAY_RESPONSES_WEBSOCKET_MODELS="gpt-5.4"))
+        gateway = config["services"]["gateway"]["environment"]
+        self.assertEqual(gateway["GATEWAY_RESPONSES_WEBSOCKETS"], "true")
+        self.assertEqual(gateway["GATEWAY_RESPONSES_WEBSOCKET_MODELS"], "")
 
     def test_compose_owns_dotenv_quotes_and_export_syntax(self):
         config = self.assert_valid(self.run_script({

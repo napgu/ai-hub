@@ -136,7 +136,8 @@ Cookie、转发头及 hop-by-hop headers，使用内部固定 Bearer Token 调�
 
 默认情况下，Codex 探测 WebSocket 时，通过认证的 `GET /v1/responses` 返回
 `426 responses_websocket_unsupported`。支持回退的客户端可另发 HTTPS/SSE 请求。
-部署方可为指定的 Codex 文本模型和 API Key [启用原生 WebSocket](docs/responses-websocket.md)。
+部署方可按模型和 API Key [启用原生 WebSocket](docs/responses-websocket.md)。
+启用后，`GATEWAY_RESPONSES_WEBSOCKET_MODELS` 留空允许全部符合条件的已定价 Codex 文本模型，填写时只允许列出的目标模型。
 OAuth 账号由 CPA 经账号出口建立 WSS。外部 Codex API Key 供应商由 Gateway 经供应商出口建立 WSS。
 握手不计费，每轮生成单独鉴权、准入、归因和结算。Gateway 不会把已升级连接中的请求转发为模型 POST。
 启用混合供应商时默认返回 426。要开放混合 WS，另设 `GATEWAY_RESPONSES_WEBSOCKET_SUPPLIERS=true`，

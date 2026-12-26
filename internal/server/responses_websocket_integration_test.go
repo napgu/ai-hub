@@ -156,7 +156,9 @@ func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
 	s.config.SidecarToken = "internal"
 	s.config.SuppliersEnabled = false
 	s.config.ResponsesWebSockets = true
-	s.config.ResponsesWebSocketModels = []string{model}
+	// An empty WS list must admit the key's eligible model, including
+	// requests that reach it through a model alias.
+	s.config.ResponsesWebSocketModels = nil
 	s.config.ResponsesWebSocketKeyIDs = []string{f.keyID}
 	s.config.ResponsesWebSocketMaxConnections = 8
 	s.config.ResponsesWebSocketMaxPerKey = 4
