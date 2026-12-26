@@ -1,12 +1,14 @@
 package server
 
 import (
+	"bufio"
 	"context"
 	"crypto/hmac"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -28,8 +30,19 @@ const (
 
 type statusRecorder struct {
 	http.ResponseWriter
-	status int
-	bytes  int64
+	status   int
+	bytes    int64
+	hijacked net.Conn
+}
+
+// The WebSocket upgrader writes the 101 directly to the hijacked connection.
+func (w *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, rw, err := http.NewResponseController(w.ResponseWriter).Hijack()
+	if err == nil {
+		w.hijacked = conn
+		w.status = http.StatusSwitchingProtocols
+	}
+	return conn, rw, err
 }
 
 func (w *statusRecorder) WriteHeader(status int) {
@@ -61,6 +74,14 @@ func (s *Server) accessLog(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		recorder := &statusRecorder{ResponseWriter: w}
+		defer func() {
+			// Before an upgrade let the outer HTTP recovery write an error.
+			// Once hijacked, even net/http no longer owns the connection.
+			if recorder.hijacked != nil && recover() != nil {
+				_ = recorder.hijacked.Close()
+				s.logger.Error("upgraded handler panic", "request_id", httpx.RequestID(r.Context()))
+			}
+		}()
 		next.ServeHTTP(recorder, r)
 		status := recorder.status
 		if status == 0 {

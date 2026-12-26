@@ -1,0 +1,410 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/wsw/codex-gateway/internal/config"
+	"github.com/wsw/codex-gateway/internal/cpaprotocol"
+	"github.com/wsw/codex-gateway/internal/httpx"
+	gatewayproxy "github.com/wsw/codex-gateway/internal/proxy"
+)
+
+const (
+	wsClientLimit  = 8 << 20
+	wsSidecarLimit = 16 << 20
+	wsWriteTimeout = 10 * time.Second
+	wsTurnTimeout  = 30 * time.Minute
+)
+
+func (s *Server) claimWebSocket(w http.ResponseWriter, r *http.Request) {
+	auth := r.Header.Values("Authorization")
+	if s.config.SidecarToken == "" || len(auth) != 1 || !hmac.Equal([]byte(auth[0]), []byte("Bearer "+s.config.SidecarToken)) {
+		httpx.WriteError(w, r, 401, "authentication_error", "invalid_sidecar_token", "内部服务认证失败")
+		return
+	}
+	var c gatewayproxy.WebSocketClaim
+	if !strictJSONRequest(r) || decodeExactJSONFields(r, 2048, map[string]any{
+		"connection_id": &c.ConnectionID, "user_id": &c.UserID, "affinity": &c.Affinity, "model": &c.Model, "generate": &c.Generate, "request_id": &c.RequestID,
+	}) != nil || c.Generate == nil {
+		httpx.WriteError(w, r, 400, "invalid_request_error", "invalid_ws_claim", "无效的调度请求")
+		return
+	}
+	grant, ok := s.allocations.ClaimWebSocket(c)
+	if !ok {
+		httpx.WriteError(w, r, 409, "invalid_request_error", "unknown_ws_dispatch", "未找到已授权的请求")
+		return
+	}
+	writeJSON(w, http.StatusOK, grant)
+}
+
+func (s *Server) responsesWebSocket(w http.ResponseWriter, r *http.Request) {
+	key := apiKeyFrom(r.Context())
+	cfg := &s.config
+	if !cfg.ResponsesWebSockets || cfg.SuppliersEnabled ||
+		!slices.ContainsFunc(cfg.ResponsesWebSocketModels, func(m string) bool { return modelAllowed(m, key.ModelAllowlist) }) ||
+		(len(cfg.ResponsesWebSocketKeyIDs) > 0 && !slices.Contains(cfg.ResponsesWebSocketKeyIDs, key.ID)) ||
+		r.Method != http.MethodGet || !websocket.IsWebSocketUpgrade(r) {
+		s.responsesWebSocketUnsupported(w, r)
+		return
+	}
+	if r.URL.RawQuery != "" || r.ContentLength != 0 || len(r.Header.Values("Origin")) > 1 {
+		httpx.WriteError(w, r, 400, "invalid_request_error", "invalid_ws_handshake", "无效的 WebSocket 握手")
+		return
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	unregister, ok := s.registerWebSocket(key.ID, cancel)
+	if !ok {
+		httpx.WriteError(w, r, 429, "rate_limit_error", "ws_connection_limit", "WebSocket 连接已达上限或正在停止服务")
+		return
+	}
+	defer unregister()
+	if !s.upstream.WebSocketReady(ctx) {
+		s.responsesWebSocketUnsupported(w, r)
+		return
+	}
+	upstream, err := s.upstream.DialResponsesWebSocket(ctx, r.Header, key.UserID, upstreamAffinityScope(cfg.KeyPepper, key.ID))
+	if err != nil {
+		httpx.WriteError(w, r, 502, "upstream_error", "ws_upstream_unavailable", "上游 WebSocket 暂时不可用")
+		return
+	}
+	defer upstream.Conn.Close()
+	upgrader := websocket.Upgrader{HandshakeTimeout: wsWriteTimeout, CheckOrigin: func(req *http.Request) bool {
+		origin := req.Header.Get("Origin")
+		return origin == "" || origin == s.browserClientOrigin()
+	}}
+	client, err := upgrader.Upgrade(w, r, http.Header{httpx.RequestIDHeader: {httpx.RequestID(ctx)}})
+	if err != nil {
+		return
+	}
+	defer client.Close()
+	// Force blocked reads and writes to unblock during shutdown, leaving the
+	// remaining grace period for the detached terminal usage transaction.
+	stop := context.AfterFunc(ctx, func() {
+		_ = client.Close()
+		_ = upstream.Conn.Close()
+	})
+	defer stop()
+	session := wsSession{client: client, upstream: upstream}
+	session.in = readSocket(ctx, client, min(cfg.BodyLimit, wsClientLimit))
+	session.out = readSocket(ctx, upstream.Conn, wsSidecarLimit)
+	go pingSockets(ctx, cancel, client, upstream.Conn)
+	s.serveSocket(ctx, r, &session)
+}
+
+type wsSession struct {
+	client         *websocket.Conn
+	upstream       *gatewayproxy.ResponseSocket
+	in, out        <-chan []byte
+	history        wsHistory
+	account, model string
+}
+
+// One reader per peer and no unbounded queues. Only the handler writes data
+// frames. Gorilla permits concurrent control frames and Close.
+func readSocket(ctx context.Context, conn *websocket.Conn, limit int64) <-chan []byte {
+	messages := make(chan []byte)
+	conn.SetReadLimit(limit)
+	extend := func(string) error { return conn.SetReadDeadline(time.Now().Add(75 * time.Second)) }
+	conn.SetPongHandler(extend)
+	go func() {
+		defer close(messages)
+		for {
+			if extend("") != nil {
+				return
+			}
+			kind, body, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			if kind != websocket.TextMessage {
+				closeSocket(conn, websocket.CloseUnsupportedData)
+				return
+			}
+			select {
+			case messages <- body:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return messages
+}
+
+func pingSockets(ctx context.Context, cancel context.CancelFunc, peers ...*websocket.Conn) {
+	ticker := time.NewTicker(25 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			for _, peer := range peers {
+				if peer.WriteControl(websocket.PingMessage, nil, time.Now().Add(wsWriteTimeout)) != nil {
+					cancel()
+					return
+				}
+			}
+		}
+	}
+}
+
+func writeSocket(c *websocket.Conn, b []byte) error {
+	if err := c.SetWriteDeadline(time.Now().Add(wsWriteTimeout)); err != nil {
+		return err
+	}
+	return c.WriteMessage(websocket.TextMessage, b)
+}
+func closeSocket(c *websocket.Conn, code int) {
+	_ = c.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, ""), time.Now().Add(time.Second))
+}
+
+func (s *Server) serveSocket(ctx context.Context, r *http.Request, session *wsSession) {
+	idle := time.NewTimer(s.config.ResponsesWebSocketIdleTimeout)
+	defer idle.Stop()
+	for {
+		select {
+		case <-s.webSocketDrainSignal():
+			closeSocket(session.client, websocket.CloseGoingAway)
+			return
+		case <-ctx.Done():
+			closeSocket(session.client, websocket.CloseGoingAway)
+			return
+		case <-idle.C:
+			closeSocket(session.client, websocket.CloseNormalClosure)
+			return
+		case <-session.out:
+			// Unsolicited data or a lost CPA connection invalidates incremental state.
+			closeSocket(session.client, websocket.CloseInternalServerErr)
+			return
+		case raw, ok := <-session.in:
+			if !ok {
+				return
+			}
+			if s.drainingWebSockets() {
+				closeSocket(session.client, websocket.CloseGoingAway)
+				return
+			}
+			if !s.runSocketTurn(ctx, r, session, raw) {
+				return
+			}
+			idle.Reset(s.config.ResponsesWebSocketIdleTimeout)
+		}
+	}
+}
+
+// socketAdmission receives only shared policy errors. It can never write an
+// HTTP response after the upgrade, or serve as a streaming adapter.
+type socketAdmission struct {
+	header http.Header
+	status int
+	bytes.Buffer
+}
+
+func (w *socketAdmission) Header() http.Header    { return w.header }
+func (w *socketAdmission) WriteHeader(status int) { w.status = status }
+
+func (s *Server) runSocketTurn(ctx context.Context, r *http.Request, session *wsSession, raw []byte) bool {
+	turn, err := session.history.prepare(raw)
+	if err != nil {
+		_ = writeSocket(session.client, wsErrorEvent(err))
+		closeSocket(session.client, websocket.ClosePolicyViolation)
+		return false
+	}
+	turnCtx, cancel := context.WithTimeout(httpx.NewRequestID(ctx), wsTurnTimeout)
+	defer cancel()
+	started := time.Now()
+	exchange := &wsExchange{wsSession: session, turn: turn}
+	w := &socketAdmission{header: make(http.Header)}
+	req := r.WithContext(turnCtx)
+	req.Body = io.NopCloser(bytes.NewReader(turn.body))
+	req.ContentLength = int64(len(turn.body))
+	// Re-read the caller, key status and gateway settings on every execution.
+	s.requireAPIKey(http.HandlerFunc(func(w http.ResponseWriter, verified *http.Request) {
+		initial, current := apiKeyFrom(ctx), apiKeyFrom(verified.Context())
+		if initial.ID != current.ID || initial.UserID != current.UserID {
+			httpx.WriteError(w, verified, 403, "permission_error", "ws_identity_changed", "连接身份已变更")
+			return
+		}
+		s.processCodex(w, verified, preparedAPIRequest{upstreamPath: "/v1/responses", endpoint: "responses", socket: exchange})
+	})).ServeHTTP(w, req)
+
+	code := "completed"
+	if w.status != 0 {
+		var b httpx.ErrorBody
+		if json.Unmarshal(w.Bytes(), &b) != nil || b.Error.Code == "" {
+			return false
+		}
+		code = b.Error.Code
+		payload, _ := json.Marshal(map[string]any{"type": "error", "status": w.status, "error": b.Error})
+		_ = writeSocket(session.client, payload)
+	} else if exchange.failure != nil {
+		code = exchange.failure.Code
+		_ = writeSocket(session.client, wsErrorEvent(&wsEventError{status: exchange.failure.Status, code: code, message: exchange.failure.Message}))
+	} else if len(exchange.terminal) == 0 {
+		code = "ws_missing_terminal"
+	} else {
+		session.history.commit(exchange.turn)
+		if writeSocket(session.client, exchange.terminal) != nil {
+			code = "client_disconnected"
+		}
+	}
+	s.logger.Info("responses websocket turn", "connection_request_id", httpx.RequestID(ctx), "request_id", httpx.RequestID(turnCtx),
+		"result", code, "generate", turn.generate, "duration_ms", time.Since(started).Milliseconds(), "settlement_failed", exchange.settlementFailed)
+	if code == "completed" && !exchange.settlementFailed && session.upstream.Exhausted() {
+		closeSocket(session.client, websocket.CloseNormalClosure)
+		return false
+	}
+	if code != "completed" || exchange.settlementFailed {
+		closeCode := websocket.CloseInternalServerErr
+		if w.status >= 400 && w.status < 500 {
+			closeCode = websocket.ClosePolicyViolation
+		}
+		closeSocket(session.client, closeCode)
+		return false
+	}
+	return true
+}
+
+type wsExchange struct {
+	*wsSession
+	turn             wsTurn
+	terminal         []byte
+	failure          *gatewayproxy.Failure
+	settlementFailed bool
+}
+
+func (s *Server) allowSocketModel(w http.ResponseWriter, r *http.Request, p preparedAPIRequest) bool {
+	if !slices.Contains(s.config.ResponsesWebSocketModels, p.model) || config.ModelFamilyOf(p.model) != config.ModelFamilyGPT ||
+		!s.config.UsagePricing.IsManageableModel(p.model) || config.IsImageModel(p.model) || config.IsAntigravityModel(p.model) || s.config.SuppliersEnabled {
+		httpx.WriteError(w, r, 400, "invalid_request_error", "ws_model_unsupported", "此模型不支持原生 WebSocket，请使用 HTTPS/SSE")
+		return false
+	}
+	if p.socket.model != "" && p.socket.model != p.model || p.socket.turn.previousID != "" && p.socket.account == "" {
+		httpx.WriteError(w, r, 400, "invalid_request_error", "previous_response_not_found", "原会话已不可用，请重新发送完整上下文")
+		return false
+	}
+	return true
+}
+
+func wsFailure(status int, code, message string) *gatewayproxy.Failure {
+	return &gatewayproxy.Failure{Status: status, Type: "upstream_error", Code: code, Message: message}
+}
+
+// forward is the only execution path after WS admission. Neither the client
+// event nor upstream data enters the HTTP supplier/router code.
+func (x *wsExchange) forward(ctx context.Context, p preparedAPIRequest, options gatewayproxy.ForwardOptions) (result gatewayproxy.Result, failure *gatewayproxy.Failure) {
+	defer func() { x.failure = failure }()
+	body, err := io.ReadAll(io.LimitReader(p.body, wsClientLimit+1))
+	if err != nil || len(body) > wsClientLimit {
+		return result, wsFailure(413, "request_too_large", "请求过大或读取失败")
+	}
+	d, err := x.upstream.Begin(ctx, options, p.model, x.turn.generate, x.account)
+	if err != nil {
+		return result, wsFailure(503, "ws_dispatch_unavailable", "无法为本轮分配原生 WebSocket 账号")
+	}
+	defer func() { failure = d.Finish(&result, failure) }()
+	if ctx.Err() != nil || writeSocket(x.upstream.Conn, body) != nil {
+		return result, wsFailure(502, "ws_upstream_disconnected", "上游连接已断开")
+	}
+	result.StatusCode = http.StatusOK
+	for {
+		select {
+		case <-ctx.Done():
+			_ = x.upstream.Conn.Close()
+			return result, wsFailure(504, "ws_turn_timeout", "请求已中止或超时")
+		case control, ok := <-x.in:
+			if !ok {
+				_ = x.upstream.Conn.Close()
+				return result, wsFailure(499, "client_disconnected", "客户端已断开")
+			}
+			// Never forward another create on the current grant. Only an interrupt
+			// aimed at this execution may bypass generation admission.
+			if control = x.interrupt(control); control == nil {
+				if writeSocket(x.client, wsErrorEvent(&wsEventError{status: 409, code: "response_in_progress", message: "当前连接仍有请求正在生成"})) != nil {
+					return result, wsFailure(499, "client_disconnected", "客户端已断开")
+				}
+				continue
+			}
+			if writeSocket(x.upstream.Conn, control) != nil {
+				return result, wsFailure(502, "ws_upstream_disconnected", "上游连接已断开")
+			}
+		case raw, ok := <-x.out:
+			if !ok {
+				return result, wsFailure(502, "ws_upstream_disconnected", "上游响应未完整结束")
+			}
+			if result.FirstByteAt.IsZero() {
+				if !d.Attribute(&result) {
+					return result, wsFailure(502, "ws_attribution_missing", "上游未确认本次调度")
+				}
+				result.FirstByteAt = time.Now().UTC()
+				options.OnUpstreamAccount(result.UpstreamAccountID)
+				if result.ConversationHash != "" {
+					options.OnConversation(result.ConversationHash)
+				}
+			}
+			send, done, observeErr := x.turn.observe(raw, &result)
+			if observeErr != nil {
+				var event *wsEventError
+				if errors.As(observeErr, &event) {
+					return result, wsFailure(event.status, event.code, event.message)
+				}
+				return result, wsFailure(502, "invalid_ws_response", "上游响应无效")
+			}
+			result.BytesOut += int64(len(send))
+			if done {
+				if len(send) == 0 {
+					return result, wsFailure(502, "ws_missing_terminal", "上游响应未完整结束")
+				}
+				x.account = result.UpstreamAccountID
+				x.model = p.model
+				x.terminal = send
+				return result, nil
+			}
+			if len(send) > 0 && writeSocket(x.client, send) != nil {
+				return result, wsFailure(499, "client_disconnected", "客户端已断开")
+			}
+		}
+	}
+}
+
+func (x *wsExchange) interrupt(raw []byte) []byte {
+	if len(raw) > 4096 {
+		return nil
+	}
+	o, err := cpaprotocol.Object(raw)
+	if err != nil || wsString(o["type"]) != "response.interrupt" {
+		return nil
+	}
+	// Rebuild the control frame with exact field names. In particular a
+	// second, differently cased type cannot smuggle a create past admission.
+	safe := map[string]string{"type": "response.interrupt"}
+	for key, v := range o {
+		switch key {
+		case "type":
+		case "response_id":
+			if x.turn.responseID == "" || wsString(v) != x.turn.responseID {
+				return nil
+			}
+			safe[key] = x.turn.responseID
+		case "mode":
+			if wsString(v) != "discard_partial_items" {
+				return nil
+			}
+			safe[key] = "discard_partial_items"
+		default:
+			return nil
+		}
+	}
+	data, _ := json.Marshal(safe)
+	return data
+}

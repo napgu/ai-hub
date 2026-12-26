@@ -100,6 +100,8 @@ type Server struct {
 
 	spoolOnce  sync.Once
 	spoolSlots chan struct{}
+
+	wsConnections websocketConnections
 }
 
 func New(cfg config.Config, repository *store.Store, logger *slog.Logger) (*Server, error) {
@@ -197,6 +199,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /internal/upstream-accounts/eligible", s.eligibleUpstreamAccounts)
 	s.mux.HandleFunc("POST /internal/antigravity-accounts/select", s.selectUpstreamAccount)
 	s.mux.HandleFunc("POST /internal/antigravity-accounts/eligible", s.eligibleUpstreamAccounts)
+	s.mux.HandleFunc("POST /internal/upstream-accounts/ws-claim", s.claimWebSocket)
 	s.mux.HandleFunc("POST /internal/upstream-accounts/attempt", s.recordUpstreamAttempt)
 	s.mux.HandleFunc("POST /internal/antigravity-accounts/attempt", s.recordUpstreamAttempt)
 	s.mux.HandleFunc("POST /internal/anthropic-accounts/attempt", s.recordUpstreamAttempt)
@@ -365,7 +368,7 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /v1/models", s.requireAPIKey(http.HandlerFunc(s.proxyModels)))
 	s.mux.Handle("POST /v1/messages", s.requireAPIKey(http.HandlerFunc(s.proxyMessages)))
 	s.mux.Handle("POST /v1/messages/count_tokens", s.requireAPIKey(http.HandlerFunc(s.proxyMessagesCountTokens)))
-	s.mux.Handle("GET /v1/responses", s.requireAPIKey(http.HandlerFunc(s.responsesWebSocketUnsupported)))
+	s.mux.Handle("GET /v1/responses", s.requireAPIKey(http.HandlerFunc(s.responsesWebSocket)))
 	s.mux.Handle("POST /v1/responses", s.requireAPIKey(http.HandlerFunc(s.proxyResponses)))
 	s.mux.Handle("POST /v1/responses/compact", s.requireAPIKey(http.HandlerFunc(s.proxyCompact)))
 	for path, endpoint := range map[string]string{
