@@ -2560,7 +2560,14 @@ cli_auth_credentials_store = "file"</code></pre>
       </div>
       <div id="supplier-rule-simulator" class="hidden">
         <p>根据当前草稿和其他账号已保存的规则预览筛选结果，不调用上游，不产生费用。每次可选一个接口，留空时自动推断。新供应商按支持所选模型预估。模拟 Images 时，请选择 GPT Image 模型和对应的图片接口。</p>
-        <label>目标模型<select id="supplier-rule-model"></select></label>
+        <div class="supplier-rule-options">
+          <label>目标模型<select id="supplier-rule-model"></select></label>
+          <label class="switch-control hidden" id="supplier-rule-ws-option">
+            <input type="checkbox" id="supplier-rule-websocket">
+            <span><strong>模拟 WebSocket 请求</strong><small>仅限 Codex 文本模型，自动选中 Responses 对话和流式响应。</small></span>
+          </label>
+        </div>
+        <p class="muted hidden" id="supplier-rule-ws-note">模拟采用各账号已保存的 WebSocket 设置，不检查网关开关和上游连通性。</p>
         <div id="supplier-rule-results" aria-live="polite"></div>
       </div>
       <div class="supplier-rule-search">

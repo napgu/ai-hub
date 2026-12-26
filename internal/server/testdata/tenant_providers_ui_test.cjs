@@ -352,6 +352,7 @@ test("the Owner replaces a supplier's key without resending its address or egres
 
 const featureCatalog = [
   {id: "responses", label: "Responses 对话", group: "接口"},
+  {id: "stream", label: "流式响应", group: "输出"},
   {id: "responses_compact", label: "Responses 上下文压缩", group: "接口"},
   {id: "alpha_search", label: "独立联网搜索", group: "接口"},
   {id: "video_read", label: "视频读取", group: "工具", declared: true},
@@ -367,6 +368,80 @@ function supplierRulesUI(role) {
   const button = (name) => ui.node("supplier-rule-" + name).listeners.click();
   return {...ui, button, dialog};
 }
+
+for (const role of ["member", "owner"]) test(role + " switches only an external Codex credential, independent of its routing rule", async () => {
+  const ui = supplierRulesUI(role);
+  const member = {...listing.accounts[0], credential_kind: "supplier", supplier_revision: 3, supplier_rule: {only: ["stream"]},
+    responses_ws_available: true, responses_ws_enabled: false};
+  const group = {...member, id: "c000000000000002", credential_kind: "combination", members: [member]};
+  ui.context.group = group;
+  ui.run("upstreamAccounts = [group]; myProviders = {member_suppliers: true, accounts: [group]}; syncUpstreamAccountControls = () => {};");
+  const getControl = (extra = {}) => ui.run(`supplierWebSocketControl("${role}", {...group.members[0], ...${JSON.stringify(extra)}})`);
+  for (const extra of [{responses_ws_available: false}, {credential_kind: "oauth"}, {supplier_revision: 0}, {credential_kind: "combination"}]) {
+    assert.equal(getControl(extra), null);
+  }
+  assert.ok(getControl({can_manage: false}).querySelector("button").disabled);
+  const button = ui.run(`combinationMembers("${role}", group)`).querySelector(".supplier-ws-switch");
+  assert.equal(button.attributes["aria-checked"], "false");
+  ui.responses.push({status: "ok", account_id: member.id, revision: 4, responses_ws_enabled: true});
+  await button.listeners.click();
+  const prefix = role === "owner" ? "/admin/cpa/api" : "/admin/me/providers";
+  assert.deepEqual(ui.calls, [{path: `${prefix}/codex/suppliers/${member.id}/websocket`, method: "PUT", body: {revision: 3, enabled: true}}]);
+  assert.deepEqual(member.supplier_rule, {only: ["stream"]});
+  assert.equal(getControl({responses_ws_enabled: true}).querySelector("button").attributes["aria-checked"], "true");
+  ui.run("identityGeneration++");
+  await button.listeners.click();
+  assert.equal(ui.calls.length, 1);
+  ui.run('upstreamAccountProvider = "anthropic"');
+  assert.equal(getControl({provider: "anthropic"}), null);
+});
+
+test("a supplier switch rejects mismatched confirmations without reporting success", async () => {
+  const ui = supplierRulesUI("member");
+  ui.context.supplier = {...listing.accounts[0], credential_kind: "supplier", supplier_revision: 4, responses_ws_available: true, responses_ws_enabled: true};
+  ui.run("myProviders = {member_suppliers: true, accounts: [supplier]}; notice = (text) => { globalThis.lastNotice = text; }");
+  const control = ui.run('supplierWebSocketControl("member", supplier)').querySelector("button");
+  ui.responses.push({status: "ok", account_id: ui.context.supplier.id, revision: 5, responses_ws_enabled: true});
+  await control.listeners.click();
+  assert.deepEqual(ui.calls[0].body, {revision: 4, enabled: false});
+  assert.match(ui.run("lastNotice"), /无法确认 WebSocket 设置/);
+  assert.equal(control.attributes["aria-checked"], "true");
+  ui.run("myProviders.member_suppliers = false");
+  assert.equal(ui.run('supplierWebSocketControl("member", supplier)'), null);
+});
+
+test("WebSocket simulation forces streaming Responses without changing the feature rule or HTTP draft", async () => {
+  const ui = supplierRulesUI("owner");
+  const id = listing.accounts[0].id;
+  ui.responses.push({catalog: featureCatalog, suppliers: [{id, revision: 7, rule: {}, models: ["gpt-test", "gpt-image-2"]}]});
+  await ui.run(`openSupplierRules("owner", "codex", "${id}")`);
+  ui.button("preview");
+  const model = ui.node("supplier-rule-model");
+  model.value = "gpt-test";
+  ui.run('setSupplierRuleFeature(supplierRuleView, "features", "alpha_search", true); setSupplierRuleFeature(supplierRuleView, "declared", "video_read", true)');
+  const ws = ui.node("supplier-rule-websocket");
+  ws.listeners.change({target: {checked: true}});
+  const checkbox = (id) => ui.run(`supplierRuleView.groups.flatMap(group => group.rows).find(row => row.id === "${id}").inputs.features`);
+  for (const id of ["responses", "stream", "alpha_search", "responses_compact"]) {
+    assert.equal(checkbox(id).disabled, true);
+    assert.equal(checkbox(id).checked, id === "responses" || id === "stream");
+  }
+  ui.responses.push({results: [{id, reason: "未启用 WebSocket", eligible: false}]});
+  await ui.button("apply");
+  assert.deepEqual(ui.calls.at(-1).body, {id, model: "gpt-test", websocket: true, features: ["responses", "stream"], declared: ["video_read"],
+    rule: {only: [], exclude: [], match: "declared", policy: "mixed"}});
+  assert.match(ui.node("supplier-rule-results").textContent, /未启用 WebSocket/);
+  ws.listeners.change({target: {checked: false}});
+  assert.equal(checkbox("alpha_search").checked, true);
+  assert.equal(checkbox("stream").checked, false);
+  assert.equal(ui.node("supplier-rule-results").textContent, "");
+  ws.listeners.change({target: {checked: true}});
+  model.value = "gpt-image-2";
+  model.listeners.change();
+  assert.equal(ws.disabled, true);
+  assert.equal(ws.checked, false);
+  assert.equal(checkbox("responses_compact").disabled, false);
+});
 
 for (const role of ["member", "owner"]) test(role + " edits isolated rule drafts with revision, copy, inverse and preview", async () => {
   const ui = supplierRulesUI(role);

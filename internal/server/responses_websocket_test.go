@@ -1,6 +1,7 @@
 package server
 
 import (
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,7 +18,10 @@ func TestWebSocketRestrictedHandshake(t *testing.T) {
 		want   int
 	}{
 		{"key not enrolled", func(c *config.Config, _ *http.Request) { c.ResponsesWebSocketKeyIDs = []string{"another-key"} }, 426},
-		{"no enabled model", func(c *config.Config, _ *http.Request) { c.ResponsesWebSocketModels = nil }, 426},
+		{"no eligible model", func(c *config.Config, _ *http.Request) {
+			c.ResponsesWebSocketModels = nil
+			c.UsagePricing.Models = map[string]config.ModelPricing{"claude-test": {}}
+		}, 426},
 		{"mixed supplier policy", func(c *config.Config, _ *http.Request) { c.SuppliersEnabled = true }, 426},
 		{"non-upgrade", func(_ *config.Config, r *http.Request) { r.Header.Del("Upgrade") }, 426},
 		{"origin", func(_ *config.Config, r *http.Request) { r.Header.Set("Origin", "https://another.invalid") }, 403},
@@ -28,6 +32,7 @@ func TestWebSocketRestrictedHandshake(t *testing.T) {
 			h := newResponsesWebSocketTestHarness(t)
 			cfg := &h.server.config
 			cfg.ResponsesWebSockets = true
+			cfg.UsagePricing.Models = map[string]config.ModelPricing{"gpt-test": {}}
 			cfg.ResponsesWebSocketModels = []string{"gpt-test"}
 			cfg.ResponsesWebSocketMaxConnections = 1
 			cfg.ResponsesWebSocketMaxPerKey = 1
@@ -42,6 +47,44 @@ func TestWebSocketRestrictedHandshake(t *testing.T) {
 				t.Fatalf("status=%d, calls=%d", w.Code, h.upstreamCalls.Load())
 			}
 		})
+	}
+}
+
+func TestWebSocketModelScope(t *testing.T) {
+	s := &Server{}
+	s.config.UsagePricing = config.UsagePricing{
+		SchemaVersion: config.PricingSchemaV2,
+		Models: map[string]config.ModelPricing{
+			"gpt-first": {}, "gpt-new": {}, "claude-test": {}, config.AntigravityPublicModel: {},
+			config.InternalGovernanceModel: {},
+		},
+	}
+	for _, tc := range []struct {
+		name          string
+		ws, key, want []string
+	}{
+		{"all priced Codex text", nil, nil, []string{"gpt-first", "gpt-new"}},
+		{"key narrows catalog", nil, []string{"gpt-new", config.DefaultImageModel}, []string{"gpt-new"}},
+		{"key has no eligible model", nil, []string{"gpt-unknown", "claude-test", config.DefaultImageModel}, nil},
+		{"explicit selection", []string{"gpt-first"}, nil, []string{"gpt-first"}},
+		{"no overlap", []string{"gpt-first"}, []string{"gpt-new"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s.config.ResponsesWebSocketModels = tc.ws
+			want := make(map[string]struct{})
+			for _, model := range tc.want {
+				want[model] = struct{}{}
+			}
+			if got := s.socketModelsForKey(tc.key); !maps.Equal(got, want) {
+				t.Fatalf("preflight models = %v, want %v", got, want)
+			}
+		})
+	}
+	s.config.ResponsesWebSocketModels = nil
+	for _, model := range []string{"gpt-unknown", config.DefaultImageModel, config.InternalGovernanceModel, "claude-test", config.AntigravityPublicModel} {
+		if s.socketModelAllowed(model) {
+			t.Errorf("turn allowed ineligible model %q", model)
+		}
 	}
 }
 

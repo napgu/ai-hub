@@ -144,7 +144,12 @@ func testSupplierEgress(t *testing.T, s *Server, account string, handler http.Ha
 			t.Error(err)
 			return
 		}
-		go io.Copy(upstream, client)
+		go func() {
+			_, _ = io.Copy(upstream, client)
+			// Propagate a cancelled CONNECT tunnel while the TLS peer is
+			// still waiting to send its response (e.g. a delayed WS 101).
+			_ = upstream.(*net.TCPConn).CloseWrite()
+		}()
 		_, _ = io.Copy(client, upstream)
 	}))
 	t.Cleanup(proxy.Close)

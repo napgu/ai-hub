@@ -51,3 +51,9 @@ func (p UsagePricing) IsManageableModel(model string) bool {
 	_, ok := p.Models[model]
 	return ok
 }
+
+// IsCodexTextModel reports whether a model has a Codex token price and
+// belongs to the user-facing catalog.
+func (p UsagePricing) IsCodexTextModel(model string) bool {
+	return ModelFamilyOf(model) == ModelFamilyGPT && !IsImageModel(model) && p.IsManageableModel(model)
+}

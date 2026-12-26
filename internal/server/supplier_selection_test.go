@@ -189,7 +189,7 @@ func TestSupplierNativeEndpointPreviewMatchesDispatch(t *testing.T) {
 				{ID: "basic", Provider: tc.provider, Enabled: true, Models: []string{"m"}},
 				{ID: "special", Provider: tc.provider, Enabled: true, Models: []string{"m"}, Rule: only},
 			}
-			results := previewSuppliers("m", preview, values)
+			results := (&Server{}).previewSuppliers("m", preview, values, false)
 			if results[0].Eligible || !results[1].Eligible {
 				t.Fatalf("preview candidates: %+v", results)
 			}

@@ -115,6 +115,7 @@ type supplierDraft struct {
 }
 
 type simulateSupplierInput struct {
+	WebSocket     bool            `json:"websocket"`
 	CombinationID string          `json:"combination_id"`
 	MemberIDs     []string        `json:"member_ids"`
 	Rules         []supplierDraft `json:"rules"`
@@ -142,6 +143,14 @@ func (in simulateSupplierInput) facts(provider string) (feature.Facts, bool) {
 	}
 	for _, id := range in.Declared {
 		f.Declared[id] = true
+	}
+	if in.WebSocket {
+		if provider != store.UpstreamProviderCodex || config.ModelFamilyOf(in.Model) != config.ModelFamilyGPT || config.IsImageModel(in.Model) {
+			return f, false
+		}
+		// The transport implies both facts. Validate still rejects a
+		// simultaneous Compact, search or Images endpoint.
+		f.Present["responses"], f.Present["stream"] = true, true
 	}
 	f.Expand(provider)
 	switch provider {
@@ -172,7 +181,7 @@ func (h ruleHandler) simulate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in simulateSupplierInput
-	if !cpaJSON(w, r, &in, 1<<20, "model", "features", "declared", "id", "rule", "rules", "combination_id", "member_ids") {
+	if !cpaJSON(w, r, &in, 1<<20, "model", "features", "declared", "id", "rule", "rules", "combination_id", "member_ids", "websocket") {
 		return
 	}
 	f, ok := in.facts(provider)
@@ -207,7 +216,7 @@ func (h ruleHandler) simulate(w http.ResponseWriter, r *http.Request) {
 		}
 		values = append(values, accounts...)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"results": previewSuppliers(in.Model, f, values)})
+	writeJSON(w, http.StatusOK, map[string]any{"results": h.previewSuppliers(in.Model, f, values, in.WebSocket)})
 }
 
 // This marker is internal and cannot collide with a persisted account ID.
@@ -283,7 +292,7 @@ func (in simulateSupplierInput) drafts(provider string, oauth bool, values []sto
 	return values, nil
 }
 
-func previewSuppliers(model string, f feature.Facts, values []store.ModelSupplier) []supplierPreview {
+func (s *Server) previewSuppliers(model string, f feature.Facts, values []store.ModelSupplier, websocket bool) []supplierPreview {
 	var policy featurePolicy
 	var order []string
 	accounts := make(supplierMembers)
@@ -327,6 +336,16 @@ func previewSuppliers(model string, f feature.Facts, values []store.ModelSupplie
 		}
 		if entry.Reason == "" {
 			entry.Eligible, entry.Reason = policy.preview(v, model, f)
+		}
+		// An unavailable transport cannot erase strict reservations or
+		// resolve an ambiguous combination by eliminating a member early.
+		if websocket && entry.Eligible && !v.OAuth {
+			switch {
+			case v.ID != "" && !s.supplierWebSocketAvailable(v):
+				entry.Eligible, entry.Reason = false, "仅外部 Codex API Key 供应商支持 WebSocket"
+			case !v.ResponsesWSEnabled:
+				entry.Eligible, entry.Reason = false, "供应商未启用 Responses WebSocket"
+			}
 		}
 		results = append(results, entry)
 	}

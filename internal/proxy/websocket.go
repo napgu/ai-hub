@@ -13,7 +13,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const maxSocketTurns = 2048
+const MaxSocketTurns = 2048
 
 const wsConnectionHeader = "X-Codex-Gateway-WS-Connection"
 
@@ -116,13 +116,6 @@ func (c *Client) DialResponsesWebSocket(ctx context.Context, src http.Header, us
 	return &ResponseSocket{Conn: conn, client: c, id: id, user: user, affinity: affinity, used: make(map[string]bool)}, nil
 }
 
-// Exhausted lets the handler retire a socket between admissions.
-func (s *ResponseSocket) Exhausted() bool {
-	s.client.ledger.mu.Lock()
-	defer s.client.ledger.mu.Unlock()
-	return len(s.used) >= maxSocketTurns
-}
-
 // Begin opens an ordinary, layer-scoped dispatch. A continuation may only be
 // reported on the account that owns the upstream context, even on a retry.
 func (s *ResponseSocket) Begin(ctx context.Context, options ForwardOptions, model string, generate bool, pinned string) (*SocketDispatch, error) {
@@ -145,7 +138,7 @@ func (s *ResponseSocket) Begin(ctx context.Context, options ForwardOptions, mode
 	l := c.ledger
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.sockets[s.id] != nil || len(s.used) >= maxSocketTurns {
+	if l.sockets[s.id] != nil || len(s.used) >= MaxSocketTurns {
 		delete(l.entries, d.token)
 		return nil, ErrUnknownDispatch
 	}

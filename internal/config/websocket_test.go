@@ -9,24 +9,29 @@ import (
 
 func TestResponsesWebSocketConfig(t *testing.T) {
 	setValidLoadEnvironment(t)
-	for _, suffix := range []string{"S", "_MODELS", "_KEY_IDS", "_MAX_CONNECTIONS", "_MAX_PER_KEY", "_IDLE_TIMEOUT"} {
+	for _, suffix := range []string{"S", "_SUPPLIERS", "_MODELS", "_KEY_IDS", "_MAX_CONNECTIONS", "_MAX_PER_KEY", "_IDLE_TIMEOUT"} {
 		t.Setenv("GATEWAY_RESPONSES_WEBSOCKET"+suffix, "")
 	}
 	cfg, err := Load()
-	if err != nil || cfg.ResponsesWebSockets || len(cfg.ResponsesWebSocketModels) != 0 ||
+	if err != nil || cfg.ResponsesWebSockets || cfg.ResponsesWebSocketSuppliers || len(cfg.ResponsesWebSocketModels) != 0 ||
 		len(cfg.ResponsesWebSocketKeyIDs) != 0 || cfg.ResponsesWebSocketMaxConnections != 64 ||
 		cfg.ResponsesWebSocketMaxPerKey != 4 || cfg.ResponsesWebSocketIdleTimeout != 5*time.Minute {
 		t.Fatalf("unexpected WebSocket defaults, err=%v", err)
 	}
 	const keyID = "81f14db1-b748-4399-8b4f-f8a673fab031"
 	t.Setenv("GATEWAY_RESPONSES_WEBSOCKETS", "true")
+	t.Setenv("GATEWAY_RESPONSES_WEBSOCKET_SUPPLIERS", "true")
+	cfg, err = Load()
+	if err != nil || !cfg.ResponsesWebSockets || len(cfg.ResponsesWebSocketModels) != 0 {
+		t.Fatalf("empty WS model list should allow all eligible models, err=%v", err)
+	}
 	t.Setenv("GATEWAY_RESPONSES_WEBSOCKET_MODELS", "gpt-5.4, gpt-5.4-mini")
 	t.Setenv("GATEWAY_RESPONSES_WEBSOCKET_KEY_IDS", " "+keyID+" ")
 	t.Setenv("GATEWAY_RESPONSES_WEBSOCKET_MAX_CONNECTIONS", "12")
 	t.Setenv("GATEWAY_RESPONSES_WEBSOCKET_MAX_PER_KEY", "2")
 	t.Setenv("GATEWAY_RESPONSES_WEBSOCKET_IDLE_TIMEOUT", "90s")
 	cfg, err = Load()
-	if err != nil || !cfg.ResponsesWebSockets || !slices.Equal(cfg.ResponsesWebSocketModels, []string{"gpt-5.4", "gpt-5.4-mini"}) ||
+	if err != nil || !cfg.ResponsesWebSockets || !cfg.ResponsesWebSocketSuppliers || !slices.Equal(cfg.ResponsesWebSocketModels, []string{"gpt-5.4", "gpt-5.4-mini"}) ||
 		!slices.Equal(cfg.ResponsesWebSocketKeyIDs, []string{keyID}) || cfg.ResponsesWebSocketMaxConnections != 12 ||
 		cfg.ResponsesWebSocketMaxPerKey != 2 || cfg.ResponsesWebSocketIdleTimeout != 90*time.Second {
 		t.Fatalf("unexpected WebSocket configuration, err=%v", err)
@@ -38,7 +43,9 @@ func TestResponsesWebSocketConfig(t *testing.T) {
 
 	for _, tt := range []struct{ name, value string }{
 		{"GATEWAY_RESPONSES_WEBSOCKETS", "yes"},
-		{"GATEWAY_RESPONSES_WEBSOCKET_MODELS", ""},
+		{"GATEWAY_RESPONSES_WEBSOCKET_SUPPLIERS", "yes"},
+		{"GATEWAY_RESPONSES_WEBSOCKET_MODELS", "*"},
+		{"GATEWAY_RESPONSES_WEBSOCKET_MODELS", " , "},
 		{"GATEWAY_RESPONSES_WEBSOCKET_MODELS", "gpt-5.4,"},
 		{"GATEWAY_RESPONSES_WEBSOCKET_MODELS", "family:gpt"},
 		{"GATEWAY_RESPONSES_WEBSOCKET_MODELS", "gpt-unknown"},

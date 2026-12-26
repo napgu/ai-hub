@@ -40,6 +40,7 @@ func (h ruleHandler) accounts(r *http.Request) ([]store.ModelSupplier, error) {
 // Keep the management response explicit. The underlying supplier also holds
 // its base URL and encrypted key, neither of which belongs in the rule editor.
 type supplierRuleDTO struct {
+	supplierWebSocketDTO
 	ID            string       `json:"id"`
 	Models        []string     `json:"models"`
 	Enabled       bool         `json:"enabled"`
@@ -62,7 +63,8 @@ func (h ruleHandler) list(w http.ResponseWriter, r *http.Request) {
 	suppliers := make([]supplierRuleDTO, 0, len(values))
 	for _, v := range values {
 		suppliers = append(suppliers, supplierRuleDTO{
-			ID: v.ID, Models: v.Models, Enabled: v.Enabled, Revision: v.Revision, Rule: v.Rule, CombinationID: v.CombinationID,
+			supplierWebSocketDTO: h.supplierWebSocketView(v),
+			ID:                   v.ID, Models: v.Models, Enabled: v.Enabled, Revision: v.Revision, Rule: v.Rule, CombinationID: v.CombinationID,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"catalog": feature.Catalog(provider), "models": h.supplierModels(provider), "suppliers": suppliers})
@@ -107,6 +109,9 @@ func (h ruleHandler) save(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.storeWriteError(w, r, "save upstream routing rule", err)
 		return
+	}
+	if !h.oauth {
+		h.invalidateSupplierSockets(id)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status": "ok", "account_id": id, "revision": input.Revision + 1, "rule": input.Rule,

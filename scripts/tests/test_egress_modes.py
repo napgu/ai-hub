@@ -185,11 +185,12 @@ sys.exit("unexpected daemon operation in egress test")
             EGRESS_MODE="shadowsocks", CODEX_RELAY_IP="10.77.0.2",
             CODEX_RELAY_PORT="bad", SHADOWSOCKS_SERVER="bad\ninjection",
             OIDC_ENABLED="true", GATEWAY_SECRET_GID="9999", SQUID_IMAGE="bad:image",
-            GATEWAY_RESPONSES_WEBSOCKETS="true", GATEWAY_RESPONSES_WEBSOCKET_MODELS="gpt-5.4",
+            GATEWAY_RESPONSES_WEBSOCKETS="true", GATEWAY_RESPONSES_WEBSOCKET_SUPPLIERS="true", GATEWAY_RESPONSES_WEBSOCKET_MODELS="gpt-5.4",
             COMPOSE_PROFILES="unreviewed", COMPOSE_REMOVE_ORPHANS="1"))
         self.assertNotIn("ss-egress", config["services"])
         gateway = config["services"]["gateway"]["environment"]
         self.assertEqual(gateway["GATEWAY_RESPONSES_WEBSOCKETS"], "false")
+        self.assertEqual(gateway["GATEWAY_RESPONSES_WEBSOCKET_SUPPLIERS"], "false")
         self.assertEqual(gateway["GATEWAY_RESPONSES_WEBSOCKET_MODELS"], "")
         self.assertEqual(config["services"]["egress-allowlist"]["environment"]["CODEX_RELAY_IP"], "")
         self.assertNotEqual(config["services"]["egress-allowlist"]["image"], "bad:image")
@@ -197,6 +198,7 @@ sys.exit("unexpected daemon operation in egress test")
     def test_responses_websocket_rollout_uses_only_gateway_dotenv_settings(self):
         settings = {
             "GATEWAY_RESPONSES_WEBSOCKETS": "true",
+            "GATEWAY_RESPONSES_WEBSOCKET_SUPPLIERS": "true",
             "GATEWAY_RESPONSES_WEBSOCKET_MODELS": "gpt-5.4,gpt-5.4-mini",
             "GATEWAY_RESPONSES_WEBSOCKET_KEY_IDS": "81f14db1-b748-4399-8b4f-f8a673fab031",
             "GATEWAY_RESPONSES_WEBSOCKET_MAX_CONNECTIONS": "12",
@@ -208,6 +210,11 @@ sys.exit("unexpected daemon operation in egress test")
         gateway = services["gateway"]["environment"]
         self.assertEqual({key: gateway[key] for key in settings}, settings)
         self.assertTrue(settings.keys().isdisjoint(services["codex-compat"]["environment"]))
+        settings["GATEWAY_RESPONSES_WEBSOCKET_MODELS"] = ""
+        config = self.assert_valid(self.run_script(settings, GATEWAY_RESPONSES_WEBSOCKET_MODELS="gpt-5.4"))
+        gateway = config["services"]["gateway"]["environment"]
+        self.assertEqual(gateway["GATEWAY_RESPONSES_WEBSOCKETS"], "true")
+        self.assertEqual(gateway["GATEWAY_RESPONSES_WEBSOCKET_MODELS"], "")
 
     def test_compose_owns_dotenv_quotes_and_export_syntax(self):
         config = self.assert_valid(self.run_script({

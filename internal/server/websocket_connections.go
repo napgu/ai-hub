@@ -11,11 +11,12 @@ import (
 // Connections are counted separately from the per-generation quota leases.
 // Their registrations live through the final usage write, including on cancel.
 type websocketConnections struct {
-	mu      sync.Mutex
-	active  map[*websocketRegistration]struct{}
-	perKey  map[string]int
-	drain   chan struct{}
-	drained chan struct{} // non-nil once shutdown starts
+	mu        sync.Mutex
+	active    map[*websocketRegistration]struct{}
+	suppliers map[*supplierSocketWatch]struct{}
+	perKey    map[string]int
+	drain     chan struct{}
+	drained   chan struct{} // non-nil once shutdown starts
 }
 
 type websocketRegistration struct {
@@ -114,5 +115,47 @@ func (s *Server) ShutdownWebSockets(ctx context.Context, grace time.Duration) er
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+}
+
+// A supplier credential can be replaced between turns, while its authenticated
+// WSS connection is idle. Retire both standalone and combination connections
+// on edits, allowing an already dispatched turn to settle before closing.
+type supplierSocketWatch struct {
+	member, combination string
+	retired             chan struct{}
+}
+
+func (s *Server) watchSupplierSocket(member, combination string) *supplierSocketWatch {
+	ws := &s.wsConnections
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	if ws.suppliers == nil {
+		ws.suppliers = make(map[*supplierSocketWatch]struct{})
+	}
+	watch := &supplierSocketWatch{member, combination, make(chan struct{})}
+	ws.suppliers[watch] = struct{}{}
+	return watch
+}
+
+func (s *Server) unwatchSupplierSocket(watch *supplierSocketWatch) {
+	ws := &s.wsConnections
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	delete(ws.suppliers, watch)
+}
+
+func (s *Server) invalidateSupplierSockets(id string) {
+	if id == "" {
+		return
+	}
+	ws := &s.wsConnections
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	for watch := range ws.suppliers {
+		if watch.member == id || watch.combination == id {
+			close(watch.retired)
+			delete(ws.suppliers, watch)
+		}
 	}
 }

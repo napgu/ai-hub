@@ -17,6 +17,7 @@ func TestSupplierRulesRouteAuthorization(t *testing.T) {
 		}{
 			{"GET", "/rules"},
 			{"PUT", "/0123456789abcdef/rule"},
+			{"PUT", "/0123456789abcdef/websocket"},
 			{"POST", "/simulate"},
 		} {
 			path := base + test.suffix

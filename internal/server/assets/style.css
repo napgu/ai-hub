@@ -6276,6 +6276,23 @@ details.collapsible[open] > summary::before,
 
 /* Supplier feature rules reuse the same catalog in the editor and simulator. */
 .supplier-rule-caption { display: block; margin-bottom: .45rem; color: var(--accent-text); font-weight: 600; }
+.supplier-ws {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+  gap: .7rem; margin: .5rem 0; padding: .6rem .75rem;
+  border-radius: var(--radius-sm); background: var(--surface-soft); font-size: .9rem;
+}
+.supplier-ws small { display: block; margin-top: .15rem; color: var(--muted); font-size: .82rem; line-height: 1.55; }
+.supplier-ws-switch { display: inline-flex; align-items: center; gap: .45rem; min-height: 44px; padding: .4rem .65rem; font-size: .85rem; }
+.supplier-ws-switch::before {
+  content: ""; width: 1.9rem; height: 1.15rem; border-radius: 1rem;
+  background: radial-gradient(circle at .58rem 50%, var(--surface) .39rem, transparent .43rem), var(--muted);
+}
+.supplier-ws-switch[aria-checked="true"] { color: var(--accent-text); border-color: currentColor; }
+.supplier-ws-switch[aria-checked="true"]::before { background-color: var(--accent-text); transform: scaleX(-1); }
+#supplier-rule-ws-option { margin: 0; padding: .55rem .75rem; font-size: .9rem; }
+#supplier-rule-ws-option:has(:checked) { background: var(--selected); border-color: var(--accent-text); }
+#supplier-rule-ws-option:has(:disabled) { color: var(--muted); cursor: default; }
+.supplier-rule-item label:has(:disabled) { color: var(--muted); cursor: default; }
 .supplier-draft, .supplier-rule-header, .supplier-rule-search, .supplier-rule-inline, .supplier-rule-buttons, .supplier-rule-batch {
   display: flex; align-items: center; gap: .65rem; min-width: 0;
 }
@@ -6378,6 +6395,9 @@ details.collapsible[open] > summary::before,
 
 @media (max-width: 600px) {
   #supplier-rule-dialog, #combination-dialog { width: calc(100vw - 1rem); max-width: none; max-height: calc(100dvh - 1rem); }
+  .supplier-ws { gap: .25rem .5rem; }
+  .supplier-ws > div { display: contents; }
+  .supplier-ws small { grid-area: 2 / 1 / 3 / -1; }
   .supplier-rule-header, .supplier-rule-footer, #supplier-rule-fields, #combination-fields { padding: .8rem; }
   .combination-option { grid-template-columns: minmax(0, 1fr); padding: .65rem; }
   .combination-option > button { justify-self: end; }

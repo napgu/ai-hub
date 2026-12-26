@@ -310,6 +310,9 @@ func (s *Server) saveModelSupplier(w http.ResponseWriter, r *http.Request) {
 		s.storeWriteError(w, r, "save API Key supplier", err)
 		return
 	}
+	if id != "" {
+		s.invalidateSupplierSockets(id)
+	}
 	s.supplierRuntime.clearCooldown(value.ID)
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "account_id": value.ID, "models": models})
 }
@@ -378,6 +381,7 @@ func (s *Server) refreshModelSupplierModels(w http.ResponseWriter, r *http.Reque
 		s.storeWriteError(w, r, "replace API Key supplier model catalog", err)
 		return
 	}
+	s.invalidateSupplierSockets(id)
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "account_id": value.ID, "models": models})
 }
 
@@ -455,6 +459,7 @@ func (s *Server) deleteSupplierCredential(w http.ResponseWriter, r *http.Request
 		s.storeWriteError(w, r, "disable API Key supplier", err)
 		return true
 	}
+	s.invalidateSupplierSockets(id)
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
 	ticker := time.NewTicker(100 * time.Millisecond)

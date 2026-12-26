@@ -175,6 +175,7 @@ func (s *Server) tenantProviderRoutes() {
 	supplierRules, oauthRules := ruleHandler{s, false}, ruleHandler{s, true}
 	s.mux.Handle("GET /admin/me/providers/{provider}/suppliers/rules", read(supplierAction("supplier-rules", 30, supplierRules.list)))
 	s.mux.Handle("PUT /admin/me/providers/{provider}/suppliers/{id}/rule", suppliers(supplierRules.save))
+	s.mux.Handle("PUT /admin/me/providers/{provider}/suppliers/{id}/websocket", suppliers(s.setSupplierWebSocket))
 	s.mux.Handle("POST /admin/me/providers/{provider}/suppliers/simulate", s.browserOrigin(read(supplierAction("supplier-simulate", 60, supplierRules.simulate))))
 	s.mux.Handle("GET /admin/me/providers/{provider}/oauth-accounts/rules", read(s.limitTenant("oauth-rules", 30, time.Minute, provider(oauthRules.list))))
 	s.mux.Handle("PUT /admin/me/providers/{provider}/oauth-accounts/{id}/rule", write(s.limitTenant("oauth-rule", 10, time.Minute, provider(oauthRules.save))))
@@ -279,6 +280,7 @@ func (s *Server) tenantAccountSlotAvailable(w http.ResponseWriter, r *http.Reque
 }
 
 type tenantAccountDTO struct {
+	supplierWebSocketDTO
 	SupplierRevision    int64                  `json:"supplier_revision,omitempty"`
 	CombinationRevision int64                  `json:"combination_revision,omitempty"`
 	Members             []tenantAccountDTO     `json:"members,omitempty"`
@@ -445,6 +447,7 @@ func (s *Server) myProviders(w http.ResponseWriter, r *http.Request) {
 					dto.CliproxyStatus = "active"
 				}
 			} else if supplier, ok := suppliers[dto.ID]; ok && row.CredentialKind == "supplier" {
+				dto.supplierWebSocketDTO = s.supplierWebSocketView(supplier)
 				dto.SupplierRevision = supplier.Revision
 				dto.SupplierModels, dto.CanManage, dto.Status = supplier.Models, true, row.Status
 				dto.SupplierRule = &supplier.Rule
@@ -543,6 +546,9 @@ func (s *Server) setTenantProviderSuspension(w http.ResponseWriter, r *http.Requ
 		s.storeWriteError(w, r, "suspend tenant account", err)
 		return
 	}
+	if *suspended {
+		s.invalidateSupplierSockets(id)
+	}
 	writeJSON(w, http.StatusOK, account)
 }
 
@@ -612,6 +618,7 @@ func (s *Server) transferUpstreamAccountOwner(w http.ResponseWriter, r *http.Req
 		s.storeWriteError(w, r, "transfer upstream account", err)
 		return
 	}
+	s.invalidateSupplierSockets(id)
 	if binding != nil {
 		_, _, _ = s.syncAccountEgress(r.Context())
 		if ownership, err := s.store.UpstreamAccountOwnership(r.Context(), id); err == nil && ownership.CredentialKind == "oauth" {

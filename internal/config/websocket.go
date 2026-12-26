@@ -16,6 +16,10 @@ func (c *Config) loadResponsesWebSockets() error {
 		return errors.New("GATEWAY_RESPONSES_WEBSOCKETS must be a boolean")
 	}
 	c.ResponsesWebSockets = enabled
+	c.ResponsesWebSocketSuppliers, err = strconv.ParseBool(envDefault("GATEWAY_RESPONSES_WEBSOCKET_SUPPLIERS", "false"))
+	if err != nil {
+		return errors.New("GATEWAY_RESPONSES_WEBSOCKET_SUPPLIERS must be a boolean")
+	}
 	c.ResponsesWebSocketModels = webSocketList("GATEWAY_RESPONSES_WEBSOCKET_MODELS")
 	c.ResponsesWebSocketKeyIDs = webSocketList("GATEWAY_RESPONSES_WEBSOCKET_KEY_IDS")
 	c.ResponsesWebSocketMaxConnections = 64
@@ -34,8 +38,8 @@ func (c *Config) loadResponsesWebSockets() error {
 	return nil
 }
 
-// Preserve empty entries for validation. In particular, a malformed key list
-// such as "," must never be interpreted as permission for every key.
+// Only an unset or empty value removes the restriction. Preserve empty
+// entries so malformed lists such as "," never grant wider access.
 func webSocketList(name string) []string {
 	raw := os.Getenv(name)
 	if raw == "" {
@@ -52,11 +56,8 @@ func (c Config) validateResponsesWebSockets() error {
 	if !c.ResponsesWebSockets {
 		return nil
 	}
-	if len(c.ResponsesWebSocketModels) == 0 {
-		return errors.New("GATEWAY_RESPONSES_WEBSOCKET_MODELS is required when WebSockets are enabled")
-	}
 	for _, model := range c.ResponsesWebSocketModels {
-		if ModelFamilyOf(model) != ModelFamilyGPT || IsImageModel(model) || !c.UsagePricing.IsManageableModel(model) {
+		if !c.UsagePricing.IsCodexTextModel(model) {
 			return errors.New("GATEWAY_RESPONSES_WEBSOCKET_MODELS requires exact priced Codex text model IDs")
 		}
 	}

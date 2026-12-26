@@ -21,31 +21,15 @@ import (
 	"github.com/wsw/codex-gateway/internal/store"
 )
 
-// A real network upgrade through the production middleware, PostgreSQL and
-// both authenticated allocation callbacks. CPA is the only test double.
-func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
-	const model = "gpt-5.4-mini"
-	const account, other = "1122334455667788", "2233445566778899"
-	f := newPerRequestHTTPFixture(t, model)
-	s, repo, ctx := f.s, f.s.store, t.Context()
-	s.config.SidecarToken = "internal"
-	s.config.SuppliersEnabled = false
-	s.config.ResponsesWebSockets = true
-	s.config.ResponsesWebSocketModels = []string{model}
-	s.config.ResponsesWebSocketKeyIDs = []string{f.keyID}
-	s.config.ResponsesWebSocketMaxConnections = 8
-	s.config.ResponsesWebSocketMaxPerKey = 4
-	s.config.ResponsesWebSocketIdleTimeout = 45 * time.Second
-	s.config.Limits.KeyRequestsPerDay = 20
-	if _, err := repo.DB().ExecContext(ctx, `INSERT INTO upstream_accounts(id,provider,status,credential_kind) VALUES($1,'codex','available','oauth')`, account); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := repo.PutSubscription(ctx, store.PutSubscriptionParams{BillingWriteParams: store.BillingWriteParams{OperationID: uuid.NewString(), ActorUserID: f.owner.ID, Reason: "test"}, UserID: f.owner.ID, Name: "Test", ModelIDs: []string{model}, Tier: store.BillingTierDay, AllowanceUSD: "1"}); err != nil {
-		t.Fatal(err)
-	}
+type wsIntegrationCPA struct {
+	calls, upgrades atomic.Int32
+	ready, routed   atomic.Bool
+}
 
-	var calls, upgrades atomic.Int32
-	var ready, routed atomic.Bool
+func startWSIntegrationCPA(t *testing.T, f alphaSearchHTTPFixture, model, account, other string) *wsIntegrationCPA {
+	t.Helper()
+	s := f.s
+	stub := &wsIntegrationCPA{}
 	callback := func(path string, body any, want int) []byte {
 		data, _ := json.Marshal(body)
 		r := httptest.NewRequest(http.MethodPost, "/internal/upstream-accounts/"+path, bytes.NewReader(data))
@@ -61,16 +45,19 @@ func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
 	cpa := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case pluginPath("upstream-accounts"):
-			if !routed.Load() {
+			if !stub.routed.Load() {
 				t.Error("unrestricted WS performed account discovery")
 			}
 			var accounts []gatewayproxy.UpstreamAccount
 			for _, id := range []string{account, other} {
+				if id == "" {
+					continue
+				}
 				accounts = append(accounts, gatewayproxy.UpstreamAccount{ID: id, DisplayName: "official", MaskedEmail: "o***@example.com", Plan: "unknown", Status: "available", CliproxyStatus: "active", GatewayManualStatus: "enabled", GatewayQuotaStatus: "available", LastSyncedAt: time.Now().UTC()})
 			}
 			writeJSON(w, 200, map[string]any{"accounts": accounts})
 		case pluginPath("upstream-accounts/websocket"):
-			writeJSON(w, 200, map[string]any{"protocol": "responses_websocket_v1", "ready": ready.Load()})
+			writeJSON(w, 200, map[string]any{"protocol": "responses_websocket_v1", "ready": stub.ready.Load()})
 		case pluginPath("upstream-accounts/capabilities"):
 			writeJSON(w, 200, map[string]string{"protocol": gatewayproxy.AccountAccessProtocolV1, "group_upstream_account_scope": gatewayproxy.GroupUpstreamAccountScopeV1})
 		case pluginPath("upstream-accounts/funding-layers"):
@@ -93,7 +80,7 @@ func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
 				return
 			}
 			defer c.Close()
-			upgrades.Add(1)
+			stub.upgrades.Add(1)
 			var lastToken string
 			var n int
 			for {
@@ -105,7 +92,7 @@ func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
 				if err := c.ReadJSON(&msg); err != nil {
 					return
 				}
-				calls.Add(1)
+				stub.calls.Add(1)
 				n++
 				if msg.Model != model || msg.Type != "response.create" {
 					t.Error("wrong WS model or type")
@@ -125,12 +112,14 @@ func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
 				if msg.Input == "video" {
 					want, denied = other, account
 				}
-				if routed.Load() {
+				if stub.routed.Load() {
 					var scope []gatewayproxy.AllocationGroup
 					if json.Unmarshal([]byte(grant.Groups), &scope) != nil || len(scope) != 1 || len(scope[0].AccountIDs) != 1 || scope[0].AccountIDs[0] != want {
 						t.Errorf("unexpected WS account grant: %s", grant.Groups)
 					}
-					callback("attempt", map[string]any{"request_token": grant.Token, "user_id": f.owner.ID, "account_id": denied}, 403)
+					if denied != "" {
+						callback("attempt", map[string]any{"request_token": grant.Token, "user_id": f.owner.ID, "account_id": denied}, 403)
+					}
 				}
 				callback("attempt", map[string]any{"request_token": grant.Token, "user_id": f.owner.ID, "account_id": want}, 204)
 				if msg.Input == "eof" {
@@ -150,10 +139,39 @@ func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	}))
-	defer cpa.Close()
+	t.Cleanup(cpa.Close)
 	base, _ := url.Parse(cpa.URL)
 	s.upstream = withManagement(gatewayproxy.New(base, "internal"))
 	useLedger(s, s.upstream)
+	return stub
+}
+
+// A real network upgrade through the production middleware, PostgreSQL and
+// both authenticated allocation callbacks. CPA is the only test double.
+func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
+	const model = "gpt-5.4-mini"
+	const account, other = "1122334455667788", "2233445566778899"
+	f := newPerRequestHTTPFixture(t, model)
+	s, repo, ctx := f.s, f.s.store, t.Context()
+	s.config.SidecarToken = "internal"
+	s.config.SuppliersEnabled = false
+	s.config.ResponsesWebSockets = true
+	// An empty WS list must admit the key's eligible model, including
+	// requests that reach it through a model alias.
+	s.config.ResponsesWebSocketModels = nil
+	s.config.ResponsesWebSocketKeyIDs = []string{f.keyID}
+	s.config.ResponsesWebSocketMaxConnections = 8
+	s.config.ResponsesWebSocketMaxPerKey = 4
+	s.config.ResponsesWebSocketIdleTimeout = 45 * time.Second
+	s.config.Limits.KeyRequestsPerDay = 20
+	if _, err := repo.DB().ExecContext(ctx, `INSERT INTO upstream_accounts(id,provider,status,credential_kind) VALUES($1,'codex','available','oauth')`, account); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.PutSubscription(ctx, store.PutSubscriptionParams{BillingWriteParams: store.BillingWriteParams{OperationID: uuid.NewString(), ActorUserID: f.owner.ID, Reason: "test"}, UserID: f.owner.ID, Name: "Test", ModelIDs: []string{model}, Tier: store.BillingTierDay, AllowanceUSD: "1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	stub := startWSIntegrationCPA(t, f, model, account, other)
 	gateway := httptest.NewServer(s.Handler())
 	defer gateway.Close()
 	addr := "ws" + strings.TrimPrefix(gateway.URL, "http") + "/v1/responses"
@@ -166,7 +184,7 @@ func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
 	} else {
 		_ = resp.Body.Close()
 	}
-	ready.Store(true)
+	stub.ready.Store(true)
 	dial := func() *websocket.Conn {
 		t.Helper()
 		c, _, err := websocket.DefaultDialer.Dial(addr, header)
@@ -202,8 +220,8 @@ func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	send(c, `{"type":"response.create","previous_response_id":"resp_2","input":"revoked"}`, "key_disabled")
-	if calls.Load() != 5 || upgrades.Load() != 4 {
-		t.Fatalf("calls=%d upgrades=%d", calls.Load(), upgrades.Load())
+	if stub.calls.Load() != 5 || stub.upgrades.Load() != 4 {
+		t.Fatalf("calls=%d upgrades=%d", stub.calls.Load(), stub.upgrades.Load())
 	}
 	var total, settled, failed, billed, leases int
 	err := repo.DB().QueryRowContext(ctx, `SELECT count(*),
@@ -232,7 +250,7 @@ func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
 	if err := repo.ReplaceOAuthRule(ctx, other, 1, feature.Rule{Only: []string{"video_read"}, Policy: "strict"}, actor); err != nil {
 		t.Fatal(err)
 	}
-	routed.Store(true)
+	stub.routed.Store(true)
 	c = dial()
 	send(c, `{"type":"response.create","model":"alias","input":"warm","generate":false}`, "resp_1")
 	send(c, `{"type":"response.create","previous_response_id":"resp_1","input":"second"}`, "resp_2")
@@ -258,7 +276,7 @@ func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
 		count(*) FILTER (WHERE state='failed' AND error_code IN ('upstream_resource_conflict','upstream_feature_unavailable')),
 		(SELECT count(*) FROM concurrency_leases)
 		FROM usage_requests`, account, other).Scan(&matched, &protected, &blocked, &leases)
-	if err != nil || matched != 2 || protected != 1 || blocked != 3 || leases != 0 || calls.Load() != 8 {
-		t.Fatalf("routed WS matched=%d protected=%d blocked=%d leases=%d forwarded=%d err=%v", matched, protected, blocked, leases, calls.Load(), err)
+	if err != nil || matched != 2 || protected != 1 || blocked != 3 || leases != 0 || stub.calls.Load() != 8 {
+		t.Fatalf("routed WS matched=%d protected=%d blocked=%d leases=%d forwarded=%d err=%v", matched, protected, blocked, leases, stub.calls.Load(), err)
 	}
 }

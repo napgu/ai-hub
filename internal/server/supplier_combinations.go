@@ -76,6 +76,10 @@ func (s *Server) supplierCombination(w http.ResponseWriter, r *http.Request) {
 			s.supplierRuntime.dropIdleLocked(m.ID)
 		}
 		s.supplierRuntime.mu.Unlock()
+		s.invalidateSupplierSockets(out.ID)
+		for _, m := range in.Members {
+			s.invalidateSupplierSockets(m.ID)
+		}
 		writeJSON(w, 200, map[string]any{"id": out.ID, "revision": out.Revision})
 	}
 }

@@ -1,23 +1,41 @@
 # 原生 Responses WebSocket 运维
 
 `GET /v1/responses` 的 WebSocket 升级默认关闭。保持关闭时，原有 Codex 客户端仍可在收到
-`426 responses_websocket_unsupported` 后改用 HTTPS/SSE。升级仅适用于 Codex OAuth 账号和
-明确开放的 Codex 文本模型。`POST /v1/responses`、`/compact`、搜索、图片、Claude 和
-Gemini 保留原有传输方式。启用 `SUPPLIERS_ENABLED` 时，Gateway 拒绝 WS 升级，以免绕过供应商分流策略。
+`426 responses_websocket_unsupported` 后改用 HTTPS/SSE。WS 仅支持已定价的 Codex 文本模型。
+`POST /v1/responses`、`/compact`、独立搜索、Images、Claude 和 Gemini 保留原有传输方式。
 
-## OAuth 功能路由
+## 混合供应商模式
 
-关闭 `SUPPLIERS_ENABLED` 后，Codex OAuth 账号上的功能和模型条件仍然生效。WS 不使用 API Key
-供应商、供应商组合或卖家自有额度。当前请求可用的账号都没有 OAuth 规则时，继续由 CPA 按原流程选号。
+| 配置 | 行为 |
+| --- | --- |
+| `GATEWAY_RESPONSES_WEBSOCKETS=false` | 不接受 WS 升级 |
+| WS 开启，`SUPPLIERS_ENABLED=false` | 仅使用 CPA 的 Codex OAuth 账号，握手前核验并连接 CPA |
+| WS 开启，`SUPPLIERS_ENABLED=true`，未开混合 WS | 保留旧行为，返回 426 |
+| WS 开启，`SUPPLIERS_ENABLED=true`，`GATEWAY_RESPONSES_WEBSOCKET_SUPPLIERS=true` | 首帧通过准入后选择 OAuth 或已单独开启 WS 的外部 API Key 供应商 |
+
+1. 升级前备份数据库，更新 Gateway 并确认迁移 `0082` 成功。供应商开关默认关闭。沿用单实例及现有 `account-egress` 配置。外部供应商单独使用时无须启用 CPA OAuth 的 WS 能力。
+2. 在「上游账号」或「我的供应商」找到外部 Codex 账号，组合请展开成员。只对已确认支持 [Responses WebSocket](https://developers.openai.com/api/docs/guides/websocket-mode/) 的供应商开启「Responses WebSocket」。例如 `https://api.example.com/compat/v1` 对应 `wss://api.example.com/compat/v1/responses`。模型列表或 SSE 成功无法验证 WSS。本站 Key 回环和卖家「使用自己的额度」不参与 WS。
+3. 用[路由模拟器](supplier-feature-routing.md#模拟-websocket)检查目标模型和工具。原有严格分流在供应商不支持 WS 时仍生效。组合按功能唯一匹配后再核对成员开关。成员套餐必须有买家第三方授权。
+4. 按下文「按 Key 开放」设置模型和专用测试 Key，另设 `SUPPLIERS_ENABLED=true` 和 `GATEWAY_RESPONSES_WEBSOCKET_SUPPLIERS=true`，重建 Gateway。实测一轮预热和两轮生成，检查同一出口和凭据只有一次 WSS 握手、无模型 POST、每轮归因和账单正确，再扩大范围。
+5. 关闭某账号的开关可单独停用其 WS。换 Key、刷新模型、修改规则或改变出口后需重连。混合模式整体回滚可将 `GATEWAY_RESPONSES_WEBSOCKET_SUPPLIERS=false` 并重建 Gateway，保持 `SUPPLIERS_ENABLED=true`，确认 WS 恢复 426、普通 HTTP/SSE 正常。保留迁移，回退旧二进制前须按运维手册恢复匹配备份。
+
+混合模式下，`101` 只代表客户端与网关连接成功。首轮尚未写入业务帧时，网关可按策略更换握手失败的候选。
+开始写入后不重放，续轮不换账号。升级后没有合格账号时，客户端会收到 WS 错误并断开，无法再收到 HTTP 426。
+供应商路径发送 `response.create` 和 `store=false`，将已验证的 `response.append` 转成带上轮 ID 的创建事件。
+供应商中断会关掉上游连接，客户端需要重连。上游可能已产生费用，请核账后再决定是否重试。
+
+## 逐轮路由
+
+仅使用 OAuth 且当前账号没有适用规则时，继续由 CPA 按原流程选号。
 
 - `response.create`、`response.append` 和 `generate:false` 预热每轮都要重新准入。匹配使用别名映射后的
   目标模型及本轮实际功能。WS 属于流式 Responses，客户端省略 `stream` 时也会命中流式条件。
 - 有适用的 OAuth 规则时，Gateway 在本轮可用的扣费范围内按现有严格分流、官方兜底和分配权重选号，
   只给 CPA 授权该账号。CPA 最终上报账号时，Gateway 再核对权限和规则版本。
-- 同一连接后续轮次固定使用首次成功的账号。更改规则或撤销授权会影响下一轮。
+- 同一连接后续轮次固定使用首次成功的账号和实际执行成员。更改规则或撤销授权会影响下一轮。
   原账号不再符合条件时，即使另一个账号能处理，也不会切换账号或重放本轮。请新建连接并发送完整上下文。
 
-## 先验证账号与出口
+## 验证 OAuth 账号与出口
 
 1. 在测试环境部署同一版本的 Gateway 和 `codex-compat`，保持 `GATEWAY_RESPONSES_WEBSOCKETS=false`。
    先升级 CPA 插件再升级 Gateway。继续使用单实例，插件的内部领取、分配和归因回调需要返回持有连接的 Gateway。
@@ -81,7 +99,7 @@ responses_ws_account
 - 逐个配置后再次执行无参数查询。CPA 可见且未在 CPA 中禁用的 Codex 凭证至少要有一个，
   并且必须全部是已启用 WS、无自定义 `base_url` 的文件型 OAuth 凭证。仅在 Gateway
   停用某个账号或从用户组移除该账号，CPA 仍可能看见它。混有不符合条件的凭证时，
-  CPA 可能本地合成预热，所以 Gateway 拒绝整个池的 WS 升级。不要批量标记未经验证的账号。
+  CPA 可能本地合成预热，所以网关停用整个 OAuth 池的 WS 能力。混合模式下合格的外部供应商仍可用。不要批量标记未经验证的账号。
 
 ## 按 Key 开放
 
@@ -90,15 +108,19 @@ responses_ws_account
 
 ```dotenv
 GATEWAY_RESPONSES_WEBSOCKETS=true
-GATEWAY_RESPONSES_WEBSOCKET_MODELS=gpt-5.4
+GATEWAY_RESPONSES_WEBSOCKET_MODELS=
 GATEWAY_RESPONSES_WEBSOCKET_KEY_IDS=81f14db1-b748-4399-8b4f-f8a673fab031
 GATEWAY_RESPONSES_WEBSOCKET_MAX_CONNECTIONS=64
 GATEWAY_RESPONSES_WEBSOCKET_MAX_PER_KEY=4
 GATEWAY_RESPONSES_WEBSOCKET_IDLE_TIMEOUT=5m
 ```
 
-模型和 Key 列表都用逗号分隔。模型必填，按路由后的精确模型 ID 判断，且必须有文本价格。
-**Key 列表留空即对全部符合其他条件的 Key 开放**。连接数和空闲超时示例为默认值，
+**模型列表留空或省略时，允许全部符合条件的 Codex 文本模型使用 WS**，包括以后加入价格目录的模型。
+网关仍逐轮检查路由后的目标模型、用户权限、调用方 Key、计费和上游能力。图片、内部治理、Claude、Gemini 和未定价模型不在范围内。
+如需限制范围，填写精确的目标模型 ID，例如 `GATEWAY_RESPONSES_WEBSOCKET_MODELS=gpt-5.4,gpt-5.4-mini`。
+不支持 `*`、`family:gpt` 或带空项的列表。
+
+**Key 列表留空即对全部符合其他条件的 Key 开放**。多个 Key ID 用逗号分隔。连接数和空闲超时示例为默认值，
 与每轮的请求频率、并发及计费限制分开。空闲超时按 Go 时长填写，如 `90s` 或 `5m`。
 
 执行配置检查并重建 Gateway 以读取新的环境变量。
@@ -109,6 +131,8 @@ GATEWAY_RESPONSES_WEBSOCKET_IDLE_TIMEOUT=5m
 ```
 
 ## 验收与排障
+
+本地测试范围、复查命令和管理界面截图见[供应商 WebSocket 验证记录](supplier-websocket-validation.md)。
 
 - 用测试 Key 和允许的模型发起两轮请求。第一轮 `response.create` 成功后，第二轮以
   `previous_response_id` 引用刚结束的同连接响应。确认两轮都收到 `response.completed`。
@@ -123,7 +147,7 @@ GATEWAY_RESPONSES_WEBSOCKET_IDLE_TIMEOUT=5m
   该任务不会补全缺失的终态用量。若日志出现 `complete usage metadata` 错误，
   请单独按该轮 `request_id` 核实。
 - 每连接只允许一轮在途，可发送 `response.interrupt` 中断。客户端只发送 JSON 文本消息，
-  单条上限取 `GATEWAY_BODY_LIMIT_BYTES` 与 8 MiB 中的较小值。CPA 下行单条最多 16 MiB。
+  单条上限取 `GATEWAY_BODY_LIMIT_BYTES` 与 8 MiB 中的较小值。上游下行单条最多 16 MiB。
   写入超时 10 秒，心跳间隔 25 秒，每轮最长 30 分钟。每条连接最多 2048 轮。
   更换模型或达到连接限制时，新建连接并重新发送完整上下文。
 - 如果客户端持续重连，核对路径精确为 `/v1/responses`，不带末尾斜杠或查询参数。
@@ -135,8 +159,10 @@ GATEWAY_RESPONSES_WEBSOCKET_IDLE_TIMEOUT=5m
 | 握手返回 426 | 开关、Key 范围、供应商设置、Upgrade 请求头、插件版本及 `ready` |
 | 握手返回 `429 ws_connection_limit` | 全局或单 Key 连接数、是否正在停机 |
 | 握手返回 `502 ws_upstream_unavailable` | Gateway 到 CPA 的网络、内部认证和升级能力 |
-| 升级后报 `ws_model_unsupported` | 路由后的模型是否在允许列表中 |
-| 升级后报 `upstream_feature_unavailable` | 检查 OAuth 账号对目标模型、流式 Responses 及本轮工具等功能的允许和排除条件 |
+| 升级后报 `supplier_egress_unavailable` | 核对供应商出口、TLS 证书和 WSS 支持，失败不会绕过指定出口 |
+| 升级后报 `supplier_rate_limited` | 实际执行成员进入冷却，组合其他成员不受该次限流影响 |
+| 升级后报 `ws_model_unsupported` | 检查路由后的目标是否为已定价的 Codex 文本模型。若配置了模型列表，还需核对精确 ID |
+| 升级后报 `upstream_feature_unavailable` | 检查账号的 WS 能力及对目标模型、流式 Responses 及本轮工具等功能的允许和排除条件 |
 | 升级后报 `upstream_resource_conflict` | 检查固定账号权限和规则是否变化，或文件等资源是否绑定到其他账号 |
 | 升级后报 `previous_response_not_found` | 是否跨连接、跨模型或使用了旧响应 ID |
 | 升级后报 `response_in_progress` | 等待当前轮次终态后再发下一轮 |
