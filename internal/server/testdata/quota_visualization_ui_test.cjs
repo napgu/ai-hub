@@ -198,7 +198,8 @@ const usageModels = (extra = {}) => ({
 function usageForm(ui) {
   const form = ui.node("usage-filter");
   form.elements = {user_id: new Element("input"), from: new Element("input"), until: new Element("input"),
-    api_key_id: new Element("select"), project_id: new Element("select"), model: new Element("input"), state: new Element("select"), status: new Element("input")};
+    api_key_id: new Element("select"), project_id: new Element("select"), model: new Element("input"), state: new Element("select"), status: new Element("input"),
+    upstream_account_id: new Element("input")};
   return form;
 }
 
@@ -332,6 +333,45 @@ test("model drill-down keeps the applied interval and status, never a pending dr
   await ui.run('changeUsageFilter("model", "", false)');
   assert.deepEqual(Object.fromEntries(new URL(ui.calls.at(-1).url, "https://example.test").searchParams), Object.fromEntries(original));
   assert.equal(ui.node("csv-link").getAttribute("href"), null, "old export cannot outlive the result");
+});
+
+test("execution account suggestions use known credentials and never expose a combination for usage attribution", async () => {
+  const ui = dashboard();
+  const form = usageForm(ui);
+  const a = "aaaaaaaaaaaaaaaa", b = "bbbbbbbbbbbbbbbb", c = "cccccccccccccccc";
+  ui.context.accounts = [{id: c, credential_kind: "combination", alias: "组合", members: [{id: a, alias: "日常"}, {id: b, alias: "视频"}]}];
+  ui.context.respond = async url => url.startsWith("/admin/usage/models") ? usageModels() : {summary: {}, requests: []};
+  ui.run("upstreamAccounts = accounts; suggestUsageAccounts()");
+  assert.equal(ui.calls.length, 0);
+  assert.deepEqual(ui.node("usage-execution-accounts").children.map(item => item.attributes),
+    [{value: a, label: "组合 · 日常"}, {value: b, label: "组合 · 视频"}]);
+  form.elements.upstream_account_id.value = a.toUpperCase();
+  await ui.run('loadUsageModels(queryFromForm(byId("usage-filter")))');
+  const models = new URL(ui.calls.at(-1).url, "https://example.test");
+  assert.equal(models.searchParams.get("upstream_account_id"), a);
+  assert.match(ui.node("usage-applied").textContent, /执行账号 · a{16}/);
+  form.elements.upstream_account_id.value = b;
+  await ui.run("switchUsageView(true)");
+  assert.equal(ui.calls.at(-1).url, "/admin/usage" + models.search);
+  assert.equal(ui.node("csv-link").getAttribute("href"), "/admin/usage.csv" + models.search);
+  await ui.run('changeUsageFilter("upstream_account_id", "", true)');
+  assert.equal(form.elements.upstream_account_id.value, "");
+  assert.doesNotMatch(ui.node("csv-link").getAttribute("href"), /upstream_account_id/);
+});
+
+test("self usage ignores an injected execution filter, including an Owner outside management", async () => {
+  for (const role of ["member", "owner"]) {
+    const ui = dashboard({role});
+    const form = usageForm(ui);
+    ui.context.location.pathname = "/usage";
+    form.elements.upstream_account_id.value = "aaaaaaaaaaaaaaaa";
+    ui.context.respond = async () => ({summary: {}, requests: []});
+    await ui.run('loadPersonalUsage(queryFromForm(byId("usage-filter")))');
+    assert.doesNotMatch(ui.calls.at(-1).url, /upstream_account_id/);
+    assert.doesNotMatch(ui.node("csv-link").getAttribute("href"), /upstream_account_id/);
+    ui.run('upstreamAccounts = [{id:"bbbbbbbbbbbbbbbb"}]; suggestUsageAccounts()');
+    assert.equal(ui.node("usage-execution-accounts").children.length, 0);
+  }
 });
 
 test("per-request throughput uses total milliseconds and only estimates post-first-token speed for a known stream", () => {

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/wsw/codex-gateway/internal/config"
 	"github.com/wsw/codex-gateway/internal/feature"
 	gatewayproxy "github.com/wsw/codex-gateway/internal/proxy"
 	"github.com/wsw/codex-gateway/internal/store"
@@ -21,7 +22,11 @@ type mixedChoice struct {
 }
 
 type mixedSelection struct {
-	limits map[string]int
+	// Selection, reservations and soft affinity use logical IDs. A member
+	// appears only as the uniquely matched executor of a logical account.
+	limits    map[string]int
+	executors map[string]store.ModelSupplier
+	conflicts []string
 	// In funding order, with official fallbacks after each primary pool.
 	pools [][]mixedChoice
 }
@@ -34,16 +39,48 @@ func (p *preparedAPIRequest) readFeatures() *gatewayproxy.Failure {
 	if err != nil {
 		return &gatewayproxy.Failure{Status: http.StatusBadRequest, Type: "invalid_request_error", Code: "invalid_feature_request", Message: "无法识别请求功能，请检查 JSON 结构和重复字段"}
 	}
+	// CPA converts Responses to the target protocol after allocation. Map
+	// its endpoint and equivalent controls before applying OAuth rules.
+	if facts.Present["responses"] {
+		switch {
+		case p.claude:
+			delete(facts.Present, "responses")
+			facts.Present["messages"] = true
+		case config.IsAntigravityModel(p.model):
+			delete(facts.Present, "responses")
+			if facts.Present["stream"] {
+				facts.Present["stream_generate_content"] = true
+			} else {
+				facts.Present["generate_content"] = true
+			}
+		}
+		if facts.Present["reasoning"] && !facts.Present["responses"] {
+			facts.Present["thinking"] = true
+		}
+	}
 	p.features = facts
 	return nil
 }
 
-func hasSupplierRules(eligible []store.UpstreamLayerEligibility, suppliers map[string]store.ModelSupplier) bool {
+func supplierAllocationID(s store.ModelSupplier) string {
+	if s.CombinationID != "" {
+		return s.CombinationID
+	}
+	return s.ID
+}
+
+// Only rules within the authorized layer may affect parsing or protection.
+// Keep every member's rule intact: unioning only/exclude lists would create
+// capabilities that no single member has.
+type supplierMembers map[string][]store.ModelSupplier
+
+func (members supplierMembers) configured(eligible []store.UpstreamLayerEligibility) bool {
 	for _, layer := range eligible {
 		for _, item := range layer.Accounts {
-			rule := suppliers[item.ID].Rule
-			if len(rule.Only)+len(rule.Exclude) > 0 {
-				return true
+			for _, value := range members[item.ID] {
+				if value.Rule.Configured() || value.CombinationID != "" {
+					return true
+				}
 			}
 		}
 	}
@@ -51,10 +88,16 @@ func hasSupplierRules(eligible []store.UpstreamLayerEligibility, suppliers map[s
 }
 
 func (p *preparedAPIRequest) mixedSelection(eligible []store.UpstreamLayerEligibility, suppliers map[string]store.ModelSupplier, chain []string) (mixedSelection, *gatewayproxy.Failure) {
-	out := mixedSelection{limits: make(map[string]int)}
+	out := mixedSelection{limits: make(map[string]int), executors: make(map[string]store.ModelSupplier)}
+	members := make(supplierMembers)
+	for id, supplier := range suppliers {
+		supplier.ID = id
+		key := supplierAllocationID(supplier)
+		members[key] = append(members[key], supplier)
+	}
 	// Keep unconfigured installations on the existing path. In particular,
 	// an inaccessible account must not impose new request validation.
-	if hasSupplierRules(eligible, suppliers) || p.features.Stateful || gatewayproxy.IsImagesPath(p.upstreamPath) {
+	if members.configured(eligible) || p.features.Stateful || gatewayproxy.IsImagesPath(p.upstreamPath) {
 		if failure := p.readFeatures(); failure != nil {
 			return out, failure
 		}
@@ -65,19 +108,41 @@ func (p *preparedAPIRequest) mixedSelection(eligible []store.UpstreamLayerEligib
 	for i, layer := range eligible {
 		var policy featurePolicy
 		for _, item := range layer.Accounts {
-			policy.include(suppliers[item.ID].Rule, p.features)
+			for _, value := range members[item.ID] {
+				if !value.Rule.AllowsModel(p.model) {
+					continue
+				}
+				if value.OAuth {
+					policy.includeOAuth(value.Rule, p.features)
+				} else if slices.Contains(value.Models, p.model) {
+					policy.include(value.Rule, p.features)
+				}
+			}
 		}
 		var primary, fallback []mixedChoice
 		for _, item := range layer.Accounts {
-			if slices.Contains(chain, item.ID) {
+			// Never reinterpret a physical member from a stale pool as an
+			// unconfigured CPA account.
+			if suppliers[item.ID].CombinationID != "" || slices.Contains(chain, item.ID) {
 				continue
 			}
 			reason := policy.official()
-			if value, ok := suppliers[item.ID]; ok {
-				if !p.acceptsSupplier(value) {
+			if values := members[item.ID]; len(values) > 0 {
+				value, ok, conflict := p.matchSupplier(values)
+				if conflict && !slices.Contains(out.conflicts, item.ID) {
+					out.conflicts = append(out.conflicts, item.ID)
+				}
+				if !ok || slices.Contains(chain, value.ID) {
 					continue
 				}
-				reason = policy.decision(value.Rule, p.features)
+				if value.OAuth {
+					reason = policy.oauth(value.Rule, p.features)
+				} else {
+					reason = policy.decision(value.Rule, p.features)
+				}
+				if reason != "" {
+					out.executors[item.ID] = value
+				}
 			}
 			if reason == "" {
 				continue
@@ -98,15 +163,56 @@ func (p *preparedAPIRequest) mixedSelection(eligible []store.UpstreamLayerEligib
 		}
 	}
 	if len(out.limits) == 0 && p.features.Present != nil {
+		if p.features.Stateful {
+			p.routeReason = "state_conflict"
+			return out, resourceConflict()
+		}
 		return out, featureUnavailable()
 	}
 	return out, nil
 }
 
+// Never use member order or temporary availability to break a rule conflict.
+// A stale combination must be re-admitted under its new membership.
+func (p *preparedAPIRequest) matchSupplier(values []store.ModelSupplier) (match store.ModelSupplier, ok, conflict bool) {
+	for _, value := range values {
+		if !value.Rule.AllowsModel(p.model) {
+			continue
+		}
+		if value.OAuth {
+			return value, value.Enabled && value.Rule.AllowsOAuth(p.features), false
+		}
+		if !value.OwnQuota && !slices.Contains(value.Models, p.model) || !value.Rule.AllowsEndpoint(p.features) {
+			continue
+		}
+		if match.ID != "" {
+			return store.ModelSupplier{}, false, true
+		}
+		match = value
+	}
+	if match.ID == "" {
+		return match, false, false
+	}
+	if match.CombinationID != "" && p.combinationRevisions != nil {
+		revision, admitted := p.combinationRevisions[match.CombinationID]
+		if !admitted || revision != match.CombinationRevision {
+			return match, false, false
+		}
+	}
+	return match, p.acceptsSupplier(match), false
+}
+
+func (sel mixedSelection) executionID(logical string) string {
+	if value, ok := sel.executors[logical]; ok {
+		return value.ID
+	}
+	return logical
+}
+
 // Prefer a still-authorized conversation binding, except that an official
 // fallback or virtual seller route cannot hold off a recovered primary.
-func (sel mixedSelection) choose(ctx context.Context, repo *store.Store, opts gatewayproxy.ForwardOptions, bound string, suppliers map[string]store.ModelSupplier) (mixedChoice, error) {
-	if sel.limits[bound] > 0 && !suppliers[bound].OwnQuota {
+func (sel mixedSelection) choose(ctx context.Context, repo *store.Store, opts gatewayproxy.ForwardOptions, bound string) (mixedChoice, error) {
+	if sel.limits[bound] > 0 && !sel.executors[bound].OwnQuota {
 	lookup:
 		for _, pool := range sel.pools {
 			for _, c := range pool {
@@ -126,7 +232,7 @@ func (sel mixedSelection) choose(ctx context.Context, repo *store.Store, opts ga
 			if sel.limits[c.id] <= 0 {
 				continue
 			}
-			if suppliers[c.id].OwnQuota {
+			if sel.executors[c.id].OwnQuota {
 				quota = c
 			} else {
 				ids = append(ids, c.id)

@@ -13,11 +13,12 @@ import (
 const userUpstreamAccessRequestBytes = 512 << 10
 
 type userUpstreamAccountOption struct {
-	ID          string `json:"id"`
-	DisplayName string `json:"display_name"`
-	Alias       string `json:"alias"`
-	EmailMasked string `json:"email_masked"`
-	Status      string `json:"status"`
+	CredentialKind string `json:"credential_kind,omitempty"`
+	ID             string `json:"id"`
+	DisplayName    string `json:"display_name"`
+	Alias          string `json:"alias"`
+	EmailMasked    string `json:"email_masked"`
+	Status         string `json:"status"`
 }
 
 type userUpstreamAccessProvider struct {
@@ -90,7 +91,12 @@ func (s *Server) upstreamAccessAccountOptionsLocked(ctx context.Context, provide
 	}
 	options := make([]userUpstreamAccountOption, 0, len(accounts))
 	for _, account := range accounts {
-		options = append(options, userUpstreamAccountOption{
+		kind := ""
+		if account.CredentialKind == "combination" {
+			account.DisplayName = account.Alias
+			kind = "combination"
+		}
+		options = append(options, userUpstreamAccountOption{CredentialKind: kind,
 			ID: account.ID, DisplayName: account.DisplayName, Alias: account.Alias, EmailMasked: account.MaskedEmail, Status: account.Status,
 		})
 	}

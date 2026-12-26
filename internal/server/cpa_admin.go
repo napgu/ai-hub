@@ -62,9 +62,17 @@ func (s *Server) cpaAdminRoutes() {
 	s.mux.Handle("POST /admin/cpa/api/oauth/{id}/callback", write(s.cpaOAuthCallback))
 	s.mux.Handle("POST /admin/cpa/api/{provider}/credentials", write(s.cpaImport))
 	s.mux.Handle("POST /admin/cpa/api/{provider}/suppliers", write(s.saveModelSupplier))
-	s.mux.Handle("GET /admin/cpa/api/{provider}/suppliers/rules", read(s.listSupplierRules))
-	s.mux.Handle("PUT /admin/cpa/api/{provider}/suppliers/{id}/rule", write(s.saveSupplierRule))
-	s.mux.Handle("POST /admin/cpa/api/{provider}/suppliers/simulate", s.browserOrigin(read(s.simulateSupplierRules)))
+	s.mux.Handle("POST /admin/cpa/api/{provider}/supplier-combinations", write(s.supplierCombination))
+	s.mux.Handle("POST /admin/cpa/api/{provider}/supplier-combinations/preview", s.browserOrigin(read(s.supplierCombination)))
+	s.mux.Handle("PUT /admin/cpa/api/{provider}/supplier-combinations/{id}", write(s.supplierCombination))
+	s.mux.Handle("DELETE /admin/cpa/api/{provider}/supplier-combinations/{id}", write(s.supplierCombination))
+	supplierRules, oauthRules := ruleHandler{s, false}, ruleHandler{s, true}
+	s.mux.Handle("GET /admin/cpa/api/{provider}/suppliers/rules", read(supplierRules.list))
+	s.mux.Handle("PUT /admin/cpa/api/{provider}/suppliers/{id}/rule", write(supplierRules.save))
+	s.mux.Handle("POST /admin/cpa/api/{provider}/suppliers/simulate", s.browserOrigin(read(supplierRules.simulate)))
+	s.mux.Handle("GET /admin/cpa/api/{provider}/oauth-accounts/rules", read(oauthRules.list))
+	s.mux.Handle("PUT /admin/cpa/api/{provider}/oauth-accounts/{id}/rule", write(oauthRules.save))
+	s.mux.Handle("POST /admin/cpa/api/{provider}/oauth-accounts/simulate", s.browserOrigin(read(oauthRules.simulate)))
 	s.mux.Handle("PUT /admin/cpa/api/{provider}/suppliers/{id}", write(s.saveModelSupplier))
 	s.mux.Handle("POST /admin/cpa/api/{provider}/suppliers/{id}/models/refresh", write(s.refreshModelSupplierModels))
 	s.mux.Handle("POST /admin/cpa/api/{provider}/accounts/{id}/refresh", write(s.cpaRefresh))
@@ -662,7 +670,7 @@ func (s *Server) cpaAccountOperation(w http.ResponseWriter, r *http.Request, ope
 	if !ok {
 		return
 	}
-	if ownership.CredentialKind == "supplier" {
+	if ownership.CredentialKind == "supplier" || ownership.CredentialKind == "combination" {
 		httpx.WriteError(w, r, http.StatusNotFound, "invalid_request_error", "unsupported_supplier_operation", "API Key 供应商没有订阅额度或 OAuth 凭据")
 		return
 	}
@@ -727,6 +735,10 @@ func (s *Server) cpaDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	ownership, ok := s.accountInScope(w, r, r.PathValue("id"))
 	if !ok {
+		return
+	}
+	if ownership.CredentialKind == "combination" {
+		httpx.WriteError(w, r, 409, "invalid_request_error", "combination_not_credential", "请在组合设置中解散组合")
 		return
 	}
 	if s.deleteSupplierCredential(w, rr) {

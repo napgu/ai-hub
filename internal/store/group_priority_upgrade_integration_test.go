@@ -161,6 +161,7 @@ func TestGroupPriorityMigrationPreservesLegacyPostgresIntegration(t *testing.T) 
 	}
 	billingIntegrationHelperMigration(t, ctx, s, "0072_usage_feature_routing.sql")
 	billingIntegrationHelperMigration(t, ctx, s, "0074_original_cost.sql")
+	billingIntegrationHelperMigration(t, ctx, s, "0080_supplier_combinations.sql")
 	billingIntegrationComplete(t, ctx, s, u, k, inflightID, now, 20000000, "billing-priced-model")
 	settled, err := s.SettleBilling(ctx, inflightID, now.Add(time.Second))
 	if err != nil || settled.FundingRuleVersion != 1 {

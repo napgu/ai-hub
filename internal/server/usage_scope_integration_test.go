@@ -53,6 +53,20 @@ func TestUsageWorkspaceHTTPPostgresIntegration(t *testing.T) {
 		}
 	}
 
+	for _, path := range []string{"/admin/usage", "/admin/usage.csv", "/admin/usage/models"} {
+		filter := path + "?scope=manage&upstream_account_id="
+		f.send(t, http.MethodGet, filter+id, nil, cookie, http.StatusBadRequest)
+		f.send(t, http.MethodGet, path+"?scope=self&upstream_account_id="+id, nil, f.cookie, http.StatusBadRequest)
+		f.send(t, http.MethodGet, filter+"invalid", nil, f.cookie, http.StatusBadRequest)
+		f.send(t, http.MethodGet, filter+id+"&upstream_account_id="+id, nil, f.cookie, http.StatusBadRequest)
+		for _, exec := range []string{id, "0000000000000001"} {
+			data := f.send(t, http.MethodGet, filter+exec, nil, f.cookie, http.StatusOK).Body.String()
+			if strings.Contains(data, "model-"+f.owner.Role) != (exec == id) {
+				t.Fatalf("wrong execution account filter for %s: %s", path, data)
+			}
+		}
+	}
+
 	for _, tc := range []struct {
 		name, session, query string
 		want                 store.User

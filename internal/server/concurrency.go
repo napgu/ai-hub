@@ -30,14 +30,20 @@ func (s *Server) upstreamAccountConcurrency(w http.ResponseWriter, r *http.Reque
 			now := time.Now().UTC()
 			snapshot.SampledAt = now
 			s.supplierRuntime.mu.Lock()
+			seen := make(map[string]bool)
 			for _, value := range values {
+				id := supplierAllocationID(value)
+				if value.OAuth || seen[id] {
+					continue
+				}
+				seen[id] = true
 				var occupied int64
-				for _, slot := range s.supplierRuntime.slots[value.ID] {
+				for _, slot := range s.supplierRuntime.slots[id] {
 					if slot.active > 0 || slot.until.After(now) {
 						occupied++
 					}
 				}
-				snapshot.Accounts = append(snapshot.Accounts, gatewayproxy.UpstreamAccountConcurrency{ID: value.ID, ActiveRequests: occupied})
+				snapshot.Accounts = append(snapshot.Accounts, gatewayproxy.UpstreamAccountConcurrency{ID: id, ActiveRequests: occupied})
 			}
 			s.supplierRuntime.mu.Unlock()
 		}

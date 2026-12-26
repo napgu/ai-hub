@@ -65,7 +65,7 @@ func (s *Store) SetUpstreamAccountAccess(ctx context.Context, params SetUpstream
 			return mapDBError("lock upstream account access edit", err)
 		}
 		var previousMode string
-		if err := tx.QueryRowContext(ctx, `SELECT access_mode FROM upstream_accounts WHERE id=$1 AND provider=$2 AND owner_user_id IS NULL FOR UPDATE`, params.AccountID, s.upstreamProviderName()).Scan(&previousMode); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT access_mode FROM upstream_accounts WHERE id=$1 AND provider=$2 AND owner_user_id IS NULL AND combination_id IS NULL AND (credential_kind<>'combination' OR credential_removed_at IS NULL) FOR UPDATE`, params.AccountID, s.upstreamProviderName()).Scan(&previousMode); err != nil {
 			return mapDBError("lock upstream account access", err)
 		}
 		var previousUsers string
@@ -122,7 +122,7 @@ func (s *Store) SetUpstreamAccountAccess(ctx context.Context, params SetUpstream
 }
 
 func (s *Store) ListUpstreamAccountAccess(ctx context.Context) ([]UpstreamAccountAccess, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT a.id,a.access_mode,COALESCE(jsonb_agg(u.user_id::text ORDER BY u.user_id) FILTER (WHERE u.user_id IS NOT NULL),'[]'::jsonb)::text FROM upstream_accounts a LEFT JOIN upstream_account_users u ON u.upstream_account_id=a.id WHERE a.provider=$1 AND a.owner_user_id IS NULL GROUP BY a.id ORDER BY a.id`, s.upstreamProviderName())
+	rows, err := s.db.QueryContext(ctx, `SELECT a.id,a.access_mode,COALESCE(jsonb_agg(u.user_id::text ORDER BY u.user_id) FILTER (WHERE u.user_id IS NOT NULL),'[]'::jsonb)::text FROM upstream_accounts a LEFT JOIN upstream_account_users u ON u.upstream_account_id=a.id WHERE a.provider=$1 AND a.owner_user_id IS NULL AND a.combination_id IS NULL AND (a.credential_kind<>'combination' OR a.credential_removed_at IS NULL) GROUP BY a.id ORDER BY a.id`, s.upstreamProviderName())
 	if err != nil {
 		return nil, mapDBError("list upstream account access", err)
 	}

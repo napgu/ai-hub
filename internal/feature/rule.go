@@ -3,21 +3,40 @@ package feature
 import (
 	"encoding/json"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/wsw/codex-gateway/internal/config"
 	"github.com/wsw/codex-gateway/internal/cpaprotocol"
 )
 
 const MaxRuleIDs = 128
 
+var modelID = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+
 // Rule's zero value preserves the supplier's existing eligibility. Policy
 // affects selection between eligible accounts and is applied by the scheduler.
 type Rule struct {
-	Only    []string `json:"only,omitempty"`
-	Exclude []string `json:"exclude,omitempty"`
-	Match   string   `json:"match,omitempty"`
-	Policy  string   `json:"policy,omitempty"`
+	Only          []string `json:"only,omitempty"`
+	Exclude       []string `json:"exclude,omitempty"`
+	OnlyModels    []string `json:"only_models,omitempty"`
+	ExcludeModels []string `json:"exclude_models,omitempty"`
+	Match         string   `json:"match,omitempty"`
+	Policy        string   `json:"policy,omitempty"`
+}
+
+// Configured reports whether the rule narrows the default route. Merely
+// saving the default matching mode or policy must not change request parsing.
+func (r Rule) Configured() bool {
+	return len(r.Only)+len(r.Exclude)+len(r.OnlyModels)+len(r.ExcludeModels) != 0
+}
+
+// AllowsModel filters the resolved target model. Catalog membership and
+// authorization remain separate, and must also be checked by the caller.
+func (r Rule) AllowsModel(model string) bool {
+	return (len(r.OnlyModels) == 0 || slices.Contains(r.OnlyModels, model)) &&
+		!slices.Contains(r.ExcludeModels, model)
 }
 
 // A misspelled or null field must not silently remove a routing restriction.
@@ -35,7 +54,7 @@ func (r *Rule) UnmarshalJSON(data []byte) error {
 	}
 	for name, raw := range fields {
 		switch name {
-		case "only", "exclude", "match", "policy":
+		case "only", "exclude", "only_models", "exclude_models", "match", "policy":
 			if string(raw) == "null" {
 				return errors.New("null supplier routing field")
 			}
@@ -48,7 +67,8 @@ func (r *Rule) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &next); err != nil {
 		return err
 	}
-	if slices.Contains(next.Only, "") || slices.Contains(next.Exclude, "") {
+	if slices.Contains(next.Only, "") || slices.Contains(next.Exclude, "") ||
+		slices.Contains(next.OnlyModels, "") || slices.Contains(next.ExcludeModels, "") {
 		return errors.New("empty supplier feature ID")
 	}
 	*r = Rule(next)
@@ -75,6 +95,21 @@ func (r Rule) Validate(provider string) error {
 	}
 	if len(r.Only)+len(r.Exclude) > MaxRuleIDs {
 		return errors.New("功能规则合计不能超过 128 项")
+	}
+	if len(r.OnlyModels) > 0 && len(r.ExcludeModels) > 0 {
+		return errors.New("模型仅允许与禁止不能同时设置")
+	}
+	if len(r.OnlyModels)+len(r.ExcludeModels) > MaxRuleIDs {
+		return errors.New("模型规则不能超过 128 项")
+	}
+	models := make(map[string]bool, len(r.OnlyModels)+len(r.ExcludeModels))
+	for _, list := range [][]string{r.OnlyModels, r.ExcludeModels} {
+		for _, model := range list {
+			if !modelID.MatchString(model) || config.ModelFamilyOf(model) == "" || models[model] {
+				return errors.New("模型名称无效或重复")
+			}
+			models[model] = true
+		}
 	}
 	seen := make(map[string]bool, len(r.Only)+len(r.Exclude))
 	for _, ids := range [][]string{r.Only, r.Exclude} {
@@ -260,9 +295,21 @@ func (r Rule) Excludes(f Facts) bool {
 	return false
 }
 
-// Allows applies endpoint opt-in, exclusions, and finally any only-list.
+// AllowsEndpoint is the API Key supplier predicate. Compact, like Images,
+// requires an explicit endpoint opt-in even when other features match.
+func (r Rule) AllowsEndpoint(f Facts) bool {
+	return (!f.Present["responses_compact"] || slices.Contains(r.Only, "responses_compact")) && r.Allows(f)
+}
+
+// Allows applies Images opt-in, exclusions, and finally any only-list.
 func (r Rule) Allows(f Facts) bool {
-	if !r.acceptsEndpoint(f) || r.Excludes(f) {
+	return r.acceptsEndpoint(f) && r.AllowsOAuth(f)
+}
+
+// AllowsOAuth retains the capabilities advertised by CPA for official
+// accounts. Only API Key suppliers require explicit Compact and Images opt-in.
+func (r Rule) AllowsOAuth(f Facts) bool {
+	if r.Excludes(f) {
 		return false
 	}
 	for _, id := range r.Only {
@@ -279,6 +326,11 @@ func (r Rule) Hits(f Facts) []string {
 	if !r.acceptsEndpoint(f) {
 		return nil
 	}
+	return r.OAuthHits(f)
+}
+
+// OAuthHits reports protected features without API Key endpoint gating.
+func (r Rule) OAuthHits(f Facts) []string {
 	var result []string
 	for _, id := range r.Only {
 		if r.matches(f, id) {

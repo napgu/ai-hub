@@ -98,7 +98,7 @@ func TestActiveAttributionLifecycleRejectsInvalidValuesAndPrunesExpiredEntries(t
 	server := &Server{activeAttributions: make(map[string]activeRequestAttribution)}
 	server.rememberActiveAttribution("request-a", "0123456789abcdef")
 	server.rememberActiveAttribution("request-b", "not-an-account")
-	if got := server.activeAttributionSnapshot(time.Now()); len(got) != 1 || got["request-a"] != "0123456789abcdef" {
+	if got := server.activeAttributionSnapshot(time.Now()); len(got) != 1 || got["request-a"].AccountID != "0123456789abcdef" {
 		t.Fatalf("active attributions = %#v", got)
 	}
 

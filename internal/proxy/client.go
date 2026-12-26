@@ -190,6 +190,9 @@ type AllocationGroup struct {
 	// Kind is the admission funding layer kind (group, subscription, self or
 	// personal). The Gateway reads it for alerts; it is never sent.
 	Kind string `json:"-"`
+	// OAuthRuleRevision records the Gateway's routing decision on a
+	// single-account dispatch. Kept only in the local allocation ledger.
+	OAuthRuleRevision *int64 `json:"-"`
 }
 
 // PersonalLayerID identifies the personal funding layer on the wire.

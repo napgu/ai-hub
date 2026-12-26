@@ -60,6 +60,28 @@ func (b *resourceBindings) active(provider, scope string, now time.Time) bool {
 	return b.entries[resourceKey(provider, scope, "scope")].until.After(now)
 }
 
+// Resource ownership follows a credential across combination changes.
+// A logical account may serve two turns with different credentials only
+// when neither turn references resources owned by the other.
+func (sel mixedSelection) pinResources(runtime *supplierRuntime, f feature.Facts, provider, scope string, now time.Time) bool {
+	if !f.Stateful {
+		return true
+	}
+	actual := make(map[string]int, len(sel.limits))
+	for id, limit := range sel.limits {
+		actual[sel.executionID(id)] = limit
+	}
+	if !runtime.pinResources(f, provider, scope, actual, now) {
+		return false
+	}
+	for id := range sel.limits {
+		if actual[sel.executionID(id)] == 0 {
+			delete(sel.limits, id)
+		}
+	}
+	return true
+}
+
 func (runtime *supplierRuntime) pinResources(f feature.Facts, provider, scope string, limits map[string]int, now time.Time) bool {
 	if !f.Stateful {
 		return true

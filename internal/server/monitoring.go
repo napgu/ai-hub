@@ -31,8 +31,9 @@ func (s *Server) monitoringStorage() monitoringRepository {
 }
 
 type activeRequestAttribution struct {
-	AccountID string
-	UpdatedAt time.Time
+	AccountID       string
+	CombinationName string
+	UpdatedAt       time.Time
 }
 
 type activeRequestConversation struct {
@@ -101,6 +102,10 @@ func (s *Server) activeConversationSnapshot(now time.Time) map[string]string {
 // this boundary as a second defence in depth; proxy validation already rejects
 // malformed values before invoking the callback.
 func (s *Server) rememberActiveAttribution(requestID, accountID string) {
+	s.rememberActiveAccount(requestID, accountID, "")
+}
+
+func (s *Server) rememberActiveAccount(requestID, accountID, combinationName string) {
 	requestID = strings.TrimSpace(requestID)
 	accountID = strings.TrimSpace(accountID)
 	if s == nil || requestID == "" || !validUpstreamAccountID(accountID) {
@@ -113,7 +118,7 @@ func (s *Server) rememberActiveAttribution(requestID, accountID string) {
 		s.activeAttributions = make(map[string]activeRequestAttribution)
 	}
 	s.pruneActiveAttributionsLocked(now)
-	s.activeAttributions[requestID] = activeRequestAttribution{AccountID: accountID, UpdatedAt: now}
+	s.activeAttributions[requestID] = activeRequestAttribution{AccountID: accountID, CombinationName: combinationName, UpdatedAt: now}
 }
 
 // recordActiveRequestAttribution is an explicit alias used by forwarding code
@@ -154,8 +159,8 @@ func (s *Server) pruneActiveAttributionsLocked(now time.Time) {
 	}
 }
 
-func (s *Server) activeAttributionSnapshot(now time.Time) map[string]string {
-	result := make(map[string]string)
+func (s *Server) activeAttributionSnapshot(now time.Time) map[string]activeRequestAttribution {
+	result := make(map[string]activeRequestAttribution)
 	if s == nil {
 		return result
 	}
@@ -167,7 +172,7 @@ func (s *Server) activeAttributionSnapshot(now time.Time) map[string]string {
 	s.activeAttributionsMu.Lock()
 	s.pruneActiveAttributionsLocked(now)
 	for requestID, attribution := range s.activeAttributions {
-		result[requestID] = attribution.AccountID
+		result[requestID] = attribution
 	}
 	s.activeAttributionsMu.Unlock()
 	return result
@@ -218,13 +223,14 @@ func monitoringDTOs(rows []store.MonitoringRequest) []monitoringRequestDTO {
 	return result
 }
 
-func overlayActiveAttribution(rows []store.MonitoringRequest, active map[string]string) {
+func overlayActiveAttribution(rows []store.MonitoringRequest, active map[string]activeRequestAttribution) {
 	for index := range rows {
 		row := &rows[index]
 		if row.State != "in_progress" {
 			continue
 		}
-		accountID := active[row.RequestID]
+		attribution := active[row.RequestID]
+		accountID := attribution.AccountID
 		if !validUpstreamAccountID(accountID) {
 			continue
 		}
@@ -233,6 +239,9 @@ func overlayActiveAttribution(rows []store.MonitoringRequest, active map[string]
 		// The joined names belong to the durable account, so they go with it.
 		if row.UpstreamAccountID == nil || *row.UpstreamAccountID != accountID {
 			row.UpstreamAlias, row.UpstreamDisplayName, row.UpstreamMaskedEmail = nil, nil, nil
+		}
+		if attribution.CombinationName != "" {
+			row.UpstreamAlias = &attribution.CombinationName
 		}
 		value := accountID
 		row.UpstreamAccountID = &value

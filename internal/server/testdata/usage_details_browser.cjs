@@ -11,6 +11,7 @@ const read = (name) => dashboardAsset(name);
 const source = read("app.js");
 const script = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const requestID = "0123456789abcdef0123456789abcdef";
+const physicalID = "a123456789abcdef";
 const initial = {user: {id: "self", username: "demo", role: "member", status: "active"}, projects: [], api_keys: [], passkeys: []};
 const defaultColumns = ["time", "model", "tokens", "cost", "performance", "status"];
 const ownerColumns = ["time", "model", "tokens", "cost", "performance", "upstream", "status"];
@@ -80,7 +81,7 @@ async function main() {
       if (failure === "forbidden") return send({error: {message: "无权查看"}}, "application/json", 403);
       const row = {UserID: user, State: "failed", Model: url.searchParams.get("model") || "gpt-example",
         RequestedAt: "2026-12-14T10:30:45Z", RequestID: requestID, HTTPStatus: 429, ErrorCode: "upstream_rate_limited",
-        UpstreamRequestID: "private-upstream", upstream_account_id: "private-account", upstream_alias: "private-alias"};
+        UpstreamRequestID: "private-upstream", upstream_account_id: url.searchParams.get("scope") === "manage" ? physicalID : "private-account", upstream_alias: "private-alias"};
       if (customRows) return send({summary: {requests: customRows.length}, requests: customRows.map((data) => ({...row, ...data}))});
       const funding = {group_usd: "0", subscription_usd: "0.01", wallet_guga: "0.000001", wallet_usd: "0.000001"};
       return send({summary: {requests: 503, tokens: 50000, original_cost_usd: "0.105", charged_usd: "0.110001",
@@ -97,6 +98,8 @@ async function main() {
     await initialize(page);
     const csv = page.locator("#csv-link"), rows = page.locator("#usage-rows");
     const filter = page.locator("#usage-filter"), hints = page.locator("#usage-filter-status");
+    const execution = filter.locator("[name=upstream_account_id]");
+    assert.ok(await execution.isHidden() && await execution.isDisabled());
     const model = filter.locator("[name=model]"), apply = filter.locator("[type=submit]");
     const toggle = page.locator("#usage-columns-toggle"), panel = page.locator("#usage-columns-panel");
     const option = (name) => panel.locator(`input[type=checkbox][value="${name}"]`);
@@ -280,6 +283,19 @@ async function main() {
     await checkColumns(page, ownerColumns);
     assert.match(await rows.textContent(), /private-alias/);
     assert.equal(await rows.locator('a[href="#billing"]').count(), 0);
+    await execution.focus();
+    assert.equal(await page.locator("#usage-execution-accounts option").count(), 1);
+    assert.equal(await page.locator("#usage-execution-accounts option").getAttribute("value"), physicalID);
+    await execution.fill("g123");
+    assert.equal(await execution.evaluate(input => input.checkValidity()), false);
+    await execution.fill(physicalID.toUpperCase());
+    await apply.click(); await done();
+    await requestScope("manage", "other");
+    assert.equal(new URLSearchParams(lists.at(-1)).get("upstream_account_id"), physicalID);
+    await page.locator('[data-remove-filter="upstream_account_id"]').click(); await done();
+    assert.equal(await execution.inputValue(), "");
+    assert.equal(new URLSearchParams(lists.at(-1)).has("upstream_account_id"), false);
+    await execution.fill(physicalID);
     // A monitor link must start with the request's own day and model,
     // even if the global tab is filtered to an unrelated month and model.
     await page.evaluate((id) => {
@@ -289,6 +305,7 @@ async function main() {
       });
     }, requestID);
     assert.equal(new URLSearchParams(lists.at(-1)).get("model"), "gpt-example");
+    assert.equal(await execution.inputValue(), "");
     assert.equal(await filter.locator("[name=from]").inputValue(), "2026-12-14");
     assert.equal(await filter.locator("[name=until]").inputValue(), "2026-12-14");
     assert.ok(await first.evaluate(el => el === document.activeElement));
@@ -296,7 +313,9 @@ async function main() {
     await option("upstream").uncheck();
     await settings(false);
     await model.fill("unsaved");
+    await execution.fill(physicalID);
     await page.click("#usage-reset"); await done();
+    assert.equal(await execution.inputValue(), "");
     await requestScope("manage", "other");
     assert.equal(await model.inputValue(), "");
     assert.equal(await filter.locator("[name=user_id]").inputValue(), "other");
@@ -329,6 +348,8 @@ async function main() {
     await done();
     assert.equal(await href(), null);
     assert.equal(await filter.locator("[name=user_id]").inputValue(), "");
+    assert.ok(await execution.isHidden() && await execution.isDisabled());
+    assert.equal(await page.locator("#usage-execution-accounts option").count(), 0);
     assert.doesNotMatch(await rows.textContent(), /private/);
     assert.equal(await page.locator("#usage-original-usd").textContent(), "—");
     assert.equal(await page.locator("#usage-charged-usd").textContent(), "—");
@@ -379,6 +400,7 @@ async function main() {
     customRows = Array.from({length: 500}, (_, index) => ({...sample, Model: "model-" + index}));
     await reopen(owner);
     await requestScope("self");
+    assert.ok(await execution.isHidden() && await execution.isDisabled());
     assert.equal(await rows.locator("tr").count(), 500);
     assert.doesNotMatch(await page.locator(".usage-record-table caption").textContent(), /上游账号/);
     await settings(true);

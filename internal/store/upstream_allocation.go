@@ -61,7 +61,7 @@ func (s *Store) SetUpstreamAccountAllocationWeight(ctx context.Context, params S
 		}
 		var previousWeight int
 		if err := tx.QueryRowContext(ctx, `SELECT allocation_weight FROM upstream_accounts
-			WHERE id = $1 AND provider = $2 AND `+accountScopeSQL("", "$3")+` FOR UPDATE`, params.AccountID, s.upstreamProviderName(), s.upstreamOwnerArg()).Scan(&previousWeight); err != nil {
+			WHERE id = $1 AND provider = $2 AND combination_id IS NULL AND (credential_kind<>'combination' OR credential_removed_at IS NULL) AND `+accountScopeSQL("", "$3")+` FOR UPDATE`, params.AccountID, s.upstreamProviderName(), s.upstreamOwnerArg()).Scan(&previousWeight); err != nil {
 			return mapDBError("lock upstream account allocation weight", err)
 		}
 		var err error
@@ -99,7 +99,7 @@ func (s *Store) SetUpstreamAccountAllocationWeight(ctx context.Context, params S
 const upstreamCandidateCostJoin = `LEFT JOIN LATERAL (
 			SELECT COALESCE(sum(billing_original_cost_usd(e)), 0::numeric)::text cost
 			FROM billing_ledger_entries e
-			WHERE e.entry_type = 'usage_charge' AND e.upstream_account_id = a.id
+			WHERE e.entry_type = 'usage_charge' AND COALESCE(e.combination_id, e.upstream_account_id) = a.id
 			  AND COALESCE(e.usage_requested_at, e.created_at) >= $1
 			  AND COALESCE(e.usage_requested_at, e.created_at) < $2
 		) l ON true`
@@ -267,11 +267,11 @@ func (s *Store) ListUpstreamAccountAllocations(ctx context.Context, at time.Time
 				THEN 'available' ELSE 'unavailable' END status,
 			COALESCE(sum(billing_original_cost_usd(l)), 0::numeric) cost
 		FROM upstream_accounts a
-		LEFT JOIN billing_ledger_entries l ON l.upstream_account_id = a.id
+		LEFT JOIN billing_ledger_entries l ON COALESCE(l.combination_id, l.upstream_account_id) = a.id
 			AND l.entry_type = 'usage_charge'
 			AND COALESCE(l.usage_requested_at, l.created_at) >= $1
 			AND COALESCE(l.usage_requested_at, l.created_at) < $2
-		WHERE a.provider = $3 AND a.owner_user_id IS NULL
+		WHERE a.provider = $3 AND a.owner_user_id IS NULL AND a.combination_id IS NULL AND (a.credential_kind<>'combination' OR a.credential_removed_at IS NULL)
 		GROUP BY a.id
 	), totals AS (
 		SELECT COALESCE(sum(cost), 0::numeric) cost,

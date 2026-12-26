@@ -2266,7 +2266,7 @@ func settleBillingTx(ctx context.Context, tx *sql.Tx, requestID string, at time.
 			return BillingReservation{}, err
 		}
 		var account sql.NullString
-		if err := tx.QueryRowContext(ctx, `SELECT upstream_account_id FROM usage_requests
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(combination_id,upstream_account_id) FROM usage_requests
 			WHERE request_id = $1 AND state <> 'in_progress'`, requestID).Scan(&account); err != nil {
 			return BillingReservation{}, mapDBError("read terminal usage account", err)
 		}
@@ -2314,7 +2314,7 @@ func settleBillingTx(ctx context.Context, tx *sql.Tx, requestID string, at time.
 	var successful bool
 	var actualModel string
 	var actualServiceTier sql.NullString
-	var upstreamAccountID sql.NullString
+	var upstreamAccountID, combinationID sql.NullString
 	var inputTokens, cachedTokens, cacheWriteTokens, outputTokens int64
 	var cacheWriteTokensPresent, cacheWriteTTLPresent bool
 	var cacheWrite5mTokens, cacheWrite1hTokens int64
@@ -2323,15 +2323,19 @@ func settleBillingTx(ctx context.Context, tx *sql.Tx, requestID string, at time.
 			AND http_status BETWEEN 200 AND 299 AND error_code IS NULL) IS TRUE,
 			requested_at, model, actual_service_tier, input_tokens,
 			cached_input_tokens, cache_write_tokens, cache_write_tokens_present,
-			output_tokens, upstream_account_id, cache_write_5m_tokens, cache_write_1h_tokens, cache_write_ttl_present
+			output_tokens, upstream_account_id, combination_id, cache_write_5m_tokens, cache_write_1h_tokens, cache_write_ttl_present
 		FROM usage_requests WHERE request_id = $1 AND state <> 'in_progress'
 		FOR UPDATE`, requestID).Scan(&endpoint, &successful, &usageRequestedAt, &actualModel, &actualServiceTier,
 		&inputTokens, &cachedTokens, &cacheWriteTokens, &cacheWriteTokensPresent,
-		&outputTokens, &upstreamAccountID, &cacheWrite5mTokens, &cacheWrite1hTokens, &cacheWriteTTLPresent); err != nil {
+		&outputTokens, &upstreamAccountID, &combinationID, &cacheWrite5mTokens, &cacheWrite1hTokens, &cacheWriteTTLPresent); err != nil {
 		return BillingReservation{}, mapDBError("read terminal usage for billing", err)
 	}
 	if reservation.FundingRuleVersion == 4 || reservation.FundingRuleVersion == 5 {
-		if pre.State != "reserved" || upstreamAccountID.String != layerAccount {
+		fundingAccount := upstreamAccountID.String
+		if combinationID.Valid {
+			fundingAccount = combinationID.String
+		}
+		if pre.State != "reserved" || fundingAccount != layerAccount {
 			return BillingReservation{}, fmt.Errorf("layered settlement snapshot changed: %w", ErrConflict)
 		}
 		// Under rule 5 a request no layer pays for is left uncovered rather
@@ -2724,11 +2728,11 @@ func settleBillingTx(ctx context.Context, tx *sql.Tx, requestID string, at time.
 			 pricing_fallback_reason, upstream_account_id, group_id, group_period_id, pricing_multiplier,
 			 group_charged_usd, personal_charged_usd,
 			 cache_write_5m_tokens, cache_write_1h_tokens, cache_write_ttl_present,
-			 applied_cache_write_5m_usd_per_million, applied_cache_write_1h_usd_per_million, transaction_snapshot, original_cost_usd)
+			 applied_cache_write_5m_usd_per_million, applied_cache_write_1h_usd_per_million, transaction_snapshot, original_cost_usd, combination_id)
 		VALUES ($1,'usage_charge',$2::numeric,-$3::numeric,$4::numeric,$5,$6,$7,$8,$9,
 			$2::numeric,$10::numeric,$11::numeric,'request usage charge',$12,
 			$13,$14,$15,$16,$17,$18,$19,$20,$21,$22::date,$23::numeric,$24::numeric,
-			$25::numeric,$26::numeric,$27,$28,$29,$30,$31::numeric,$32::numeric,$33::numeric,$34,$35,$36,$37::numeric,$38::numeric,$39::jsonb,$40::numeric)`,
+			$25::numeric,$26::numeric,$27,$28,$29,$30,$31::numeric,$32::numeric,$33::numeric,$34,$35,$36,$37::numeric,$38::numeric,$39::jsonb,$40::numeric,$41)`,
 		reservation.UserID, cost, cashCharged, balanceAfter, requestID, reservation.Model,
 		inputTokens, cachedTokens, outputTokens, charged, remaining, at,
 		ledgerRequestedAt, ledgerActualModel, ledgerCacheWriteTokens, ledgerCacheWriteMode,
@@ -2736,7 +2740,7 @@ func settleBillingTx(ctx context.Context, tx *sql.Tx, requestID string, at time.
 		reservation.PricingRuleVersion, ledgerCatalog, ledgerAppliedInput, ledgerAppliedCached,
 		ledgerAppliedCacheWrite, ledgerAppliedOutput, ledgerFallback,
 		valueOrNil(upstreamAccountID.String), reservation.GroupID, reservation.GroupPeriodID, reservation.PricingMultiplier,
-		groupCharged, personalCharged, observedWrite5m, observedWrite1h, observedTTL, appliedWrite5m, appliedWrite1h, ledgerSnapshot, originalCost); err != nil {
+		groupCharged, personalCharged, observedWrite5m, observedWrite1h, observedTTL, appliedWrite5m, appliedWrite1h, ledgerSnapshot, originalCost, combinationID); err != nil {
 		return BillingReservation{}, mapDBError("record usage billing ledger", err)
 	}
 	if reservation.FundingRuleVersion == 1 && reservation.GroupPeriodID != nil {

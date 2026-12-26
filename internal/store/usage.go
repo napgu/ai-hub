@@ -147,6 +147,8 @@ func (s *Store) MarkUsageFirstToken(ctx context.Context, requestID string, at ti
 }
 
 type CompleteUsageRequestParams struct {
+	CombinationID           string
+	CombinationName         string
 	RequestID               string
 	ConversationHash        string
 	State                   string
@@ -250,7 +252,7 @@ func (s *Store) CompleteUsageRequest(ctx context.Context, params CompleteUsageRe
 		valueOrNil(params.ActualServiceTier), valueOrNil(params.UpstreamAccountID),
 		valueOrNil(params.ConversationHash),
 		params.CacheWrite5mTokens, params.CacheWrite1hTokens, params.CacheWriteTTLPresent,
-		routeFeatures, routeReason,
+		routeFeatures, routeReason, valueOrNil(params.CombinationID), valueOrNil(params.CombinationName),
 	}
 	request, err := scanUsageRequest(s.db.QueryRowContext(ctx, `
 		UPDATE usage_requests
@@ -268,7 +270,8 @@ func (s *Store) CompleteUsageRequest(ctx context.Context, params CompleteUsageRe
 			upstream_request_id = $15, model = COALESCE(NULLIF($16, ''), model),
 			actual_service_tier = $17,
 			upstream_account_id = (SELECT id FROM upstream_accounts WHERE id = $18),
-			conversation_hash = $19, route_features = $23::text[], route_reason = $24
+			conversation_hash = $19, route_features = $23::text[], route_reason = $24,
+            combination_id = $25, combination_name = $26
 		WHERE request_id = $1 AND state = 'in_progress'
 		  AND $6 >= requested_at
 		  AND ($5::timestamptz IS NULL OR ($5 >= requested_at AND $5 <= $6))
@@ -302,6 +305,7 @@ func (s *Store) CompleteUsageRequest(ctx context.Context, params CompleteUsageRe
 		  AND actual_service_tier IS NOT DISTINCT FROM $17::text
 		  AND conversation_hash IS NOT DISTINCT FROM $19::text
 		  AND route_features = $23::text[] AND route_reason = $24
+          AND combination_id IS NOT DISTINCT FROM $25::text AND combination_name IS NOT DISTINCT FROM $26::text
 		  AND upstream_account_id IS NOT DISTINCT FROM
 		      (SELECT id FROM upstream_accounts WHERE id = $18::text)`, args...,
 	))
@@ -329,17 +333,20 @@ func (s *Store) GetUsageRequest(ctx context.Context, requestID string) (UsageReq
 }
 
 type UsageFilter struct {
-	From        *time.Time
-	Until       *time.Time
-	UserID      string
-	APIKeyID    string
-	ProjectID   string
-	Model       string
-	State       string
-	HTTPStatus  int
-	StatusClass int
-	Limit       int
-	Offset      int
+	// Only for management reports. This is the executing credential, even
+	// when the original selection used a combination.
+	UpstreamAccountID string
+	From              *time.Time
+	Until             *time.Time
+	UserID            string
+	APIKeyID          string
+	ProjectID         string
+	Model             string
+	State             string
+	HTTPStatus        int
+	StatusClass       int
+	Limit             int
+	Offset            int
 }
 
 func usageFilterWhere(filter UsageFilter, alias string) ([]string, []any) {
@@ -369,6 +376,9 @@ func usageFilterWhere(filter UsageFilter, alias string) ([]string, []any) {
 	}
 	if filter.ProjectID != "" {
 		add(column("project_id")+" = $%d", filter.ProjectID)
+	}
+	if filter.UpstreamAccountID != "" {
+		add(column("upstream_account_id")+" = $%d", filter.UpstreamAccountID)
 	}
 	if filter.Model != "" {
 		add(column("model")+" = $%d", filter.Model)

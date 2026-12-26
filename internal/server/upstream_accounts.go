@@ -100,39 +100,42 @@ type upstreamAccountUsageDTO struct {
 }
 
 type upstreamAccountDTO struct {
-	CredentialKind      string     `json:"credential_kind,omitempty"`
-	SupplierModels      []string   `json:"supplier_models,omitempty"`
-	ID                  string     `json:"id"`
-	DisplayName         string     `json:"display_name,omitempty"`
-	Alias               string     `json:"alias"`
-	EmailMasked         string     `json:"email_masked"`
-	Plan                string     `json:"plan"`
-	Status              string     `json:"status"`
-	CliproxyStatus      string     `json:"cliproxy_status"`
-	GatewayManualStatus string     `json:"gateway_manual_status"`
-	GatewayQuotaStatus  string     `json:"gateway_quota_status"`
-	CanManage           bool       `json:"can_manage"`
-	LastSyncedAt        *time.Time `json:"last_synced_at"`
-	RequestCount        int64      `json:"request_count"`
-	ErrorCount          int64      `json:"error_count"`
-	InputTokens         int64      `json:"input_tokens"`
-	CachedInputTokens   int64      `json:"cached_input_tokens"`
-	CacheWriteTokens    int64      `json:"cache_write_tokens"`
-	CacheWrite5mTokens  int64      `json:"cache_write_5m_tokens"`
-	CacheWrite1hTokens  int64      `json:"cache_write_1h_tokens"`
-	OutputTokens        int64      `json:"output_tokens"`
-	ReasoningTokens     int64      `json:"reasoning_tokens"`
-	EquivalentCostUSD   string     `json:"equivalent_cost_usd"`
-	AllocationWeight    int        `json:"allocation_weight"`
-	ConcurrentLimit     int        `json:"concurrent_limit"`
-	RollingCostUSD      string     `json:"rolling_cost_usd"`
-	RollingCostShare    string     `json:"rolling_cost_share"`
-	TargetShare         string     `json:"target_share"`
-	AccessMode          string     `json:"access_mode"`
-	AuthorizedUserIDs   []string   `json:"authorized_user_ids"`
-	EgressServerID      string     `json:"egress_server_id"`
-	EgressServerName    string     `json:"egress_server_name"`
-	EgressRevision      int64      `json:"egress_revision"`
+	SupplierRevision    int64                `json:"supplier_revision,omitempty"`
+	CombinationRevision int64                `json:"combination_revision,omitempty"`
+	Members             []upstreamAccountDTO `json:"members,omitempty"`
+	CredentialKind      string               `json:"credential_kind,omitempty"`
+	SupplierModels      []string             `json:"supplier_models,omitempty"`
+	ID                  string               `json:"id"`
+	DisplayName         string               `json:"display_name,omitempty"`
+	Alias               string               `json:"alias"`
+	EmailMasked         string               `json:"email_masked"`
+	Plan                string               `json:"plan"`
+	Status              string               `json:"status"`
+	CliproxyStatus      string               `json:"cliproxy_status"`
+	GatewayManualStatus string               `json:"gateway_manual_status"`
+	GatewayQuotaStatus  string               `json:"gateway_quota_status"`
+	CanManage           bool                 `json:"can_manage"`
+	LastSyncedAt        *time.Time           `json:"last_synced_at"`
+	RequestCount        int64                `json:"request_count"`
+	ErrorCount          int64                `json:"error_count"`
+	InputTokens         int64                `json:"input_tokens"`
+	CachedInputTokens   int64                `json:"cached_input_tokens"`
+	CacheWriteTokens    int64                `json:"cache_write_tokens"`
+	CacheWrite5mTokens  int64                `json:"cache_write_5m_tokens"`
+	CacheWrite1hTokens  int64                `json:"cache_write_1h_tokens"`
+	OutputTokens        int64                `json:"output_tokens"`
+	ReasoningTokens     int64                `json:"reasoning_tokens"`
+	EquivalentCostUSD   string               `json:"equivalent_cost_usd"`
+	AllocationWeight    int                  `json:"allocation_weight"`
+	ConcurrentLimit     int                  `json:"concurrent_limit"`
+	RollingCostUSD      string               `json:"rolling_cost_usd"`
+	RollingCostShare    string               `json:"rolling_cost_share"`
+	TargetShare         string               `json:"target_share"`
+	AccessMode          string               `json:"access_mode"`
+	AuthorizedUserIDs   []string             `json:"authorized_user_ids"`
+	EgressServerID      string               `json:"egress_server_id"`
+	EgressServerName    string               `json:"egress_server_name"`
+	EgressRevision      int64                `json:"egress_revision"`
 	// SupplierRule is visible only for a live supplier in this owner's scope.
 	SupplierRule *feature.Rule `json:"supplier_rule,omitempty"`
 	// QuotaGuard is the Gateway-owned 5h/weekly safety state; nil for
@@ -275,6 +278,15 @@ func (s *Server) upstreamAccountsJSON(w http.ResponseWriter, r *http.Request) {
 			suppliers[value.ID] = value
 		}
 	}
+	oauth, err := s.accountStore(r).OAuthRules(r.Context())
+	if err != nil {
+		internalError(s, w, r, "read OAuth rules", err)
+		return
+	}
+	for _, v := range oauth {
+		suppliers[v.ID] = v
+	}
+	members := make(map[string][]upstreamAccountDTO)
 	response := upstreamAccountsResponse{
 		SuppliersEnabled: s.config.SuppliersEnabled,
 		AllocationFrom:   allocationUntil.Add(-24 * time.Hour), AllocationUntil: allocationUntil,
@@ -306,7 +318,19 @@ func (s *Server) upstreamAccountsJSON(w http.ResponseWriter, r *http.Request) {
 		var quotaGuard *upstreamQuotaGuardDTO
 		supplier, liveSupplier := suppliers[*row.AccountID]
 		var supplierRule *feature.Rule
-		if row.CredentialKind == "supplier" {
+		if supplier.OAuth && supplier.Rule.Configured() {
+			supplierRule = &supplier.Rule
+		}
+		if row.CredentialKind == "combination" {
+			manageable[*row.AccountID] = s.config.SuppliersEnabled
+			finalStatus = row.Status
+			enabled := row.Status == store.UpstreamAccountStatusAvailable
+			gatewayManualStatus = supplierManualStatus(enabled)
+			cliproxyStatus, gatewayQuotaStatus = "disabled", "available"
+			if enabled {
+				cliproxyStatus = "active"
+			}
+		} else if row.CredentialKind == "supplier" {
 			manageable[*row.AccountID] = liveSupplier
 			if liveSupplier {
 				supplierRule = &supplier.Rule
@@ -321,7 +345,7 @@ func (s *Server) upstreamAccountsJSON(w http.ResponseWriter, r *http.Request) {
 			state, present := quotaGuards[*row.AccountID]
 			quotaGuard = upstreamQuotaGuardView(state, present)
 		}
-		response.Accounts = append(response.Accounts, upstreamAccountDTO{
+		dto := upstreamAccountDTO{SupplierRevision: supplier.Revision,
 			CredentialKind: row.CredentialKind, SupplierModels: supplier.Models, SupplierRule: supplierRule,
 			QuotaGuard:       quotaGuard,
 			EgressServerID:   egressBindings[*row.AccountID].NodeID,
@@ -337,7 +361,21 @@ func (s *Server) upstreamAccountsJSON(w http.ResponseWriter, r *http.Request) {
 			InputTokens: usage.InputTokens, CachedInputTokens: usage.CachedInputTokens,
 			CacheWriteTokens: usage.CacheWriteTokens, CacheWrite5mTokens: usage.CacheWrite5mTokens, CacheWrite1hTokens: usage.CacheWrite1hTokens, OutputTokens: usage.OutputTokens,
 			ReasoningTokens: usage.ReasoningTokens, EquivalentCostUSD: usage.EquivalentCostUSD,
-		})
+		}
+		if row.CombinationID != "" {
+			members[row.CombinationID] = append(members[row.CombinationID], dto)
+			continue
+		}
+		if row.CredentialKind == "combination" {
+			dto.DisplayName = row.Alias
+			dto.CombinationRevision = row.RoutingRevision
+		}
+		response.Accounts = append(response.Accounts, dto)
+	}
+	for i, a := range response.Accounts {
+		if a.CredentialKind == "combination" {
+			response.Accounts[i].Members = members[a.ID]
+		}
 	}
 	writeJSON(w, http.StatusOK, response)
 }

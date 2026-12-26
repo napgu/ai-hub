@@ -246,7 +246,7 @@ func TestUpstreamWeightReturnsConfirmedValueAndDatabaseFailure(t *testing.T) {
 					if !strings.Contains(query, "UPDATE upstream_accounts") || args[1].Value != weight {
 						t.Fatalf("unexpected write query %s %+v", query, args)
 					}
-					return &upstreamAuditRows{columns: make([]string, 12), values: []driver.Value{"0123456789abcdef", "", "u***@example.com", "plus", "available", now, now, now, weight, int64(1), "", false}}, nil
+					return &upstreamAuditRows{columns: make([]string, 13), values: []driver.Value{"0123456789abcdef", "", "u***@example.com", "plus", "available", now, now, now, weight, int64(1), "", false, "oauth"}}, nil
 				}}})
 				defer db.Close()
 				server := &Server{store: store.New(db), logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
@@ -334,7 +334,7 @@ func TestUpstreamAliasSavesNormalizedValueAndHidesDatabaseFailure(t *testing.T) 
 						t.Fatalf("unexpected write query %s %+v", query, args)
 					}
 					written = args[1].Value
-					return &upstreamAuditRows{columns: make([]string, 12), values: []driver.Value{"0123456789abcdef", "", "u***@example.com", "plus", "available", now, now, now, int64(1), int64(1), written, false}}, nil
+					return &upstreamAuditRows{columns: make([]string, 13), values: []driver.Value{"0123456789abcdef", "", "u***@example.com", "plus", "available", now, now, now, int64(1), int64(1), written, false, "oauth"}}, nil
 				}}})
 				defer db.Close()
 				server := &Server{store: store.New(db), logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
@@ -386,7 +386,7 @@ func TestUpstreamEligibilityReturnsPerAccountConcurrentLimits(t *testing.T) {
 		if !strings.Contains(query, "COALESCE(a.concurrent_limit, 1)") || len(args) != 3 || args[2].Value != store.UpstreamProviderCodex {
 			return nil, fmt.Errorf("unexpected eligibility query: %s %+v", query, args)
 		}
-		return &upstreamAuditRows{columns: []string{"id", "concurrent_limit"}, values: []driver.Value{"0123456789abcdef", int64(3)}}, nil
+		return &upstreamAuditRows{columns: []string{"id", "concurrent_limit", "oauth_rule_revision"}, values: []driver.Value{"0123456789abcdef", int64(3), int64(0)}}, nil
 	}}})
 	defer db.Close()
 	server := &Server{config: config.Config{SidecarToken: "sidecar-test-secret"}, store: store.New(db)}
@@ -554,7 +554,7 @@ func groupAllocationTestServer(t *testing.T, provider, denied, zeroWeight string
 		}
 		selection := strings.Contains(query, "COALESCE(a.allocation_weight, 1)")
 		start, label := 1, "eligible:"
-		columns := []string{"id", "concurrent_limit"}
+		columns := []string{"id", "concurrent_limit", "oauth_rule_revision"}
 		if selection {
 			start, label = 3, "select:"
 			columns = []string{"id", "weight", "cost"}
@@ -574,7 +574,7 @@ func groupAllocationTestServer(t *testing.T, provider, denied, zeroWeight string
 				}
 				rows = append(rows, []driver.Value{id, weight, "0"})
 			} else {
-				rows = append(rows, []driver.Value{id, int64(3)})
+				rows = append(rows, []driver.Value{id, int64(3), int64(0)})
 			}
 		}
 		*queries = append(*queries, label+strings.Join(ids, ","))

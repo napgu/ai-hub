@@ -168,9 +168,17 @@ func (s *Server) tenantProviderRoutes() {
 		return write(supplierAction("suppliers", 10, h))
 	}
 	s.mux.Handle("POST /admin/me/providers/{provider}/suppliers", suppliers(s.saveModelSupplier))
-	s.mux.Handle("GET /admin/me/providers/{provider}/suppliers/rules", read(supplierAction("supplier-rules", 30, s.listSupplierRules)))
-	s.mux.Handle("PUT /admin/me/providers/{provider}/suppliers/{id}/rule", suppliers(s.saveSupplierRule))
-	s.mux.Handle("POST /admin/me/providers/{provider}/suppliers/simulate", s.browserOrigin(read(supplierAction("supplier-simulate", 60, s.simulateSupplierRules))))
+	s.mux.Handle("POST /admin/me/providers/{provider}/supplier-combinations", suppliers(s.supplierCombination))
+	s.mux.Handle("POST /admin/me/providers/{provider}/supplier-combinations/preview", s.browserOrigin(read(supplierAction("combination-preview", 30, s.supplierCombination))))
+	s.mux.Handle("PUT /admin/me/providers/{provider}/supplier-combinations/{id}", suppliers(s.supplierCombination))
+	s.mux.Handle("DELETE /admin/me/providers/{provider}/supplier-combinations/{id}", suppliers(s.supplierCombination))
+	supplierRules, oauthRules := ruleHandler{s, false}, ruleHandler{s, true}
+	s.mux.Handle("GET /admin/me/providers/{provider}/suppliers/rules", read(supplierAction("supplier-rules", 30, supplierRules.list)))
+	s.mux.Handle("PUT /admin/me/providers/{provider}/suppliers/{id}/rule", suppliers(supplierRules.save))
+	s.mux.Handle("POST /admin/me/providers/{provider}/suppliers/simulate", s.browserOrigin(read(supplierAction("supplier-simulate", 60, supplierRules.simulate))))
+	s.mux.Handle("GET /admin/me/providers/{provider}/oauth-accounts/rules", read(s.limitTenant("oauth-rules", 30, time.Minute, provider(oauthRules.list))))
+	s.mux.Handle("PUT /admin/me/providers/{provider}/oauth-accounts/{id}/rule", write(s.limitTenant("oauth-rule", 10, time.Minute, provider(oauthRules.save))))
+	s.mux.Handle("POST /admin/me/providers/{provider}/oauth-accounts/simulate", s.browserOrigin(read(s.limitTenant("oauth-simulate", 60, time.Minute, provider(oauthRules.simulate)))))
 	s.mux.Handle("PUT /admin/me/providers/{provider}/suppliers/{id}", suppliers(s.saveModelSupplier))
 	s.mux.Handle("POST /admin/me/providers/{provider}/suppliers/{id}/models/refresh", suppliers(s.refreshModelSupplierModels))
 	s.mux.Handle("PUT /admin/me/providers/{provider}/accounts/{id}/status", manage(provider(s.setUpstreamAccountStatus)))
@@ -271,6 +279,9 @@ func (s *Server) tenantAccountSlotAvailable(w http.ResponseWriter, r *http.Reque
 }
 
 type tenantAccountDTO struct {
+	SupplierRevision    int64                  `json:"supplier_revision,omitempty"`
+	CombinationRevision int64                  `json:"combination_revision,omitempty"`
+	Members             []tenantAccountDTO     `json:"members,omitempty"`
 	ID                  string                 `json:"id"`
 	Provider            string                 `json:"provider"`
 	CredentialKind      string                 `json:"credential_kind"`
@@ -370,7 +381,7 @@ func (s *Server) myProviders(w http.ResponseWriter, r *http.Request) {
 			response.SyncWarning = warning
 		}
 		repository := s.accountStore(scoped)
-		accounts, err := repository.ListUpstreamAccounts(r.Context())
+		accounts, err := repository.UsageAccounts(r.Context())
 		if err != nil {
 			internalError(s, w, r, "list tenant accounts", err)
 			return
@@ -397,6 +408,16 @@ func (s *Server) myProviders(w http.ResponseWriter, r *http.Request) {
 				suppliers[value.ID] = value
 			}
 		}
+		oauth, err := repository.OAuthRules(r.Context())
+		if err != nil {
+			internalError(s, w, r, "read OAuth rules", err)
+			return
+		}
+		for _, v := range oauth {
+			suppliers[v.ID] = v
+		}
+		members := make(map[string][]tenantAccountDTO)
+		offset := len(response.Accounts)
 		for _, row := range rows {
 			if row.AccountID == nil {
 				continue
@@ -410,7 +431,21 @@ func (s *Server) myProviders(w http.ResponseWriter, r *http.Request) {
 				EgressServerID: bindings[*row.AccountID], LastSyncedAt: row.LastSyncedAt, upstreamAccountUsageDTO: upstreamUsageDTO(row),
 			}
 			dto.EgressServerName = nodeNames[dto.EgressServerID]
-			if supplier, ok := suppliers[dto.ID]; ok && row.CredentialKind == "supplier" {
+			if supplier, ok := suppliers[dto.ID]; ok && supplier.OAuth && supplier.Rule.Configured() {
+				dto.SupplierRule = &supplier.Rule
+			}
+			if row.CredentialKind == "combination" {
+				dto.DisplayName = row.Alias
+				dto.CombinationRevision = row.RoutingRevision
+				dto.CanManage = s.config.SuppliersEnabled
+				dto.Status = row.Status
+				enabled := row.Status == store.UpstreamAccountStatusAvailable
+				dto.GatewayManualStatus, dto.CliproxyStatus, dto.GatewayQuotaStatus = supplierManualStatus(enabled), "disabled", "available"
+				if enabled {
+					dto.CliproxyStatus = "active"
+				}
+			} else if supplier, ok := suppliers[dto.ID]; ok && row.CredentialKind == "supplier" {
+				dto.SupplierRevision = supplier.Revision
 				dto.SupplierModels, dto.CanManage, dto.Status = supplier.Models, true, row.Status
 				dto.SupplierRule = &supplier.Rule
 				dto.GatewayManualStatus, dto.CliproxyStatus, dto.GatewayQuotaStatus = supplierManualStatus(supplier.Enabled), "disabled", "available"
@@ -421,11 +456,21 @@ func (s *Server) myProviders(w http.ResponseWriter, r *http.Request) {
 				dto.CanManage, dto.Status = true, row.Status
 				dto.CliproxyStatus, dto.GatewayManualStatus, dto.GatewayQuotaStatus = live.CliproxyStatus, live.GatewayManualStatus, live.GatewayQuotaStatus
 			}
-			if row.CredentialKind != "supplier" && provider != store.UpstreamProviderAntigravity {
+			if row.CredentialKind == "oauth" && provider != store.UpstreamProviderAntigravity {
 				state, present := guards[dto.ID]
 				dto.QuotaGuard = upstreamQuotaGuardView(state, present)
 			}
+			if row.CombinationID != "" {
+				members[row.CombinationID] = append(members[row.CombinationID], dto)
+				continue
+			}
 			response.Accounts = append(response.Accounts, dto)
+		}
+		for i := offset; i < len(response.Accounts); i++ {
+			dto := &response.Accounts[i]
+			if dto.CredentialKind == "combination" {
+				dto.Members = members[dto.ID]
+			}
 		}
 	}
 	response.AccountCount, err = s.store.CountTenantAccounts(r.Context(), tenant)

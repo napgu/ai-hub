@@ -92,8 +92,8 @@ WITH bounds AS (
 			u.state,
 			u.http_status,
 			u.error_code,
-			u.upstream_account_id,
-			a.alias AS upstream_alias,
+			COALESCE(u.combination_id, u.upstream_account_id) AS upstream_account_id,
+			COALESCE(u.combination_name, a.alias) AS upstream_alias,
 			a.display_name AS upstream_display_name,
 			a.masked_email,
 			b.sampled_at,
@@ -101,7 +101,7 @@ WITH bounds AS (
 			u.id::bigint AS request_sort_id
 		FROM usage_requests u
 		JOIN users usr ON usr.id = u.user_id
-		LEFT JOIN upstream_accounts a ON a.id = u.upstream_account_id
+		LEFT JOIN upstream_accounts a ON a.id = COALESCE(u.combination_id, u.upstream_account_id)
 		CROSS JOIN bounds b
 		WHERE u.state = 'in_progress'
 		ORDER BY u.requested_at DESC, u.id DESC
@@ -123,8 +123,8 @@ WITH bounds AS (
 			u.state,
 			u.http_status,
 			u.error_code,
-			u.upstream_account_id,
-			a.alias AS upstream_alias,
+			COALESCE(u.combination_id, u.upstream_account_id) AS upstream_account_id,
+			COALESCE(u.combination_name, a.alias) AS upstream_alias,
 			a.display_name AS upstream_display_name,
 			a.masked_email,
 			b.sampled_at,
@@ -132,7 +132,7 @@ WITH bounds AS (
 			u.id::bigint AS request_sort_id
 		FROM usage_requests u
 		JOIN users usr ON usr.id = u.user_id
-		LEFT JOIN upstream_accounts a ON a.id = u.upstream_account_id
+		LEFT JOIN upstream_accounts a ON a.id = COALESCE(u.combination_id, u.upstream_account_id)
 		CROSS JOIN bounds b
 		WHERE u.requested_at >= b.sampled_at - INTERVAL '2 minutes'
 		  AND u.requested_at <= b.sampled_at
@@ -155,8 +155,8 @@ WITH bounds AS (
 			u.state,
 			u.http_status,
 			u.error_code,
-			u.upstream_account_id,
-			a.alias AS upstream_alias,
+			COALESCE(u.combination_id, u.upstream_account_id) AS upstream_account_id,
+			COALESCE(u.combination_name, a.alias) AS upstream_alias,
 			a.display_name AS upstream_display_name,
 			a.masked_email,
 			b.sampled_at,
@@ -164,7 +164,7 @@ WITH bounds AS (
 			u.id::bigint AS request_sort_id
 		FROM usage_requests u
 		JOIN users usr ON usr.id = u.user_id
-		LEFT JOIN upstream_accounts a ON a.id = u.upstream_account_id
+		LEFT JOIN upstream_accounts a ON a.id = COALESCE(u.combination_id, u.upstream_account_id)
 		CROSS JOIN bounds b
 		WHERE u.state = 'failed'
 		  AND u.completed_at >= b.sampled_at - INTERVAL '1 hour'

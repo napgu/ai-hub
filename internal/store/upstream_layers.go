@@ -174,10 +174,10 @@ func (s *Store) tenantLayerEligibility(ctx context.Context, userID, owner, planI
 	thirdPartyArg := fmt.Sprintf("$%d", len(args))
 	// #nosec G202 -- fragments are fixed SQL over generated placeholder names; every value is a bound parameter.
 	query := `WITH candidates(id) AS (VALUES ` + strings.Join(values, ",") + `)
-		SELECT c.id, a.concurrent_limit FROM candidates c
+		SELECT c.id, a.concurrent_limit, ` + eligibleOAuthRevisionSQL + ` FROM candidates c
 		JOIN upstream_accounts a ON a.id=c.id
 		WHERE a.provider=` + providerArg + ` AND a.owner_user_id=` + ownerArg + `::uuid
-		  AND NOT a.admin_suspended AND a.credential_removed_at IS NULL
+		  AND a.combination_id IS NULL AND NOT a.admin_suspended AND a.credential_removed_at IS NULL
 		  AND EXISTS(SELECT 1 FROM users WHERE id=$1::uuid AND status='active')
 		  AND EXISTS(SELECT 1 FROM users WHERE id=` + ownerArg + `::uuid AND status='active')
 		  AND ` + marketplaceTenantSQL + `
@@ -234,7 +234,7 @@ func (s *Store) scanEligibility(ctx context.Context, operation, query string, ar
 	result := make([]UpstreamAccountEligibility, 0)
 	for rows.Next() {
 		var item UpstreamAccountEligibility
-		if err := rows.Scan(&item.ID, &item.ConcurrentLimit); err != nil {
+		if err := rows.Scan(&item.ID, &item.ConcurrentLimit, &item.OAuthRuleRevision); err != nil {
 			return nil, fmt.Errorf("scan %s: %w", operation, err)
 		}
 		if item.ConcurrentLimit < 1 || item.ConcurrentLimit > MaxUpstreamConcurrentLimit {
@@ -385,46 +385,4 @@ func (s *Store) TenantReachableAccounts(ctx context.Context, userID string) ([]s
 		return nil
 	})
 	return result, err
-}
-
-// RoutableModelSuppliers lists the platform's API key suppliers of this
-// store's provider and, among memberIDs, the members' suppliers that still
-// hold a credential. Callers check each supplier's eligibility per layer.
-func (s *Store) RoutableModelSuppliers(ctx context.Context, memberIDs []string) ([]ModelSupplier, error) {
-	args := []any{s.upstreamProviderName()}
-	member := "false"
-	if len(memberIDs) > 0 {
-		placeholders := make([]string, 0, len(memberIDs))
-		for _, id := range memberIDs {
-			if !upstreamAccountIDPattern.MatchString(id) {
-				return nil, fmt.Errorf("%w: invalid supplier id", ErrInvalid)
-			}
-			args = append(args, id)
-			placeholders = append(placeholders, fmt.Sprintf("$%d", len(args)))
-		}
-		member = "a.id IN (" + strings.Join(placeholders, ",") + ")"
-	}
-	// #nosec G202 -- the placeholder list is generated; every value is a bound parameter.
-	rows, err := s.db.QueryContext(ctx, `SELECT a.id, a.provider, COALESCE(m.base_url,''), m.key_ciphertext, m.models, a.status='available', COALESCE(m.revision,0), a.credential_kind='plan_quota', m.feature_rule
-		FROM upstream_accounts a LEFT JOIN model_suppliers m ON a.id=m.account_id
-		WHERE a.provider=$1 AND a.credential_removed_at IS NULL AND (m.account_id IS NOT NULL OR a.credential_kind='plan_quota')
-		  AND (a.owner_user_id IS NULL OR (`+member+`))
-		ORDER BY a.id`, args...)
-	if err != nil {
-		return nil, mapDBError("list routable model suppliers", err)
-	}
-	defer rows.Close()
-	var values []ModelSupplier
-	for rows.Next() {
-		var value ModelSupplier
-		var models, rule []byte
-		if err := rows.Scan(&value.ID, &value.Provider, &value.BaseURL, &value.Ciphertext, &models, &value.Enabled, &value.Revision, &value.OwnQuota, &rule); err != nil {
-			return nil, mapDBError("read routable model supplier", err)
-		}
-		if err := value.decodeConfig(models, rule); err != nil {
-			return nil, err
-		}
-		values = append(values, value)
-	}
-	return values, rows.Err()
 }

@@ -1718,7 +1718,7 @@ func billingIntegrationAccountMigration(t *testing.T, ctx context.Context, repos
 	}
 	for _, name := range []string{
 		"0010_billing_source_preferences.sql", "0024_subscription_plans.sql",
-		"0034_multi_subscriptions.sql", "0074_original_cost.sql",
+		"0034_multi_subscriptions.sql", "0074_original_cost.sql", "0080_supplier_combinations.sql",
 	} {
 		if _, err := connection.ExecContext(ctx, byName[name]); err != nil {
 			t.Fatalf("apply compatibility %s: %v", name, err)
@@ -2216,6 +2216,7 @@ func billingIntegrationFundingLayerSchema(t *testing.T, ctx context.Context, rep
 	billingIntegrationHelperMigration(t, ctx, repository, "0043_billing_reservation_layers.sql")
 	billingIntegrationHelperMigration(t, ctx, repository, "0072_usage_feature_routing.sql")
 	billingIntegrationHelperMigration(t, ctx, repository, "0074_original_cost.sql")
+	billingIntegrationHelperMigration(t, ctx, repository, "0080_supplier_combinations.sql")
 }
 
 func billingIntegrationHelperMigration(t *testing.T, ctx context.Context, repository *Store, name string) {

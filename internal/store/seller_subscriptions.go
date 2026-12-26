@@ -194,7 +194,8 @@ func (s *Store) SellerSubscriptions(ctx context.Context, sellerUserID string) (S
 			FROM charged c
 			JOIN billing_ledger_entries l ON l.request_id = c.request_id AND l.entry_type = 'usage_charge'
 			LEFT JOIN upstream_accounts ua ON ua.id = l.upstream_account_id
-			GROUP BY 1, 2, 3, 4 ORDER BY 1, 8 DESC, 2`, ids)
+				AND ua.owner_user_id = $2 AND ua.credential_removed_at IS NULL
+			GROUP BY 1, 2, 3, 4 ORDER BY 1, 8 DESC, 2`, ids, sellerUserID)
 		if err != nil {
 			return result, mapDBError("aggregate seller subscription usage", err)
 		}
