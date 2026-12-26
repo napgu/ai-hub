@@ -1405,12 +1405,16 @@ SSE 事件、完成状态、输出格式和大小校验，显式返回非 SSE �
 结果保存 30 天；维护任务每 30 秒清理到期数据，并将超过 10 分 30 秒的未结束任务
 标记为中断。重启不会重新执行探针，也不会将其他实例仍在运行的任务立即标记失败。
 
-新 Codex 会话可能先记录一次 `GET /v1/responses` 的
-`426 responses_websocket_unsupported`，紧接着以 `POST /v1/responses` 的
-HTTPS/SSE 继续。这是预期的传输协商，不是 Cloudflare 缓冲、上游中断或需要告警
-的 Gateway 故障。合法探测只应有一次 426，且不应出现对应的 usage、配额预留、
-计费或 sidecar 请求；若客户端仍显示 `Reconnecting... n/5`，先核对新 revision
-是否已部署、GET 是否到达 Gateway，以及返回体错误码是否被中间代理改写。
+### Responses WebSocket
+
+默认关闭。新 Codex 会话可能先收到 `GET /v1/responses` 的
+`426 responses_websocket_unsupported`，再用 `POST /v1/responses` 继续。是否回退和重试次数
+由客户端决定。开关关闭时，握手不访问 CPA，不产生用量、配额预留或费用。
+
+启用时先部署配套的 CPA 插件，逐个确认 Codex 凭证、出口和模型，再将 Gateway 限定到测试 Key。
+操作命令、配置、验收与回滚见[原生 Responses WebSocket 运维](responses-websocket.md)。
+升级成功后按 `responses websocket turn` 的 `request_id` 核对每轮用量，
+用 `connection_request_id` 关联同一连接。`/readyz` 不检查 WS 账号池。
 
 ## 10. 升级和回滚
 

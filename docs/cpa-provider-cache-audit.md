@@ -81,8 +81,11 @@ caller_scope = hex(sha256("cli-proxy-api:caller-scope:v1\0" + principal))
   现在不注册任何 `claude-*` 模型，所以走不到。
 - 第 6 项只在请求格式为 Claude 时启用，即 Claude 格式的请求由 Codex 账号执行。Gateway 对
   `/v1/messages` 只放行 `claude-*` 模型，Codex 的目录里没有这类模型。
-- Kimi、xAI、Devin、Meta 的缓存，Responses WebSocket 的工具输出缓存和视频任务的账号
-  绑定，对应的 Provider 或端点在本部署中不存在，未列入。
+- Kimi、xAI、Devin、Meta 的缓存和视频任务的账号绑定，对应的 Provider 或端点在本部署中不存在，未列入。
+- 启用[原生 Responses WebSocket](responses-websocket.md)后，CPA 的工具调用和工具结果缓存可达。
+  v8.1.35 的 `openai_responses_websocket_toolcall_repair.go` 中，`websocketDownstreamSessionKey`
+  优先使用 `X-Client-Request-Id`，缺失时才读客户端会话头。Gateway 在建立每条 CPA 连接时
+  用新 UUID 覆盖该头。CPA 在最后一个引用该键的连接断开时清除缓存。升级 CPA 时需复查键优先级和清理逻辑。
 - 第 10 项让同一调用方的 Claude Thread 续接请求固定到上一轮成功的账号
   （`withClaudeThreadAuth` 写入 `PinnedAuthMetadataKey`）。固定只把候选缩小到该账号，
   `pickViaPluginScheduler` 仍然调用插件，插件仍向 Gateway 核对该用户对这个账号的权限和本次

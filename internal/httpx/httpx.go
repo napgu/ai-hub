@@ -102,6 +102,11 @@ func RequestID(ctx context.Context) string {
 	return value
 }
 
+// NewRequestID assigns a fresh identity to a request on a long-lived transport.
+func NewRequestID(ctx context.Context) context.Context {
+	return context.WithValue(ctx, requestIDKey, randomID())
+}
+
 func ClientIP(ctx context.Context) net.IP {
 	value, _ := ctx.Value(clientIPKey).(net.IP)
 	return value

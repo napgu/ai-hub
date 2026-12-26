@@ -83,6 +83,13 @@ func (p *Plugin) Pick(ctx context.Context, request pluginapi.SchedulerPickReques
 	if !ok {
 		return "", ErrUnavailable
 	}
+	if trusted.WSConnection != "" || webSocketUpgrade(headers) {
+		if !p.authorizeWebSocketPick(request, trusted) {
+			return "", ErrUnavailable
+		}
+	} else if !p.requests.authorizePick(trusted.Token, nil) {
+		return "", ErrUnavailable
+	}
 	provider, candidates, err := p.resolveCandidates(request.Candidates)
 	if err != nil {
 		return "", p.reject(ctx, provider, trusted, "", err)
@@ -139,6 +146,12 @@ func (p *Plugin) Pick(ctx context.Context, request pluginapi.SchedulerPickReques
 		}
 		break
 	}
+	// Close the race with a credential disabled during allocation. From
+	// here through completion the occupied slot blocks any further patch.
+	if trusted.WSConnection != "" && !p.webSocketReady(chosen.authID) {
+		release(SlotKeep)
+		return "", p.reject(ctx, provider, trusted, conversation, ErrUnavailable)
+	}
 	next := &attempt{
 		provider: provider, account: chosen.account.ID, rootKey: rootSlotKey, bindKey: bindKey, bound: session != "",
 		selectionID: metadataString(metadata, metadataSelectionID), controlVersion: p.control.Version(chosen.account.ID), release: release,
@@ -149,14 +162,15 @@ func (p *Plugin) Pick(ctx context.Context, request pluginapi.SchedulerPickReques
 		release(SlotKeep)
 		return "", ErrUnavailable
 	}
-	if trusted.AlphaSearch && !p.requests.attachSearch(trusted.Token, next) {
+	if trusted.AlphaSearch && !p.requests.attachSearch(trusted.Token, next) ||
+		trusted.WSConnection != "" && !p.requests.attachWebSocket(trusted.Token, next) {
 		release(SlotKeep)
 		return "", ErrUnavailable
 	}
 	if next.bound {
 		p.bindings.Set(bindKey, chosen.account.ID)
 	}
-	if !trusted.AlphaSearch {
+	if !trusted.AlphaSearch && trusted.WSConnection == "" {
 		if previous := p.requests.replace(trusted.Token, next); previous != nil {
 			p.finishAttempt(previous, SlotDrop)
 		}

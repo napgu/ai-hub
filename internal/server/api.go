@@ -72,6 +72,7 @@ func providerAdapterRegistry(router *gatewayproxy.Router) *gatewayproxy.AdapterR
 // preparedAPIRequest carries protocol-specific parsing into the shared admission,
 // forwarding and settlement lifecycle. All generation protocols use this path.
 type preparedAPIRequest struct {
+	socket       *wsExchange
 	upstreamPath string
 	endpoint     string
 	model        string
@@ -99,14 +100,20 @@ type preparedAPIRequest struct {
 }
 
 func (s *Server) proxyCodex(w http.ResponseWriter, r *http.Request, upstreamPath, endpoint, fixedModel string) {
-	prepared := preparedAPIRequest{upstreamPath: upstreamPath, endpoint: endpoint, model: fixedModel}
+	s.processCodex(w, r, preparedAPIRequest{upstreamPath: upstreamPath, endpoint: endpoint, model: fixedModel})
+}
+
+// processCodex applies the same body limits, model routing and business policy
+// to each Responses message and to HTTP requests. The handshake stays a GET.
+func (s *Server) processCodex(w http.ResponseWriter, r *http.Request, prepared preparedAPIRequest) {
+	upstreamPath, endpoint := prepared.upstreamPath, prepared.endpoint
 	prepared.anthropic = upstreamPath == "/v1/messages" || upstreamPath == "/v1/messages/count_tokens"
 	prepared.countTokens = upstreamPath == "/v1/messages/count_tokens"
 	if prepared.anthropic && !gatewayproxy.ValidAnthropicQuery(r.URL.RawQuery) {
 		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid_query", "仅支持 beta=true 查询参数")
 		return
 	}
-	if r.Method == http.MethodPost {
+	if prepared.socket != nil || r.Method == http.MethodPost {
 		images := gatewayproxy.IsImagesPath(upstreamPath)
 		if images && !checkImageMediaType(w, r, upstreamPath) {
 			return
@@ -147,6 +154,10 @@ func (s *Server) proxyCodex(w http.ResponseWriter, r *http.Request, upstreamPath
 			return
 		}
 		prepared.model, prepared.serviceTier, prepared.body = routing.Model, routing.ServiceTier, parsedBody
+		if prepared.socket != nil && !s.allowSocketModel(w, r, prepared) {
+			_ = parsedBody.Close()
+			return
+		}
 		if images != config.IsImageModel(prepared.model) {
 			_ = parsedBody.Close()
 			message := "GPT Image 模型仅支持图片生成和编辑接口"
@@ -218,6 +229,12 @@ func (s *Server) proxyCodex(w http.ResponseWriter, r *http.Request, upstreamPath
 }
 
 func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepared preparedAPIRequest) {
+	// A WS execution consumes exactly the same quota, permissions and funding
+	// as a Responses POST. It cannot enter either HTTP forwarding branch.
+	policyMethod := r.Method
+	if prepared.socket != nil {
+		policyMethod = http.MethodPost
+	}
 	upstreamPath, endpoint := prepared.upstreamPath, prepared.endpoint
 	model, requestedServiceTier, body := prepared.model, prepared.serviceTier, prepared.body
 	if body != nil {
@@ -231,7 +248,7 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 	var pricingSnapshot []byte
 	var cacheWriteMode, billingMode string
 	pricingRuleVersion := s.config.UsagePricing.SchemaVersion
-	if r.Method == http.MethodPost {
+	if policyMethod == http.MethodPost {
 		if strings.HasPrefix(model, "gemini-") && !s.configuredGeminiModel(model) {
 			httpx.WriteError(w, r, http.StatusNotFound, "invalid_request_error", "model_not_found", "未配置此 Gemini 模型")
 			return
@@ -242,7 +259,7 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 		}
 	}
 	switch {
-	case r.Method == http.MethodGet:
+	case policyMethod == http.MethodGet:
 		var err error
 		allowedModels, err = s.allowedModelsForAPIKey(r.Context(), key)
 		if err != nil {
@@ -275,7 +292,7 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 			return
 		}
 		billingMode = store.BillingModeAlphaSearch
-	case r.Method == http.MethodPost:
+	case policyMethod == http.MethodPost:
 		priceSnapshot, price, ok, err := s.config.UsagePricing.ModelSnapshot(model)
 		if err != nil {
 			internalError(s, w, r, "snapshot model pricing", err)
@@ -357,7 +374,7 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 		provider = store.UpstreamProviderAnthropic
 	}
 	var billingReservation *store.BillingReservationParams
-	if r.Method == http.MethodPost && !prepared.countTokens {
+	if policyMethod == http.MethodPost && !prepared.countTokens {
 		billingReservation = &store.BillingReservationParams{
 			OmitSellerQuota: !s.supportsMixedRequest(prepared, provider),
 			RequestID:       requestID, UserID: key.UserID, APIKeyID: key.ID, Model: model,
@@ -394,7 +411,7 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 		},
 		Billing:            billingReservation,
 		UpstreamProvider:   provider,
-		RequireModelAccess: requiresUserModelAccess(r.Method, model, s.config.UsagePricing),
+		RequireModelAccess: requiresUserModelAccess(policyMethod, model, s.config.UsagePricing),
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrModelNotAllowed) {
@@ -439,7 +456,7 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 	prepared.oauthRouting = admission.OAuthRouting
 	usageStore := s.store.WithUpstreamProvider(provider)
 	allocationGroups := []gatewayproxy.AllocationGroup{}
-	if r.Method == http.MethodPost && key.UserID != "" && admission.Billing != nil {
+	if policyMethod == http.MethodPost && key.UserID != "" && admission.Billing != nil {
 		if len(admission.Billing.AllocationGroups) == 0 {
 			// Every funded request carries its admission funding layers. Never
 			// silently fall back to CPA's live account discovery without them.
@@ -514,7 +531,12 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 		}
 		return upstreams.ForwardWithOptions(request.Context(), w, request, model, upstreamPath, options)
 	}
-	result, failure, mixed := s.forwardMixed(w, r, &prepared, provider, options, official)
+	var mixed bool
+	if prepared.socket != nil {
+		result, failure = prepared.socket.forward(r.Context(), prepared, options)
+	} else {
+		result, failure, mixed = s.forwardMixed(w, r, &prepared, provider, options, official)
+	}
 	if !mixed && prepared.claude {
 		if err := s.syncAnthropicAccounts(r.Context()); err != nil {
 			failure = &gatewayproxy.Failure{Status: http.StatusServiceUnavailable, Type: "api_error", Code: "upstream_unavailable", Message: "Claude 账号暂不可用"}
@@ -535,9 +557,9 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 			failure = &gatewayproxy.Failure{Status: http.StatusServiceUnavailable, Type: "upstream_error", Code: "upstream_unavailable", Message: "Antigravity 账号暂不可用"}
 		}
 	}
-	if mixed || failure != nil {
+	if prepared.socket != nil || mixed || failure != nil {
 		// Settle the reserved request below using the same failure path as forwarding.
-	} else if r.Method == http.MethodGet && upstreamPath == "/v1/models" {
+	} else if policyMethod == http.MethodGet && upstreamPath == "/v1/models" {
 		supplierModels := s.responseSupplierCatalog(r.Context(), key.UserID, allowedModels)
 		// Claude discovery uses the same CPA catalog and per-user eligibility.
 		// A failed metadata sync hides Claude until its scope can be verified.
@@ -626,7 +648,7 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 		} else if failure.Status > 0 {
 			effectiveStatus = failure.Status
 		}
-		if failure.Status > 0 && result.FirstByteAt.IsZero() {
+		if prepared.socket == nil && failure.Status > 0 && result.FirstByteAt.IsZero() {
 			if failure.RetryAfter > 0 {
 				w.Header().Set("Retry-After", strconv.Itoa(failure.RetryAfter))
 			}
@@ -636,7 +658,7 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 	// A successful POST whose upstream selected a different valid model is
 	// persisted separately so the dashboard can surface the downgrade while
 	// retaining normal successful-request billing and settlement semantics.
-	if state == "completed" && degradedUsageRequest(r.Method, model, result.Model, failure) {
+	if state == "completed" && degradedUsageRequest(policyMethod, model, result.Model, failure) {
 		state = "degraded"
 	}
 	if effectiveStatus < 100 || effectiveStatus > 599 {
@@ -649,7 +671,17 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 		actualRequestBytes = body.bytes
 	}
 
-	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+	// A WS client can issue its next turn as soon as it sees completed.
+	// Give its terminal write and idempotent settlement time to release the
+	// previous lease, even if the client goes away. Keep HTTP budgets intact.
+	writeBudget, settleAttempts := 5*time.Second, 1
+	if prepared.socket != nil {
+		writeBudget, settleAttempts = 15*time.Second, 2
+		if s.drainingWebSockets() {
+			writeBudget = 8 * time.Second
+		}
+	}
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), writeBudget)
 	defer cancel()
 	completion := store.CompleteUsageRequestParams{
 		RequestID: requestID, ConversationHash: result.ConversationHash, State: state, HTTPStatus: effectiveStatus,
@@ -673,10 +705,18 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 		return err
 	})
 	if completeErr != nil {
+		if prepared.socket != nil {
+			prepared.socket.settlementFailed = true
+		}
 		s.logger.Error("complete usage metadata", "request_id", requestID, "error_type", "database")
 	}
 	if completeErr == nil {
-		if err := s.store.SettleRequest(writeCtx, requestID, completedAt); err != nil {
+		if err := retryUsageCompletion(writeCtx, settleAttempts, 100*time.Millisecond, func(ctx context.Context) error {
+			return s.store.SettleRequest(ctx, requestID, completedAt)
+		}); err != nil {
+			if prepared.socket != nil {
+				prepared.socket.settlementFailed = true
+			}
 			s.logger.Error("settle request", "request_id", requestID, "error_type", "database")
 		} else {
 			s.createQuotaThresholdAlerts(writeCtx, key, completedAt)

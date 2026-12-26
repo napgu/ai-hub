@@ -9,6 +9,7 @@ import re
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -73,6 +74,32 @@ class RewriteTests(unittest.TestCase):
             (self.root / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / path, self.root / path)
         self.lock = json.loads(read(ROOT / upgrade.LOCK))
+
+    def test_plugin_module_supports_single_and_grouped_require(self):
+        name = "github.com/router-for-me/CLIProxyAPI/v8"
+        plugin = self.root / upgrade.PLUGIN
+        plugin.mkdir()
+        shutil.copyfile(ROOT / "go.mod", self.root / "go.mod")
+        manifest = plugin / "go.mod"
+        manifest.write_text(f"require {name} {self.lock['tag']}\n")
+        updated = read(ROOT / upgrade.PLUGIN / "go.mod").replace(self.lock["tag"], NEW_TAG)
+
+        def fake_run(args, cwd, env):
+            self.assertEqual(cwd, plugin)
+            if args[:2] == ["go", "get"]:
+                self.assertEqual(args[2], f"{name}@{NEW_TAG}")
+                manifest.write_text(updated)
+
+        with patch.object(upgrade, "run", side_effect=fake_run):
+            upgrade.update_plugin_module(self.root, NEW_TAG)
+        self.assertEqual(upgrade.plugin_cpa_requirement(plugin), (name, NEW_TAG))
+        with patch.object(upgrade, "run"), self.assertRaises(upgrade.UpgradeError):
+            upgrade.update_plugin_module(self.root, "v8.99.1")
+        for text in [f"exclude (\n\t{name} {NEW_TAG}\n)", f"require {name} {NEW_TAG} // indirect",
+                     updated + f"\nrequire {name} {NEW_TAG}\n"]:
+            manifest.write_text(text)
+            with self.assertRaises(upgrade.UpgradeError):
+                upgrade.plugin_cpa_requirement(plugin)
 
     def test_every_pin_moves_together(self):
         _, image, notes = upgrade.rewrite_pins(self.root, self.lock, NEW_TAG, NEW_COMMIT, NEW_CATALOG)

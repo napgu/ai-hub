@@ -48,7 +48,7 @@ XLSX 的“只读单元格值”支持可以作为后续独立功能评审。首
 | 模型查询 | `GET /v1/models` | 以当前 Key 返回的模型交集为准 |
 | 生成 | `POST /v1/responses` | 使用 HTTPS/SSE |
 | 压缩 | `POST /v1/responses/compact` | 首版不依赖，后续单独验收 |
-| WebSocket | `GET /v1/responses` 认证后返回 426 | 不探测，不建立 WebSocket |
+| WebSocket | `GET /v1/responses` 默认认证后返回 426，可为 Codex 单独启用 | 不探测，不建立 WebSocket |
 | Chat Completions | 没有对外路由 | 不调用 `/v1/chat/completions` |
 | 文件、向量接口 | 没有对应对外路由 | 不调用 `/v1/files`、`/v1/embeddings` |
 | API 认证 | 每个请求使用用户自己的 Bearer API Key | 不复用管理台 Cookie，不配置共享 Owner Key |

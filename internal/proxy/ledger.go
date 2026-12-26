@@ -60,6 +60,7 @@ func (r AllocationReport) Valid() bool {
 }
 
 type ledgerEntry struct {
+	pinned   string // account owning an incremental WS response
 	provider string
 	userID   string
 	// scope is the union of the admitted non-personal layers' pools.
@@ -80,6 +81,7 @@ type ledgerEntry struct {
 type AllocationLedger struct {
 	mu      sync.Mutex
 	entries map[string]*ledgerEntry
+	sockets map[string]*SocketDispatch
 	// probes maps a one-time probe identity to the only account its
 	// allocation callbacks may be answered with.
 	probes map[string]string
@@ -87,7 +89,7 @@ type AllocationLedger struct {
 
 // NewAllocationLedger creates an empty ledger.
 func NewAllocationLedger() *AllocationLedger {
-	return &AllocationLedger{entries: make(map[string]*ledgerEntry), probes: make(map[string]string)}
+	return &AllocationLedger{sockets: make(map[string]*SocketDispatch), entries: make(map[string]*ledgerEntry), probes: make(map[string]string)}
 }
 
 // PinProbe creates a one-time identity for a model identification probe. The
@@ -163,7 +165,7 @@ func (l *AllocationLedger) Record(provider string, report AllocationReport) erro
 	if entry == nil || entry.provider != provider || entry.userID != report.UserID {
 		return ErrUnknownDispatch
 	}
-	if report.AccountID != "" && !entry.personal && !entry.scope[report.AccountID] {
+	if report.AccountID != "" && ((entry.pinned != "" && entry.pinned != report.AccountID) || (!entry.personal && !entry.scope[report.AccountID])) {
 		return ErrAccountOutsideScope
 	}
 	entry.accountID, entry.rejected = report.AccountID, report.Rejected

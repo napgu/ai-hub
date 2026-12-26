@@ -19,6 +19,9 @@ const (
 	// callbacks echo it so the Gateway can attribute the request without
 	// depending on anything CPA renders in the response.
 	HeaderRequest = "X-Codex-Gateway-Request"
+	// HeaderWSConnection identifies a socket. The Gateway issues the request
+	// token and funding scope separately, once per Responses execution.
+	HeaderWSConnection = "X-Codex-Gateway-WS-Connection"
 	// Only the Gateway can mark a standalone Alpha Search dispatch.
 	HeaderAlphaSearch = "X-Codex-Gateway-Alpha-Search"
 
@@ -52,11 +55,12 @@ type Scope struct {
 
 // Trusted is the validated identity the Gateway attached to a request.
 type Trusted struct {
-	UserID      string
-	Affinity    string
-	Token       string
-	Scope       Scope
-	AlphaSearch bool
+	UserID       string
+	Affinity     string
+	Token        string
+	Scope        Scope
+	AlphaSearch  bool
+	WSConnection string
 }
 
 // singleHeader returns the only value of name. A repeated header is rejected
@@ -89,7 +93,14 @@ func ParseTrusted(headers http.Header, requireIdentity bool) (Trusted, bool) {
 		return Trusted{}, false
 	}
 	trusted.AlphaSearch = search
-	requireIdentity = requireIdentity || search
+	connection, websocket, valid := singleHeader(headers, HeaderWSConnection)
+	if !valid || websocket && (!validRequestToken(connection) || search) {
+		return Trusted{}, false
+	}
+	trusted.WSConnection = connection
+	handshake := websocket && !requireIdentity
+	requireToken := requireIdentity || search
+	requireIdentity = requireToken || websocket
 	user, present, ok := singleHeader(headers, HeaderUser)
 	if !ok || present && !validUUID(user) || requireIdentity && !present {
 		return Trusted{}, false
@@ -103,13 +114,13 @@ func ParseTrusted(headers http.Header, requireIdentity bool) (Trusted, bool) {
 	trusted.Affinity = affinity
 
 	token, present, ok := singleHeader(headers, HeaderRequest)
-	if !ok || present && !validRequestToken(token) || requireIdentity && !present {
+	if !ok || present && !validRequestToken(token) || requireToken && !present || handshake && present {
 		return Trusted{}, false
 	}
 	trusted.Token = token
 
 	groups, present, ok := singleHeader(headers, HeaderGroups)
-	if !ok {
+	if !ok || handshake && present {
 		return Trusted{}, false
 	}
 	if present {
