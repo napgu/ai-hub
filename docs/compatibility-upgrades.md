@@ -126,10 +126,10 @@ Gemini 4 Neon XHigh 在 v8.1.1 加入。v8.1.27 会从账号发现的带档位�
 
 ### Provider 缓存与会话标识
 
-CPA 推导的会话身份包含调用方作用域。v8.1.35 的 Antigravity 推理重放在有上游凭证作用域时
+CPA 推导的会话身份包含调用方作用域。v8.1.39 的 Antigravity 推理重放在有上游凭证作用域时
 也将其纳入缓存键，续传凭证绑定使用调用方与续传令牌作为键。客户端提供的 `prompt_cache_key`
 沿用 CPA 原生传递规则。已知的缓存键缺口与本次升级的核对记录见
-[CPA Provider 缓存键核对](cpa-provider-cache-audit.md) 和 [v8.1.35 验证记录](cpa-v8.1.35-validation.md)。
+[CPA Provider 缓存键核对](cpa-provider-cache-audit.md) 和 [v8.1.39 验证记录](cpa-v8.1.39-validation.md)。
 
 ### 额度查询
 
@@ -214,6 +214,9 @@ Gateway 用与 Owner 查询相同的非自动读数写入额度守卫，并要�
 | 导入 | `POST /v0/management/auth-files`、`POST /v0/management/auth-files/refresh` | 只接受刷新令牌（可附访问令牌与 Codex 的 ID 令牌），生成只含 `type`、令牌和 `proxy_url` 的凭证文件上传，再让 CPA 经该出口刷新 |
 | 刷新 | `POST /v0/management/auth-files/refresh` | 先写入账号当前的路由 |
 | 删除 | `DELETE /v0/management/auth-files` | 删除前再次确认账号已停用、没有进行中的请求；身份登记与控制状态保留 |
+
+重新授权可能沿用原凭证文件名。CPA 返回 `status=ok`、`adopted=false` 时，新凭证已写入磁盘，
+运行中的 CPA 仍可能使用旧凭证。插件继续轮询，等 CPA 加载新凭证后再按 `auth_id` 登记账号和出口。
 
 授权或导入完成后，插件从 CPA 保存的字段识别身份：Codex 取 `account_id` 与 ID 令牌中的
 声明；Claude 取 `account_uuid` 与 `organization_uuid`；Antigravity 优先取补丁镜像记录的
@@ -382,6 +385,9 @@ Codex 目录新增 `gpt-6.3-astra`，Gateway 增加该模型的 Standard 和 Fas
 只为这两款模型新增标准 API 定价。后续升级若内置目录已收录两款模型，应移除补录步骤并复验目录。
 过程见 [v8.1.35 验证记录](cpa-v8.1.35-validation.md)。
 
+2026-12-28 升级到 v8.1.39。内置目录已收录两款 Claude 5.6，移除构建时的补录和运行时的目录覆盖。
+插件在 CPA 明确报告尚未加载新凭证时等待下次轮询。过程见 [v8.1.39 验证记录](cpa-v8.1.39-validation.md)。
+
 ### 回退
 
 不再有源码补丁镜像可以切换。CPA 升级出现问题时，回到上一个 Gateway revision（它固定了
@@ -394,9 +400,6 @@ Codex 目录新增 `gpt-6.3-astra`，Gateway 增加该模型的 Standard 和 Fas
 (cd deploy/codex-compat/plugin && go vet ./... && go test -race -count=1 ./...)
 python3 -m unittest scripts.tests.test_cpa_plugin_deploy -v
 # 端到端：需要一个打了残余补丁的 CPA 二进制和编译好的插件
-catalog=$(mktemp)
-go run -C deploy/codex-compat/plugin ./cmd/catalog \
-  < /path/to/CPA/internal/registry/models/models.json > "$catalog"
-CPA_E2E_BINARY=/path/to/cli-proxy-api CPA_E2E_PLUGIN_DIR=/path/to/plugins CPA_E2E_CATALOG="$catalog" \
+CPA_E2E_BINARY=/path/to/cli-proxy-api CPA_E2E_PLUGIN_DIR=/path/to/plugins \
   go test -C deploy/codex-compat/plugin -tags e2e -count=1 ./e2e
 ```

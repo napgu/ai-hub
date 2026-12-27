@@ -93,8 +93,7 @@ func TestAntigravityModelCatalog(t *testing.T) {
 		t.Fatal("CPA did not discover the account's models")
 	}
 
-	// CPA loads the local catalog asynchronously and re-registers credentials.
-	// Wait for both the Claude account and the data plane to see the new IDs.
+	// Verify the embedded Claude IDs on both the account and the data plane.
 	claudeModels := []string{shared, opus, sonnet}
 	var listed, claude []string
 	h.eventually("Claude models on the account and /v1/models", func() bool {

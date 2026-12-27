@@ -77,7 +77,7 @@ flowchart LR
 
 - **Gateway** 负责身份、权限、配额、计费和账号分配。
 - 上游 OAuth 凭据和模型调用由
-  CLIProxyAPI v8.1.35 + Gateway 插件
+  CLIProxyAPI v8.1.39 + Gateway 插件
   处理。
 - 鉴权、额度或出口异常时直接拒绝请求，不会改用付费的 Platform API。
 
@@ -112,8 +112,8 @@ cp deploy/env.example .env && chmod 0600 .env
 ./scripts/compose.sh exec gateway gateway bootstrap-owner
 ```
 
-兼容层版本由 [plugin.lock.json](deploy/codex-compat/plugin.lock.json) 锁定（当前为 `v8.1.35` / commit
-`fb3ba1e15de80ffc2465c635ce82f8e4fe70fe0d`）。不想在服务器上构建，可以[拉取 CI 构建的镜像](docs/ci-image-deployment.md)。
+兼容层版本由 [plugin.lock.json](deploy/codex-compat/plugin.lock.json) 锁定（当前为 `v8.1.39` / commit
+`3fd0027da3ff6dd85e2f8d9e5d07a7c0e0908789`），详见[升级验证记录](docs/cpa-v8.1.39-validation.md)。不想在服务器上构建，可以[拉取 CI 构建的镜像](docs/ci-image-deployment.md)。
 
 > [!IMPORTANT]
 > 正式使用前，请按[部署与运维手册](docs/operations.md)完成上线验收。升级前先备份数据库：迁移不可逆，不能只换回旧镜像。

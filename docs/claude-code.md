@@ -81,7 +81,7 @@ SSH 脚本回归沿用 CI 的 Python 测试发现入口，使用模拟 CPA 和�
 | `claude-haiku-5-5`，输入 ≤100,000 | 0.10 | 0.50 | 0.01 | 0.125 | 0.20 |
 | `claude-haiku-5-5`，输入 >100,000 | 0.50 | 2.50 | 0.05 | 0.625 | 1 |
 
-离线目录基于 [CPA v8.1.35](../deploy/codex-compat/plugin.lock.json)，并补入[两条 Claude 5.6 定义](../deploy/codex-compat/plugin/cmd/catalog/claude-5-6.json)。Haiku 4.5 的输入上限为 200,000 tokens，其余七款为 1,000,000 tokens。Opus 5.6、Sonnet 5.6 和 Haiku 5.5 的最大输出均为 128,000 tokens。
+离线目录直接使用 [CPA v8.1.39 的内置定义](cpa-v8.1.39-validation.md#模型目录)。Haiku 4.5 的输入上限为 200,000 tokens，其余七款为 1,000,000 tokens。Opus 5.6、Sonnet 5.6 和 Haiku 5.5 的最大输出均为 128,000 tokens。
 
 八款均使用 `cache_write_mode=separate_by_ttl`，同时配置输入、输出、缓存读取、5 分钟写入和 1 小时写入五价，不设置旧的 `cache_write_usd_per_million`。Fable、Opus、Sonnet 的 `max_input_tokens` 和 `long_context_threshold_tokens` 均为 `1000000`，Haiku 4.5 为 `200000`。这七款只配置 `service_tiers.standard.short`。
 

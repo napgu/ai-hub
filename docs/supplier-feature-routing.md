@@ -122,7 +122,7 @@ Images 成功请求按次计费，一次返回多张图也只计一次。Respons
 | `503 upstream_feature_unavailable` | 检查所有可用层是否都有规则冲突、停用或缺少支持组合功能的账号。 |
 | `429 upstream_concurrency_exceeded` | 符合规则的账号暂时没有空位，稍后重试。 |
 
-路由只能约束账号选择。项目锁定的 CPA v8.1.35 在 Codex [HTTP](https://github.com/router-for-me/CLIProxyAPI/blob/v8.1.35/internal/runtime/executor/codex_executor_execute.go#L226) 和 [SSE](https://github.com/router-for-me/CLIProxyAPI/blob/v8.1.35/internal/runtime/executor/codex_executor_stream.go#L103) 路径会移除 `previous_response_id`。依赖该字段时请提供完整历史，或使用确认支持续接的直连供应商。
+路由只能约束账号选择。项目锁定的 CPA v8.1.39 在 Codex [HTTP](https://github.com/router-for-me/CLIProxyAPI/blob/v8.1.39/internal/runtime/executor/codex_executor_execute.go#L233) 和 [SSE](https://github.com/router-for-me/CLIProxyAPI/blob/v8.1.39/internal/runtime/executor/codex_executor_stream.go#L108) 路径会移除 `previous_response_id`。依赖该字段时请提供完整历史，或使用确认支持续接的直连供应商。
 
 用量明细和 CSV 的 `route_features`、`route_reason` 显示识别到的固定标签和调度原因。自定义名称、MCP 标签、资源 ID、提示词及媒体不会写进这些字段。规则配置本身会保留管理员填写的精确标识。保存审计只记录版本、策略、匹配方式和项数等信息。
 

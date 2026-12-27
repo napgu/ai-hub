@@ -320,7 +320,7 @@ func (p *Plugin) oauthCallback(provider string, body []byte) []byte {
 	return managementJSON(http.StatusOK, map[string]string{"status": "submitted"})
 }
 
-// oauthStatus reports a login's progress. Once CPA has saved the credential,
+// oauthStatus reports a login's progress. Once CPA has loaded the credential,
 // the account is identified, its egress registration is committed and its
 // route is written before the account id is reported.
 func (p *Plugin) oauthStatus(provider string, body []byte) []byte {
@@ -340,8 +340,9 @@ func (p *Plugin) oauthStatus(provider string, body []byte) []byte {
 	defer cancel()
 	status, data, err := p.cpaManagement(ctx, http.MethodGet, "/v0/management/get-auth-status", url.Values{"state": {state}}, nil)
 	var answer struct {
-		Status string `json:"status"`
-		AuthID string `json:"auth_id"`
+		Status  string `json:"status"`
+		AuthID  string `json:"auth_id"`
+		Adopted *bool  `json:"adopted"`
 	}
 	if err != nil || status != http.StatusOK || json.Unmarshal(data, &answer) != nil {
 		return credentialError(http.StatusBadGateway, "credential_login_unavailable")
@@ -352,12 +353,14 @@ func (p *Plugin) oauthStatus(provider string, body []byte) []byte {
 	case answer.Status != "ok":
 		p.oauth.drop(state)
 		return managementJSON(http.StatusOK, map[string]string{"status": "error"})
+	case answer.Adopted != nil && !*answer.Adopted:
+		// CPA saved the grant, but the same auth_id can still resolve to the
+		// previous grant until the runtime reloads it.
+		return managementJSON(http.StatusOK, map[string]string{"status": "wait"})
 	}
 	authID := strings.TrimSpace(answer.AuthID)
 	if authID == "" {
-		// Built-in CPA OAuth completes non-targeted Claude/Antigravity sessions
-		// with status=ok but no auth_id. Wait for its auth listing to expose the
-		// file written by this session, and never adopt an older credential.
+		// Older CPA versions omitted auth_id for Claude and Antigravity.
 		var errPending error
 		authID, errPending = p.newOAuthCredential(provider, session.startedAt)
 		if errors.Is(errPending, errCredentialPending) {
@@ -386,10 +389,8 @@ func (p *Plugin) oauthStatus(provider string, body []byte) []byte {
 }
 
 // newOAuthCredential returns the newest credential of provider that CPA
-// reports as changed after this login began. CPA's built-in OAuth status does
-// not include auth_id for non-targeted Claude/Antigravity sessions, so this
-// listing is the safe fallback that lets the plugin finish its own identity
-// and egress binding. No pre-existing file is eligible.
+// reports as changed after this login began. Only used when the OAuth
+// status omits auth_id.
 func (p *Plugin) newOAuthCredential(provider string, startedAt time.Time) (string, error) {
 	if startedAt.IsZero() {
 		return "", errCredentialPending

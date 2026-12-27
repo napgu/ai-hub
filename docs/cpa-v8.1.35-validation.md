@@ -31,9 +31,9 @@
 
 CPA 的[在线目录](https://github.com/router-for-me/models/blob/ebd556c97c03db3d6090f6b75b9124db3e0b6165/models.json#L1177)
 已收录 `claude-opus-5-6` 和 `claude-sonnet-5-6`。镜像构建时校验原始目录摘要，
-再由[构建工具](../deploy/codex-compat/plugin/cmd/catalog)从该快照补入这两条 Claude 定义。
+再由[构建工具](https://github.com/napgu/ai-hub/tree/fa30ebde957448bfc12f646fac06060342f1896a/deploy/codex-compat/plugin/cmd/catalog)从该快照补入这两条 Claude 定义。
 若上游版本已包含同名 ID，保留上游定义。比对生成结果，Claude 从 20 条增至 22 条，其余内容不变。
-[入口脚本](../deploy/codex-compat/plugin-entrypoint.sh)通过 `models.catalog` 指定只读文件，仍使用 `-local-model`。
+[入口脚本](https://github.com/napgu/ai-hub/blob/fa30ebde957448bfc12f646fac06060342f1896a/deploy/codex-compat/plugin-entrypoint.sh)通过 `models.catalog` 指定只读文件，仍使用 `-local-model`。
 无需运行时联网更新目录，也无需数据库或凭证迁移。实际可用性取决于账号能力、用户权限和 Key 白名单。
 
 Gateway 新增两条[标准 API 价格](claude-code.md#标准-api-定价与目录升级)。2026-12-22 核对时无法直连

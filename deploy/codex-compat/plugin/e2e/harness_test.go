@@ -888,10 +888,6 @@ func (h *harness) start() {
 	h.t.Helper()
 	binary := requireEnv(h.t, "CPA_E2E_BINARY")
 	pluginDir := requireEnv(h.t, "CPA_E2E_PLUGIN_DIR")
-	catalog := requireEnv(h.t, "CPA_E2E_CATALOG")
-	if !filepath.IsAbs(catalog) {
-		h.t.Fatal("CPA_E2E_CATALOG must be an absolute local path")
-	}
 	port := freePort(h.t)
 	h.base = fmt.Sprintf("http://127.0.0.1:%d", port)
 	write := func(name, content string) string {
@@ -919,8 +915,6 @@ func (h *harness) start() {
 	config := write("config.yaml", fmt.Sprintf(`host: "127.0.0.1"
 port: %d
 auth-dir: %q
-models:
-  catalog: %q
 oauth-excluded-models:
   antigravity:
     - "claude-*"
@@ -971,7 +965,7 @@ remote-management:
   secret-key: %q
   disable-control-panel: true
   disable-auto-update-panel: true
-`, port, h.authDir, catalog, pluginDir, h.pluginEnabled, h.strategy, internalKey, managementKey))
+`, port, h.authDir, pluginDir, h.pluginEnabled, h.strategy, internalKey, managementKey))
 
 	h.cmd = exec.Command(binary, "-config", config, "-local-model")
 	h.cmd.Dir = h.dir
