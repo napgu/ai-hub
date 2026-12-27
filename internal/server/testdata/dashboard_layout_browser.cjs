@@ -28,6 +28,87 @@ const billing = (user) => ({user, cash_balance_usd: user.id === "owner" ? "123.4
     month: {enabled: true, quota_usd: "200", remaining_usd: "165.25", period_count: 0, current_period_number: 2, period_started_at: "2099-09-01T00:00:00Z", period_ends_at: "2099-10-02T00:00:00Z", expires_at: null}},
   ledger_entries: [{id: "ledger-1", created_at: "2026-09-29T08:15:00Z", type: "usage_charge", amount_usd: "-0.012345678", reason: "合成请求费用", actor_username: "system"}], pagination: {offset: 0, limit: 50, has_more: false}});
 
+// Playwright's :visible includes links clipped by their scroll container.
+function drawerSnapshot() {
+  const body = document.querySelector("#sidebar .navigation-body");
+  const clip = body.getBoundingClientRect();
+  const inside = (node) => {
+    const box = node.getBoundingClientRect();
+    // Chromium rounds scrollIntoView offsets to the nearest device pixel.
+    return box.width > 0 && box.top >= Math.max(0, clip.top) - .5 && box.bottom <= Math.min(innerHeight, clip.bottom) + .5 &&
+      box.left >= Math.max(0, clip.left) && box.right <= Math.min(innerWidth, clip.right);
+  };
+  const close = byId("navigation-close").getBoundingClientRect();
+  return {
+    views: all("#nav-sections a[data-view]").filter(inside).map(a => a.dataset.view),
+    account: inside(body.querySelector('[data-view="security"]')),
+    active: all('#sidebar [aria-current="page"]').find(inside)?.dataset.view,
+    switches: all("#sidebar .switch-workspace").filter(a => a.getClientRects().length).map(a => a.getAttribute("href")),
+    small: all("#sidebar :is(a,button,input)").filter(node => {
+      const box = node.getBoundingClientRect();
+      return box.width && (box.width < 44 || box.height < 44);
+    }).map(node => node.id || node.textContent),
+    overflow: body.scrollWidth > body.clientWidth || byId("sidebar").scrollWidth > byId("sidebar").clientWidth,
+    close: close.top >= byId("gateway-maintenance").getBoundingClientRect().bottom && close.bottom <= innerHeight,
+    logout: inside(byId("logout")),
+    scroll: body.scrollTop,
+  };
+}
+
+async function checkDrawer(page, manage) {
+  const measured = {};
+  for (const [width, height, minimum] of [[320, 568, 7], [360, 640, 9], [390, 844, 13]]) {
+    await page.setViewportSize({width, height});
+    await page.click("#navigation-toggle");
+    const result = await page.evaluate(drawerSnapshot);
+    measured[width] = result.views.length;
+    assert.ok(result.views.length >= (manage ? minimum : 7), `${width}×${height} fully visible: ${result.views}`);
+    assert.equal(await page.locator("#nav-sections a[data-view]:visible").count(), manage ? 21 : 7);
+    assert.deepEqual(result.switches, [manage ? "/" : "/manage"]);
+    assert.deepEqual(result.small, []);
+    assert.equal(result.overflow, false);
+    if (width === 320) await page.screenshot({path: path.join(screenshots, manage ? "navigation-manage-small.png" : "navigation-user-small.png")});
+    await page.click("#navigation-close");
+  }
+  if (manage) {
+    await page.evaluate(() => {
+      renderGatewayStatus(false);
+      state.marketplace = {enabled: true, pending_reviews: 93};
+      renderMarketReviewBadge();
+    });
+    for (const [width, height] of [[360, 580], [360, 581], [844, 390]]) {
+      await page.setViewportSize({width, height});
+      await page.click("#navigation-toggle");
+      assert.equal((await page.evaluate(drawerSnapshot)).active, "overview");
+      await page.keyboard.press("Shift+Tab");
+      const result = await page.evaluate(drawerSnapshot);
+      assert.ok(result.logout && result.close && result.scroll > 0 && !result.overflow, `drawer with maintenance banner at ${width}×${height}`);
+      assert.ok(await page.locator("#market-review-badge").evaluate(node =>
+        node.clientHeight > 0 && node.scrollHeight <= node.clientHeight), "pending review count fits on a single line");
+      await page.click("#navigation-close");
+    }
+    await page.evaluate(() => {
+      renderGatewayStatus(true);
+      delete state.marketplace;
+      renderMarketReviewBadge();
+    });
+    await page.setViewportSize({width: 390, height: 568});
+    // Changes in sticky header height must not trigger scroll anchoring loops.
+    const stable = await page.evaluate(async () => {
+      const y = Math.ceil(Math.max(360, innerHeight * .65));
+      scrollTo(0, y);
+      for (let i = 0; i < 5; i++) {
+        await new Promise(requestAnimationFrame);
+        if (scrollY !== y) return false;
+      }
+      return byId("page-tools").getClientRects().length > 0;
+    });
+    assert.ok(stable, "scroll position stays at the tools threshold");
+    await page.evaluate(() => scrollTo(0, 0));
+  }
+  return measured;
+}
+
 async function main() {
   fs.mkdirSync(screenshots, {recursive: true});
   const browser = await chromium.launch({headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});
@@ -141,17 +222,19 @@ async function main() {
     assert.match(await page.locator("#overview-antigravity-accounts").textContent(), /加载失败/);
     assert.match(await page.locator("#overview-codex-accounts").textContent(), /1 可用/);
     failAGY = false;
+    const manageViews = await checkDrawer(page, true);
     await page.setViewportSize({width: 390, height: 844});
     await page.locator("#navigation-toggle").click();
     assert.equal(await page.evaluate(() => document.querySelector(".workspace").inert), true);
     assert.equal(await page.evaluate(() => document.activeElement.id), "navigation-close");
     assert.ok((await page.locator("#logout").boundingBox()).height >= 44);
+    await noOverflow("drawer");
+    await capture({path: path.join(screenshots, "navigation-mobile.png")});
+    await page.focus("#navigation-close");
     await page.keyboard.press("Shift+Tab");
     assert.equal(await page.evaluate(() => document.activeElement.id), "logout");
     await page.keyboard.press("Tab");
     assert.equal(await page.evaluate(() => document.activeElement.id), "navigation-close");
-    await noOverflow("drawer");
-    await capture({path: path.join(screenshots, "navigation-mobile.png")});
     await search.fill("不存在的菜单");
     assert.equal(await page.locator("#nav-empty").isVisible(), true);
     await page.keyboard.press("Escape");
@@ -165,6 +248,38 @@ async function main() {
     await page.locator("#navigation-toggle").click();
     await page.locator("#navigation-backdrop").click({position: {x: 385, y: 200}});
     assert.equal(await page.evaluate(() => document.activeElement.id), "navigation-toggle");
+    // Search from the bottom, then reopen a deep destination and the profile entry.
+    await page.click("#navigation-toggle");
+    await page.keyboard.press("Shift+Tab");
+    for (const [term, view] of [["请求监控", "monitoring"], ["邀请与恢复", "security"]]) {
+      await search.fill(term);
+      const result = await page.evaluate(drawerSnapshot);
+      assert.equal(result.scroll, 0);
+      assert.ok(view === "security" ? result.account : result.views.includes(view));
+      for (const key of ["Enter", "Escape"]) await search.dispatchEvent("keydown", {key, isComposing: true});
+      assert.equal(await search.inputValue(), term);
+      assert.equal(await page.evaluate(() => navigationDrawerOpen), true);
+      await search.press("Enter");
+      await page.locator(`[data-section="${view}"]`).waitFor();
+      assert.equal(await page.evaluate(() => document.activeElement.id), "content");
+      await page.click("#navigation-toggle");
+      assert.equal((await page.evaluate(drawerSnapshot)).active, view);
+      if (view === "monitoring") {
+        await page.setViewportSize({width: 851, height: 620});
+        await page.waitForFunction(() => !navigationDrawerOpen);
+        assert.ok(await page.evaluate(() => {
+          const clip = byId("nav-sections").getBoundingClientRect();
+          const item = document.activeElement.getBoundingClientRect();
+          return document.activeElement.dataset.view === "monitoring" && item.top >= clip.top && item.bottom <= clip.bottom;
+        }), "focused destination is visible in the desktop sidebar");
+        await page.setViewportSize({width: 390, height: 844});
+        await page.click("#navigation-toggle");
+      }
+    }
+    await search.fill("系统运维");
+    await search.press("Escape");
+    assert.equal((await page.evaluate(drawerSnapshot)).scroll, 0);
+    await page.click("#navigation-close");
     await page.locator("#navigation-toggle").click();
     await page.locator('#sidebar [data-view="upstream-accounts"]').click(); await accountSettled();
     assert.equal(await page.evaluate(() => document.activeElement.id), "content");
@@ -202,6 +317,11 @@ async function main() {
     await page.locator("#usage-rows .record-details summary").first().click();
     assert.equal(await page.locator("#usage-rows .record-details dd").first().isVisible(), true);
     await noOverflow("320 usage details");
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await page.click("#page-menu");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "nav-search");
+    await page.keyboard.press("Escape");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "page-menu");
     await page.clock.install();
     await navigate("monitoring");
     const record = page.locator("#monitoring-recent-rows tr[data-request-id]").first();
@@ -283,12 +403,35 @@ async function main() {
     assert.equal(await page.locator("#nav-empty").isVisible(), true);
     assert.equal(await page.locator('[data-shortcut="monitoring"]').count(), 0);
     await search.press("Escape");
+    await page.evaluate(() => renderState({...state, marketplace: {enabled: true}}));
+    await page.setViewportSize({width: 360, height: 640});
+    await page.click("#navigation-toggle");
+    assert.deepEqual((await page.evaluate(drawerSnapshot)).views, ["overview", "providers", "egress-servers", "my-plans"]);
+    assert.equal(await page.locator("#sidebar .owner-only:visible").count(), 0);
+    await page.click("#navigation-close");
+    await page.setViewportSize({width: 851, height: 1080});
     await page.click("#sidebar .switch-workspace.manage-only");
     await page.waitForURL(origin + "/"); await initialize(); await overviewSettled();
     assert.match(await page.locator("#overview-cash button").getAttribute("title"), /9\.876543/);
     assert.equal(await balanceTab.getAttribute("href"), "/balance");
     assert.ok(await page.evaluate(() => document.querySelector(".workspace-heading").getBoundingClientRect().right <=
       document.querySelector(".user-navigation a").getBoundingClientRect().left), "851px user navigation fits beside the heading");
+    const userViews = await checkDrawer(page, false);
+    await page.click("#navigation-toggle");
+    await page.setViewportSize({width: 851, height: 620});
+    await page.waitForFunction(() => !navigationDrawerOpen);
+    assert.equal(await page.evaluate(() => document.activeElement.id), "content");
+    await page.setViewportSize({width: 640, height: 285});
+    await page.evaluate(() => { renderGatewayStatus(false); setConnection("同步失败", "error"); });
+    assert.ok(await page.locator("#connection").isVisible());
+    await page.click("#profile-menu summary");
+    await page.locator("#profile-logout").scrollIntoViewIfNeeded();
+    assert.ok(await page.locator("#profile-logout").evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return box.bottom <= innerHeight && document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === node;
+    }), "horizontal phone can reach sign-out even with maintenance and sync errors");
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => { renderGatewayStatus(true); setConnection("已连接", "ok"); });
     await page.setViewportSize({width: 390, height: 844});
     await noOverflow("member overview mobile");
     await capture({path: path.join(screenshots, "overview-member-mobile.png"), fullPage: true});
@@ -315,6 +458,18 @@ async function main() {
     await page.click('[data-shortcut="resources"]');
     await page.locator("#resources-keys").waitFor();
     assert.ok(await page.evaluate(() => window.scrollY > 0));
+    await page.setViewportSize({width: 320, height: 568});
+    await page.click("#new-key");
+    await noOverflow("small key dialog");
+    assert.ok(await page.locator("#key-dialog").evaluate(dialog => {
+      const box = dialog.getBoundingClientRect();
+      return box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth;
+    }));
+    for (const field of ["#key-filter", '#key-form input[name="name"]']) {
+      assert.ok(await page.locator(field).evaluate(n => parseFloat(getComputedStyle(n).fontSize) >= 16));
+    }
+    await page.click("#key-form [data-close]");
+    await page.setViewportSize({width: 390, height: 844});
     await page.click("#navigation-toggle");
     await page.locator("#nav-sections").getByRole("link", {name: "账户余额"}).click();
     await page.waitForURL(origin + "/balance");
@@ -330,7 +485,7 @@ async function main() {
     assert.equal(await page.evaluate(() => navigationDrawerOpen || document.body.classList.contains("navigation-open")), false);
     assert.equal(await page.locator("#auth").evaluate((node) => node.inert), false);
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({browser: browser.version(), checks: "owner/member snapshots, provider failure, old hashes/reload/back/forward, mobile drawer keyboard/focus/inert/logout/resize, 320/390/850/851/1440 overflow, responsive row details", errors, screenshots}));
+    console.log(JSON.stringify({browser: browser.version(), manageViews, userViews, checks: "owner/member snapshots, provider failure, old hashes/reload/back/forward, mobile drawer keyboard/focus/inert/logout/resize, 320/390/850/851/1440 overflow, responsive row details", errors, screenshots}));
   } finally { await browser.close(); }
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; });

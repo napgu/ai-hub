@@ -269,86 +269,89 @@
           <img src="/static/favicon.svg#mark" width="40" height="40" alt="">
           <div><strong>百川阁</strong><small>众源成流，聚流成渊</small></div>
         </div>
-        <button id="navigation-close" class="secondary navigation-close" type="button"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>关闭菜单</button>
+        <button id="navigation-close" class="secondary navigation-close" type="button" aria-label="关闭菜单"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
         <div class="nav-tools">
           <div class="nav-search">
-            <input type="search" id="nav-search" placeholder="搜索菜单" aria-label="搜索菜单" autocomplete="off" aria-controls="nav-sections" spellcheck="false">
+            <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></svg>
+            <input type="search" id="nav-search" enterkeyhint="search" placeholder="搜索菜单" aria-label="搜索菜单" autocomplete="off" aria-controls="nav-sections" spellcheck="false">
             <button type="button" id="nav-fold" class="quiet" aria-controls="nav-sections">收起</button>
           </div>
-          <div id="nav-shortcuts" role="group" aria-label="常用功能"></div>
           <span id="nav-result" class="sr-only" role="status"></span>
         </div>
-        <nav id="nav-sections" aria-label="控制台分区">
-          <div class="nav-group" aria-labelledby="nav-workspace">
-            <button type="button" id="nav-workspace" class="nav-group-title quiet" aria-controls="links-workspace" aria-expanded="true">工作台</button>
-            <div class="nav-links" id="links-workspace">
-              <a href="#overview" data-view="overview"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>概览</a>
-              <a href="#resources" data-view="resources"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>API Keys 与项目</a>
-              <a href="#guide" data-view="guide"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5Q7 2 3 4v15q5-2 9 1 4-3 9-1V4q-4-2-9 1Zm0 0v15"/></svg>使用指导</a>
+        <div class="navigation-body">
+          <div id="nav-shortcuts" role="group" aria-label="常用功能"></div>
+          <nav id="nav-sections" aria-label="控制台分区">
+            <div class="nav-group" aria-labelledby="nav-workspace">
+              <button type="button" id="nav-workspace" class="nav-group-title quiet" aria-controls="links-workspace" aria-expanded="true">工作台</button>
+              <div class="nav-links" id="links-workspace">
+                <a href="#overview" data-view="overview"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>概览</a>
+                <a href="#resources" data-view="resources"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>API Keys 与项目</a>
+                <a href="#guide" data-view="guide"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5Q7 2 3 4v15q5-2 9 1 4-3 9-1V4q-4-2-9 1Zm0 0v15"/></svg>使用指导</a>
+              </div>
             </div>
-          </div>
-          <div class="nav-group" id="group-billing" aria-labelledby="nav-billing">
-            <button type="button" id="nav-billing" class="nav-group-title quiet" aria-controls="links-billing" aria-expanded="true">用量与账务</button>
-            <div class="nav-links" id="links-billing">
-              <a href="#usage" data-view="usage"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3v18h17M8 16v-4m5 4V7m5 9V4"/></svg>使用统计</a>
-              <a href="#billing" data-view="billing"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 9h18m-5 6h2"/></svg>账户余额</a>
-              <a href="/subscriptions" data-view="subscriptions"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v16l-6-3-6 3zM9 8h6m-6 4h4"/></svg>我的订阅</a>
-              <a href="#official-plans" data-view="official-plans" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 17-1-11 5 5 4-8 4 8 5-5-1 11zM5 21h14"/></svg>官方订阅</a>
-              <a href="#plans" data-view="plans"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 9h16M9 9v11"/></svg>套餐</a>
+            <div class="nav-group" id="group-billing" aria-labelledby="nav-billing">
+              <button type="button" id="nav-billing" class="nav-group-title quiet" aria-controls="links-billing" aria-expanded="true">用量与账务</button>
+              <div class="nav-links" id="links-billing">
+                <a href="#usage" data-view="usage"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3v18h17M8 16v-4m5 4V7m5 9V4"/></svg>使用统计</a>
+                <a href="#billing" data-view="billing"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 9h18m-5 6h2"/></svg>账户余额</a>
+                <a href="/subscriptions" data-view="subscriptions"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v16l-6-3-6 3zM9 8h6m-6 4h4"/></svg>我的订阅</a>
+                <a href="#official-plans" data-view="official-plans" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 17-1-11 5 5 4-8 4 8 5-5-1 11zM5 21h14"/></svg>官方订阅</a>
+                <a href="#plans" data-view="plans"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 9h16M9 9v11"/></svg>套餐</a>
+              </div>
             </div>
-          </div>
-          <div class="nav-group member-market hidden" aria-labelledby="nav-providers">
-            <button type="button" id="nav-providers" class="nav-group-title quiet" aria-controls="links-providers" aria-expanded="true">我的供应商</button>
-            <div class="nav-links" id="links-providers">
-              <a href="#providers" data-view="providers"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6h.1M7 17h.1"/></svg>我的供应商</a>
-              <a href="#egress-servers" data-view="egress-servers"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM8 10h8m-4 0v4m-2-2 2 2 2-2"/></svg>我的出口</a>
-              <a href="#my-plans" data-view="my-plans"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v13H4zM8 7V4h8v3M9 13h6"/></svg>我的套餐</a>
+            <div class="nav-group member-market hidden" aria-labelledby="nav-providers">
+              <button type="button" id="nav-providers" class="nav-group-title quiet" aria-controls="links-providers" aria-expanded="true">我的供应商</button>
+              <div class="nav-links" id="links-providers">
+                <a href="#providers" data-view="providers"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6h.1M7 17h.1"/></svg>我的供应商</a>
+                <a href="#egress-servers" data-view="egress-servers"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM8 10h8m-4 0v4m-2-2 2 2 2-2"/></svg>我的出口</a>
+                <a href="#my-plans" data-view="my-plans"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v13H4zM8 7V4h8v3M9 13h6"/></svg>我的套餐</a>
+              </div>
             </div>
-          </div>
-          <div class="nav-group owner-only hidden" aria-labelledby="nav-management">
-            <button type="button" id="nav-management" class="nav-group-title quiet" aria-controls="links-management" aria-expanded="true">用户管理</button>
-            <div class="nav-links" id="links-management">
-              <a href="#invitations" data-view="invitations" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="m3 6 9 7 9-7"/></svg>邀请管理</a>
-              <a href="#groups" data-view="groups" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7" r="3"/><path d="M3 21v-4a6 6 0 0 1 12 0v4M16 4a3 3 0 0 1 0 6m2 4a5 5 0 0 1 3 5v2"/></svg>群组额度</a>
-              <a href="#model-access" data-view="model-access" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 3v6q0 6-8 10-8-4-8-10V6Zm-4 9 3 3 5-6"/></svg>模型权限</a>
-              <a href="#user-upstream-access" data-view="user-upstream-access" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 8a5 5 0 1 1-3-4.6M9 8l10 10m-3-3 3-3m0 6 3-3"/></svg>账号权限</a>
+            <div class="nav-group owner-only hidden" aria-labelledby="nav-management">
+              <button type="button" id="nav-management" class="nav-group-title quiet" aria-controls="links-management" aria-expanded="true">用户管理</button>
+              <div class="nav-links" id="links-management">
+                <a href="#invitations" data-view="invitations" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="m3 6 9 7 9-7"/></svg>邀请管理</a>
+                <a href="#groups" data-view="groups" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7" r="3"/><path d="M3 21v-4a6 6 0 0 1 12 0v4M16 4a3 3 0 0 1 0 6m2 4a5 5 0 0 1 3 5v2"/></svg>群组额度</a>
+                <a href="#model-access" data-view="model-access" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 3v6q0 6-8 10-8-4-8-10V6Zm-4 9 3 3 5-6"/></svg>模型权限</a>
+                <a href="#user-upstream-access" data-view="user-upstream-access" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 8a5 5 0 1 1-3-4.6M9 8l10 10m-3-3 3-3m0 6 3-3"/></svg>账号权限</a>
+              </div>
             </div>
-          </div>
-          <div class="nav-group owner-only hidden" aria-labelledby="nav-models">
-            <button type="button" id="nav-models" class="nav-group-title quiet" aria-controls="links-models" aria-expanded="true">模型与供应商</button>
-            <div class="nav-links" id="links-models">
-              <a href="#upstream-accounts" data-view="upstream-accounts" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6h.1M7 17h.1m5-11h5m-5 11h5"/></svg>上游账号</a>
-              <a href="#egress-servers" data-view="egress-servers" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM8 10h8m-4 0v4m-2-2 2 2 2-2"/></svg>出口服务器</a>
-              <a href="#tenant-providers" data-view="tenant-providers" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M2 20v-2a6 6 0 0 1 12 0v2"/><rect x="14" y="10" width="8" height="4" rx="1"/><rect x="14" y="16" width="8" height="4" rx="1"/></svg>租户供应商</a>
-              <a href="#model-identification" data-view="model-identification" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6m-3-3v6"/></svg>模型鉴别</a>
+            <div class="nav-group owner-only hidden" aria-labelledby="nav-models">
+              <button type="button" id="nav-models" class="nav-group-title quiet" aria-controls="links-models" aria-expanded="true">模型与供应商</button>
+              <div class="nav-links" id="links-models">
+                <a href="#upstream-accounts" data-view="upstream-accounts" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6h.1M7 17h.1m5-11h5m-5 11h5"/></svg>上游账号</a>
+                <a href="#egress-servers" data-view="egress-servers" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM8 10h8m-4 0v4m-2-2 2 2 2-2"/></svg>出口服务器</a>
+                <a href="#tenant-providers" data-view="tenant-providers" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M2 20v-2a6 6 0 0 1 12 0v2"/><rect x="14" y="10" width="8" height="4" rx="1"/><rect x="14" y="16" width="8" height="4" rx="1"/></svg>租户供应商</a>
+                <a href="#model-identification" data-view="model-identification" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6m-3-3v6"/></svg>模型鉴别</a>
+              </div>
             </div>
-          </div>
-          <div class="nav-group owner-only hidden" aria-labelledby="nav-pricing">
-            <button type="button" id="nav-pricing" class="nav-group-title quiet" aria-controls="links-pricing" aria-expanded="true">定价与商城</button>
-            <div class="nav-links" id="links-pricing">
-              <a href="#billing-channels" data-view="billing-channels" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h5m5 0h6M4 12h10m5 0h1M4 18h2m5 0h9"/><circle cx="11.5" cy="6" r="2.5"/><circle cx="16.5" cy="12" r="2.5"/><circle cx="8.5" cy="18" r="2.5"/></svg>渠道管理</a>
-              <a href="#model-pricing" data-view="model-pricing" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 10h16M10 5v14M15 10v9"/></svg>模型定价</a>
-              <a href="#model-multipliers" data-view="model-multipliers" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>模型倍率</a>
-              <a href="#market" data-view="market" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9 5 4h14l2 5M3 9h18v11H3zM9 20v-6h6v6"/></svg>商城管理<span id="market-review-badge" class="nav-badge hidden"></span></a>
+            <div class="nav-group owner-only hidden" aria-labelledby="nav-pricing">
+              <button type="button" id="nav-pricing" class="nav-group-title quiet" aria-controls="links-pricing" aria-expanded="true">定价与商城</button>
+              <div class="nav-links" id="links-pricing">
+                <a href="#billing-channels" data-view="billing-channels" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h5m5 0h6M4 12h10m5 0h1M4 18h2m5 0h9"/><circle cx="11.5" cy="6" r="2.5"/><circle cx="16.5" cy="12" r="2.5"/><circle cx="8.5" cy="18" r="2.5"/></svg>渠道管理</a>
+                <a href="#model-pricing" data-view="model-pricing" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 10h16M10 5v14M15 10v9"/></svg>模型定价</a>
+                <a href="#model-multipliers" data-view="model-multipliers" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>模型倍率</a>
+                <a href="#market" data-view="market" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9 5 4h14l2 5M3 9h18v11H3zM9 20v-6h6v6"/></svg>商城管理<span id="market-review-badge" class="nav-badge hidden"></span></a>
+              </div>
             </div>
-          </div>
-          <div class="nav-group owner-only hidden" aria-labelledby="nav-operations">
-            <button type="button" id="nav-operations" class="nav-group-title quiet" aria-controls="links-operations" aria-expanded="true">系统运维</button>
-            <div class="nav-links" id="links-operations">
-              <a href="#monitoring" data-view="monitoring" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>请求监控</a>
-              <a href="#site-settings" data-view="site-settings" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4zm4 4h8m-8 3h5"/></svg>站点设置</a>
-              <a href="#information" data-view="information" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></svg>数据维护</a>
-              <a href="#versions" data-view="versions" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M6 8v8M18 8c0 5-12 1-12 8"/></svg>版本管理</a>
+            <div class="nav-group owner-only hidden" aria-labelledby="nav-operations">
+              <button type="button" id="nav-operations" class="nav-group-title quiet" aria-controls="links-operations" aria-expanded="true">系统运维</button>
+              <div class="nav-links" id="links-operations">
+                <a href="#monitoring" data-view="monitoring" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>请求监控</a>
+                <a href="#site-settings" data-view="site-settings" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4zm4 4h8m-8 3h5"/></svg>站点设置</a>
+                <a href="#information" data-view="information" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></svg>数据维护</a>
+                <a href="#versions" data-view="versions" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M6 8v8M18 8c0 5-12 1-12 8"/></svg>版本管理</a>
+              </div>
             </div>
+            <p id="nav-empty" class="muted hidden">没有匹配的菜单，请换个关键词。</p>
+          </nav>
+          <div class="profile">
+            <div><strong id="whoami">—</strong><small id="role">—</small></div>
+            <a href="#security" data-view="security">账号管理</a>
+            <a href="/manage" class="user-only switch-workspace"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h17l-4-4m5 14H4l4 4"/></svg>管理中心</a>
+            <a href="/" class="manage-only switch-workspace"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h17l-4-4m5 14H4l4 4"/></svg>返回用户中心</a>
+            <button id="logout" class="quiet" type="button">退出</button>
           </div>
-          <p id="nav-empty" class="muted hidden">没有匹配的菜单，请换个关键词。</p>
-        </nav>
-        <div class="profile">
-          <div><strong id="whoami">—</strong><small id="role">—</small></div>
-          <a href="#security" data-view="security">账号管理</a>
-          <a href="/manage" class="user-only switch-workspace">管理中心 ↗</a>
-          <a href="/" class="manage-only switch-workspace">← 返回用户中心</a>
-          <button id="logout" class="quiet" type="button">退出</button>
         </div>
       </aside>
 
@@ -377,7 +380,7 @@
             </a>
             <a href="/manage" class="user-only switch-workspace">管理中心</a>
             <a href="/" class="manage-only switch-workspace">返回用户中心</a>
-            <span id="connection" class="connection" data-state="loading">正在连接</span>
+            <span id="connection" class="connection" role="status" data-state="loading">正在连接</span>
             <div class="page-tools hidden" id="page-tools" role="group" aria-label="页面快捷操作">
               <button id="page-menu" type="button" aria-label="搜索菜单与常用功能" title="搜索菜单与常用功能"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></svg></button>
               <button id="page-top" type="button" aria-label="返回顶部" title="返回顶部"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14M6 14l6-6 6 6m-6-6v13"/></svg></button>
