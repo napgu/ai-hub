@@ -185,7 +185,7 @@ func apiKeyFrom(ctx context.Context) store.APIKey {
 
 func (s *Server) requireAPIKey(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !s.requireGatewayEnabled(w, r) {
+		if r = s.admitGatewayRequest(w, r); r == nil {
 			return
 		}
 		var key store.APIKey

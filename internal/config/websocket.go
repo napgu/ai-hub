@@ -52,6 +52,12 @@ func webSocketList(name string) []string {
 	return items
 }
 
+// ValidWebSocketKeyID permits only public record identifiers, never bearer tokens.
+func ValidWebSocketKeyID(key string) bool {
+	id, err := uuid.Parse(key)
+	return err == nil && id != uuid.Nil && id.String() == key
+}
+
 func (c Config) validateResponsesWebSockets() error {
 	if !c.ResponsesWebSockets {
 		return nil
@@ -62,8 +68,7 @@ func (c Config) validateResponsesWebSockets() error {
 		}
 	}
 	for _, key := range c.ResponsesWebSocketKeyIDs {
-		id, err := uuid.Parse(key)
-		if err != nil || id == uuid.Nil || id.String() != key {
+		if !ValidWebSocketKeyID(key) {
 			return errors.New("GATEWAY_RESPONSES_WEBSOCKET_KEY_IDS requires lowercase API key UUIDs")
 		}
 	}

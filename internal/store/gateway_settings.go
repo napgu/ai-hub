@@ -10,9 +10,10 @@ import (
 
 // GatewaySettings controls admission of new API requests across gateway instances.
 type GatewaySettings struct {
-	Enabled   bool      `json:"enabled"`
-	Revision  int64     `json:"revision"`
-	UpdatedAt time.Time `json:"updated_at"`
+	Enabled   bool                   `json:"enabled"`
+	Revision  int64                  `json:"revision"`
+	UpdatedAt time.Time              `json:"updated_at"`
+	Runtime   GatewayRuntimeSettings `json:"-"`
 }
 
 type SetGatewaySettingsParams struct {
@@ -30,6 +31,23 @@ func (s *Store) GatewaySettings(ctx context.Context) (GatewaySettings, error) {
 	err := s.db.QueryRowContext(ctx, `SELECT enabled, revision, updated_at
 		FROM gateway_settings WHERE singleton`).Scan(&settings.Enabled, &settings.Revision, &settings.UpdatedAt)
 	return settings, mapDBError("read gateway settings", err)
+}
+
+// GatewayAdmission reads only the switch and the policy used by this request
+// in a single snapshot. A missing row in either table prevents admission.
+func (s *Store) GatewayAdmission(ctx context.Context, includeSocket bool) (GatewaySettings, error) {
+	const columns = `SELECT enabled, limits_overrides, gemini_overrides`
+	const source = ` FROM gateway_settings JOIN gateway_runtime_settings USING (singleton) WHERE singleton`
+	var settings GatewaySettings
+	var err error
+	if includeSocket {
+		err = s.db.QueryRowContext(ctx, columns+`, websocket_overrides`+source).Scan(
+			&settings.Enabled, &settings.Runtime.Limits, &settings.Runtime.Gemini, &settings.Runtime.WebSocket)
+	} else {
+		err = s.db.QueryRowContext(ctx, columns+source).Scan(
+			&settings.Enabled, &settings.Runtime.Limits, &settings.Runtime.Gemini)
+	}
+	return settings, mapDBError("read gateway admission", err)
 }
 
 func (s *Store) SetGatewaySettings(ctx context.Context, params SetGatewaySettingsParams) (GatewaySettings, error) {

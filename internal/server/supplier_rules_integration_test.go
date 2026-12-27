@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/wsw/codex-gateway/internal/config"
 	"github.com/wsw/codex-gateway/internal/feature"
 	"github.com/wsw/codex-gateway/internal/store"
 )
@@ -233,6 +234,62 @@ func TestSupplierRulesHTTPPostgresIntegration(t *testing.T) {
 	}
 	f.send(t, "GET", memberPath+"/rules", nil, aliceCookie, 403)
 	f.send(t, "PUT", memberRule, save, aliceCookie, 403)
+}
+
+func TestSupplierRulesGeminiRuntimePostgresIntegration(t *testing.T) {
+	f := newInvitationHTTPFixture(t)
+	ctx := t.Context()
+	const keep, remove = "gemini-3-flash", config.AntigravityPublicModel
+	const base = "/admin/cpa/api/antigravity/"
+	const supplier, oauth = "a000000000000001", "b000000000000002"
+	f.s.config.SuppliersEnabled = true
+	f.s.config.AntigravityModelRoutes = map[string]string{keep: keep, remove: remove}
+	f.s.config.UsagePricing.Models = map[string]config.ModelPricing{keep: {}, remove: {}}
+	repo := f.s.store.WithUpstreamProvider(store.UpstreamProviderAntigravity)
+	if err := repo.CreateModelSupplier(ctx, store.ModelSupplier{
+		ID: supplier, BaseURL: "https://supplier.example.com/v1beta", Ciphertext: []byte("opaque"),
+		Models: []string{keep, remove},
+	}, "", store.EgressActor{UserID: f.owner.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.DB().ExecContext(ctx, `INSERT INTO upstream_accounts(id,provider,status,credential_kind)
+		VALUES ($1,'antigravity','available','oauth')`, oauth); err != nil {
+		t.Fatal(err)
+	}
+
+	save := func(revision int, models []string) {
+		t.Helper()
+		f.send(t, "PUT", "/admin/gateway-runtime/gemini", map[string]any{
+			"revision": revision, "overrides": map[string]any{"gemini_models": models},
+		}, f.cookie, 200)
+	}
+	checkCatalog := func(path string, want []string) {
+		t.Helper()
+		w := f.send(t, "GET", base+path+"/rules", nil, f.cookie, 200)
+		var data struct {
+			Models    []string
+			Suppliers []supplierRuleDTO
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &data); err != nil || !slices.Equal(data.Models, want) ||
+			len(data.Suppliers) != 1 || !slices.Equal(data.Suppliers[0].Models, want) {
+			t.Fatalf("unexpected %s catalog: %s", path, w.Body)
+		}
+	}
+	save(1, []string{keep})
+	for _, path := range []string{"suppliers", "oauth-accounts"} {
+		checkCatalog(path, []string{keep})
+		f.send(t, "POST", base+path+"/simulate", map[string]any{"model": remove}, f.cookie, 400)
+		w := f.send(t, "POST", base+path+"/simulate", map[string]any{"model": keep}, f.cookie, 200)
+		var sim struct{ Results []supplierPreview }
+		if err := json.Unmarshal(w.Body.Bytes(), &sim); err != nil || len(sim.Results) != 2 ||
+			!sim.Results[0].Eligible || !sim.Results[1].Eligible {
+			t.Fatalf("unexpected %s simulation: %s", path, w.Body)
+		}
+	}
+	// A new unsaved supplier must not introduce a disabled model into the preview.
+	f.send(t, "POST", base+"suppliers/simulate", map[string]any{"model": remove, "rule": feature.Rule{}}, f.cookie, 400)
+	save(2, nil)
+	checkCatalog("suppliers", []string{keep, remove})
 }
 
 func TestOAuthRuleHTTPPostgresIntegration(t *testing.T) {

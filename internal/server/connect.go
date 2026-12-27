@@ -22,7 +22,7 @@ func (s *Server) allowConnectApp(w http.ResponseWriter, r *http.Request, id, nam
 			"应用 ID 须以小写字母开头，仅含小写字母、数字和下划线，最多 64 位。第三方应用须在 thirdparty_ 后填写标识。名称须为 1 到 80 个可显示字符。")
 		return false
 	}
-	if _, official := s.config.ConnectApps[id]; !official && !strings.HasPrefix(id, config.ThirdPartyAppPrefix) {
+	if _, official := s.runtimeConfig(r.Context()).ConnectApps[id]; !official && !strings.HasPrefix(id, config.ThirdPartyAppPrefix) {
 		httpx.WriteError(w, r, http.StatusForbidden, "permission_error", "connect_app_not_allowed",
 			"该应用 ID 未加入官方白名单。请联系开发者使用以 thirdparty_ 开头的第三方应用 ID。")
 		return false
@@ -49,7 +49,7 @@ func (s *Server) connectInfo(w http.ResponseWriter, r *http.Request) {
 		internalError(s, w, r, "read app authorization", err)
 		return
 	}
-	officialName, official := s.config.ConnectApps[id]
+	officialName, official := s.runtimeConfig(r.Context()).ConnectApps[id]
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id": id, "name": name, "official": official, "official_name": officialName,
 		"user_id": userID, "key": previous,

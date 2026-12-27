@@ -43,7 +43,7 @@ func testImagesSupplier(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(s.supplierModels("codex"), model) || slices.Contains(s.supplierModels("anthropic"), model) {
+	if !slices.Contains(s.supplierModels(ctx, "codex"), model) || slices.Contains(s.supplierModels(ctx, "anthropic"), model) {
 		t.Fatal("image model is not scoped to the Codex catalog")
 	}
 	key, err := security.EncryptSupplierKey(s.config.APIKeyEncryptionKey, supplier, "sk-image")

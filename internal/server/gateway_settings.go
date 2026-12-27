@@ -12,6 +12,7 @@ import (
 )
 
 type gatewaySettingsRepository interface {
+	GatewayAdmission(context.Context, bool) (store.GatewaySettings, error)
 	GatewaySettings(context.Context) (store.GatewaySettings, error)
 	SetGatewaySettings(context.Context, store.SetGatewaySettingsParams) (store.GatewaySettings, error)
 }
@@ -19,18 +20,27 @@ type gatewaySettingsRepository interface {
 // Read the shared switch for every new request. Site content is cached and
 // cannot be used for admission. In-flight requests retain their normal
 // lifecycle, including CPA callbacks and settlement.
-func (s *Server) requireGatewayEnabled(w http.ResponseWriter, r *http.Request) bool {
-	settings, err := s.gatewaySettingsRepo.GatewaySettings(r.Context())
+func (s *Server) admitGatewayRequest(w http.ResponseWriter, r *http.Request) *http.Request {
+	socket := r.Method == http.MethodGet && r.URL.Path == "/v1/responses"
+	settings, err := s.gatewaySettingsRepo.GatewayAdmission(r.Context(), socket)
 	if err != nil {
 		s.logger.Error("read gateway settings", "request_id", httpx.RequestID(r.Context()), "error", fmt.Sprintf("%T", err))
 		httpx.WriteError(w, r, http.StatusServiceUnavailable, "server_error", "gateway_settings_unavailable", "网关服务状态暂不可用，请稍后重试")
-		return false
+		return nil
 	}
 	if !settings.Enabled {
 		httpx.WriteError(w, r, http.StatusServiceUnavailable, "server_error", "gateway_maintenance", "网关维护中，停止服务")
-		return false
+		return nil
 	}
-	return true
+	// A WebSocket turn re-enters admission with the handshake context.
+	// Always replace its snapshot, even when all overrides have been reset.
+	rt := settings.Runtime
+	cfg, err := s.gatewayRuntimeSnapshot(rt.Limits, rt.Gemini, rt.WebSocket)
+	if err != nil {
+		runtimeUnavailable(w, r)
+		return nil
+	}
+	return r.WithContext(context.WithValue(r.Context(), runtimeConfigKey{}, cfg))
 }
 
 func (s *Server) publicGatewayStatus(w http.ResponseWriter, r *http.Request) {

@@ -428,11 +428,11 @@ func normalizeSiteImage(slot, mediaType string, data []byte) (store.SiteImage, e
 func (s *Server) siteError(w http.ResponseWriter, r *http.Request, operation string, err error) {
 	switch {
 	case errors.Is(err, store.ErrSiteSettingsConflict):
-		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "site_settings_conflict", "站点设置已在其他页面修改，请刷新后重试")
+		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "site_settings_conflict", "界面设置已在其他页面修改，请刷新后重试")
 	case errors.Is(err, store.ErrSiteCommunityContact):
 		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "site_community_contact_required", "开启交流群时，请至少填写 QQ 群号或加群链接")
 	case errors.Is(err, store.ErrInvalid):
-		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid_site_settings", "站点设置无效：请检查字数、群号（5–12 位数字）和链接（仅限 https://）")
+		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid_site_settings", "界面设置无效：请检查字数、群号（5–12 位数字）和链接（仅限 https://）")
 	case errors.Is(err, store.ErrNotFound):
 		siteImageNotFound(w, r)
 	default:

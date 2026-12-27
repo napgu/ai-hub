@@ -968,6 +968,71 @@ nav a.active {
   margin-top: .6rem;
 }
 
+/* Owner-only gateway policy. Collapse based on panel width, including
+   intermediate tablet widths with the management sidebar still visible. */
+#gateway-runtime-status:empty, .runtime-changes:empty { display: none; }
+#gateway-runtime { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+.runtime-group { container-type: inline-size; }
+.runtime-heading, .runtime-label, .runtime-actions, .runtime-row-actions {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .35rem .9rem;
+}
+.runtime-heading h3 { margin: 0; }
+.runtime-heading small, .runtime-help, .runtime-empty, .runtime-field .muted, .runtime-meta {
+  margin: 0; color: var(--muted); font-size: .86rem;
+}
+.runtime-group > .runtime-help { margin-top: .35rem; }
+.runtime-availability, .runtime-review, .runtime-fields > .runtime-warning {
+  margin: .85rem 0 0; border-radius: var(--radius-sm); padding: .72rem .9rem;
+  color: var(--accent-text); background: var(--surface-soft); font-size: .9rem;
+}
+.runtime-availability[data-blocked="true"], .runtime-fields > .runtime-warning {
+  background: rgb(var(--warning-rgb) / 7%); color: var(--warning);
+}
+.runtime-fields {
+  display: grid; align-items: start; grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 1rem 1.2rem; min-width: 0; margin: 1rem 0 0; padding: 0; border: 0;
+}
+.runtime-field { display: grid; grid-column: span 2; gap: .4rem; min-width: 0; }
+.runtime-field.runtime-half { grid-column: span 3; }
+.runtime-wide { grid-column: 1 / -1; }
+.runtime-fields > .runtime-help { padding-top: .95rem; border-top: 1px solid var(--line); }
+.runtime-label { gap: .2rem .5rem; font-size: .94rem; }
+.runtime-meta { font-size: .82rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.runtime-meta summary { cursor: pointer; color: var(--accent-text); }
+.runtime-meta[open] p { max-height: 10rem; overflow: auto; margin-top: .35rem; }
+.runtime-group .text-button { font-size: .86rem; }
+.runtime-group input, .runtime-group select { min-width: 0; margin: 0; font-variant-numeric: tabular-nums; }
+.runtime-field > button, .runtime-field > select { justify-self: start; max-width: 29rem; }
+.runtime-row { display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: .65rem; }
+.runtime-row .text-button { color: var(--danger); }
+.runtime-key { grid-template-columns: minmax(0, 1fr) auto; }
+.runtime-row-actions { justify-content: start; margin-top: .3rem; }
+.runtime-models {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .35rem 1rem;
+  max-height: 18rem; overflow: auto; overscroll-behavior: contain;
+  padding: .65rem; border: 1px solid var(--line); border-radius: var(--radius-sm);
+}
+.runtime-models label { min-height: 2.2rem; font-weight: 500; cursor: pointer; color: var(--text); }
+.runtime-models input[type="checkbox"] { flex: 0 0 auto; width: 1.1rem; min-height: 1.1rem; height: 1.1rem; }
+.runtime-actions { margin-top: 1rem; justify-content: end; }
+.runtime-pending { margin-right: auto; color: var(--warning); font-size: .86rem; }
+.runtime-review { scroll-margin-block: 8rem 2rem; color: var(--text); }
+.runtime-review ul { margin: .5rem 0; padding-left: 1.25rem; }
+.runtime-review li { margin-top: .35rem; overflow-wrap: anywhere; }
+.runtime-review p, .runtime-warning p { margin: .5rem 0; }
+.runtime-review .runtime-warning, .runtime-warning p { color: var(--warning); }
+@container (max-width: 46rem) {
+  .runtime-field, .runtime-field.runtime-half { grid-column: 1 / -1; }
+  .runtime-field > select { max-width: none; }
+  .runtime-group .text-button, .runtime-models label { min-height: 44px; }
+  .runtime-heading { align-items: baseline; }
+  .runtime-row { grid-template-columns: minmax(0, 1fr) auto; gap: .4rem; }
+  .runtime-row:not(.runtime-key) { border-top: 1px solid var(--line); padding-top: .6rem; }
+  .runtime-row:not(.runtime-key) input { grid-column: 1; }
+  .runtime-row .text-button { grid-column: 2; grid-row: 1 / -1; min-width: 44px; }
+  .runtime-row:not(.runtime-key) .text-button { grid-row: 1 / 3; }
+}
+
 .model-routes {
   margin-top: 1rem;
   display: grid;

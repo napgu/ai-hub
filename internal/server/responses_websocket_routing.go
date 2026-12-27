@@ -3,24 +3,31 @@ package server
 import (
 	"context"
 	"net/http"
+	"slices"
 	"time"
 
+	"github.com/wsw/codex-gateway/internal/config"
 	"github.com/wsw/codex-gateway/internal/httpx"
 	gatewayproxy "github.com/wsw/codex-gateway/internal/proxy"
 	"github.com/wsw/codex-gateway/internal/store"
 )
 
-func (s *Server) socketModelAllowed(model string) bool {
-	return s.config.UsagePricing.IsCodexTextModel(model) && modelAllowed(model, s.config.ResponsesWebSocketModels)
+func socketKeyAllowed(cfg *config.Config, keyID string) bool {
+	return cfg.ResponsesWebSockets && (!cfg.SuppliersEnabled || cfg.ResponsesWebSocketSuppliers) &&
+		(len(cfg.ResponsesWebSocketKeyIDs) == 0 || slices.Contains(cfg.ResponsesWebSocketKeyIDs, keyID))
+}
+
+func socketModelAllowed(cfg *config.Config, model string) bool {
+	return cfg.UsagePricing.IsCodexTextModel(model) && modelAllowed(model, cfg.ResponsesWebSocketModels)
 }
 
 // The WS list and the caller's key can each narrow the priced catalog.
 // This is only a preflight. Each turn still checks the routed model, user
 // permissions, funding and executor eligibility before dispatch.
-func (s *Server) socketModelsForKey(keyModels []string) map[string]struct{} {
+func socketModelsForKey(cfg *config.Config, keyModels []string) map[string]struct{} {
 	allowed := make(map[string]struct{})
-	for model := range s.config.UsagePricing.Models {
-		if s.socketModelAllowed(model) && modelAllowed(model, keyModels) {
+	for model := range cfg.UsagePricing.Models {
+		if socketModelAllowed(cfg, model) && modelAllowed(model, keyModels) {
 			allowed[model] = struct{}{}
 		}
 	}

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -50,9 +51,32 @@ func TestWebSocketRestrictedHandshake(t *testing.T) {
 	}
 }
 
+func TestWebSocketInvalidPolicyDoesNotBlockHTTP(t *testing.T) {
+	h := newResponsesWebSocketTestHarness(t)
+	h.server.config.ResponsesWebSockets = true
+	settings := &fakeGatewaySettings{enabled: true}
+	settings.runtime.WebSocket = json.RawMessage(`{"ws_models":["retired-model"]}`)
+	h.server.gatewaySettingsRepo = settings
+	admit := h.server.requireAPIKey(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	for _, tc := range []struct {
+		method string
+		want   int
+	}{{"GET", 503}, {"POST", 204}} {
+		req := httptest.NewRequest(tc.method, "/v1/responses", nil)
+		req.Header.Set("Authorization", "Bearer "+h.apiKey)
+		w := httptest.NewRecorder()
+		admit.ServeHTTP(w, req)
+		if w.Code != tc.want {
+			t.Errorf("%s status=%d, want %d", tc.method, w.Code, tc.want)
+		}
+	}
+}
+
 func TestWebSocketModelScope(t *testing.T) {
-	s := &Server{}
-	s.config.UsagePricing = config.UsagePricing{
+	var cfg config.Config
+	cfg.UsagePricing = config.UsagePricing{
 		SchemaVersion: config.PricingSchemaV2,
 		Models: map[string]config.ModelPricing{
 			"gpt-first": {}, "gpt-new": {}, "claude-test": {}, config.AntigravityPublicModel: {},
@@ -70,19 +94,19 @@ func TestWebSocketModelScope(t *testing.T) {
 		{"no overlap", []string{"gpt-first"}, []string{"gpt-new"}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s.config.ResponsesWebSocketModels = tc.ws
+			cfg.ResponsesWebSocketModels = tc.ws
 			want := make(map[string]struct{})
 			for _, model := range tc.want {
 				want[model] = struct{}{}
 			}
-			if got := s.socketModelsForKey(tc.key); !maps.Equal(got, want) {
+			if got := socketModelsForKey(&cfg, tc.key); !maps.Equal(got, want) {
 				t.Fatalf("preflight models = %v, want %v", got, want)
 			}
 		})
 	}
-	s.config.ResponsesWebSocketModels = nil
+	cfg.ResponsesWebSocketModels = nil
 	for _, model := range []string{"gpt-unknown", config.DefaultImageModel, config.InternalGovernanceModel, "claude-test", config.AntigravityPublicModel} {
-		if s.socketModelAllowed(model) {
+		if socketModelAllowed(&cfg, model) {
 			t.Errorf("turn allowed ineligible model %q", model)
 		}
 	}

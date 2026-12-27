@@ -3,8 +3,8 @@
 Gateway 使用 CLIProxyAPI **v8.1.35**（commit `fb3ba1e15de80ffc2465c635ce82f8e4fe70fe0d`）
 的离线目录和账号模型发现结果。目录同步由 Gateway 启动时执行，`/v1/models` 仅返回同时满足价格、
 用户权限、API Key 白名单和上游账号能力的模型。Antigravity 默认使用 `gemini-3.8-flash-high`，
-请求使用账号实际提供的精确模型 ID。`ANTIGRAVITY_MODEL_ROUTES_JSON` 留空或为 `{}` 时启用全部已审模型，
-显式配置时仅启用列出的 ID。
+请求使用账号实际提供的精确模型 ID。Owner 可在[网关设置](operations.md#网关设置0083)选择全部已审核模型或指定子集。
+继承部署配置时，`ANTIGRAVITY_MODEL_ROUTES_JSON` 留空或为 `{}` 会启用全部已审模型，显式配置时仅启用列出的 ID。
 
 ## v8.1.35 目录变更
 

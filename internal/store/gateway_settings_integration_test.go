@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -31,7 +32,7 @@ func TestGatewaySettingsPostgresIntegration(t *testing.T) {
 			t.Fatalf("invalid write %+v: %v", invalid, err)
 		}
 	}
-	if got, err := s.GatewaySettings(ctx); err != nil || got != initial {
+	if got, err := s.GatewaySettings(ctx); err != nil || !reflect.DeepEqual(got, initial) {
 		t.Fatalf("after rejected changes = %+v, %v", got, err)
 	}
 
@@ -51,7 +52,7 @@ func TestGatewaySettingsPostgresIntegration(t *testing.T) {
 	if err := s.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := s.GatewaySettings(ctx); err != nil || got != disabled {
+	if got, err := s.GatewaySettings(ctx); err != nil || !reflect.DeepEqual(got, disabled) {
 		t.Fatalf("after reapplying migrations = %+v, %v", got, err)
 	}
 	events, err := s.ListAuditEvents(ctx, AuditFilter{EventType: "gateway.requests_enabled_changed"})

@@ -63,7 +63,9 @@ async function checkDrawer(page, manage) {
     const result = await page.evaluate(drawerSnapshot);
     measured[width] = result.views.length;
     assert.ok(result.views.length >= (manage ? minimum : 7), `${width}×${height} fully visible: ${result.views}`);
-    assert.equal(await page.locator("#nav-sections a[data-view]:visible").count(), manage ? 21 : 7);
+    assert.equal(await page.locator("#nav-sections a[data-view]:visible").count(), manage ? 22 : 7);
+    assert.deepEqual(await page.locator('#links-operations a:is([data-view="site-settings"],[data-view="gateway-settings"]):visible').allTextContents(),
+      manage ? ["界面设置", "网关设置"] : []);
     assert.deepEqual(result.switches, [manage ? "/" : "/manage"]);
     assert.deepEqual(result.small, []);
     assert.equal(result.overflow, false);

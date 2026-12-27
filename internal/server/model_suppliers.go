@@ -39,12 +39,12 @@ func supplierVersion(provider string) string {
 	return "v1"
 }
 
-func (s *Server) supplierModels(provider string) []string {
+func (s *Server) supplierModels(ctx context.Context, provider string) []string {
 	var models []string
 	for _, model := range s.config.UsagePricing.ManageableModelNames() {
 		switch provider {
 		case store.UpstreamProviderAntigravity:
-			if s.configuredGeminiModel(model) {
+			if s.configuredGeminiModel(ctx, model) {
 				models = append(models, model)
 			}
 		case store.UpstreamProviderAnthropic:
@@ -183,7 +183,7 @@ func discoverSupplierModels(ctx context.Context, client *http.Client, base *url.
 }
 
 func (s *Server) saveModelSupplier(w http.ResponseWriter, r *http.Request) {
-	if !s.requireGatewayEnabled(w, r) {
+	if r = s.admitGatewayRequest(w, r); r == nil {
 		return
 	}
 	provider, id := r.PathValue("provider"), r.PathValue("id")
@@ -271,7 +271,7 @@ func (s *Server) saveModelSupplier(w http.ResponseWriter, r *http.Request) {
 		client = supplierHTTP(transport)
 	}
 	defer client.CloseIdleConnections()
-	allowed := s.supplierModels(provider)
+	allowed := s.supplierModels(r.Context(), provider)
 	models, manual, err := discoverSupplierModels(ctx, client, base, listingProvider, input.APIKey, allowed)
 	if err != nil {
 		httpx.WriteError(w, r, 502, "upstream_error", "supplier_verification_failed", "无法验证供应商模型列表，请检查 API Key、地址和出口")
@@ -318,7 +318,7 @@ func (s *Server) saveModelSupplier(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) refreshModelSupplierModels(w http.ResponseWriter, r *http.Request) {
-	if !s.requireGatewayEnabled(w, r) {
+	if r = s.admitGatewayRequest(w, r); r == nil {
 		return
 	}
 	provider, id := r.PathValue("provider"), r.PathValue("id")
@@ -366,7 +366,7 @@ func (s *Server) refreshModelSupplierModels(w http.ResponseWriter, r *http.Reque
 		cpaError(w, r)
 		return
 	}
-	models, manual, err := discoverSupplierModels(ctx, client, base, listingProvider, key, s.supplierModels(provider))
+	models, manual, err := discoverSupplierModels(ctx, client, base, listingProvider, key, s.supplierModels(r.Context(), provider))
 	if err != nil || manual || len(models) == 0 {
 		httpx.WriteError(w, r, http.StatusBadGateway, "upstream_error", "supplier_model_refresh_failed", "无法获取非空的可用模型列表，原模型范围已保留")
 		return

@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -61,7 +62,7 @@ func (s *Server) proxyGemini(w http.ResponseWriter, r *http.Request) {
 		model = "gemini-3.1-flash-lite"
 	}
 	flashAlias := model == "gemini-3.8-flash"
-	if !flashAlias && !s.configuredGeminiModel(model) {
+	if !flashAlias && !s.configuredGeminiModel(r.Context(), model) {
 		httpx.WriteError(w, r, 404, "invalid_request_error", "model_not_found", "未配置此 Gemini 模型")
 		return
 	}
@@ -114,7 +115,7 @@ func (s *Server) proxyGemini(w http.ResponseWriter, r *http.Request) {
 			writeCPANativeRequestError(w, r, err)
 			return
 		}
-		if !s.configuredGeminiModel(model) {
+		if !s.configuredGeminiModel(r.Context(), model) {
 			httpx.WriteError(w, r, 404, "invalid_request_error", "model_not_found", "未配置此 Gemini 模型")
 			return
 		}
@@ -128,8 +129,8 @@ func (s *Server) proxyGemini(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) configuredGeminiModel(model string) bool {
-	_, configured := s.config.AntigravityModelRoutes[model]
+func (s *Server) configuredGeminiModel(ctx context.Context, model string) bool {
+	_, configured := s.runtimeConfig(ctx).AntigravityModelRoutes[model]
 	_, priced := s.config.UsagePricing.Models[model]
 	return config.IsAntigravityModel(model) && configured && priced
 }

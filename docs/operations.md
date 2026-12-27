@@ -452,7 +452,7 @@ version 或完整 40 位 Git SHA，`GATEWAY_REVISION` 设为完整 SHA，
 ```
 
 首次部署保持 `ANTIGRAVITY_MODEL_ROUTES_JSON={}`，启用[全部已审 Antigravity 模型](compatibility-upgrades.md#antigravity-模型限制)。
-服务启动后按第 5 节在“上游账号”页面添加账号。
+服务启动后按第 5 节在“上游账号”页面添加账号。已有实例还需核对[网关设置](#网关设置0083)中的模型范围。
 
 `scripts/compose.sh` 会先清除宿主环境中与两个 env 文件同名的变量，再依次读取
 `.env` 和 `deploy/images.lock.env`，并固定 Compose project 名。这样既不会遗漏
@@ -1438,6 +1438,29 @@ Gateway 命令（包括 `gateway migrate`）运行前执行新版 `bootstrap-sec
 并在 CI 中构建镜像（构建本身运行残余补丁测试、插件单测与竞态检测以及针对所产出二进制的
 端到端测试），部署按下文“CPA 插件镜像的升级与回退”执行。单实例替换；失败时停止新实例，
 再回到旧镜像，不能并行回滚。
+
+### 网关设置（0083）
+
+按第 8 节备份数据库后升级 Gateway。启动时自动应用 `0083_gateway_runtime_settings.sql`。
+四组配置初始都继承部署值，原有 API 请求总开关和界面内容保持不变，无需手工导入 `.env`。
+升级后请在「管理中心 → 系统运维」核对两个独立入口。旧书签 `#site-settings` 打开「界面设置」。
+「网关设置」位于 `#gateway-settings`，网关维护期间也能打开和恢复服务。
+
+| 运行设置 | 继承的部署变量 |
+| --- | --- |
+| 请求并发 | `LIMIT_KEY_CONCURRENT`、`LIMIT_USER_CONCURRENT`、`LIMIT_GLOBAL_CONCURRENT` |
+| [Connect 官方应用](connect.md#授权管理与部署) | `GATEWAY_CONNECT_APPS` |
+| Gemini 可用模型 | `ANTIGRAVITY_MODEL_ROUTES_JSON` |
+| [Responses WebSocket](responses-websocket.md#按-key-开放) | `GATEWAY_RESPONSES_WEBSOCKETS` 及 `GATEWAY_RESPONSES_WEBSOCKET_*` 六项 |
+
+每个字段先采用 PostgreSQL 中的网页覆盖值，未覆盖时采用启动环境值，未提供环境值时采用默认值。
+修改网页不会写入 `.env`。修改 `.env` 后仍须按部署流程重新创建 Gateway 容器，已有网页覆盖会继续生效。
+域名、登录、工作台地址、出口、供应商总开关、资源限制及密钥仍由部署端管理。
+
+- **日常撤销。** 核对该字段的部署默认值，点击「恢复继承」，再保存所在组。模型和 Key 的「全部」会显式开放全部符合条件的对象。选择「仅指定」时至少填写一项。Connect 清空名单会移除全部官方标识。
+- **发布与冲突。** Owner 通过 `GET /admin/gateway-runtime` 查看配置，`PUT /admin/gateway-runtime/{group}` 按组保存。组名依次为 `limits`、`connect`、`gemini` 和 `websocket`。每组版本独立。遇到 409 时，可放弃草稿，或选择「保留我的改动」并核对后重新提交。每次成功变更写入 `gateway.runtime_settings_changed` 审计事件。
+- **异常恢复。** 若新版本调整了模型目录或部署配置，检查各组提示。遇到 `gateway_runtime_unavailable` 时，先检查数据库连接。若 WebSocket 模型退役，重新选择模型或对该字段「恢复继承」，可保留有效的 Key 名单和连接上限。「恢复整组继承」会清除整组网页覆盖，保存前请核对开放范围。遇到 `gateway_settings_unavailable` 时，检查数据库连接和迁移状态。读取失败时网关会拒绝相关请求。
+- **回退程序。** 本迁移只向前执行。回退到尚未包含 `0083` 的二进制前，停止新实例，恢复对应版本的升级前数据库备份，再启动旧实例。旧二进制在发现未知迁移时会拒绝启动。
 
 ### CPA 插件镜像的升级与回退
 

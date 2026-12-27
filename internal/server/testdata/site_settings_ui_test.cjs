@@ -343,7 +343,8 @@ function gatewayPage(options) {
   banner.className = "hidden";
   const message = new Element("p");
   message.className = "form-message";
-  page.node("gateway-settings").append(message);
+  page.node("gateway-switch").append(message);
+  page.context.location.hash = "#gateway-settings";
   page.context.window.setTimeout = (callback) => { page.nextPoll = callback; return 1; };
   page.context.window.clearTimeout = () => { page.nextPoll = null; };
   return Object.assign(page, {banner, message, toggle: page.node("gateway-settings-toggle", "button")});
@@ -441,9 +442,271 @@ test("an invalid or late Owner response cannot enable a switch after logout", as
   assert.equal(page.toggle.disabled, true);
   assert.match(page.message.textContent, /格式异常/);
   const late = page.run("loadGatewaySettings()");
-  page.run("identityGeneration++; state = null; resetSiteSettings();");
+  page.run("identityGeneration++; state = null; resetGatewaySettings();");
   finish({enabled: false, revision: 2});
   await late;
   assert.equal(page.toggle.disabled, true);
   assert.equal(page.run("gatewaySettings"), null);
+});
+
+const runtimeFixture = () => {
+  const defaults = {
+    key_concurrent: 16, user_concurrent: 16, global_concurrent: 32,
+    connect_apps: {example: "测试应用"}, gemini_models: ["gemini-4-argon"],
+    ws_enabled: false, ws_suppliers: false, ws_models: [], ws_key_ids: [],
+    ws_max_connections: 64, ws_max_per_key: 4, ws_idle_timeout: "5m0s",
+  };
+  return {
+    defaults, overrides: Object.fromEntries(Object.keys(defaults).map((name) => [name, null])),
+    revisions: {limits: 2, connect: 1, gemini: 1, websocket: 3},
+    gemini_models: ["gemini-4-argon", "gemini-3.8-flash-high"], codex_models: ["gpt-5.6", "gpt-6"],
+    suppliers_enabled: true, errors: {}, invalid_defaults: [], hidden_overrides: {},
+  };
+};
+
+function runtimePage(data = runtimeFixture(), handler) {
+  const page = gatewayPage({role: "owner", handler});
+  page.context.data = data;
+  page.run("gatewaySettings = {enabled: true, revision: 1}; applyGatewayRuntime(data)");
+  const view = (group) => page.run('runtimeForms.get("' + group + '")');
+  const input = (group, name, value, index = 0) => {
+    const control = view(group).form.querySelectorAll("input,select").filter((el) => el.attributes.name === name)[index];
+    assert.ok(control, name);
+    control.value = value;
+    (control.listeners.input || control.listeners.change)();
+    return control;
+  };
+  const button = (group, id) => view(group).form.querySelectorAll("button").find((el) => el.attributes.id === id).listeners.click();
+  const preview = (group) => view(group).form.listeners.submit({preventDefault() {}});
+  return Object.assign(page, {view, input, button, preview});
+}
+
+test("gateway policy is management-only, loads independently, and cannot return after logout", async () => {
+  const member = gatewayPage();
+  assert.equal(member.run('sectionAllowed("gateway-settings") || sectionAllowed("site-settings")'), false);
+  await member.run("loadGatewayRuntime()");
+  assert.equal(member.calls.length, 0);
+  let finish;
+  const page = gatewayPage({role: "owner", handler: () => new Promise((resolve) => { finish = resolve; })});
+  page.context.location.pathname = "/";
+  await page.run("loadGatewayRuntime()");
+  assert.equal(page.calls.length, 0);
+  page.context.location.pathname = "/manage";
+  assert.equal(page.run('sectionAllowed("gateway-settings") && sectionAllowed("site-settings")'), true);
+  assert.equal(page.run('sectionTitles["site-settings"]'), "界面设置");
+  const pending = page.run("loadGatewayRuntime()");
+  page.run("identityGeneration++; state = null; resetGatewaySettings()");
+  finish(runtimeFixture());
+  await pending;
+  assert.equal(page.run("runtimeForms.size"), 0);
+  assert.equal(page.node("gateway-runtime").childElementCount, 0);
+});
+
+test("preview only submits one verified group and explicit reset restores null without changing other drafts", async () => {
+  const data = runtimeFixture();
+  data.overrides.user_concurrent = 21;
+  const page = runtimePage(data, (url, options) => {
+    assert.equal(url, "/admin/gateway-runtime/limits");
+    const payload = JSON.parse(options.body);
+    assert.deepEqual(payload, {revision: 2, overrides: {key_concurrent: 31, user_concurrent: null, global_concurrent: null}});
+    return {...data, revisions: {...data.revisions, limits: 3}, overrides: {...data.overrides, ...payload.overrides}};
+  });
+  let verified = 0;
+  page.context.verify = () => { verified++; };
+  page.run("state.recently_verified = false; reauthenticate = verify;");
+  page.input("connect", "app_name", "未提交的应用");
+  page.form.elements.community_title.value = "未提交的文字";
+  const limits = page.view("limits");
+  for (const number of ["0", "3.5", "2147483648"]) {
+    page.input("limits", "key_concurrent", number);
+    page.preview("limits");
+    assert.match(limits.form.querySelector(".form-message").textContent, /整数/);
+  }
+  page.input("limits", "key_concurrent", "31");
+  limits.form.querySelector('[data-inherit="user_concurrent"]').listeners.click();
+  page.preview("limits");
+  assert.match(limits.review.textContent, /21 · 网页覆盖 → 16 · 继承部署默认值/);
+  assert.match(limits.review.textContent, /提高并发上限/);
+  assert.equal(page.calls.length, 0);
+  await page.button("limits", "runtime-limits-confirm");
+  assert.equal(verified, 1);
+  assert.equal(page.calls.length, 1);
+  assert.equal(limits.data.revisions.limits, 3);
+  assert.equal(limits.save.disabled, true);
+  assert.equal(page.run("hasUnsavedGatewayRuntime()"), true);
+  assert.equal(page.view("connect").draft.connect_apps[0][1], "未提交的应用");
+  assert.equal(page.form.elements.community_title.value, "未提交的文字");
+  assert.equal(page.run("gatewaySettings.enabled"), true);
+  page.run("resetSiteSettings()");
+  assert.equal(page.run("hasUnsavedGatewayRuntime()"), true);
+  page.run("resetGatewaySettings()");
+  assert.equal(page.run("hasUnsavedGatewayRuntime()"), false);
+});
+
+test("runtime conflict offers a field-level rebase, preserves edits on refresh, and never retries writes", async () => {
+  const data = runtimeFixture();
+  let server = data;
+  const page = runtimePage(data, (_, options) => {
+    if (!options.method) return server;
+    server = {...data, revisions: {...data.revisions, limits: 3}, overrides: {...data.overrides, user_concurrent: 12}};
+    throw Object.assign(new Error("conflict"), {status: 409, code: "gateway_runtime_conflict"});
+  });
+  page.input("limits", "global_concurrent", "51");
+  await page.run("loadGatewayRuntime()");
+  const view = page.view("limits");
+  assert.equal(view.draft.global_concurrent, "51");
+  page.preview("limits");
+  await page.button("limits", "runtime-limits-confirm");
+  assert.equal(view.fields.disabled, true);
+  assert.match(view.review.textContent, /服务器设置已更新.*12 · 网页覆盖/);
+  page.button("limits", "runtime-limits-keep");
+  assert.equal(view.fields.disabled, false);
+  page.preview("limits");
+  assert.equal(view.preview.revision, 3);
+  assert.equal(view.preview.overrides.global_concurrent, 51);
+  assert.equal(view.preview.overrides.user_concurrent, 12);
+  server = {...data, revisions: {...data.revisions, limits: 4}};
+  await page.run("loadGatewayRuntime()");
+  page.button("limits", "runtime-limits-discard");
+  assert.equal(view.draft.global_concurrent, null);
+  assert.equal(page.run("hasUnsavedGatewayRuntime()"), false);
+  assert.equal(page.calls.filter(({options}) => options.method === "PUT").length, 1);
+});
+
+test("Connect rows validate official IDs, distinguish clearing from inheritance and preserve drafts after failure", async () => {
+  const page = runtimePage(runtimeFixture(), () => { throw new Error("网络中断"); });
+  const view = page.view("connect");
+  page.button("connect", "runtime-add-app");
+  page.input("connect", "app_name", "另一个应用", 1);
+  page.input("connect", "app_id", "thirdparty_reserved", 1);
+  page.preview("connect");
+  assert.match(view.form.querySelector(".form-message").textContent, /thirdparty_/);
+  page.input("connect", "app_id", "example", 1);
+  page.preview("connect");
+  assert.match(view.form.querySelector(".form-message").textContent, /重复/);
+  page.input("connect", "app_id", "another", 1);
+  page.preview("connect");
+  assert.equal(view.preview.overrides.connect_apps.another, "另一个应用");
+  await page.button("connect", "runtime-connect-confirm");
+  assert.match(view.form.querySelector(".form-message").textContent, /草稿已保留.*网络中断/);
+  assert.equal(view.draft.connect_apps.length, 2);
+  view.form.querySelectorAll("button").find((el) => el.textContent === "清空名单").listeners.click();
+  page.preview("connect");
+  assert.equal(JSON.stringify(view.preview.overrides.connect_apps), "{}");
+  view.form.querySelector('[data-inherit="connect_apps"]').listeners.click();
+  assert.equal(view.draft.connect_apps, null);
+  assert.equal(view.save.disabled, true);
+});
+
+test("Gemini and WebSocket scopes require intentional unrestricted access and never accept bearer tokens", () => {
+  const data = runtimeFixture();
+  data.overrides.ws_enabled = true;
+  const page = runtimePage(data);
+  const gemini = page.view("gemini"), ws = page.view("websocket");
+  assert.match(ws.availability.textContent, /须开启混合供应商/);
+  page.input("gemini", "gemini_models", "selected");
+  const checkbox = gemini.form.querySelector("input");
+  checkbox.checked = false;
+  checkbox.listeners.change();
+  page.preview("gemini");
+  assert.equal(gemini.preview, null);
+  assert.match(gemini.form.textContent, /不能为空/);
+  page.input("gemini", "gemini_models", "all");
+  page.preview("gemini");
+  assert.equal(gemini.preview.overrides.gemini_models.length, 0);
+  assert.match(gemini.review.textContent, /扩大 Gemini/);
+  page.input("websocket", "ws_models", "selected");
+  page.preview("websocket");
+  assert.match(ws.form.textContent, /不能为空/);
+  page.input("websocket", "ws_models", "all");
+  page.input("websocket", "ws_key_ids", "selected");
+  const invalid = page.input("websocket", "ws_key_id", "Bearer invalid-secret");
+  assert.equal(invalid.value, "");
+  assert.doesNotMatch(ws.form.textContent, /invalid-secret/);
+  page.preview("websocket");
+  assert.equal(ws.preview, null);
+  page.input("websocket", "ws_key_id", "11111111-2222-4333-8444-555555555555");
+  page.input("websocket", "ws_suppliers", "true");
+  page.input("websocket", "ws_idle_timeout", "0.125");
+  page.preview("websocket");
+  assert.equal(ws.preview.overrides.ws_key_ids.length, 1);
+  assert.equal(ws.preview.overrides.ws_models.length, 0);
+  assert.equal(ws.preview.overrides.ws_suppliers, true);
+  assert.equal(ws.preview.overrides.ws_idle_timeout, "0.125s");
+  assert.equal(page.run('runtimeSeconds("1h2m3.000000001s")'), "3723.000000001");
+  assert.equal(page.run('runtimeSeconds("3.24µs")'), "0.00000324");
+  assert.equal(page.run('runtimeSeconds("5m0s")'), "300");
+  assert.equal(page.run('runtimeSeconds("2562047h47m16.854775807s")'), "9223372036.854775807");
+});
+
+test("hidden invalid configuration is repairable and malformed responses never overwrite active drafts", async () => {
+  const data = runtimeFixture();
+  data.invalid_defaults = ["ws_key_ids"];
+  data.errors.websocket = "部分部署名单无效，已隐藏。";
+  data.errors.gemini = "请重新设置或恢复继承。";
+  data.hidden_overrides.gemini_models = true;
+  const page = runtimePage(data, () => ({...data, overrides: {...data.overrides, ws_key_ids: ["secret-value"]}}));
+  assert.match(page.view("websocket").form.querySelector('[data-field="ws_key_ids"]').textContent, /无效，已隐藏/);
+  const gemini = page.view("gemini");
+  gemini.form.querySelectorAll("button").find((el) => el.textContent === "恢复整组继承").listeners.click();
+  assert.equal(gemini.preview.overrides.gemini_models, null);
+  page.input("limits", "key_concurrent", "19");
+  await page.run("loadGatewayRuntime()");
+  assert.equal(page.view("limits").draft.key_concurrent, "19");
+  assert.match(page.node("gateway-runtime-status").textContent, /格式异常/);
+  assert.doesNotMatch(page.node("gateway-runtime").textContent, /secret-value/);
+});
+
+test("repairing a retired socket model retains Key restrictions and hidden lists require explicit consent", () => {
+  const data = runtimeFixture();
+  const id = "11111111-2222-4333-8444-555555555555";
+  data.defaults.ws_enabled = true;
+  data.overrides.ws_key_ids = [id];
+  data.errors.websocket = "模型已失效";
+  data.hidden_overrides.ws_models = true;
+  const page = runtimePage(data);
+  const ws = page.view("websocket");
+  page.input("websocket", "ws_max_per_key", "2");
+  page.preview("websocket");
+  assert.equal(ws.preview, null);
+  assert.match(ws.form.textContent, /原设置已隐藏/);
+  page.input("websocket", "ws_models", "selected");
+  const model = ws.form.querySelector('[data-field="ws_models"]').querySelector("input");
+  model.checked = true;
+  model.listeners.change();
+  page.preview("websocket");
+  assert.equal(ws.preview.overrides.ws_key_ids[0], id);
+  assert.equal(ws.preview.overrides.ws_models.length, 1);
+  assert.match(ws.review.textContent, /原设置待修复/);
+  ws.form.querySelector('[data-inherit="ws_models"]').listeners.click();
+  page.preview("websocket");
+  assert.equal(ws.preview.overrides.ws_models, null);
+  assert.equal(ws.preview.overrides.ws_key_ids[0], id);
+  ws.form.querySelectorAll("button").find((el) => el.textContent === "恢复整组继承").listeners.click();
+  assert.equal(ws.preview.overrides.ws_key_ids, null);
+  assert.match(ws.review.textContent, /API Key 范围.*全部符合条件/);
+  assert.match(ws.review.textContent, /扩大接入范围/);
+});
+
+test("a mismatched save response never clears edits and verification cannot submit after a session change", async () => {
+  const data = runtimeFixture();
+  const page = runtimePage(data, () => ({...data, revisions: {...data.revisions, limits: 3}}));
+  page.input("limits", "global_concurrent", "40");
+  page.preview("limits");
+  await page.button("limits", "runtime-limits-confirm");
+  const view = page.view("limits");
+  assert.equal(view.draft.global_concurrent, "40");
+  assert.equal(view.data.revisions.limits, 2);
+  assert.match(view.form.querySelector(".form-message").textContent, /草稿已保留/);
+  let finish;
+  page.context.verify = () => new Promise((resolve) => { finish = resolve; });
+  page.run("state.recently_verified = false; reauthenticate = verify;");
+  page.preview("limits");
+  const pending = page.button("limits", "runtime-limits-confirm");
+  assert.equal(view.fields.disabled, true);
+  page.run("identityGeneration++; state = null; resetGatewaySettings()");
+  finish();
+  await pending;
+  assert.equal(page.calls.length, 1);
+  assert.equal(page.node("gateway-runtime").childElementCount, 0);
 });

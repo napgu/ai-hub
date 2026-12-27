@@ -240,7 +240,8 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 	if body != nil {
 		defer func() { _ = body.Close() }()
 	}
-	upstreams := gatewayproxy.NewRouter(s.upstream, s.antigravity, s.config.AntigravityModelRoutes)
+	routes := s.runtimeConfig(r.Context()).AntigravityModelRoutes
+	upstreams := gatewayproxy.NewRouter(s.upstream, s.antigravity, routes)
 	key := apiKeyFrom(r.Context())
 	requestedAt := time.Now().UTC()
 	var allowedModels map[string]struct{}
@@ -249,7 +250,7 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 	var cacheWriteMode, billingMode string
 	pricingRuleVersion := s.config.UsagePricing.SchemaVersion
 	if policyMethod == http.MethodPost {
-		if strings.HasPrefix(model, "gemini-") && !s.configuredGeminiModel(model) {
+		if strings.HasPrefix(model, "gemini-") && !s.configuredGeminiModel(r.Context(), model) {
 			httpx.WriteError(w, r, http.StatusNotFound, "invalid_request_error", "model_not_found", "未配置此 Gemini 模型")
 			return
 		}
@@ -399,7 +400,7 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 		Quota: store.ReserveQuotaParams{
 			RequestID: requestID, UserID: key.UserID, APIKeyID: key.ID,
 			Day: requestedAt, Now: requestedAt, ReservedTokens: 0, LeaseTTL: 5 * time.Minute,
-			Limits: s.quotaLimits(key),
+			Limits: s.quotaLimits(r.Context(), key),
 		},
 		Usage: store.BeginUsageRequestParams{
 			RequestID: requestID, UserID: key.UserID,
@@ -586,12 +587,12 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 		}
 		// Account-scoped catalogs need registered account metadata before the
 		// bridge's eligibility callback. An unavailable bridge only hides Gemini.
-		if s.antigravity != nil && len(s.config.AntigravityModelRoutes) > 0 {
+		if s.antigravity != nil && len(routes) > 0 {
 			catalogCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 			err := s.trySyncAntigravityAccounts(catalogCtx)
 			cancel()
 			if err != nil {
-				upstreams = gatewayproxy.NewRouter(s.upstream, nil, s.config.AntigravityModelRoutes)
+				upstreams = gatewayproxy.NewRouter(s.upstream, nil, routes)
 			}
 		}
 		s.filterOAuthCatalog(r.Context(), key.UserID, allowedModels, supplierModels)
@@ -821,7 +822,7 @@ func (s *Server) createQuotaThresholdAlerts(ctx context.Context, key store.APIKe
 	if err != nil {
 		return
 	}
-	limits := s.quotaLimits(key)
+	limits := s.quotaLimits(ctx, key)
 	for _, counter := range counters {
 		requestLimit := limits.KeyDailyRequests
 		if counter.ScopeType == "user" {
@@ -879,12 +880,13 @@ func (s *Server) resolveAPIProject(r *http.Request, key store.APIKey) (*store.Pr
 	return &project, nil
 }
 
-func (s *Server) quotaLimits(key store.APIKey) store.QuotaLimits {
+func (s *Server) quotaLimits(ctx context.Context, key store.APIKey) store.QuotaLimits {
+	defaults := s.runtimeConfig(ctx).Limits
 	limits := store.QuotaLimits{
-		KeyRequestsPerMinute: int64(s.config.Limits.KeyRPM), UserRequestsPerMinute: int64(s.config.Limits.UserRPM),
-		KeyConcurrent: int64(s.config.Limits.KeyConcurrent), UserConcurrent: int64(s.config.Limits.UserConcurrent),
-		GlobalConcurrent: int64(s.config.Limits.GlobalConcurrent),
-		KeyDailyRequests: s.config.Limits.KeyRequestsPerDay, UserDailyRequests: s.config.Limits.UserRequestsPerDay,
+		KeyRequestsPerMinute: int64(defaults.KeyRPM), UserRequestsPerMinute: int64(defaults.UserRPM),
+		KeyConcurrent: int64(defaults.KeyConcurrent), UserConcurrent: int64(defaults.UserConcurrent),
+		GlobalConcurrent: int64(defaults.GlobalConcurrent),
+		KeyDailyRequests: defaults.KeyRequestsPerDay, UserDailyRequests: defaults.UserRequestsPerDay,
 	}
 	if key.RPMLimit != nil {
 		limits.KeyRequestsPerMinute = int64(*key.RPMLimit)

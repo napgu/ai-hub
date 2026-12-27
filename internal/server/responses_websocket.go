@@ -8,7 +8,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -47,14 +46,12 @@ func (s *Server) claimWebSocket(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) responsesWebSocket(w http.ResponseWriter, r *http.Request) {
 	key := apiKeyFrom(r.Context())
-	cfg := &s.config
-	if !cfg.ResponsesWebSockets || (cfg.SuppliersEnabled && !cfg.ResponsesWebSocketSuppliers) ||
-		(len(cfg.ResponsesWebSocketKeyIDs) > 0 && !slices.Contains(cfg.ResponsesWebSocketKeyIDs, key.ID)) ||
-		r.Method != http.MethodGet || !websocket.IsWebSocketUpgrade(r) {
+	cfg := s.runtimeConfig(r.Context())
+	if !socketKeyAllowed(cfg, key.ID) || r.Method != http.MethodGet || !websocket.IsWebSocketUpgrade(r) {
 		s.responsesWebSocketUnsupported(w, r)
 		return
 	}
-	allowed := s.socketModelsForKey(key.ModelAllowlist)
+	allowed := socketModelsForKey(cfg, key.ModelAllowlist)
 	if len(allowed) == 0 {
 		s.responsesWebSocketUnsupported(w, r)
 		return
@@ -65,7 +62,7 @@ func (s *Server) responsesWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	unregister, ok := s.registerWebSocket(key.ID, cancel)
+	unregister, ok := s.registerWebSocket(ctx, key.ID, cancel)
 	if !ok {
 		httpx.WriteError(w, r, 429, "rate_limit_error", "ws_connection_limit", "WebSocket 连接已达上限或正在停止服务")
 		return
@@ -206,7 +203,10 @@ func closeSocket(c *websocket.Conn, code int) {
 }
 
 func (s *Server) serveSocket(ctx context.Context, r *http.Request, session *wsSession) {
-	idle := time.NewTimer(s.config.ResponsesWebSocketIdleTimeout)
+	// Capacity and idle timeout belong to the handshake. Each turn refreshes
+	// access policy without changing the lifetime of an admitted connection.
+	idleTimeout := s.runtimeConfig(ctx).ResponsesWebSocketIdleTimeout
+	idle := time.NewTimer(idleTimeout)
 	defer idle.Stop()
 	for {
 		select {
@@ -237,7 +237,7 @@ func (s *Server) serveSocket(ctx context.Context, r *http.Request, session *wsSe
 			if !s.runSocketTurn(ctx, r, session, raw) {
 				return
 			}
-			idle.Reset(s.config.ResponsesWebSocketIdleTimeout)
+			idle.Reset(idleTimeout)
 		}
 	}
 }
@@ -273,6 +273,10 @@ func (s *Server) runSocketTurn(ctx context.Context, r *http.Request, session *ws
 		initial, current := apiKeyFrom(ctx), apiKeyFrom(verified.Context())
 		if initial.ID != current.ID || initial.UserID != current.UserID {
 			httpx.WriteError(w, verified, 403, "permission_error", "ws_identity_changed", "连接身份已变更")
+			return
+		}
+		if !socketKeyAllowed(s.runtimeConfig(verified.Context()), current.ID) {
+			s.responsesWebSocketUnsupported(w, verified)
 			return
 		}
 		s.processCodex(w, verified, preparedAPIRequest{upstreamPath: "/v1/responses", endpoint: "responses", socket: exchange})
@@ -324,7 +328,7 @@ type wsExchange struct {
 }
 
 func (s *Server) allowSocketModel(w http.ResponseWriter, r *http.Request, p preparedAPIRequest) bool {
-	if !s.socketModelAllowed(p.model) || (s.config.SuppliersEnabled && !s.config.ResponsesWebSocketSuppliers) {
+	if !socketModelAllowed(s.runtimeConfig(r.Context()), p.model) {
 		httpx.WriteError(w, r, 400, "invalid_request_error", "ws_model_unsupported", "此模型不支持原生 WebSocket，请使用 HTTPS/SSE")
 		return false
 	}
