@@ -186,7 +186,7 @@ type modelIdentificationRunInput struct {
 }
 
 func (s *Server) createModelIdentificationRun(w http.ResponseWriter, r *http.Request) {
-	if !s.requireGatewayEnabled(w, r) {
+	if r = s.admitGatewayRequest(w, r); r == nil {
 		return
 	}
 	var input modelIdentificationRunInput

@@ -1,8 +1,10 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/wsw/codex-gateway/internal/feature"
 	"github.com/wsw/codex-gateway/internal/httpx"
@@ -21,16 +23,39 @@ func (h ruleHandler) available(r *http.Request) bool {
 		h.config.SuppliersEnabled && (requestTenant(r) == "" || marketplaceFrom(r.Context()).AllowMemberSuppliers))
 }
 
-func (h ruleHandler) accounts(r *http.Request) ([]store.ModelSupplier, error) {
+// The editor and both credential pools in a simulation must use the same
+// model catalog, even if the Owner updates the gateway between queries.
+func (h ruleHandler) ruleModels(r *http.Request) ([]string, error) {
+	ctx, provider := r.Context(), r.PathValue("provider")
+	if provider == store.UpstreamProviderAntigravity {
+		cfg, err := h.dashboardRuntime(ctx, "gemini")
+		if err != nil {
+			return nil, err
+		}
+		ctx = context.WithValue(ctx, runtimeConfigKey{}, cfg)
+	}
+	return h.supplierModels(ctx, provider), nil
+}
+
+func (h ruleHandler) accounts(r *http.Request, models []string) ([]store.ModelSupplier, error) {
 	provider := r.PathValue("provider")
 	repo := h.store.WithUpstreamProvider(provider).WithUpstreamOwner(requestTenant(r))
 	if !h.oauth {
-		return repo.ModelSuppliers(r.Context())
+		values, err := repo.ModelSuppliers(r.Context())
+		if err == nil && provider == store.UpstreamProviderAntigravity {
+			// Discovery may predate a gateway restriction. Filter this view
+			// without rewriting stored capabilities or widening saved rules.
+			for i := range values {
+				values[i].Models = slices.DeleteFunc(values[i].Models, func(model string) bool {
+					return !slices.Contains(models, model)
+				})
+			}
+		}
+		return values, err
 	}
 	values, err := repo.OAuthRules(r.Context())
 	// CPA validates real-time availability. The offline editor may only
 	// offer models configured for this protocol.
-	models := h.supplierModels(provider)
 	for i := range values {
 		values[i].Models = models
 	}
@@ -55,7 +80,12 @@ func (h ruleHandler) list(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	values, err := h.accounts(r)
+	models, err := h.ruleModels(r)
+	if err != nil {
+		runtimeUnavailable(w, r)
+		return
+	}
+	values, err := h.accounts(r, models)
 	if err != nil {
 		internalError(h.Server, w, r, "read upstream routing rules", err)
 		return
@@ -67,7 +97,7 @@ func (h ruleHandler) list(w http.ResponseWriter, r *http.Request) {
 			ID:                   v.ID, Models: v.Models, Enabled: v.Enabled, Revision: v.Revision, Rule: v.Rule, CombinationID: v.CombinationID,
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"catalog": feature.Catalog(provider), "models": h.supplierModels(provider), "suppliers": suppliers})
+	writeJSON(w, http.StatusOK, map[string]any{"catalog": feature.Catalog(provider), "models": models, "suppliers": suppliers})
 }
 
 func invalidSupplierRule(w http.ResponseWriter, r *http.Request) {

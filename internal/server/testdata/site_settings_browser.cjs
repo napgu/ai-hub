@@ -104,6 +104,8 @@ async function routes(page) {
       Object.assign(gateway, {enabled, revision: revision + 1});
       return send(gateway);
     }
+    // A failure loading runtime policy must never prevent emergency recovery.
+    if (url.pathname === "/admin/gateway-runtime") return send({error: {message: "运行设置不可用"}}, 503);
     if (url.pathname === "/admin/site") return send({community: communityView(), recharge: rechargeView()});
     if (url.pathname === "/admin/site-settings" && request.method() === "GET") return send(site);
     if (url.pathname === "/admin/site-settings" && request.method() === "PUT") {
@@ -281,6 +283,11 @@ async function snapshot(page, name, fullPage = true) {
     assert.deepEqual(memberErrors, []);
 
     // Simulate the next visible poll on the other pages, without waiting for timers.
+    assert.equal(await ownerPage.locator("#site-settings-title").innerText(), "界面设置");
+    assert.ok(!await ownerPage.locator("#gateway-settings-toggle").isVisible());
+    await ownerPage.evaluate(() => { location.hash = "gateway-settings"; });
+    await ownerPage.locator("#gateway-runtime-status").filter({hasText: "运行设置不可用"}).waitFor();
+    assert.ok(!await form.isVisible());
     ownerPage.once("dialog", (dialog) => dialog.accept());
     await ownerPage.getByRole("button", {name: "关闭网关服务"}).click();
     await ownerPage.locator("#gateway-maintenance").waitFor();

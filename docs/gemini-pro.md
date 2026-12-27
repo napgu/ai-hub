@@ -34,8 +34,8 @@ API 价格变动日期见 [CPA 原生模型与定价](cpa-native-models.md#v8117
 必须完整保留。当前 AGY 客户端兼容名称和参数限制见 [客户端配置](client-config.md#agy-cli)，
 旧 bridge 的 Pro preview/Medium 别名规则不适用于默认 CPA 路径。
 
-Gateway 启动时同步已审模型目录。配置了显式模型路由的部署以 `ANTIGRAVITY_MODEL_ROUTES_JSON`
-列出的 ID 为准。用量价格随镜像内置目录更新，支持按部署覆盖同一模型的价格和汇率。
+Gateway 启动时同步已审模型目录。Owner 可在[网关设置](operations.md#网关设置0083)调整 Gemini 模型范围。
+继承部署配置且指定了模型路由时，以 `ANTIGRAVITY_MODEL_ROUTES_JSON` 列出的 ID 为准。用量价格随镜像内置目录更新，支持按部署覆盖同一模型的价格和汇率。
 [用量价格目录](operations.md#用量价格目录)
 
 ## Legacy bridge：历史实现与受控回滚参考

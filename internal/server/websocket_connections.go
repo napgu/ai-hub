@@ -23,13 +23,14 @@ type websocketRegistration struct {
 	cancel context.CancelFunc
 }
 
-func (s *Server) registerWebSocket(keyID string, cancel context.CancelFunc) (unregister func(), ok bool) {
+func (s *Server) registerWebSocket(ctx context.Context, keyID string, cancel context.CancelFunc) (unregister func(), ok bool) {
+	cfg := s.runtimeConfig(ctx)
 	ws := &s.wsConnections
 	ws.mu.Lock()
 	defer ws.mu.Unlock()
 	if keyID == "" || cancel == nil || ws.drained != nil ||
-		len(ws.active) >= s.config.ResponsesWebSocketMaxConnections ||
-		ws.perKey[keyID] >= s.config.ResponsesWebSocketMaxPerKey {
+		len(ws.active) >= cfg.ResponsesWebSocketMaxConnections ||
+		ws.perKey[keyID] >= cfg.ResponsesWebSocketMaxPerKey {
 		return nil, false
 	}
 	if ws.active == nil {

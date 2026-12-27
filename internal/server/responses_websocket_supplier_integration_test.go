@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -36,6 +37,7 @@ type wsSupplierFixture struct {
 	handshakes, frames atomic.Int32
 	refuse             atomic.Bool
 	delay              atomic.Pointer[wsHandshakeDelay]
+	resumeTurn         chan struct{}
 }
 
 type wsHandshakeDelay struct {
@@ -46,7 +48,7 @@ type wsHandshakeDelay struct {
 // CONNECT fixture verifies the destination, account and signed route ticket.
 func newWSSupplierFixture(t *testing.T) *wsSupplierFixture {
 	t.Helper()
-	f := &wsSupplierFixture{alphaSearchHTTPFixture: combinationRoutingFixture(t)}
+	f := &wsSupplierFixture{alphaSearchHTTPFixture: combinationRoutingFixture(t), resumeTurn: make(chan struct{})}
 	s := f.s
 	s.config.SidecarToken = "internal"
 	s.config.ResponsesWebSockets = true
@@ -157,6 +159,18 @@ func (f *wsSupplierFixture) serveSupplier(t *testing.T, w http.ResponseWriter, r
 		response := map[string]any{"id": id, "model": searchTestModel, "status": "completed"}
 		kind := "response.completed"
 		input := wsString(frame["input"])
+		if input == "pause" {
+			if err := c.WriteJSON(map[string]any{"type": "response.created", "response": map[string]string{
+				"id": id, "model": searchTestModel, "status": "in_progress",
+			}}); err != nil {
+				return
+			}
+			select {
+			case <-f.resumeTurn:
+			case <-t.Context().Done():
+				return
+			}
+		}
 		switch input {
 		case "warm":
 			if string(frame["generate"]) != "false" {
@@ -212,6 +226,11 @@ func supplierTurn(t *testing.T, c *websocket.Conn, body, want string) {
 	if err := c.WriteMessage(websocket.TextMessage, []byte(body)); err != nil {
 		t.Fatal(err)
 	}
+	supplierEvent(t, c, want)
+}
+
+func supplierEvent(t *testing.T, c *websocket.Conn, want string) {
+	t.Helper()
 	_ = c.SetReadDeadline(time.Now().Add(45 * time.Second))
 	_, data, err := c.ReadMessage()
 	if err != nil {
@@ -251,6 +270,92 @@ func (f *wsSupplierFixture) assertSettled(t *testing.T, wantCharges int) {
 	if err != nil || leases != 0 || pending != 0 || charges != wantCharges || distinct != charges || f.s.supplierRuntime.active(wsSupplierID) != 0 {
 		t.Fatalf("leases=%d pending=%d charges=%d distinct=%d want=%d: %v", leases, pending, charges, distinct, wantCharges, err)
 	}
+}
+
+func TestResponsesWebSocketRuntimeSettingsPostgresIntegration(t *testing.T) {
+	runSupplierTLSTest(t, func(t *testing.T) {
+		f := newWSSupplierFixture(t)
+		f.addSupplier(t, wsSupplierID, "", feature.Rule{}, true)
+		revision := 1
+		save := func(changes map[string]any) {
+			t.Helper()
+			fields := map[string]any{
+				"ws_enabled": nil, "ws_suppliers": nil, "ws_models": nil, "ws_key_ids": nil,
+				"ws_max_connections": nil, "ws_max_per_key": nil, "ws_idle_timeout": nil,
+			}
+			maps.Copy(fields, changes)
+			f.send(t, "PUT", "/admin/gateway-runtime/websocket", map[string]any{
+				"revision": revision, "overrides": fields,
+			}, f.cookie, 200)
+			revision++
+		}
+		rejectDial := func(status int) {
+			t.Helper()
+			c, resp, err := websocket.DefaultDialer.Dial(f.addr, http.Header{"Authorization": {"Bearer " + f.token}})
+			if c != nil {
+				_ = c.Close()
+			}
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+			if err == nil || resp == nil || resp.StatusCode != status {
+				t.Fatalf("expected upgrade status %d, got %v (%v)", status, resp, err)
+			}
+		}
+
+		// Disable WS between the first and last events of one paid turn. Only
+		// the next turn and new handshakes should be denied.
+		c := f.dial(t, f.token)
+		supplierTurn(t, c, `{"type":"response.create","model":"alias","input":"pause"}`, "response.created")
+		save(map[string]any{"ws_enabled": false})
+		rejectDial(426)
+		close(f.resumeTurn)
+		supplierEvent(t, c, "resp_supplier_1")
+		supplierTurn(t, c, `{"type":"response.append","input":"denied"}`, "responses_websocket_unsupported")
+		f.assertSettled(t, 1)
+
+		for _, tc := range []struct {
+			field string
+			value any
+			want  string
+		}{
+			{"ws_suppliers", false, "responses_websocket_unsupported"},
+			{"ws_key_ids", []string{uuid.NewString()}, "responses_websocket_unsupported"},
+			{"ws_models", []string{searchTestDeniedModel}, "ws_model_unsupported"},
+		} {
+			save(nil)
+			c = f.dial(t, f.token)
+			save(map[string]any{tc.field: tc.value})
+			rejectDial(426)
+			supplierTurn(t, c, wsFirstTurn, tc.want)
+		}
+		// Restoring inheritance must replace the handshake's "all models"
+		// override with the deployment's restricted list.
+		save(map[string]any{"ws_models": []string{}})
+		c = f.dial(t, f.token)
+		save(nil)
+		supplierTurn(t, c, wsOtherModelTurn, "ws_model_unsupported")
+		if f.frames.Load() != 1 {
+			t.Fatal("a restricted turn reached the supplier")
+		}
+
+		// Shrinking connection limits blocks new dials. A shorter timeout
+		// only applies to the new connection, even after an old turn resets its timer.
+		c = f.dial(t, f.token)
+		save(map[string]any{"ws_max_connections": 1})
+		rejectDial(429)
+		save(map[string]any{"ws_max_per_key": 1})
+		rejectDial(429)
+		save(map[string]any{"ws_idle_timeout": "1s"})
+		supplierTurn(t, c, wsFirstTurn, "resp_supplier_1")
+		short := f.dial(t, f.token)
+		_ = short.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if _, _, err := short.ReadMessage(); !websocket.IsCloseError(err, websocket.CloseNormalClosure) {
+			t.Fatalf("new connection did not honor idle timeout: %v", err)
+		}
+		supplierTurn(t, c, `{"type":"response.append","input":"still active"}`, "resp_supplier_2")
+		f.assertSettled(t, 3)
+	})
 }
 
 func TestResponsesWebSocketSupplierCombinationPostgresIntegration(t *testing.T) {

@@ -13,13 +13,22 @@ import (
 )
 
 type fakeGatewaySettings struct {
+	runtime store.GatewayRuntimeSettings
 	enabled bool
 	err     error
 	writes  []store.SetGatewaySettingsParams
 }
 
 func (f *fakeGatewaySettings) GatewaySettings(context.Context) (store.GatewaySettings, error) {
-	return store.GatewaySettings{Enabled: f.enabled, Revision: 1}, f.err
+	return store.GatewaySettings{Enabled: f.enabled, Revision: 1, Runtime: f.runtime}, f.err
+}
+
+func (f *fakeGatewaySettings) GatewayAdmission(ctx context.Context, socket bool) (store.GatewaySettings, error) {
+	g, err := f.GatewaySettings(ctx)
+	if !socket {
+		g.Runtime.WebSocket = nil
+	}
+	return g, err
 }
 
 func (f *fakeGatewaySettings) SetGatewaySettings(_ context.Context, p store.SetGatewaySettingsParams) (store.GatewaySettings, error) {

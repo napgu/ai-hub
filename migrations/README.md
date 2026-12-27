@@ -198,6 +198,7 @@ Current migrations:
 - `internal/store/migrations/0080_supplier_combinations.sql` adds OAuth routing rules and combination attribution. Physical accounts retain their usage.
 - `internal/store/migrations/0081_supplier_combination_access.sql` adds logical accounts, enforces member access restrictions and indexes allocation costs.
 - `internal/store/migrations/0082_supplier_responses_websocket.sql` adds an opt-in for native Responses WebSocket on each API key supplier. Existing and new suppliers default to off.
+- `internal/store/migrations/0083_gateway_runtime_settings.sql` stores the Owner’s runtime overrides for concurrency, Connect, Gemini and Responses WebSocket. Each group starts at revision 1 and inherits its deployment defaults. The existing global API switch is unchanged.
 
 Run migrations through `store.Migrate`; do not execute copied, out-of-band SQL.
 The runner verifies the SHA-256 checksum of every migration that has already

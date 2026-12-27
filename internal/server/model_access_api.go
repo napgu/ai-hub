@@ -32,7 +32,7 @@ func (s *Server) allowedModelsForAPIKey(ctx context.Context, key store.APIKey) (
 	allowed := intersectAllowedModels(s.config.UsagePricing, enabled, key.ModelAllowlist)
 	for model := range allowed {
 		if strings.HasPrefix(model, "gemini-") {
-			if !s.configuredGeminiModel(model) {
+			if !s.configuredGeminiModel(ctx, model) {
 				delete(allowed, model)
 			}
 		}

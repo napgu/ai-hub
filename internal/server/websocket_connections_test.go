@@ -22,27 +22,27 @@ import (
 func TestWebSocketConnectionLimits(t *testing.T) {
 	s := &Server{config: config.Config{ResponsesWebSocketMaxConnections: 2, ResponsesWebSocketMaxPerKey: 1}}
 	noop := func() {}
-	first, ok := s.registerWebSocket("a", noop)
+	first, ok := s.registerWebSocket(t.Context(), "a", noop)
 	if !ok {
 		t.Fatal("first connection refused")
 	}
-	if _, ok := s.registerWebSocket("a", noop); ok {
+	if _, ok := s.registerWebSocket(t.Context(), "a", noop); ok {
 		t.Fatal("per-key limit exceeded")
 	}
-	second, ok := s.registerWebSocket("b", noop)
+	second, ok := s.registerWebSocket(t.Context(), "b", noop)
 	if !ok {
 		t.Fatal("another key should have a free slot")
 	}
-	if _, ok := s.registerWebSocket("c", noop); ok {
+	if _, ok := s.registerWebSocket(t.Context(), "c", noop); ok {
 		t.Fatal("global limit exceeded")
 	}
 	first()
-	third, ok := s.registerWebSocket("a", noop)
+	third, ok := s.registerWebSocket(t.Context(), "a", noop)
 	if !ok {
 		t.Fatal("released slot unavailable")
 	}
 	first()
-	if _, ok := s.registerWebSocket("a", noop); ok {
+	if _, ok := s.registerWebSocket(t.Context(), "a", noop); ok {
 		t.Fatal("double unregister released a new connection")
 	}
 	second()
@@ -58,7 +58,7 @@ func TestWebSocketDrainWaitsForCleanup(t *testing.T) {
 	defer stop()
 	conn, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	unregister, ok := s.registerWebSocket("a", cancel)
+	unregister, ok := s.registerWebSocket(conn, "a", cancel)
 	if !ok || s.drainingWebSockets() {
 		t.Fatal("unexpected initial state")
 	}
@@ -73,7 +73,7 @@ func TestWebSocketDrainWaitsForCleanup(t *testing.T) {
 	if !s.drainingWebSockets() || conn.Err() != nil {
 		t.Fatal("drain did not preserve the in-flight turn")
 	}
-	if _, ok := s.registerWebSocket("b", cancel); ok {
+	if _, ok := s.registerWebSocket(t.Context(), "b", cancel); ok {
 		t.Fatal("accepted new connection during drain")
 	}
 	select {
@@ -97,7 +97,7 @@ func TestWebSocketDrainForcesCancellation(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 8 {
 		conn, cancel := context.WithCancel(ctx)
-		unregister, ok := s.registerWebSocket("a", cancel)
+		unregister, ok := s.registerWebSocket(conn, "a", cancel)
 		if !ok {
 			cancel()
 			t.Fatal("registration refused")
@@ -114,7 +114,7 @@ func TestWebSocketDrainForcesCancellation(t *testing.T) {
 	wg.Wait()
 
 	s = &Server{config: config.Config{ResponsesWebSocketMaxConnections: 1, ResponsesWebSocketMaxPerKey: 1}}
-	unregister, ok := s.registerWebSocket("b", func() {})
+	unregister, ok := s.registerWebSocket(t.Context(), "b", func() {})
 	if !ok {
 		t.Fatal("registration refused")
 	}

@@ -555,9 +555,13 @@ func (s *Server) adminState(w http.ResponseWriter, r *http.Request) {
 		internalError(s, w, r, "read external identity", err)
 		return
 	}
-	for i := range response.APIKeys {
-		key := &response.APIKeys[i]
-		_, key.AppOfficial = s.config.ConnectApps[key.AppID]
+	// A broken app list must not block the dashboard used to repair it.
+	// Only award the official label after a successful policy read.
+	if cfg, err := s.dashboardRuntime(r.Context(), "connect"); err == nil {
+		for i := range response.APIKeys {
+			key := &response.APIKeys[i]
+			_, key.AppOfficial = cfg.ConnectApps[key.AppID]
+		}
 	}
 	response.ExternalIdentity = externalIdentityView(s.config.OIDCEnabled, link)
 	response.LoginMethods.OIDC = s.config.OIDCEnabled && link.ID != ""

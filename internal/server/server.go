@@ -65,6 +65,7 @@ type Server struct {
 	modelRouteRepo          modelRouteRepository
 	protocolConversionRepo  protocolConversionRepository
 	gatewaySettingsRepo     gatewaySettingsRepository
+	gatewayRuntimeRepo      gatewayRuntimeRepository
 	marketplaceRepo         marketplaceRepository
 	modelMultiplierRepo     modelMultiplierRepository
 	modelPriceRepo          modelPriceRepository
@@ -128,6 +129,7 @@ func New(cfg config.Config, repository *store.Store, logger *slog.Logger) (*Serv
 		logger:           logger, mux: http.NewServeMux(), attempts: newAttemptLimiter(), quotas: newUpstreamQuotaLimiter(),
 		monitoringRepo:          repository,
 		gatewaySettingsRepo:     repository,
+		gatewayRuntimeRepo:      repository,
 		quotaGuardRepo:          repository,
 		modelAccessRepo:         repository,
 		modelIdentificationRepo: repository,
@@ -190,6 +192,8 @@ func (s *Server) routes() {
 	s.egressRoutes()
 	s.siteRoutes()
 	s.mux.HandleFunc("GET /public/gateway-status", s.publicGatewayStatus)
+	s.mux.Handle("GET /admin/gateway-runtime", s.requireSession(s.ownerOnly(http.HandlerFunc(s.getGatewayRuntime))))
+	s.mux.Handle("PUT /admin/gateway-runtime/{group}", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.setGatewayRuntime)))))
 	s.mux.Handle("GET /admin/gateway-settings", s.requireSession(s.ownerOnly(http.HandlerFunc(s.gatewaySettings))))
 	s.mux.Handle("PUT /admin/gateway-settings", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.setGatewaySettings)))))
 	s.oidcRoutes()
@@ -215,8 +219,8 @@ func (s *Server) routes() {
 	}
 	s.mux.HandleFunc("GET /join", s.page)
 	s.mux.HandleFunc("GET /connect/authorize", s.page)
-	s.mux.Handle("GET /api/connect/info", httpx.NoStore(s.requireSession(http.HandlerFunc(s.connectInfo))))
-	s.browserPOST("/api/connect/confirm", s.requireRecentVerification(http.HandlerFunc(s.connectConfirm)))
+	s.mux.Handle("GET /api/connect/info", httpx.NoStore(s.requireSession(s.withDashboardRuntime("connect", s.connectInfo))))
+	s.browserPOST("/api/connect/confirm", s.requireRecentVerification(s.withDashboardRuntime("connect", s.connectConfirm)))
 	s.mux.Handle("POST /api/connect/exchange", httpx.NoStore(s.limitBrowserAttempts(http.HandlerFunc(s.connectExchange))))
 	s.mux.HandleFunc("GET /recover", s.page)
 	s.mux.HandleFunc("GET /static/covers/{cover}", s.subscriptionCover)
@@ -246,7 +250,7 @@ func (s *Server) routes() {
 	s.browserPOST("/auth/reauth/finish", s.requireSession(http.HandlerFunc(s.finishReauthentication)))
 	s.browserPOST("/auth/password/reauth", s.requireSession(s.limitPasswordReauth(http.HandlerFunc(s.passwordReauthenticate))))
 	s.browserPOST("/admin/projects", s.requireSession(http.HandlerFunc(s.createProject)))
-	s.browserPOST("/admin/api-keys", s.requireRecentVerification(http.HandlerFunc(s.createAPIKey)))
+	s.browserPOST("/admin/api-keys", s.requireRecentVerification(s.withDashboardRuntime("gemini", s.createAPIKey)))
 	s.browserPOST("/admin/api-keys/{id}/reveal", s.requireRecentVerification(http.HandlerFunc(s.revealAPIKey)))
 	s.browserPOST("/admin/browser-handoffs", s.requireRecentVerification(http.HandlerFunc(s.createBrowserHandoff)))
 	s.mux.Handle("POST /browser-handoffs/exchange", httpx.NoStore(http.HandlerFunc(s.exchangeBrowserHandoff)))
@@ -292,9 +296,9 @@ func (s *Server) routes() {
 	s.mux.Handle("PUT /admin/upstream-accounts/{id}/quota-guard", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.setUpstreamAccountQuotaGuard)))))
 	s.mux.Handle("PUT /admin/upstream-quota-guard", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.setUpstreamQuotaGuardSettings)))))
 	s.mux.Handle("GET /admin/alerts", s.requireSession(s.ownerOnly(http.HandlerFunc(s.alertsJSON))))
-	s.mux.Handle("GET /admin/model-catalog", s.requireSession(http.HandlerFunc(s.sessionModelCatalog)))
-	s.mux.Handle("GET /admin/model-routes", s.requireSession(http.HandlerFunc(s.myModelRoutes)))
-	s.mux.Handle("PUT /admin/model-routes", s.browserOrigin(s.requireRecentVerification(http.HandlerFunc(s.replaceMyModelRoutes))))
+	s.mux.Handle("GET /admin/model-catalog", s.requireSession(s.withDashboardRuntime("gemini", s.sessionModelCatalog)))
+	s.mux.Handle("GET /admin/model-routes", s.requireSession(s.withDashboardRuntime("gemini", s.myModelRoutes)))
+	s.mux.Handle("PUT /admin/model-routes", s.browserOrigin(s.requireRecentVerification(s.withDashboardRuntime("gemini", s.replaceMyModelRoutes))))
 	s.mux.Handle("GET /admin/protocol-conversion", s.requireSession(s.ownerOnly(http.HandlerFunc(s.protocolConversionSettings))))
 	s.mux.Handle("PUT /admin/protocol-conversion", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.setProtocolConversionSettings)))))
 	s.mux.Handle("GET /admin/market/settings", s.requireSession(s.ownerOnly(http.HandlerFunc(s.marketplaceSettings))))

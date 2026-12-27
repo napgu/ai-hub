@@ -190,7 +190,16 @@ func (h ruleHandler) simulate(w http.ResponseWriter, r *http.Request) {
 		invalidSupplierRule(w, r)
 		return
 	}
-	values, err := h.accounts(r)
+	models, err := h.ruleModels(r)
+	if err != nil {
+		runtimeUnavailable(w, r)
+		return
+	}
+	if provider == store.UpstreamProviderAntigravity && !slices.Contains(models, in.Model) {
+		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid_supplier_rule", "此 Gemini 模型当前不可用，请刷新模型目录后重新选择")
+		return
+	}
+	values, err := h.accounts(r, models)
 	if err != nil {
 		internalError(h.Server, w, r, "preview upstream routing rules", err)
 		return
@@ -209,7 +218,7 @@ func (h ruleHandler) simulate(w http.ResponseWriter, r *http.Request) {
 	// Include the other pool only when this operator can manage it too.
 	other := ruleHandler{h.Server, !h.oauth}
 	if other.available(r) {
-		accounts, err := other.accounts(r)
+		accounts, err := other.accounts(r, models)
 		if err != nil {
 			internalError(h.Server, w, r, "preview upstream routing rules", err)
 			return

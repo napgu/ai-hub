@@ -24,7 +24,8 @@ const sectionTitles = {
   "model-identification": "模型鉴别",
   "upstream-accounts": "上游账号",
   "egress-servers": "出口服务器",
-  "site-settings": "站点设置",
+  "site-settings": "界面设置",
+  "gateway-settings": "网关设置",
   "antigravity-accounts": "上游账号",
   "anthropic-accounts": "Claude 账号",
   information: "数据维护",
@@ -39,6 +40,7 @@ const sectionAliases = {keys: {section: "resources", anchor: "resources-keys"}};
 const ownerOnlySections = new Set(["upstream-accounts"]);
 ownerOnlySections.add("egress-servers");
 ownerOnlySections.add("site-settings");
+ownerOnlySections.add("gateway-settings");
 ownerOnlySections.add("antigravity-accounts");
 ownerOnlySections.add("anthropic-accounts");
 ownerOnlySections.add("model-access");
@@ -1695,6 +1697,7 @@ function clearSensitiveDOM() {
   resetEgressServers();
   resetSiteContent();
   resetSiteSettings();
+  resetGatewaySettings();
   modelCatalogRequests.clear();
   all(".model-picker").forEach((host) => { host.modelPickerRequest = null; host.modelPicker = null; host.replaceChildren(); });
   resetProfile();
@@ -3843,6 +3846,7 @@ function renderState(value, {deferPlanLoad = false} = {}) {
   const owner = isManagementOwner();
   if (previousUser && (previousUser.id !== state.user.id || previousUser.role !== state.user.role)) {
     resetSiteSettings();
+    resetGatewaySettings();
     resetVersions();
     resetCPAErrors();
     resetUserUpstreamAccess();
@@ -16603,7 +16607,7 @@ async function pollGatewayStatus() {
     const result = await response.json();
     if (sequence !== gatewayStatusSequence || typeof result?.enabled !== "boolean") return;
     renderGatewayStatus(result.enabled);
-    if (gatewaySettings && gatewaySettings.enabled !== result.enabled && ownerSectionVisible("site-settings")) {
+    if (gatewaySettings && gatewaySettings.enabled !== result.enabled && ownerSectionVisible("gateway-settings")) {
       await loadGatewaySettings();
     }
   } catch (_) { /* Retry at the next visible poll. */ }
@@ -16619,7 +16623,8 @@ function renderGatewaySettings(message = "") {
   toggle.textContent = gatewaySaving ? "保存中…" : !gatewaySettings ? "不可用" : enabled ? "关闭网关服务" : "恢复网关服务";
   byId("gateway-settings-meta").textContent = gatewaySettings
     ? `上次更新于 ${formatDateTime(gatewaySettings.updated_at, "—")}` : "";
-  setLocalMessage(byId("gateway-settings"), message);
+  setLocalMessage(byId("gateway-switch"), message);
+  renderSocketAvailability();
 }
 
 function applyGatewaySettings(result) {
@@ -16672,6 +16677,550 @@ async function toggleGatewaySettings() {
     // A lost response may still mean the change committed. Never retry a write here.
     await loadGatewaySettings(error.code === "gateway_settings_conflict"
       ? "其他页面已修改网关设置，已加载最新状态，请核对。" : friendlyError(error));
+  }
+}
+
+// One revision and one in-memory draft per form. Inherit is always null,
+// distinct from an explicit false, an empty app map or an unrestricted list.
+const runtimeGroups = {
+  limits: {
+    title: "请求并发", timing: "下一次请求生效",
+    help: "单个 Key 的自定义上限优先于默认值，用户和全局上限仍然生效。",
+    fields: ["key_concurrent", "user_concurrent", "global_concurrent"],
+  },
+  connect: {
+    title: "Connect 官方应用", timing: "保存后生效",
+    help: "官方标识仅用于展示，用户仍需授权。移除应用不会吊销已签发的 Key。",
+    fields: ["connect_apps"],
+  },
+  gemini: {
+    title: "Gemini 可用模型", timing: "下一次请求生效",
+    help: "仅开放已审核的同名原生模型。实际可用范围还取决于定价、账号状态和用户权限。",
+    fields: ["gemini_models"],
+  },
+  websocket: {
+    title: "Responses WebSocket", timing: "新连接及下一轮生效",
+    help: "每次握手和每轮请求都会核对开关与名单。外部 Codex 供应商还需在上游账号中逐个开启。",
+    fields: ["ws_enabled", "ws_suppliers", "ws_models", "ws_key_ids", "ws_max_connections", "ws_max_per_key", "ws_idle_timeout"],
+  },
+};
+const runtimeLabels = {
+  key_concurrent: "单 Key 默认上限", user_concurrent: "单用户上限", global_concurrent: "全局上限",
+  connect_apps: "官方应用名单", gemini_models: "模型范围",
+  ws_enabled: "WebSocket 总开关", ws_suppliers: "混合供应商接入", ws_models: "Codex 文本模型", ws_key_ids: "API Key 范围",
+  ws_max_connections: "每实例总连接上限", ws_max_per_key: "每实例单 Key 连接上限", ws_idle_timeout: "空闲超时（秒）",
+};
+const runtimeForms = new Map();
+let gatewayRuntimeRead = 0;
+
+function runtimeKeyID(value) {
+  return typeof value === "string" && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value) && /[1-9a-f]/.test(value);
+}
+
+// The server formats Go durations using hours, minutes and fractional
+// seconds, or smaller units. Keep nanoseconds intact even near MaxInt64.
+function runtimeSeconds(duration) {
+  const scales = {h: 3600000000000n, m: 60000000000n, s: 1000000000n, ms: 1000000n, "µs": 1000n, us: 1000n, ns: 1n};
+  let total = 0n;
+  const rest = String(duration).replace(/(\d+)(?:\.(\d{1,9}))?(ms|µs|us|ns|h|m|s)/g, (_, whole, partial, unit) => {
+    total += BigInt(whole) * scales[unit] + BigInt((partial || "").padEnd(9, "0")) * scales[unit] / scales.s;
+    return "";
+  });
+  if (rest || total < 1n || total > 9223372036854775807n) throw new Error("请输入有效的正数秒，最多保留 9 位小数。");
+  const ns = String(total).padStart(10, "0");
+  return (ns.slice(0, -9) + "." + ns.slice(-9)).replace(/\.?0+$/, "");
+}
+
+function validateRuntimeResponse(data) {
+  const valid = (name, value) => {
+    if (name === "connect_apps") return value && typeof value === "object" && !Array.isArray(value) &&
+      Object.values(value).every((text) => typeof text === "string");
+    if (name === "ws_key_ids") return Array.isArray(value) && value.every(runtimeKeyID);
+    if (name.endsWith("_models")) return Array.isArray(value) && value.every((model) => typeof model === "string");
+    if (name === "ws_enabled" || name === "ws_suppliers") return typeof value === "boolean";
+    if (name === "ws_idle_timeout") return typeof value === "string" && runtimeSeconds(value);
+    return Number.isSafeInteger(value) && value > 0;
+  };
+  if (typeof data?.suppliers_enabled !== "boolean" || !valid("gemini_models", data.gemini_models) || !valid("ws_models", data.codex_models) ||
+      !Object.keys(runtimeGroups).every((group) => Number.isSafeInteger(data.revisions?.[group]) && data.revisions[group] >= 1) ||
+      !Object.keys(runtimeLabels).every((name) => valid(name, data.defaults?.[name]) &&
+        (data.overrides?.[name] === null || valid(name, data.overrides?.[name])))) {
+    throw new Error("运行设置响应格式异常，请刷新重试。");
+  }
+  return data;
+}
+
+function runtimeDraftValue(name, value) {
+  if (value === null) return null;
+  if (name === "connect_apps") return Object.entries(value);
+  if (Array.isArray(value)) return {mode: value.length ? "selected" : "all", items: [...value]};
+  if (name === "ws_idle_timeout") return runtimeSeconds(value);
+  return typeof value === "number" ? String(value) : value;
+}
+
+function runtimeChanged(view, name) {
+  return JSON.stringify(view.draft[name]) !== JSON.stringify(runtimeDraftValue(name, view.data.overrides[name]));
+}
+
+function runtimeDirty(view) {
+  return view.repair || runtimeGroups[view.group].fields.some((name) => runtimeChanged(view, name));
+}
+
+function hasUnsavedGatewayRuntime() {
+  return [...runtimeForms.values()].some(runtimeDirty);
+}
+
+function runtimePayload(view) {
+  const {draft, data, group} = view;
+  const overrides = {};
+  for (const name of runtimeGroups[group].fields) {
+    const value = draft[name];
+    if (value === null || typeof value === "boolean") {
+      overrides[name] = value;
+    } else if (name === "connect_apps") {
+      const entries = value.map(([id, title]) => [id.trim(), title.trim()]);
+      if (entries.some(([id]) => !/^[a-z][a-z0-9_]{0,63}$/.test(id) || id.startsWith("thirdparty_"))) {
+        throw new Error("应用 ID 须以小写字母开头，仅含小写字母、数字和下划线，最多 64 位，不能以 thirdparty_ 开头。");
+      }
+      if (entries.some(([, title]) => !title || [...title].length > 80 || /[\p{C}\p{Zl}\p{Zp}]/u.test(title))) {
+        throw new Error("每个应用须填写 1 到 80 个可显示字符的名称。");
+      }
+      if (new Set(entries.map(([id]) => id)).size !== entries.length) throw new Error("应用 ID 不能重复。");
+      overrides[name] = Object.fromEntries(entries);
+    } else if (Array.isArray(data.defaults[name])) {
+      const items = value.items;
+      if (value.mode === "all") {
+        overrides[name] = [];
+        continue;
+      }
+      if (!items.length || items.some((id) => !id)) throw new Error(runtimeLabels[name] + "不能为空。要开放全部，请明确选择全部。");
+      if (new Set(items).size !== items.length) throw new Error(runtimeLabels[name] + "中有重复项。");
+      if (name === "ws_key_ids") {
+        if (!items.every(runtimeKeyID)) throw new Error("请填写有效的小写 API Key UUID，不能使用密钥原文。");
+      } else {
+        const models = name === "ws_models" ? data.codex_models : data.gemini_models;
+        if (!items.every((id) => models.includes(id))) throw new Error("存在已移出目录的模型，请重新选择。");
+      }
+      overrides[name] = items;
+    } else if (name === "ws_idle_timeout") {
+      if (!/^\d{1,10}(?:\.\d{1,9})?$/.test(value)) throw new Error("空闲超时须为正数秒，最多保留 9 位小数。");
+      overrides[name] = runtimeSeconds(value + "s") + "s";
+    } else {
+      if (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > 2147483647) {
+        throw new Error(runtimeLabels[name] + "须为 1 到 2147483647 的整数。");
+      }
+      overrides[name] = Number(value);
+    }
+  }
+  return {revision: data.revisions[group], overrides};
+}
+
+function runtimeText(name, value) {
+  if (name === "connect_apps") return Object.entries(value).map(([id, title]) => `${id}（${title}）`).join("、") || "无官方应用";
+  if (Array.isArray(value)) return value.join("、") || (name === "gemini_models" ? "全部已审核模型" : "全部符合条件");
+  if (name === "ws_idle_timeout") return runtimeSeconds(value) + " 秒";
+  if (typeof value === "boolean") return value ? "开启" : "关闭";
+  return String(value);
+}
+
+function runtimeSummary(data, name, value) {
+  if (value !== null) return runtimeText(name, value) + " · 网页覆盖";
+  if (data.invalid_defaults?.includes(name)) return "部署值无效，已隐藏";
+  return runtimeText(name, data.defaults[name]) + " · 继承部署默认值";
+}
+
+function renderSocketAvailability() {
+  const view = runtimeForms.get("websocket");
+  if (!view) return;
+  const {data, availability} = view;
+  const enabled = data.overrides.ws_enabled ?? data.defaults.ws_enabled;
+  const mixed = data.overrides.ws_suppliers ?? data.defaults.ws_suppliers;
+  const blocked = data.errors?.websocket ? "请先修复配置" :
+    !gatewaySettings ? "网关状态未知" : !gatewaySettings.enabled ? "网关正在维护" : !enabled ? "WebSocket 总开关已关闭" :
+      data.suppliers_enabled && !mixed ? "须开启混合供应商接入" : !data.codex_models.length ? "没有已定价的 Codex 文本模型" : "";
+  const pool = data.suppliers_enabled ? "部署已启用供应商" : "部署未启用供应商，仅使用官方上游";
+  availability.dataset.blocked = String(Boolean(blocked));
+  availability.textContent = (blocked ? "当前未开放 · " + blocked : "已允许符合条件的请求接入") + "。" + pool + "。";
+}
+
+function runtimeButton(label, handler, id, className = "secondary") {
+  const button = element("button", {type: "button", className, text: label, attributes: {id}});
+  button.addEventListener("click", handler);
+  return button;
+}
+
+function runtimeSelect(name, options, value, change, label = runtimeLabels[name]) {
+  const select = element("select", {attributes: {name, "aria-label": label}});
+  for (const [key, label] of Object.entries(options)) select.append(element("option", {text: label, attributes: {value: key}}));
+  select.value = value;
+  select.addEventListener("change", () => change(select.value));
+  return select;
+}
+
+function runtimeListInput(name, label, initial, onInput) {
+  const input = element("input", {type: "text", attributes: {name, "aria-label": label, placeholder: label, spellcheck: "false", autocomplete: "off"}});
+  input.value = initial;
+  input.addEventListener("input", () => onInput(input));
+  return input;
+}
+
+function renderConnectApps(view, host, edit) {
+  const rows = view.draft.connect_apps ?? Object.entries(view.data.defaults.connect_apps);
+  if (!rows.length) host.append(element("p", {className: "runtime-empty", text: "当前名单为空。添加应用后，可通过官方 ID 发起授权。"}));
+  rows.forEach(([id, title], index) => {
+    const field = (name, label, value, column) => runtimeListInput(name, label, value, (input) => {
+      rows[index][column] = input.value;
+      edit(rows);
+    });
+    host.append(element("div", {className: "runtime-row"},
+      field("app_id", "应用 ID", id, 0), field("app_name", "显示名称", title, 1),
+      runtimeButton("移除", () => edit(rows.filter((_, i) => i !== index), true), null, "text-button")));
+  });
+  const add = runtimeButton("添加应用", () => edit([...rows, ["", ""]], true, "last"), "runtime-add-app");
+  const clear = runtimeButton("清空名单", () => edit([], true), null, "text-button");
+  clear.disabled = !rows.length && view.draft.connect_apps !== null;
+  host.append(element("div", {className: "runtime-row-actions"}, add, clear));
+}
+
+function renderRuntimeKeys(view, host, edit) {
+  const {items} = view.draft.ws_key_ids;
+  const update = (next, focus) => edit({mode: "selected", items: next}, true, focus);
+  host.append(element("p", {className: "muted", text: "每行一个 API Key 的小写 UUID。请勿输入密钥原文。"}));
+  const available = usableAPIKeys().filter(key => runtimeKeyID(key.id) && !items.includes(key.id));
+  if (available.length) {
+    const label = "从我的 API Key 添加";
+    const options = Object.fromEntries(available.map(key => [key.id, key.name + " · " + key.key_prefix]));
+    host.append(runtimeSelect("ws_my_key", {"": label, ...options}, "", id => {
+      if (!id || items.includes(id)) return;
+      const next = [...items];
+      const blank = next.indexOf("");
+      next[blank < 0 ? next.length : blank] = id;
+      update(next);
+    }, label));
+  }
+  items.forEach((id, index) => {
+    const invalid = () => setLocalMessage(view.form, "仅接受小写 UUID，请勿输入密钥原文。");
+    const field = runtimeListInput("ws_key_id", "API Key UUID", id, (input) => {
+      if (/[^0-9a-f-]/.test(input.value) || input.value.length > 36) {
+        input.value = items[index];
+        invalid();
+        return;
+      }
+      items[index] = input.value;
+      edit({mode: "selected", items});
+    });
+    field.addEventListener("paste", (event) => {
+      if (!runtimeKeyID(event.clipboardData?.getData("text/plain"))) {
+        event.preventDefault();
+        invalid();
+      }
+    });
+    host.append(element("div", {className: "runtime-row runtime-key"}, field,
+      runtimeButton("移除", () => update(items.filter((_, i) => i !== index)), null, "text-button")));
+  });
+  host.append(runtimeButton("添加 Key ID", () => update([...items, ""], "last"), "runtime-add-key"));
+}
+
+function renderRuntimeScope(view, name, host, edit) {
+  const value = view.draft[name];
+  const keys = name === "ws_key_ids";
+  const allLabel = name === "gemini_models" ? "全部已审核模型" : keys ? "全部符合条件的 Key" : "全部符合条件的模型";
+  const options = {inherit: "继承部署配置", all: allLabel, selected: keys ? "仅指定 Key" : "仅指定模型"};
+  host.append(runtimeSelect(name, options, value?.mode || "inherit", (mode) => {
+    const inherited = [...view.data.defaults[name]];
+    const items = keys && !inherited.length ? [""] : inherited;
+    edit(mode === "inherit" ? null : {mode, items: mode === "selected" ? items : []}, true);
+  }));
+  if (value?.mode !== "selected") return;
+  if (keys) return renderRuntimeKeys(view, host, edit);
+  const catalog = name === "ws_models" ? view.data.codex_models : view.data.gemini_models;
+  const models = element("div", {className: "runtime-models"});
+  for (const model of new Set([...catalog, ...value.items])) {
+    const checkbox = element("input", {type: "checkbox", attributes: {value: model}});
+    checkbox.checked = value.items.includes(model);
+    checkbox.addEventListener("change", () => {
+      value.items = checkbox.checked ? [...value.items, model] : value.items.filter((id) => id !== model);
+      edit(value);
+    });
+    models.append(element("label", {className: "check-label"}, checkbox, model + (catalog.includes(model) ? "" : "（已移出目录）")));
+  }
+  host.append(models);
+}
+
+function renderRuntimeField(view, name, host) {
+  const {data, draft} = view;
+  const inherited = data.defaults[name], active = data.overrides[name];
+  const restore = runtimeButton("恢复继承", () => edit(null, true), null, "text-button");
+  restore.dataset.inherit = name;
+  restore.setAttribute("aria-label", runtimeLabels[name] + " · 恢复继承");
+  restore.disabled = draft[name] === null;
+  function edit(value, rebuild = false, focus = "") {
+    draft[name] = value;
+    restore.disabled = value === null;
+    syncRuntimeDraft(view);
+    if (rebuild) {
+      renderRuntimeField(view, name, host);
+      const row = focus === "last" && all(".runtime-row", host).at(-1);
+      ((row || host).querySelector("input,select") || host.querySelector("button:not(:disabled)"))?.focus?.();
+    }
+  }
+  const meta = runtimeSummary(data, name, active);
+  const summary = active === null ? meta : meta + " · 部署默认 " +
+    (data.invalid_defaults?.includes(name) ? "无效，已隐藏" : runtimeText(name, inherited));
+  const prefix = data.errors?.[view.group] ? "待核对 " : "当前生效 ";
+  const metaText = element("p", {className: "runtime-meta", text: prefix + summary});
+  const source = active === null ? "继承部署默认值" : "网页覆盖";
+  const info = summary.length > 110 ? element("details", {className: "runtime-meta"},
+    element("summary", {text: source + " · 查看生效值与部署默认值"}), metaText) : metaText;
+  host.replaceChildren(element("div", {className: "runtime-label"}, element("strong", {text: runtimeLabels[name]}), restore), info);
+  if (name === "connect_apps") return renderConnectApps(view, host, edit);
+  if (Array.isArray(inherited)) return renderRuntimeScope(view, name, host, edit);
+  if (typeof inherited === "boolean") {
+    host.append(runtimeSelect(name, {inherit: "继承部署配置", true: "开启", false: "关闭"}, String(draft[name] ?? "inherit"),
+      (key) => edit(key === "inherit" ? null : key === "true")));
+  } else {
+    const seconds = name === "ws_idle_timeout";
+    const input = element("input", {type: "number", attributes: {name, "aria-label": runtimeLabels[name],
+      min: seconds ? "0.000000001" : "1", step: seconds ? "any" : "1", inputmode: seconds ? "decimal" : "numeric"}});
+    input.value = draft[name] ?? runtimeDraftValue(name, inherited);
+    input.addEventListener("input", () => edit(input.value));
+    host.append(input);
+  }
+}
+
+function runtimeWidens(name, before, after) {
+  if (name === "connect_apps") return Object.keys(after).some((id) => !Object.hasOwn(before, id));
+  if (Array.isArray(after)) return before.length && (!after.length || after.some((item) => !before.includes(item)));
+  if (typeof after === "number") return after > before;
+  return after === true && !before;
+}
+
+function runtimeDifferences(view, next, conflict) {
+  const {data, group} = view;
+  const list = element("ul");
+  let expands = false;
+  for (const name of runtimeGroups[group].fields) {
+    const before = data.overrides[name], after = next.overrides[name];
+    const original = view.repair ? "原设置待修复" : runtimeSummary(data, name, before);
+    const updated = runtimeSummary(next, name, after);
+    if (original === updated) continue;
+    list.append(element("li", {}, element("strong", {text: runtimeLabels[name]}), "　" + original + " → " + updated));
+    if (runtimeWidens(name, before ?? data.defaults[name], after ?? next.defaults[name]) ||
+        data.invalid_defaults?.includes(name) && after !== null) expands = true;
+  }
+  const review = element("section", {className: "runtime-review", attributes: {tabindex: "-1"}},
+    element("h4", {text: conflict ? "服务器设置已更新" : "确认本次变更"}), list);
+  if (!conflict && (expands || data.errors?.[group])) {
+    const warning = {
+      limits: "提高并发上限将增加上游和数据库负载。",
+      connect: "新增的 ID 将显示官方标识，仍需用户确认授权。",
+      gemini: "此次变更可能扩大 Gemini 的可用模型范围。",
+      websocket: "此次变更可能扩大接入范围或增加连接数。全部开放时，今后新增的合格模型或 Key 也将获准接入。",
+    };
+    review.append(element("p", {className: "runtime-warning", text: warning[group]}));
+  }
+  if (!conflict && group === "websocket" && (next.overrides.ws_enabled ?? data.defaults.ws_enabled)) {
+    if (data.suppliers_enabled && !(next.overrides.ws_suppliers ?? data.defaults.ws_suppliers)) {
+      review.append(element("p", {className: "runtime-warning", text: "部署已启用供应商。未开启混合接入时，WebSocket 仍不可用。"}));
+    }
+    if (data.invalid_defaults?.some((name) => next.overrides[name] === null)) {
+      throw new Error("部署名单无效。请明确指定开放范围后再开启 WebSocket。");
+    }
+  }
+  return review;
+}
+
+function syncRuntimeDraft(view) {
+  const dirty = runtimeDirty(view);
+  view.pending.textContent = dirty ? "有未保存的改动" : "";
+  view.save.disabled = !dirty;
+  view.undo.classList.toggle("hidden", !dirty);
+  view.actions.classList.toggle("hidden", Boolean(view.remote));
+  view.review.replaceChildren();
+  view.preview = null;
+  setLocalMessage(view.form);
+}
+
+function previewRuntime(view) {
+  if (!isManagementOwner() || loggingOut || view.busy || view.remote || !runtimeDirty(view)) return;
+  syncRuntimeDraft(view);
+  try {
+    const payload = runtimePayload(view);
+    const review = runtimeDifferences(view, {...view.data, overrides: payload.overrides}, false);
+    if (!review.querySelector("li")) throw new Error("设置没有变化。");
+    view.preview = payload;
+    const cancel = runtimeButton("继续编辑", () => { syncRuntimeDraft(view); view.save.focus?.(); });
+    const confirm = runtimeButton("确认保存", () => saveGatewayRuntime(view), "runtime-" + view.group + "-confirm", "");
+    review.append(element("div", {className: "runtime-actions"}, cancel, confirm));
+    view.actions.classList.add("hidden");
+    view.review.append(review);
+    review.focus?.();
+  } catch (error) {
+    setLocalMessage(view.form, friendlyError(error));
+  }
+}
+
+function reviewRuntimeConflict(view, latest) {
+  view.remote = latest;
+  view.fields.disabled = true;
+  syncRuntimeDraft(view);
+  const review = runtimeDifferences(view, latest, true);
+  const base = "runtime-" + view.group;
+  const resolve = (keep) => {
+    if (view.remote !== latest) return;
+    fillRuntimeGroup(view, latest, keep);
+    setLocalMessage(view.form, keep ? "保留了你改动的字段，其余采用服务器值。请核对后再保存。" : "已采用服务器版本。", "ok");
+    view.heading.focus?.();
+  };
+  review.append(element("p", {text: `本地基于版本 ${view.data.revisions[view.group]}，服务器版本为 ${latest.revisions[view.group]}。保留草稿只覆盖你改动的字段。`}),
+    element("div", {className: "runtime-actions"},
+      runtimeButton("放弃草稿", () => resolve(false), base + "-discard"),
+      runtimeButton("保留我的改动", () => resolve(true), base + "-keep", "")));
+  view.review.append(review);
+  if (ownerSectionVisible("gateway-settings")) review.focus?.();
+}
+
+function fillRuntimeGroup(view, data, keep = false) {
+  const {form, group} = view;
+  const {fields, title, timing, help} = runtimeGroups[group];
+  const draft = {};
+  for (const name of fields) {
+    draft[name] = keep && (view.repair || runtimeChanged(view, name))
+      ? view.draft[name] : runtimeDraftValue(name, data.overrides[name]);
+  }
+  view.data = data;
+  view.draft = draft;
+  view.remote = null;
+  view.repair = Boolean(keep && view.repair);
+  const id = "runtime-" + group;
+  view.heading = element("h3", {text: title, attributes: {id: id + "-title", tabindex: "-1"}});
+  form.replaceChildren(element("div", {className: "runtime-heading"}, view.heading,
+      element("small", {text: timing + " · 版本 " + data.revisions[group]})),
+    element("p", {className: "runtime-help", text: help}));
+  if (group === "websocket") {
+    view.availability = element("p", {className: "runtime-availability", attributes: {role: "status"}});
+    form.append(view.availability);
+    renderSocketAvailability();
+  }
+  view.fields = element("fieldset", {className: "runtime-fields", attributes: {"aria-labelledby": id + "-title"}});
+  if (data.errors?.[group]) {
+    const reset = runtimeButton("恢复整组继承", () => {
+      view.repair = true;
+      for (const name of fields) view.draft[name] = null;
+      fillRuntimeGroup(view, data, true);
+      previewRuntime(view);
+    });
+    view.fields.append(element("div", {className: "runtime-warning runtime-wide"}, element("p", {text: data.errors[group]}), reset));
+  }
+  for (const name of fields) {
+    if (name === "ws_max_connections") {
+      view.fields.append(element("p", {className: "runtime-wide runtime-help", text: "连接上限和空闲超时仅用于新连接。调低上限不会断开已有连接。"}));
+    }
+    const span = typeof data.defaults[name] === "number" || name === "ws_idle_timeout" ? "" :
+      name.startsWith("ws_") ? " runtime-half" : " runtime-wide";
+    const host = element("div", {className: "runtime-field" + span, dataset: {field: name}});
+    renderRuntimeField(view, name, host);
+    view.fields.append(host);
+  }
+  view.pending = element("span", {className: "runtime-pending", attributes: {role: "status"}});
+  view.undo = runtimeButton("放弃改动", () => fillRuntimeGroup(view, data), id + "-undo", "text-button");
+  view.save = element("button", {type: "submit", text: "预览变更", attributes: {id: id + "-save"}});
+  view.actions = element("div", {className: "runtime-actions"}, view.pending, view.undo, view.save);
+  view.review = element("div", {className: "runtime-changes"});
+  form.append(view.fields, view.actions, view.review, element("p", {className: "form-message hidden", attributes: {role: "alert"}}));
+  syncRuntimeDraft(view);
+}
+
+function applyGatewayRuntime(data) {
+  validateRuntimeResponse(data);
+  for (const group of Object.keys(runtimeGroups)) {
+    let view = runtimeForms.get(group);
+    if (!view) {
+      const id = "runtime-" + group;
+      const form = element("form", {className: "panel runtime-group", attributes: {id, autocomplete: "off", novalidate: "", "aria-labelledby": id + "-title"}});
+      view = {group, form};
+      form.addEventListener("submit", (event) => { event.preventDefault(); previewRuntime(view); });
+      runtimeForms.set(group, view);
+      byId("gateway-runtime").append(form);
+    } else {
+      if (view.busy || data.revisions[group] < (view.remote || view.data).revisions[group]) continue;
+      if (runtimeDirty(view)) {
+        // Deployment changes can alter inherited values and model choices
+        // without incrementing the stored override revision.
+        const snapshot = (result) => JSON.stringify([result.revisions[group], result.errors?.[group],
+          runtimeGroups[group].fields.map((name) => result.defaults[name]),
+          group === "gemini" && result.gemini_models,
+          group === "websocket" && [result.codex_models, result.invalid_defaults, result.suppliers_enabled]]);
+        if (snapshot(view.data) !== snapshot(data)) reviewRuntimeConflict(view, data);
+        continue;
+      }
+    }
+    fillRuntimeGroup(view, data);
+  }
+}
+
+async function loadGatewayRuntime() {
+  if (!isManagementOwner() || loggingOut) return;
+  const sequence = ++gatewayRuntimeRead;
+  const identity = siteSettingsIdentityCurrent();
+  const current = () => sequence === gatewayRuntimeRead && identity();
+  const status = byId("gateway-runtime-status");
+  status.textContent = "正在加载运行设置…";
+  try {
+    const data = await api("/admin/gateway-runtime", {}, current);
+    if (!current()) return;
+    applyGatewayRuntime(data);
+    status.textContent = "";
+  } catch (error) {
+    if (current()) status.textContent = "运行设置加载失败，请刷新设置。" + friendlyError(error);
+  }
+}
+
+async function saveGatewayRuntime(view) {
+  const {group, form, preview} = view;
+  if (!isManagementOwner() || !preview || view.remote || view.busy) return;
+  const identity = siteSettingsIdentityCurrent();
+  const current = () => identity() && runtimeForms.get(group) === view;
+  if (!current()) return;
+  view.busy = true;
+  view.fields.disabled = true;
+  form.setAttribute("aria-busy", "true");
+  view.review.replaceChildren(element("p", {className: "muted", text: "保存中…"}));
+  try {
+    const result = await sensitiveAction(() => api("/admin/gateway-runtime/" + group, {method: "PUT", body: JSON.stringify(preview)}, current), current);
+    if (!current()) return;
+    validateRuntimeResponse(result);
+    const confirmed = Object.entries(preview.overrides).every(([name, value]) => {
+      const actual = result.overrides[name];
+      if (value === null || actual === null) return value === actual;
+      if (name === "ws_idle_timeout") return runtimeSeconds(actual) === runtimeSeconds(value);
+      if (name === "connect_apps") return Object.keys(value).length === Object.keys(actual).length &&
+        Object.entries(value).every(([id, title]) => actual[id] === title);
+      return JSON.stringify(value) === JSON.stringify(actual);
+    });
+    if (result.revisions[group] !== preview.revision + 1 || !confirmed) throw new Error("未收到匹配的设置，请刷新设置。");
+    // The response also carries other groups. Never replace their local edits.
+    fillRuntimeGroup(view, result);
+    setLocalMessage(form, "已保存。" + runtimeGroups[group].timing + "。", "ok");
+  } catch (error) {
+    if (!current()) return;
+    if (error.status === 409) {
+      try {
+        const latest = await api("/admin/gateway-runtime", {}, current);
+        if (current()) reviewRuntimeConflict(view, validateRuntimeResponse(latest));
+      } catch (readError) {
+        if (!current()) return;
+        syncRuntimeDraft(view);
+        setLocalMessage(form, "服务器版本已变化，草稿已保留。请刷新设置后核对。" + friendlyError(readError));
+      }
+    } else {
+      syncRuntimeDraft(view);
+      setLocalMessage(form, "未确认保存，草稿已保留。" + friendlyError(error));
+    }
+  } finally {
+    view.busy = false;
+    view.fields.disabled = Boolean(view.remote);
+    form.setAttribute("aria-busy", "false");
   }
 }
 
@@ -16757,11 +17306,19 @@ function resolveSiteReview(keepEdits) {
   byId("site-settings-save").focus?.();
 }
 
-function resetSiteSettings() {
+function resetGatewaySettings() {
   gatewaySettingsSequence++;
   gatewaySettings = null;
   gatewaySaving = false;
   renderGatewaySettings();
+  gatewayRuntimeRead++;
+  runtimeForms.clear();
+  byId("gateway-runtime").replaceChildren();
+  byId("gateway-runtime-status").textContent = "打开页面后加载运行设置。";
+  setBusy(byId("gateway-settings-refresh"), false);
+}
+
+function resetSiteSettings() {
   siteSettingsSequence++;
   siteSettingsResult = null;
   siteSettingsBase = null;
@@ -16786,14 +17343,14 @@ function resetSiteSettings() {
     renderSiteImageSlot(slot, null);
     siteImageMessage(siteImageHost(slot));
   }
-  siteSettingsStatus("打开页面后加载站点设置。");
+  siteSettingsStatus("打开页面后加载界面设置。");
 }
 
 // The form keeps the revision it was filled from. An image write advances the
 // revision too; it is adopted only while the text fields are still unchanged,
 // so a text edit saved from another tab cannot be silently overwritten.
 function applySiteSettings(result, fillForm, preserveChangesSince = null, review = false) {
-  if (!result?.settings || !Number.isInteger(result.revision)) throw new Error("站点设置响应格式异常。");
+  if (!result?.settings || !Number.isInteger(result.revision)) throw new Error("界面设置响应格式异常。");
   const form = byId("site-settings-form");
   siteSettingsResult = result;
   if (fillForm) {
@@ -16816,17 +17373,17 @@ function applySiteSettings(result, fillForm, preserveChangesSince = null, review
   for (const slot of siteImageSlots) renderSiteImageSlot(slot, result.images?.[slot] || null);
   syncSiteDraft();
   siteSettingsStatus(!siteSettingsReview ? `版本 ${result.revision} · 更新于 ${formatDateTime(result.updated_at, "—")}`
-    : siteSettingsRevision === result.revision ? "本地草稿已保留，请核对后再继续。" : "站点设置已在其他页面修改，请核对后再继续。");
+    : siteSettingsRevision === result.revision ? "本地草稿已保留，请核对后再继续。" : "界面设置已在其他页面修改，请核对后再继续。");
   if (siteSettingsReview) byId("site-settings-review").focus?.();
 }
 
 async function loadSiteSettings() {
   if (loggingOut || state?.user?.role !== "owner") return;
-  if (siteSettingsOperation) throw new Error("正在保存站点设置，请稍后再刷新。");
+  if (siteSettingsOperation) throw new Error("正在保存界面设置，请稍后再刷新。");
   const identity = siteSettingsIdentityCurrent();
   const sequence = ++siteSettingsSequence;
   const current = () => identity() && sequence === siteSettingsSequence;
-  siteSettingsStatus("正在加载站点设置…");
+  siteSettingsStatus("正在加载界面设置…");
   try {
     const result = await api("/admin/site-settings", undefined, current);
     if (!current()) return;
@@ -16836,14 +17393,14 @@ async function loadSiteSettings() {
     setLocalMessage(byId("site-settings-form"));
   } catch (error) {
     if (!current()) return;
-    siteSettingsStatus(`站点设置加载失败：${friendlyError(error)}`);
+    siteSettingsStatus(`界面设置加载失败：${friendlyError(error)}`);
     throw error;
   }
 }
 
 async function saveSiteSettings(event) {
   if (siteSettingsOperation) return;
-  if (!siteSettingsLoaded) throw new Error("站点设置尚未加载，请先刷新设置。");
+  if (!siteSettingsLoaded) throw new Error("界面设置尚未加载，请先刷新设置。");
   if (siteSettingsReview) throw new Error("请先核对本地草稿和服务器版本。");
   const form = event.currentTarget;
   const submitted = siteSettingsDraft();
@@ -16879,7 +17436,7 @@ async function saveSiteSettings(event) {
 
 async function writeSiteImage(host, request, message) {
   if (siteSettingsOperation) return;
-  if (!siteSettingsLoaded) throw new Error("站点设置尚未加载，请先刷新设置。");
+  if (!siteSettingsLoaded) throw new Error("界面设置尚未加载，请先刷新设置。");
   const operation = {};
   const identity = siteSettingsIdentityCurrent();
   const current = () => identity() && siteSettingsOperation === operation;
@@ -16931,9 +17488,13 @@ async function runSiteImageAction(button, action, busyLabel) {
   }
 }
 
-function bindSiteSettings() {
+function bindGatewaySettings() {
   byId("gateway-settings-toggle").addEventListener("click", toggleGatewaySettings);
-  bindAsync("site-settings-refresh", "click", () => Promise.all([loadGatewaySettings(), loadSiteSettings()]), "刷新中…", siteSettingsIdentityCurrent);
+  bindAsync("gateway-settings-refresh", "click", () => Promise.all([loadGatewaySettings(), loadGatewayRuntime()]), "刷新中…", siteSettingsIdentityCurrent);
+}
+
+function bindSiteSettings() {
+  bindAsync("site-settings-refresh", "click", loadSiteSettings, "刷新中…", siteSettingsIdentityCurrent);
   bindAsync("site-settings-form", "submit", saveSiteSettings, "保存中…", siteSettingsIdentityCurrent);
   byId("site-settings-form").addEventListener("input", (event) => {
     setLocalMessage(event.currentTarget);
@@ -18462,6 +19023,8 @@ function filterNavigation() {
   const aliases = {
     resources: "密钥 凭证 令牌", guide: "接入 配置 OpenCode Codex Claude Antigravity",
     billing: "充值 调账 余额", subscriptions: "续费 退款", usage: "用量 记录 费用 CSV", invitations: "注册 审核",
+    "site-settings": "站点设置 交流群 充值说明 二维码",
+    "gateway-settings": "网关服务 总开关 并发 维护 Connect 官方应用 Gemini WebSocket 运行设置",
     monitoring: "监控 实时", "model-access": "授权", "user-upstream-access": "上游授权",
   };
   const groups = all("#nav-sections .nav-group:not(.hidden)");
@@ -18669,7 +19232,7 @@ function bindNavigation() {
     if (!state || loggingOut) return;
     const pending = (sellerPlanOperation?.uncertain && sellerOperationCurrent(sellerPlanOperation)) ||
       (billingPlanOperation?.uncertain && billingPlanOperationCurrent(billingPlanOperation));
-    if (!pending && !hasUnsavedSiteSettings() && !hasUnsavedPlanEdits() && !hasUnsavedAccessChanges()) return;
+    if (!pending && !hasUnsavedSiteSettings() && !hasUnsavedGatewayRuntime() && !hasUnsavedPlanEdits() && !hasUnsavedAccessChanges()) return;
     event.preventDefault();
     event.returnValue = true;
   });
@@ -18857,9 +19420,10 @@ function routeFromHash(focusContent = true, {deferPlanLoad = false} = {}) {
   }
   if (section === "model-multipliers") loadModelMultipliers();
   if (section === "billing-channels") loadBillingChannels();
-  if (section === "site-settings") {
+  if (section === "site-settings" && !siteSettingsLoaded) loadSiteSettings().catch(() => {});
+  if (section === "gateway-settings") {
     loadGatewaySettings();
-    if (!siteSettingsLoaded) loadSiteSettings().catch(() => {});
+    if (!runtimeForms.size) loadGatewayRuntime();
   }
   if (section === "model-pricing") refreshModelPricing();
   if (section === "user-upstream-access" && !userUpstreamReady) loadUserUpstreamAccess();
@@ -19960,6 +20524,7 @@ function bindUI() {
   });
   bindUserUpstreamAccess();
   bindSiteSettings();
+  bindGatewaySettings();
   bindVersions();
   bindBrowserHandoff();
   bindNavigation();

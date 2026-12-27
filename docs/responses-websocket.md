@@ -4,20 +4,31 @@
 `426 responses_websocket_unsupported` 后改用 HTTPS/SSE。WS 仅支持已定价的 Codex 文本模型。
 `POST /v1/responses`、`/compact`、独立搜索、Images、Claude 和 Gemini 保留原有传输方式。
 
+## 在网关设置中调整
+
+Owner 可在「管理中心 → 系统运维 → 网关设置 → Responses WebSocket」调整开关、模型与 Key 范围、
+连接上限和空闲超时。网页修改保存后无需重启。下文列出的 `GATEWAY_RESPONSES_*` 变量提供部署默认值，
+每项优先使用网页保存的覆盖值。要重新使用启动时的值，请点击「恢复继承」并保存该组。
+
+- 每次握手、每轮生成和预热都检查当前开关与名单。收紧范围后，在途轮次正常完成和结算。
+  旧连接若不再符合条件，下一轮会收到 WS 错误并断开。关闭 WS 后，新握手通过身份验证仍会收到 HTTP 426。
+- 总连接上限和单 Key 连接上限按网关实例统计。调低后保留现有连接，
+  连接数降至上限以下才接收相应的新连接。空闲超时按建连时的设置执行，网页填写秒数。
+
 ## 混合供应商模式
 
-| 配置 | 行为 |
+| 当前生效的配置 | 行为 |
 | --- | --- |
-| `GATEWAY_RESPONSES_WEBSOCKETS=false` | 不接受 WS 升级 |
+| WebSocket 总开关关闭 | 不接受 WS 升级 |
 | WS 开启，`SUPPLIERS_ENABLED=false` | 仅使用 CPA 的 Codex OAuth 账号，握手前核验并连接 CPA |
 | WS 开启，`SUPPLIERS_ENABLED=true`，未开混合 WS | 保留旧行为，返回 426 |
-| WS 开启，`SUPPLIERS_ENABLED=true`，`GATEWAY_RESPONSES_WEBSOCKET_SUPPLIERS=true` | 首帧通过准入后选择 OAuth 或已单独开启 WS 的外部 API Key 供应商 |
+| WS 开启，`SUPPLIERS_ENABLED=true`，开启「混合供应商接入」 | 首帧通过准入后选择 OAuth 或已单独开启 WS 的外部 API Key 供应商 |
 
-1. 升级前备份数据库，更新 Gateway 并确认迁移 `0082` 成功。供应商开关默认关闭。沿用单实例及现有 `account-egress` 配置。外部供应商单独使用时无须启用 CPA OAuth 的 WS 能力。
+1. 升级前备份数据库，更新 Gateway 并确认迁移 `0082`（单个供应商开关）和 [`0083`（网关设置）](operations.md#网关设置0083) 成功。供应商开关默认关闭。沿用单实例及现有 `account-egress` 配置。外部供应商单独使用时无须启用 CPA OAuth 的 WS 能力。
 2. 在「上游账号」或「我的供应商」找到外部 Codex 账号，组合请展开成员。只对已确认支持 [Responses WebSocket](https://developers.openai.com/api/docs/guides/websocket-mode/) 的供应商开启「Responses WebSocket」。例如 `https://api.example.com/compat/v1` 对应 `wss://api.example.com/compat/v1/responses`。模型列表或 SSE 成功无法验证 WSS。本站 Key 回环和卖家「使用自己的额度」不参与 WS。
 3. 用[路由模拟器](supplier-feature-routing.md#模拟-websocket)检查目标模型和工具。原有严格分流在供应商不支持 WS 时仍生效。组合按功能唯一匹配后再核对成员开关。成员套餐必须有买家第三方授权。
-4. 按下文「按 Key 开放」设置模型和专用测试 Key，另设 `SUPPLIERS_ENABLED=true` 和 `GATEWAY_RESPONSES_WEBSOCKET_SUPPLIERS=true`，重建 Gateway。实测一轮预热和两轮生成，检查同一出口和凭据只有一次 WSS 握手、无模型 POST、每轮归因和账单正确，再扩大范围。
-5. 关闭某账号的开关可单独停用其 WS。换 Key、刷新模型、修改规则或改变出口后需重连。混合模式整体回滚可将 `GATEWAY_RESPONSES_WEBSOCKET_SUPPLIERS=false` 并重建 Gateway，保持 `SUPPLIERS_ENABLED=true`，确认 WS 恢复 426、普通 HTTP/SSE 正常。保留迁移，回退旧二进制前须按运维手册恢复匹配备份。
+4. 先按[供应商部署说明](model-suppliers.md)启用 `SUPPLIERS_ENABLED=true`。按下文「按 Key 开放」设置模型和专用测试 Key，并开启「混合供应商接入」（部署默认值由 `GATEWAY_RESPONSES_WEBSOCKET_SUPPLIERS` 控制）。实测一轮预热和两轮生成，检查同一出口和凭据只有一次 WSS 握手、无模型 POST、每轮归因和账单正确，再扩大范围。
+5. 关闭某账号的开关可单独停用其 WS。换 Key、刷新模型、修改规则或改变出口后需重连。混合模式整体回滚可在「网关设置」关闭「混合供应商接入」并保存，保持 `SUPPLIERS_ENABLED=true`，确认 WS 新握手恢复 426、普通 HTTP/SSE 正常。保留迁移，回退旧二进制前须按运维手册恢复匹配备份。
 
 混合模式下，`101` 只代表客户端与网关连接成功。首轮尚未写入业务帧时，网关可按策略更换握手失败的候选。
 开始写入后不重放，续轮不换账号。升级后没有合格账号时，客户端会收到 WS 错误并断开，无法再收到 HTTP 426。
@@ -37,7 +48,7 @@
 
 ## 验证 OAuth 账号与出口
 
-1. 在测试环境部署同一版本的 Gateway 和 `codex-compat`，保持 `GATEWAY_RESPONSES_WEBSOCKETS=false`。
+1. 在测试环境部署同一版本的 Gateway 和 `codex-compat`，确认「WebSocket 总开关」的生效值为关闭。
    先升级 CPA 插件再升级 Gateway。继续使用单实例，插件的内部领取、分配和归因回调需要返回持有连接的 Gateway。
 2. 确认 Cloudflare 允许站点的 WebSocket，Tunnel 仍指向 `http://caddy:80`。
    Caddy 的 `reverse_proxy` 已支持 Upgrade，保留 SSE 的 `flush_interval -1`。
@@ -103,8 +114,12 @@ responses_ws_account
 
 ## 按 Key 开放
 
-在 `.env` 设置下列变量。将示例 UUID 换成专用测试 Key 对应的 `api_keys.id`，
-可在本人已登录的 `GET /admin/state` 响应中按 `api_keys[].id` 核对。切勿填写 API Key 明文。
+在网页的「API Key 范围」选择「仅指定 Key」。可从本人有效的 API Key 中直接选择，也可手填专用测试 Key 的小写 UUID，每行一个。
+下拉框只列出尚未添加的本人 Key。切勿填写 API Key 明文。
+选择「仅指定模型」并勾选测试模型，再开启 WebSocket 总开关。核对变更后一次保存该组。
+选择「全部符合条件的 Key」或「全部符合条件的模型」会扩大可用范围，选择「仅指定」则至少要填一项。
+
+若希望在 `.env` 设置部署默认值，可参考下例。替换示例 UUID，并确认对应字段正在继承部署配置。
 
 ```dotenv
 GATEWAY_RESPONSES_WEBSOCKETS=true
@@ -115,15 +130,15 @@ GATEWAY_RESPONSES_WEBSOCKET_MAX_PER_KEY=4
 GATEWAY_RESPONSES_WEBSOCKET_IDLE_TIMEOUT=5m
 ```
 
-**模型列表留空或省略时，允许全部符合条件的 Codex 文本模型使用 WS**，包括以后加入价格目录的模型。
+**环境变量中的模型列表留空或省略时，允许全部符合条件的 Codex 文本模型使用 WS**，包括以后加入价格目录的模型。
 网关仍逐轮检查路由后的目标模型、用户权限、调用方 Key、计费和上游能力。图片、内部治理、Claude、Gemini 和未定价模型不在范围内。
 如需限制范围，填写精确的目标模型 ID，例如 `GATEWAY_RESPONSES_WEBSOCKET_MODELS=gpt-5.4,gpt-5.4-mini`。
 不支持 `*`、`family:gpt` 或带空项的列表。
 
-**Key 列表留空即对全部符合其他条件的 Key 开放**。多个 Key ID 用逗号分隔。连接数和空闲超时示例为默认值，
+**环境变量中的 Key 列表留空即对全部符合其他条件的 Key 开放**。多个 Key ID 用逗号分隔。连接数和空闲超时示例为默认值，
 与每轮的请求频率、并发及计费限制分开。空闲超时按 Go 时长填写，如 `90s` 或 `5m`。
 
-执行配置检查并重建 Gateway 以读取新的环境变量。
+仅在修改 `.env` 时，执行配置检查并重建 Gateway 以读取新的环境变量。
 
 ```sh
 ./scripts/compose.sh --auto-oidc config --quiet
@@ -169,9 +184,10 @@ GATEWAY_RESPONSES_WEBSOCKET_IDLE_TIMEOUT=5m
 
 ## 暂停与回滚
 
-发现 WS 生成意外转成 POST、异常预热、归因或结算偏差时，先将 `GATEWAY_RESPONSES_WEBSOCKETS`
-改为 `false`，按上面的命令重建 Gateway。不要先停 CPA，以便在途请求完成回调。
-Gateway 收到 SIGTERM 后拒绝新升级和新轮次，关闭空闲连接，等待在途请求 20 秒，
+发现 WS 生成意外转成 POST、异常预热、归因或结算偏差时，先在「网关设置」关闭「WebSocket 总开关」
+并保存。只改 `.env` 无法撤销网页覆盖。不要先停 CPA，以便在途请求完成回调。
+
+如需重建容器，Gateway 收到 SIGTERM 后拒绝新升级和新轮次，关闭空闲连接，等待在途请求 20 秒，
 随后取消剩余请求并最多再等 10 秒。原有 HTTP 关停另有 30 秒，Compose 为 Gateway 预留 65 秒。
 单实例重建期间可能短暂无法连接，已升级的连接不能再返回 HTTP 426。
 
