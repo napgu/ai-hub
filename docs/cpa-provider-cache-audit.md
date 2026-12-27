@@ -3,7 +3,8 @@
 本文记录对未修改的 CLIProxyAPI `v8.0.59`
 （`c5251b57b3fa5dcbc689f514f4aa166daacb4481`）中各 Provider 进程内状态的逐项核对，
 对应 [CPA 插件模式路线图](cpa-plugin-roadmap.md)第 7 步的“Provider 缓存键”一项。
-日期 2026-11-13。
+2026-11-13 完成首次核对。下文表格保留当时的结果，后续变更见[升级记录](#升级记录)。
+当前版本为 [v8.1.39](https://github.com/router-for-me/CLIProxyAPI/tree/3fd0027da3ff6dd85e2f8d9e5d07a7c0e0908789)。
 
 补丁镜像把 Provider 的缓存键统一改成“调用方 + 用户 + 账号”的哈希。插件模式不改 CPA
 源码，所以要确认 CPA 原生的键是否足以把两个 Gateway 调用方隔开。核对方法是阅读源码，
@@ -83,7 +84,7 @@ caller_scope = hex(sha256("cli-proxy-api:caller-scope:v1\0" + principal))
   `/v1/messages` 只放行 `claude-*` 模型，Codex 的目录里没有这类模型。
 - Kimi、xAI、Devin、Meta 的缓存和视频任务的账号绑定，对应的 Provider 或端点在本部署中不存在，未列入。
 - 启用[原生 Responses WebSocket](responses-websocket.md)后，CPA 的工具调用和工具结果缓存可达。
-  v8.1.35 的 `openai_responses_websocket_toolcall_repair.go` 中，`websocketDownstreamSessionKey`
+  v8.1.39 的 [`websocketDownstreamSessionKey`](https://github.com/router-for-me/CLIProxyAPI/blob/v8.1.39/sdk/api/handlers/openai/openai_responses_websocket_toolcall_repair.go#L152-L172)
   优先使用 `X-Client-Request-Id`，缺失时才读客户端会话头。Gateway 在建立每条 CPA 连接时
   用新 UUID 覆盖该头。CPA 在最后一个引用该键的连接断开时清除缓存。升级 CPA 时需复查键优先级和清理逻辑。
 - 第 10 项让同一调用方的 Claude Thread 续接请求固定到上一轮成功的账号
@@ -269,3 +270,12 @@ Codex 与 Claude 两行经过实测（真实 CPA 进程，同一个上游账号�
   Claude 和 Codex 各自按刷新令牌合并并发刷新。Gateway 插件负责调度时，CPA [不启用原生会话绑定恢复](https://github.com/router-for-me/CLIProxyAPI/blob/v8.1.35/internal/pluginhost/session_binding_restore.go#L83-L90)。
   Antigravity 推理重放仍按调用方分区，新增的 Google Ultra 额度缓存对应本部署未接入的 Provider。
   未发现新增的跨调用方共享对话状态，缺口 1–4 的缓存键均未变。
+- **v8.1.35 → v8.1.39（2026-12-28）。** 同一范围的 `git grep` 从 318 处增加到 321 处。
+  新增三处都在单次 Claude 请求内检查重复的 beta 标记或 JSON 字段。`internal/cache` 未变。
+  Antigravity 新增识别 `labels.conversation_id` 和系统指令中的会话 UUID，后者要求应用数据目录、
+  会话 ID 和匹配该 ID 的产物目录同时出现。推理重放[仍按调用方分区](https://github.com/router-for-me/CLIProxyAPI/blob/v8.1.39/internal/runtime/executor/antigravity_reasoning_replay.go#L203-L226)，
+  有凭证作用域时也按凭证分区。重放时将服务端工具的思考签名与相邻的函数调用分开处理。
+  对于未确认为 Claude Code 且没有更高优先级显式会话标识的请求，CPA 用调用方作用域、
+  有效的 Claude 会话 UUID 和可选的子代理 ID [固定会话日期](https://github.com/router-for-me/CLIProxyAPI/blob/v8.1.39/internal/runtime/executor/helps/claude_credential_identity.go#L84-L105)。
+  Claude 的确定性提示 ID 新增凭证和会话两个输入。Codex Responses 仍优先使用非空的 `prompt_cache_key`，
+  WebSocket 工具缓存的键和断开清理逻辑未变。未发现新增的跨调用方共享对话状态，缺口 1–4 的缓存键均未变。

@@ -285,6 +285,37 @@ func TestLoginCompletesWithIdentityAndEgressBinding(t *testing.T) {
 	}
 }
 
+func TestLoginWaitsForCPACredentialAdoption(t *testing.T) {
+	f := newFixture(t, 1)
+	cpa := newFakeCPAManagement(f)
+	cpa.authURL = "https://claude.ai/oauth/authorize?state=" + testLoginState
+	f.host.addEntry("claude.json", ProviderClaude, map[string]any{
+		"type":              "claude",
+		"account_uuid":      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+		"organization_uuid": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+		"refresh_token":     "old",
+	}, f.clock.Add(-time.Minute))
+	if status, _, body := f.manage(http.MethodPost, facadePath("anthropic", "oauth"), nil,
+		`{"registration_id":"`+testRegistration+`"}`); status != http.StatusOK {
+		t.Fatalf("login start: %d %s", status, body)
+	}
+
+	// A reauthorization can reuse a file that still holds the old grant in memory.
+	path, request := facadePath("anthropic", "oauth/status"), `{"state":"`+testLoginState+`"}`
+	cpa.authStatus = `{"status":"ok","auth_id":"claude.json","saved":true,"adopted":false}`
+	status, fields, body := f.manage(http.MethodPost, path, nil, request)
+	if status != http.StatusOK || string(fields["status"]) != `"wait"` || len(f.alloc.registered) != 0 {
+		t.Fatalf("completed login with stale credential: %d %s, registrations %v", status, body, f.alloc.registered)
+	}
+
+	f.host.edit("claude.json", func(_ string, doc map[string]any) { doc["refresh_token"] = "new" })
+	cpa.authStatus = `{"status":"ok","auth_id":"claude.json","saved":true,"adopted":true}`
+	status, fields, body = f.manage(http.MethodPost, path, nil, request)
+	if status != http.StatusOK || string(fields["status"]) != `"ok"` || len(f.alloc.registered) != 1 {
+		t.Fatalf("adopted credential: %d %s, registrations %v", status, body, f.alloc.registered)
+	}
+}
+
 func TestLoginCompletesWithoutCPAAuthID(t *testing.T) {
 	f := newFixture(t, 1)
 	cpa := newFakeCPAManagement(f)
@@ -293,7 +324,7 @@ func TestLoginCompletesWithoutCPAAuthID(t *testing.T) {
 		`{"registration_id":"`+testRegistration+`"}`); status != http.StatusOK {
 		t.Fatalf("login start: %d %s", status, body)
 	}
-	// CPA's built-in Claude flow reports completion without auth_id. The
+	// Older CPA versions reported Claude login completion without auth_id. The
 	// credential listing contains the file written after this session started.
 	cpa.authStatus = `{"status":"ok"}`
 	f.advance(time.Second)
