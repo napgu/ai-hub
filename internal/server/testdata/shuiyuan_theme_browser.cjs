@@ -98,15 +98,17 @@ const assertContrast = (ink, backing, minimum, label) => {
   const ratio = (high + .05) / (low + .05);
   assert.ok(ratio >= minimum, `${label} needs ${minimum}:1, got ${ratio.toFixed(2)}:1 (${ink} on ${backing})`);
 };
-async function settleTransitions(page) {
-  await page.evaluate(async () => {
+async function settleTransitions(region) {
+  // A closed profile menu can suspend unrelated transitions indefinitely.
+  await region.evaluate(async (node) => {
     await new Promise(requestAnimationFrame);
-    await Promise.allSettled(document.getAnimations().filter((motion) => motion instanceof CSSTransition).map((motion) => motion.finished));
+    await Promise.allSettled(node.getAnimations({subtree: true}).filter((motion) => motion instanceof CSSTransition).map((motion) => motion.finished));
   });
 }
 async function checkAuthContrast(page, theme) {
-  await settleTransitions(page);
-  const colors = await page.locator("#login-view").evaluate((card) => {
+  const login = page.locator("#login-view");
+  await settleTransitions(login);
+  const colors = await login.evaluate((card) => {
     const input = getComputedStyle(card.querySelector("input"));
     const placeholder = getComputedStyle(card.querySelector("input"), "::placeholder");
     const action = getComputedStyle(card.querySelector('button[type="submit"]'));
@@ -124,8 +126,9 @@ async function checkAuthContrast(page, theme) {
   assertContrast(colors.loginSwitch, colors.paper, 4.5, `${theme} local login switch`);
 }
 async function checkOverviewContrast(page, theme) {
-  await settleTransitions(page);
-  const colors = await page.locator(".overview-welcome").evaluate((hero) => {
+  const welcome = page.locator(".overview-welcome");
+  await settleTransitions(welcome);
+  const colors = await welcome.evaluate((hero) => {
     const body = getComputedStyle(hero.querySelector(".overview-welcome-copy > p:not(.eyebrow)"));
     const action = getComputedStyle(hero.querySelector(".button"));
     return {gradient: getComputedStyle(hero).backgroundImage, text: body.color, actionInk: action.color,

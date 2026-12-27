@@ -26,6 +26,18 @@ const usage = {summary: {requests: 128, tokens: 180234, error_rate: 2 / 128, ori
     RequestedAt: `2026-09-29T06:${String(50 - index).padStart(2, "0")}:00Z`, State: index === 3 ? "failed" : "completed", HTTPStatus: index === 3 ? 503 : 200,
     APIKeyID: "key", KeyPrefix: "gw_demo", InputTokens: 110, OutputTokens: 45}))};
 
+async function checkFirstScreen(page, selector, count) {
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const visible = await page.locator(selector).evaluateAll(nodes => {
+    const header = document.querySelector(".workspace-header").getBoundingClientRect();
+    return nodes.filter(node => {
+      const rect = node.getBoundingClientRect();
+      return rect.height > 0 && rect.top >= header.bottom && rect.bottom <= innerHeight;
+    }).length;
+  });
+  assert.equal(visible, count, `${selector} fully visible on the first phone screen`);
+}
+
 async function checkMoneyDialog(page) {
   const cash = page.locator("#overview-cash button");
   const dialog = page.locator("#money-dialog");
@@ -59,8 +71,14 @@ async function checkMoneyDialog(page) {
   await page.setViewportSize({width: 320, height: 700});
   await page.evaluate(() => {
     copyText = async () => { throw new Error("untrusted exception"); };
-    renderOverviewBilling({cash_balance_usd: "999999999999999999.999999999999"});
+    renderOverviewBilling({cash_balance_usd: "999999999999999999.999999999999", subscriptions: [
+      {name: "Example-" + "X".repeat(50), enabled: true, remaining_usd: "999999999999999999.999999999999", period_count: 0},
+      {name: "月套餐", enabled: true, remaining_usd: "17.66", period_count: 1, expires_at: "2099-10-01T00:00:00Z"},
+    ]});
   });
+  assert.equal(await page.locator("#overview-subscriptions .money-summary").count(), 2);
+  assert.ok(await page.locator(".overview-personal-metrics article").evaluateAll(cards =>
+    cards.every(card => card.scrollWidth <= card.clientWidth)), "long amounts and plan names stay inside the 320px cards");
   assert.equal(await cash.textContent(), "≈Guga\u00a01,000,000,000,000,000,000.00");
   await cash.click();
   await dialog.locator("#money-copy").click();
@@ -152,6 +170,10 @@ async function main() {
     assert.equal(await page.locator("#metric-global-charged").textContent(), "≈US$127.12");
     assert.match(await page.locator("#overview-codex-accounts").textContent(), /1 可用.*1 不可用/);
     assert.match(await page.locator("#overview-antigravity-accounts").textContent(), /1 可用/);
+    await page.setViewportSize({width: 390, height: 844});
+    await checkFirstScreen(page, ".overview-provider", 3);
+    await page.screenshot({path: path.join(screenshots, "overview-management-390.png")});
+    await page.setViewportSize({width: 1440, height: 1080});
     failAGY = true;
     await page.evaluate(() => loadOverview());
     assert.match(await page.locator("#overview-antigravity-accounts").textContent(), /加载失败/);
@@ -179,6 +201,11 @@ async function main() {
     for (const width of [1440, 390, 320]) {
       await page.setViewportSize({width, height: width === 1440 ? 1080 : 844});
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `overview overflow at ${width}`);
+      if (width === 390) {
+        await checkFirstScreen(page, "#metric-requests, #metric-errors", 2);
+        assert.ok(await page.locator("[data-overview-billing-refresh], #overview-failure").evaluateAll(buttons =>
+          buttons.length === 3 && buttons.every(button => button.offsetHeight >= 44 && button.offsetWidth >= 44)), "usable overview touch targets");
+      }
       await page.screenshot({path: path.join(screenshots, `overview-owner-${width}.png`), fullPage: true});
     }
     assert.deepEqual(errors, []);

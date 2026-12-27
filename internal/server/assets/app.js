@@ -18448,7 +18448,13 @@ function showUsageTab(tab) {
 
 let navigationMedia = null;
 let navigationDrawerOpen = false;
+let navigationOpener = null;
 const foldedMenus = new Set();
+
+function currentNavigationLink() {
+  // Owner and seller groups share the same egress URL.
+  return byId("sidebar").querySelector('.nav-group:not(.hidden) a.active:not(.hidden), .profile a.active:not(.hidden)');
+}
 
 function filterNavigation() {
   const normalize = (value) => value.toLowerCase().replace(/\s+/g, "");
@@ -18479,6 +18485,8 @@ function filterNavigation() {
   }
   const account = byId("sidebar").querySelector('[data-view="security"]');
   if (term && sectionAllowed("security") && normalize(account.textContent).includes(term)) matches.push(account);
+  byId("sidebar").classList.toggle("is-searching", Boolean(term));
+  account.classList.toggle("nav-unmatched", Boolean(term) && !matches.includes(account));
   byId("nav-empty").classList.toggle("hidden", !term || matches.length > 0);
   byId("nav-result").textContent = term ? `找到 ${matches.length} 个菜单项` : "";
   byId("nav-fold").textContent = term ? "清除" : groups.every((group) => foldedMenus.has(group.getAttribute("aria-labelledby"))) ? "展开" : "收起";
@@ -18502,8 +18510,8 @@ function syncNavigation(navigating) {
   }
   if (navigating) {
     byId("nav-search").value = "";
-    const active = byId("nav-sections").querySelector('.nav-group:not(.hidden) a.active:not(.hidden)');
-    if (active) foldedMenus.delete(active.closest(".nav-group").getAttribute("aria-labelledby"));
+    const group = currentNavigationLink()?.closest(".nav-group");
+    if (group) foldedMenus.delete(group.getAttribute("aria-labelledby"));
   }
   filterNavigation();
   syncPageTools();
@@ -18516,7 +18524,8 @@ function syncPageTools() {
 function bindNavigationSearch() {
   const search = byId("nav-search");
   const filter = () => {
-    byId("nav-sections").scrollTop = 0;
+    const list = navigationMedia.matches ? document.querySelector(".navigation-body") : byId("nav-sections");
+    list.scrollTop = 0;
     return filterNavigation();
   };
   const clear = () => { search.value = ""; filter(); search.focus(); };
@@ -18543,8 +18552,8 @@ function bindNavigationSearch() {
     if (foldedMenus.has(title.id)) foldedMenus.delete(title.id); else foldedMenus.add(title.id);
     filterNavigation();
   }));
-  byId("page-menu").addEventListener("click", () => {
-    if (navigationMedia.matches) openNavigationDrawer();
+  byId("page-menu").addEventListener("click", (event) => {
+    if (navigationMedia.matches) return openNavigationDrawer(event.currentTarget);
     byId("sidebar").scrollTop = 0;
     search.focus({preventScroll: true});
   });
@@ -18572,12 +18581,17 @@ function closeNavigationDrawer(restoreFocus = true) {
   document.querySelector(".workspace").inert = false;
   byId("auth").inert = false;
   document.querySelector(".skip-link").inert = false;
-  if (restoreFocus && wasOpen && mobile) byId("navigation-toggle").focus({preventScroll: true});
+  if (restoreFocus && wasOpen && mobile) {
+    const opener = navigationOpener?.getClientRects().length ? navigationOpener : byId("navigation-toggle");
+    opener.focus({preventScroll: true});
+  }
+  navigationOpener = null;
 }
 
-function openNavigationDrawer() {
+function openNavigationDrawer(opener) {
   if (!navigationMedia?.matches || !state) return;
   navigationDrawerOpen = true;
+  navigationOpener = opener;
   const sidebar = byId("sidebar");
   sidebar.inert = false;
   sidebar.removeAttribute("aria-hidden");
@@ -18589,7 +18603,12 @@ function openNavigationDrawer() {
   document.querySelector(".workspace").inert = true;
   byId("auth").inert = true;
   document.querySelector(".skip-link").inert = true;
-  byId("navigation-close").focus({preventScroll: true});
+  // Each visit starts unfiltered. Only unfold the group containing this page.
+  syncNavigation(true);
+  sidebar.querySelector(".navigation-body").scrollTop = 0;
+  const searching = opener === byId("page-menu");
+  if (!searching) currentNavigationLink()?.scrollIntoView({block: "nearest"});
+  byId(searching ? "nav-search" : "navigation-close").focus({preventScroll: true});
 }
 
 function bindUserMenu() {
@@ -18637,6 +18656,14 @@ function bindNavigation() {
     byId("content").focus();
   });
   navigationMedia = window.matchMedia("(max-width: 850px)");
+  // Keep the workspace switch beside Overview on phones and in the fixed
+  // account area on desktop. Reuse the same links and native page navigation.
+  const switches = all("#sidebar .switch-workspace");
+  const placeSwitches = () => {
+    if (navigationMedia.matches) byId("links-workspace").append(...switches);
+    else byId("logout").before(...switches);
+  };
+  placeSwitches();
   bindNavigationSearch();
   window.addEventListener("beforeunload", (event) => {
     if (!state || loggingOut) return;
@@ -18646,7 +18673,7 @@ function bindNavigation() {
     event.preventDefault();
     event.returnValue = true;
   });
-  byId("navigation-toggle").addEventListener("click", openNavigationDrawer);
+  byId("navigation-toggle").addEventListener("click", (event) => openNavigationDrawer(event.currentTarget));
   byId("navigation-close").addEventListener("click", () => closeNavigationDrawer());
   byId("navigation-backdrop").addEventListener("click", () => closeNavigationDrawer());
   navigationMedia.addEventListener("change", () => {
@@ -18655,8 +18682,13 @@ function bindNavigation() {
     const focusedSidebar = byId("sidebar").contains(document.activeElement);
     const wasOpen = navigationDrawerOpen;
     closeNavigationDrawer(false);
+    placeSwitches();
     if (navigationMedia.matches && focusedSidebar) byId("navigation-toggle").focus();
-    else if (!navigationMedia.matches && wasOpen) (byId("sidebar").querySelector('[aria-current="page"]') || byId("content")).focus({preventScroll: true});
+    else if (!navigationMedia.matches && wasOpen) {
+      const current = currentNavigationLink();
+      if (current?.getClientRects().length) current.focus();
+      else byId("content").focus({preventScroll: true});
+    }
   });
   byId("sidebar").addEventListener("click", (event) => {
     const link = event.target.closest("a[data-view], button[data-shortcut]");
@@ -18677,7 +18709,7 @@ function bindNavigation() {
     } else if (link.dataset.shortcut) location.hash = target;
   });
   document.addEventListener("keydown", (event) => {
-    if (!navigationDrawerOpen) return;
+    if (!navigationDrawerOpen || event.isComposing) return;
     if (event.key === "Escape") {
       event.preventDefault();
       closeNavigationDrawer();

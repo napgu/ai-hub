@@ -3967,23 +3967,20 @@ button.money-summary:is(:hover, :focus-visible) { color: var(--accent-text); tex
   body.navigation-open { overflow: hidden; }
   #sidebar {
     position: fixed; inset: 0 auto 0 0; z-index: 70;
-    display: flex; align-items: stretch; width: min(20rem, calc(100vw - 2rem)); height: 100dvh;
-    padding: 1rem; border-right: 1px solid var(--line);
-    visibility: hidden; background: var(--bg-elevated);
+    width: min(38rem, calc(100% - 2rem)); height: 100dvh;
+    visibility: hidden; border-right: 1px solid var(--line);
   }
   .navigation-open #sidebar { visibility: visible; }
   #sidebar .brand, #sidebar .brand > div { display: flex; }
   #sidebar .brand > div { flex-direction: column; }
-  #sidebar nav { display: block; width: 100%; overflow-y: auto; overflow-x: hidden; margin-top: .6rem; }
+  #sidebar nav { width: 100%; overflow: visible; }
   #sidebar nav a { white-space: normal; min-height: 44px; display: flex; align-items: center; }
   #sidebar nav a.active { box-shadow: inset 3px 0 var(--accent); }
   #sidebar .profile { display: grid; border-top: 1px solid var(--line); padding-top: .65rem; }
   #sidebar .profile > div { display: block; }
   #sidebar .profile button, #sidebar .profile > a { min-height: 44px; }
-  #sidebar .profile > a { display: flex; align-items: center; }
   .navigation-toggle, .navigation-close { display: inline-flex; }
-  .navigation-close { margin-top: 1rem; align-self: flex-end; }
-  .navigation-backdrop:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 60; width: 100%; height: 100%; border: 0; border-radius: 0; background: rgb(0 0 0 / 65%); }
+  .navigation-backdrop:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 60; width: 100%; height: 100%; border: 0; border-radius: 0; background: var(--backdrop); }
   .workspace-header { position: sticky; top: 0; z-index: 25; min-height: 4.4rem; justify-content: start; padding: .6rem 1rem; background: var(--bg); }
   .workspace-header > div { min-width: 0; flex: 1; }
   .workspace-header h1 { font-size: 1.2rem; }
@@ -5304,13 +5301,19 @@ dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
 
 @media (max-width: 850px) {
   .workspace-header { background: var(--header-bg); }
-  #sidebar nav { margin-top: .5rem; }
   .navigation-toggle { gap: .4rem; padding-inline: .75rem; }
   .navigation-open #sidebar { box-shadow: var(--shadow-md); }
-  .navigation-close { position: absolute; top: 1rem; right: 1rem; margin: 0; gap: .35rem; padding-inline: .7rem; }
-  #sidebar .brand { padding-right: 7rem; }
-  .upstream-quota-guard-form { border: 0; padding: 0; background: transparent; }
-  .upstream-credentials:has(.upstream-add-details:not([open])) { padding-block: .35rem; }
+  .upstream-provider-switch a { min-height: 44px; padding-inline: .55rem; }
+  .upstream-quota-guard-form { grid-template-columns: minmax(0, 1fr) auto; gap: .3rem .75rem; border: 0; padding: 0; background: transparent; }
+  .upstream-quota-guard-form > label, .upstream-account-toolbar > label:first-child {
+    display: flex;
+    align-items: center;
+    gap: .55rem;
+  }
+  .upstream-quota-guard-input { margin-top: 0; }
+  .upstream-account-toolbar input { flex: 1; margin-top: 0; }
+  .upstream-credentials:has(.upstream-add-details:not([open])) { padding-block: .2rem; margin-bottom: .65rem; }
+  .upstream-management-help, .upstream-history-filter { margin-bottom: 0; }
   .upstream-add-details > summary { min-height: 44px; }
   .billing-ledger-panel .responsive-record-table tr { grid-template-columns: minmax(0, .95fr) minmax(0, .75fr) minmax(0, 1.5fr) 2.6rem; }
   .billing-ledger-panel .responsive-record-table td { font-size: .8rem; }
@@ -6167,12 +6170,14 @@ details.collapsible[open] > summary::before,
   .connection::before { border: 1px solid currentColor; }
 }
 
-/* Menu search and shortcuts remain reachable while the section list scrolls. */
-.nav-tools { display: grid; gap: .55rem; margin: .75rem .2rem .2rem; min-width: 0; }
+/* The desktop rail scrolls only its section list. */
+.navigation-body { display: contents; }
+.nav-tools { margin: .75rem .2rem .55rem; min-width: 0; }
 .nav-search { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .35rem; }
-.nav-search input, .nav-tools button { min-width: 0; min-height: 2.25rem; padding: .42rem .55rem; font-size: .84rem; }
+.nav-search .nav-icon { display: none; }
+.nav-search input, .nav-tools button, #nav-shortcuts button { min-width: 0; min-height: 2.25rem; padding: .42rem .55rem; font-size: .84rem; }
 .nav-search input { width: 100%; background: var(--surface); }
-#nav-shortcuts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .35rem; }
+#nav-shortcuts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .35rem; margin: 0 .2rem .2rem; }
 #nav-shortcuts button { color: var(--accent-text); background: var(--surface-soft); border-color: var(--line); }
 #nav-shortcuts button:hover { border-color: var(--accent-text); }
 .nav-links { display: grid; gap: .1rem; }
@@ -6202,8 +6207,7 @@ details.collapsible[open] > summary::before,
 .page-tools button:hover { background: var(--selected); border-color: var(--line-strong); }
 .page-tools .nav-icon { width: 1.12rem; height: 1.12rem; }
 @media (max-width: 850px) {
-  .nav-search input, .nav-tools button, #nav-sections .nav-group-title { min-height: 44px; }
-  .nav-search input { font-size: 1rem; }
+  .nav-search input, .nav-tools button, #nav-shortcuts button, #nav-sections .nav-group-title { min-height: 44px; }
 }
 /* Keep shortcuts in the sticky header, clear of primary actions and form fields. */
 @media (max-width: 640px), (min-width: 851px) and (max-width: 1024px) {
@@ -6213,7 +6217,7 @@ details.collapsible[open] > summary::before,
   .page-tools:has(+ .theme-switcher:focus-within) { display: none; }
   .page-tools { position: absolute; right: 0; }
 }
-@media (max-height: 580px) {
+@media (min-width: 851px) and (max-height: 580px) {
   #sidebar { overflow-y: auto; }
   #sidebar nav { flex: none; overflow: visible; }
   #sidebar .profile, #sidebar .brand { flex-shrink: 0; }
