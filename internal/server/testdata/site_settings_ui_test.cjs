@@ -460,7 +460,7 @@ const runtimeFixture = () => {
     defaults, overrides: Object.fromEntries(Object.keys(defaults).map((name) => [name, null])),
     revisions: {limits: 2, connect: 1, gemini: 1, websocket: 3},
     gemini_models: ["gemini-4-argon", "gemini-3.8-flash-high"], codex_models: ["gpt-5.6", "gpt-6"],
-    suppliers_enabled: true, errors: {}, invalid_defaults: [],
+    suppliers_enabled: true, errors: {}, invalid_defaults: [], hidden_overrides: {},
   };
 };
 
@@ -644,6 +644,7 @@ test("hidden invalid configuration is repairable and malformed responses never o
   data.invalid_defaults = ["ws_key_ids"];
   data.errors.websocket = "部分部署名单无效，已隐藏。";
   data.errors.gemini = "请重新设置或恢复继承。";
+  data.hidden_overrides.gemini_models = true;
   const page = runtimePage(data, () => ({...data, overrides: {...data.overrides, ws_key_ids: ["secret-value"]}}));
   assert.match(page.view("websocket").form.querySelector('[data-field="ws_key_ids"]').textContent, /无效，已隐藏/);
   const gemini = page.view("gemini");
@@ -654,6 +655,37 @@ test("hidden invalid configuration is repairable and malformed responses never o
   assert.equal(page.view("limits").draft.key_concurrent, "19");
   assert.match(page.node("gateway-runtime-status").textContent, /格式异常/);
   assert.doesNotMatch(page.node("gateway-runtime").textContent, /secret-value/);
+});
+
+test("repairing a retired socket model retains Key restrictions and hidden lists require explicit consent", () => {
+  const data = runtimeFixture();
+  const id = "11111111-2222-4333-8444-555555555555";
+  data.defaults.ws_enabled = true;
+  data.overrides.ws_key_ids = [id];
+  data.errors.websocket = "模型已失效";
+  data.hidden_overrides.ws_models = true;
+  const page = runtimePage(data);
+  const ws = page.view("websocket");
+  page.input("websocket", "ws_max_per_key", "2");
+  page.preview("websocket");
+  assert.equal(ws.preview, null);
+  assert.match(ws.form.textContent, /原设置已隐藏/);
+  page.input("websocket", "ws_models", "selected");
+  const model = ws.form.querySelector('[data-field="ws_models"]').querySelector("input");
+  model.checked = true;
+  model.listeners.change();
+  page.preview("websocket");
+  assert.equal(ws.preview.overrides.ws_key_ids[0], id);
+  assert.equal(ws.preview.overrides.ws_models.length, 1);
+  assert.match(ws.review.textContent, /原设置待修复/);
+  ws.form.querySelector('[data-inherit="ws_models"]').listeners.click();
+  page.preview("websocket");
+  assert.equal(ws.preview.overrides.ws_models, null);
+  assert.equal(ws.preview.overrides.ws_key_ids[0], id);
+  ws.form.querySelectorAll("button").find((el) => el.textContent === "恢复整组继承").listeners.click();
+  assert.equal(ws.preview.overrides.ws_key_ids, null);
+  assert.match(ws.review.textContent, /API Key 范围.*全部符合条件/);
+  assert.match(ws.review.textContent, /扩大接入范围/);
 });
 
 test("a mismatched save response never clears edits and verification cannot submit after a session change", async () => {

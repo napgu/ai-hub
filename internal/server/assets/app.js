@@ -16763,7 +16763,7 @@ function runtimeChanged(view, name) {
 }
 
 function runtimeDirty(view) {
-  return view.repair || runtimeGroups[view.group].fields.some((name) => runtimeChanged(view, name));
+  return view.restored.size > 0 || runtimeGroups[view.group].fields.some((name) => runtimeChanged(view, name));
 }
 
 function hasUnsavedGatewayRuntime() {
@@ -16775,6 +16775,9 @@ function runtimePayload(view) {
   const overrides = {};
   for (const name of runtimeGroups[group].fields) {
     const value = draft[name];
+    if (value === null && data.hidden_overrides?.[name] && !view.restored.has(name)) {
+      throw new Error(runtimeLabels[name] + "的原设置已隐藏。请重新设置或点击该项的「恢复继承」。");
+    }
     if (value === null || typeof value === "boolean") {
       overrides[name] = value;
     } else if (name === "connect_apps") {
@@ -16925,8 +16928,11 @@ function renderRuntimeScope(view, name, host, edit) {
   const value = view.draft[name];
   const keys = name === "ws_key_ids";
   const allLabel = name === "gemini_models" ? "全部已审核模型" : keys ? "全部符合条件的 Key" : "全部符合条件的模型";
-  const options = {inherit: "继承部署配置", all: allLabel, selected: keys ? "仅指定 Key" : "仅指定模型"};
-  host.append(runtimeSelect(name, options, value?.mode || "inherit", (mode) => {
+  const unresolved = !value && view.data.hidden_overrides?.[name] && !view.restored.has(name);
+  const options = {...(unresolved ? {"": "请重新选择范围"} : {}),
+    inherit: "继承部署配置", all: allLabel, selected: keys ? "仅指定 Key" : "仅指定模型"};
+  host.append(runtimeSelect(name, options, unresolved ? "" : value?.mode || "inherit", (mode) => {
+    if (!mode) return;
     const inherited = [...view.data.defaults[name]];
     const items = keys && !inherited.length ? [""] : inherited;
     edit(mode === "inherit" ? null : {mode, items: mode === "selected" ? items : []}, true);
@@ -16950,13 +16956,17 @@ function renderRuntimeScope(view, name, host, edit) {
 function renderRuntimeField(view, name, host) {
   const {data, draft} = view;
   const inherited = data.defaults[name], active = data.overrides[name];
+  const hidden = data.hidden_overrides?.[name];
   const restore = runtimeButton("恢复继承", () => edit(null, true), null, "text-button");
   restore.dataset.inherit = name;
   restore.setAttribute("aria-label", runtimeLabels[name] + " · 恢复继承");
-  restore.disabled = draft[name] === null;
+  const inheritedDraft = () => draft[name] === null && (!hidden || view.restored.has(name));
+  restore.disabled = inheritedDraft();
   function edit(value, rebuild = false, focus = "") {
     draft[name] = value;
-    restore.disabled = value === null;
+    if (hidden && value === null) view.restored.add(name);
+    else view.restored.delete(name);
+    restore.disabled = inheritedDraft();
     syncRuntimeDraft(view);
     if (rebuild) {
       renderRuntimeField(view, name, host);
@@ -16965,11 +16975,11 @@ function renderRuntimeField(view, name, host) {
     }
   }
   const meta = runtimeSummary(data, name, active);
-  const summary = active === null ? meta : meta + " · 部署默认 " +
-    (data.invalid_defaults?.includes(name) ? "无效，已隐藏" : runtimeText(name, inherited));
-  const prefix = data.errors?.[view.group] ? "待核对 " : "当前生效 ";
+  const fallback = data.invalid_defaults?.includes(name) ? "无效，已隐藏" : runtimeText(name, inherited);
+  const summary = hidden ? fallback : active === null ? meta : meta + " · 部署默认 " + fallback;
+  const prefix = hidden ? "原设置已隐藏。部署默认值为 " : data.errors?.[view.group] ? "待核对 " : "当前生效 ";
   const metaText = element("p", {className: "runtime-meta", text: prefix + summary});
-  const source = active === null ? "继承部署默认值" : "网页覆盖";
+  const source = hidden ? "原设置已隐藏" : active === null ? "继承部署默认值" : "网页覆盖";
   const info = summary.length > 110 ? element("details", {className: "runtime-meta"},
     element("summary", {text: source + " · 查看生效值与部署默认值"}), metaText) : metaText;
   host.replaceChildren(element("div", {className: "runtime-label"}, element("strong", {text: runtimeLabels[name]}), restore), info);
@@ -17001,8 +17011,8 @@ function runtimeDifferences(view, next, conflict) {
   let expands = false;
   for (const name of runtimeGroups[group].fields) {
     const before = data.overrides[name], after = next.overrides[name];
-    const original = view.repair ? "原设置待修复" : runtimeSummary(data, name, before);
-    const updated = runtimeSummary(next, name, after);
+    const original = data.hidden_overrides?.[name] ? "原设置待修复" : runtimeSummary(data, name, before);
+    const updated = conflict && next.hidden_overrides?.[name] ? "原设置待修复" : runtimeSummary(next, name, after);
     if (original === updated) continue;
     list.append(element("li", {}, element("strong", {text: runtimeLabels[name]}), "　" + original + " → " + updated));
     if (runtimeWidens(name, before ?? data.defaults[name], after ?? next.defaults[name]) ||
@@ -17068,7 +17078,7 @@ function reviewRuntimeConflict(view, latest) {
   const base = "runtime-" + view.group;
   const resolve = (keep) => {
     if (view.remote !== latest) return;
-    fillRuntimeGroup(view, latest, keep);
+    fillRuntimeGroup(view, latest, keep ? "keep" : "replace");
     setLocalMessage(view.form, keep ? "保留了你改动的字段，其余采用服务器值。请核对后再保存。" : "已采用服务器版本。", "ok");
     view.heading.focus?.();
   };
@@ -17080,18 +17090,24 @@ function reviewRuntimeConflict(view, latest) {
   if (ownerSectionVisible("gateway-settings")) review.focus?.();
 }
 
-function fillRuntimeGroup(view, data, keep = false) {
+function fillRuntimeGroup(view, data, mode = "replace") {
   const {form, group} = view;
   const {fields, title, timing, help} = runtimeGroups[group];
   const draft = {};
+  // A conflict cannot carry consent to clear a newly hidden restriction.
+  view.restored = new Set();
   for (const name of fields) {
-    draft[name] = keep && (view.repair || runtimeChanged(view, name))
-      ? view.draft[name] : runtimeDraftValue(name, data.overrides[name]);
+    if (mode === "reset") {
+      draft[name] = null;
+      if (data.hidden_overrides?.[name]) view.restored.add(name);
+    } else {
+      draft[name] = mode === "keep" && runtimeChanged(view, name)
+        ? view.draft[name] : runtimeDraftValue(name, data.overrides[name]);
+    }
   }
   view.data = data;
   view.draft = draft;
   view.remote = null;
-  view.repair = Boolean(keep && view.repair);
   const id = "runtime-" + group;
   view.heading = element("h3", {text: title, attributes: {id: id + "-title", tabindex: "-1"}});
   form.replaceChildren(element("div", {className: "runtime-heading"}, view.heading,
@@ -17105,9 +17121,7 @@ function fillRuntimeGroup(view, data, keep = false) {
   view.fields = element("fieldset", {className: "runtime-fields", attributes: {"aria-labelledby": id + "-title"}});
   if (data.errors?.[group]) {
     const reset = runtimeButton("恢复整组继承", () => {
-      view.repair = true;
-      for (const name of fields) view.draft[name] = null;
-      fillRuntimeGroup(view, data, true);
+      fillRuntimeGroup(view, data, "reset");
       previewRuntime(view);
     });
     view.fields.append(element("div", {className: "runtime-warning runtime-wide"}, element("p", {text: data.errors[group]}), reset));
@@ -17148,7 +17162,7 @@ function applyGatewayRuntime(data) {
         // Deployment changes can alter inherited values and model choices
         // without incrementing the stored override revision.
         const snapshot = (result) => JSON.stringify([result.revisions[group], result.errors?.[group],
-          runtimeGroups[group].fields.map((name) => result.defaults[name]),
+          runtimeGroups[group].fields.map((name) => [result.defaults[name], result.hidden_overrides?.[name]]),
           group === "gemini" && result.gemini_models,
           group === "websocket" && [result.codex_models, result.invalid_defaults, result.suppliers_enabled]]);
         if (snapshot(view.data) !== snapshot(data)) reviewRuntimeConflict(view, data);

@@ -135,6 +135,27 @@ func TestGatewayRuntimeRedactsInvalidDeploymentListsAndIsolatesGroups(t *testing
 	}
 }
 
+func TestGatewayRuntimeRetiredSocketModelPreservesKeyRestriction(t *testing.T) {
+	const id = "11111111-2222-4333-8444-555555555555"
+	s := newResponsesWebSocketTestHarness(t).server
+	rt := store.GatewayRuntimeSettings{WebSocket: json.RawMessage(`{"ws_enabled":true,"ws_models":["retired-model"],"ws_key_ids":["` + id + `"],"ws_max_per_key":2}`)}
+	if _, err := s.gatewayRuntimeSnapshot(rt.WebSocket); err == nil {
+		t.Fatal("retired model must block WebSocket admission until repaired")
+	}
+	view := s.gatewayRuntimeView(rt)
+	if view.Errors["websocket"] == "" || !view.HiddenOverrides["ws_models"] || len(view.HiddenOverrides) != 1 ||
+		view.Overrides.WSModels != nil || !slices.Equal(view.Overrides.WSKeyIDs, []string{id}) ||
+		view.Overrides.WSMaxPerKey == nil || *view.Overrides.WSMaxPerKey != 2 {
+		t.Fatal("retiring a model must redact only the model list")
+	}
+	rt.WebSocket = json.RawMessage(`{"ws_key_ids":["cgk_v1_never_return_this"],"ws_models":[]}`)
+	view = s.gatewayRuntimeView(rt)
+	if !view.HiddenOverrides["ws_key_ids"] || len(view.HiddenOverrides) != 1 ||
+		view.Overrides.WSKeyIDs != nil || view.Overrides.WSModels == nil {
+		t.Fatal("invalid Key list must be hidden without clearing model selection")
+	}
+}
+
 func TestGatewayRuntimeAdmissionSnapshots(t *testing.T) {
 	const model = "gemini-4-argon-high"
 	h := newResponsesWebSocketTestHarness(t)

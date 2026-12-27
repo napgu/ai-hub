@@ -25,13 +25,14 @@ type gatewayRuntimeView struct {
 	SuppliersEnabled bool              `json:"suppliers_enabled"`
 	Errors           map[string]string `json:"errors"`
 	InvalidDefaults  []string          `json:"invalid_defaults"`
+	HiddenOverrides  map[string]bool   `json:"hidden_overrides"`
 }
 
 func (s *Server) gatewayRuntimeView(settings store.GatewayRuntimeSettings) gatewayRuntimeView {
 	c := &s.config
 	view := gatewayRuntimeView{
 		Defaults: runtimeDefaults(c), Revisions: settings.Revisions,
-		Errors: make(map[string]string), InvalidDefaults: []string{},
+		Errors: make(map[string]string), InvalidDefaults: []string{}, HiddenOverrides: make(map[string]bool),
 		GeminiModels: config.AntigravityModels(), CodexModels: []string{}, SuppliersEnabled: c.SuppliersEnabled,
 	}
 	for _, model := range c.UsagePricing.TokenModelNames() {
@@ -57,7 +58,26 @@ func (s *Server) gatewayRuntimeView(settings store.GatewayRuntimeSettings) gatew
 		// Keep other groups and the switch editable after a catalog change.
 		values := view.Overrides
 		cfg := s.config
-		if json.Unmarshal(raw, &values) != nil || values.apply(&cfg) != nil {
+		err := json.Unmarshal(raw, &values)
+		// A retired model must not hide a valid Key restriction. Redact only
+		// the incompatible lists in the editor. Admission still fails closed.
+		if err == nil && group == "websocket" {
+			if !validRuntimeList(values.WSModels, c.UsagePricing.IsCodexTextModel, true) {
+				view.HiddenOverrides["ws_models"] = true
+				values.WSModels = nil
+			}
+			if !validRuntimeList(values.WSKeyIDs, config.ValidWebSocketKeyID, true) {
+				view.HiddenOverrides["ws_key_ids"] = true
+				values.WSKeyIDs = nil
+			}
+			if view.HiddenOverrides["ws_models"] || view.HiddenOverrides["ws_key_ids"] {
+				view.Errors[group] = "已隐藏失效的 WebSocket 名单。请重新选择范围或明确恢复继承，其他设置已保留。"
+			}
+		}
+		if err != nil || values.apply(&cfg) != nil {
+			for name := range values.fields(group) {
+				view.HiddenOverrides[name] = true
+			}
 			view.Errors[group] = "此组已保存的设置与当前部署不兼容，已隐藏。请重新设置或恢复继承。"
 			continue
 		}

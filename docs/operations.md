@@ -1459,7 +1459,7 @@ Gateway 命令（包括 `gateway migrate`）运行前执行新版 `bootstrap-sec
 
 - **日常撤销。** 核对该字段的部署默认值，点击「恢复继承」，再保存所在组。模型和 Key 的「全部」会显式开放全部符合条件的对象。选择「仅指定」时至少填写一项。Connect 清空名单会移除全部官方标识。
 - **发布与冲突。** Owner 通过 `GET /admin/gateway-runtime` 查看配置，`PUT /admin/gateway-runtime/{group}` 按组保存。组名依次为 `limits`、`connect`、`gemini` 和 `websocket`。每组版本独立。遇到 409 时，可放弃草稿，或选择「保留我的改动」并核对后重新提交。每次成功变更写入 `gateway.runtime_settings_changed` 审计事件。
-- **异常恢复。** 若新版本调整了模型目录或部署配置，检查各组提示。遇到 `gateway_runtime_unavailable` 时，先检查数据库连接，再重新选择有效范围或按提示「恢复整组继承」。遇到 `gateway_settings_unavailable` 时，检查数据库连接和迁移状态。读取失败时网关会拒绝相关请求。
+- **异常恢复。** 若新版本调整了模型目录或部署配置，检查各组提示。遇到 `gateway_runtime_unavailable` 时，先检查数据库连接。若 WebSocket 模型退役，重新选择模型或对该字段「恢复继承」，可保留有效的 Key 名单和连接上限。「恢复整组继承」会清除整组网页覆盖，保存前请核对开放范围。遇到 `gateway_settings_unavailable` 时，检查数据库连接和迁移状态。读取失败时网关会拒绝相关请求。
 - **回退程序。** 本迁移只向前执行。回退到尚未包含 `0083` 的二进制前，停止新实例，恢复对应版本的升级前数据库备份，再启动旧实例。旧二进制在发现未知迁移时会拒绝启动。
 
 ### CPA 插件镜像的升级与回退
