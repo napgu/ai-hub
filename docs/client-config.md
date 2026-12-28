@@ -280,9 +280,8 @@ Gemini 入口将这两个请求分别解析为 `gemini-3.8-flash-high` 和
 默认推理参数（预算省略或 `-1`，推理级别省略或 `HIGH`）；Medium 旧模型保持不可用，
 其他自定义推理参数必须使用精确原生 ID。标题请求也需要 Lite 模型权限。
 
-其他客户端应保留 CPA 原生模型 ID。旧 AGY 的 Pro preview/customtools 名称仍不兼容，
-请使用支持原生 Gemini/Responses 的客户端。配置器仅配置 Gateway 地址和 Key，
-不会伪造工具签名；旧 CLI 会话请新建。
+其他客户端可使用下表中的模型别名。旧 AGY 的 `gemini-3.1-pro-preview-customtools` 仍不可用。
+配置器仅配置 Gateway 地址和 Key，不会伪造工具签名。旧 CLI 会话请新建。
 
 配置器保留用户级 `~/.gemini/antigravity-cli/settings.json` 的其他字段并合并
 `{"modelProvider":"gemini"}`，保存 `GOOGLE_GEMINI_BASE_URL=https://ai.xxx.xx`（不加 `/v1`）
@@ -291,18 +290,29 @@ Gemini 入口将这两个请求分别解析为 `gemini-3.8-flash-high` 和
 
 ## Gemini API
 
-链路为客户端 → Gateway → 同一 CPA → Antigravity。Gateway 支持
+Gateway 可按账号配置将请求交给 Antigravity OAuth 账号或 Gemini API Key 供应商。支持
 `POST /v1/responses`、`POST /v1beta/models/{model}:generateContent` 及
 `POST /v1beta/models/{model}:streamGenerateContent?alt=sse`。使用 Gateway Key；原生 Gemini
 可以用 `X-Goog-Api-Key` 或 Bearer，不能同时提供两种凭据，也不接受 URL 中的 Key。
 
-先查询 `GET /v1/models`，使用经过价格、用户权限、受限 Key 和可用账号筛选的精确 ID。
-Gateway 的十四个已审 Antigravity ID 为 `gemini-3-flash`、`gemini-3.1-flash-lite`、`gemini-3.5-flash-lite`、
-`gemini-3.8-flash-high`、`gemini-3.8-flash-tiered`、`gemini-4-argon-high`、`gemini-4-carbon-high`、
-`gemini-4-hydrogen-xhigh`、`gemini-4-neon-xhigh`、`gemini-3.1-pro-low`、`gemini-3.6-flash-high`、
-`gemini-3.7-flash`、`gemini-4-argon` 和 `gemini-pro-agent`。
-后五个模型按 CPA 的 Antigravity OAuth 账号发现结果提供。调用 Carbon、Hydrogen 和 Neon 时请保留
-完整后缀，例如 `gemini-4-neon-xhigh`。Hydrogen 和 Neon 可在原生请求中指定 `thinkingLevel: "XHIGH"`。
+先查询 `GET /v1/models`，确认当前 Key 有权使用的正式模型 ID。原生 Gemini 和 OpenAI Responses
+请求也接受下列别名。Responses 请求优先匹配用户配置的模型路由，未命中时再解析别名。
+权限、额度、倍率和计费均按最终的正式 ID 判断。设置 API Key 白名单时请填正式 ID。
+
+| 请求别名 | 正式模型 ID |
+| --- | --- |
+| `gemini-3-flash-preview` | `gemini-3-flash` |
+| `gemini-3.1-flash-lite-preview` | `gemini-3.1-flash-lite` |
+| `gemini-3.1-pro`、`gemini-3.1-pro-preview` | `gemini-3.1-pro-low` |
+| `gemini-3.6-flash` | `gemini-3.6-flash-high` |
+| `gemini-3.8-flash` | `gemini-3.8-flash-high` |
+| `gemini-4-hydrogen` | `gemini-4-hydrogen-xhigh` |
+| `gemini-4-neon` | `gemini-4-neon-xhigh` |
+
+`gemini-4-carbon` 与 `gemini-4-carbon-high` 是独立模型，`gemini-4-argon` 与 `gemini-4-argon-high`
+也分别授权。无后缀的 Carbon 仅由明确支持该型号的 API Key 供应商提供。
+原生 `gemini-3.8-flash` 的推理参数限制见 [agy CLI](#agy-cli)。如需 Tiered，请指定
+`gemini-3.8-flash-tiered`。Hydrogen 和 Neon 可在原生请求中指定 `thinkingLevel: "XHIGH"`。
 Gemini 的 Responses 请求可省略 `service_tier`，也可用 `auto` 或 `default`，均按 [Standard 费率](cpa-native-models.md#antigravity-目录与价格)结算。
 
 原生请求示例：
@@ -326,8 +336,7 @@ web search 能力不会绕过 Gateway 的现有请求校验。原生 Gemini 的 
 必须完整保留；收到 `antigravity_new_session_required` 时新建会话。不要复用旧 CLI 工具历史，也不要填写
 绕过验证的伪签名。Claude 请求使用 Messages API，不通过 Gemini 路径转发。
 
-使用受限 API Key 时，还需确认白名单包含要调用的精确 ID。`gemini-3.7-flash-high` 等退役
-名称需从可用目录中选择替代模型。
+`gemini-3.7-flash-high` 等退役名称需从可用目录中选择替代模型。
 
 Gemini 仅 Standard，按 Google API 家族价格进行本地等价计费，不代表 Antigravity 订阅账单。
 完整价格、长上下文阈值、Sol 服务档位见 [CPA 原生模型与价格](cpa-native-models.md)。

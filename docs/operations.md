@@ -80,7 +80,8 @@ chmod 0600 .env
 - GPT-6.3 Astra 支持 Standard 和 Fast，最大输入 922,000 Token。Flex 未开放。
 - GPT-6 Sol/Luna 采用各自报价。
 - GPT-5.6 Sol 使用至少持续至 2026-11-21 的促销价，见 [GPT-6 与 GPT-5.6 服务端配置](gpt-5.6-server-configuration.md)。
-- AGY 使用十四个精确 Gemini ID，Standard 价格和分档见 [Antigravity 目录与价格](cpa-native-models.md#antigravity-目录与价格)。
+- Gemini 目录含十四个可通过 AGY 提供的 ID 和仅限 API Key 供应商的 `gemini-4-carbon`。
+  Carbon 与 Carbon High 分别管理权限和价格。Standard 价格和分档见 [Antigravity 目录与价格](cpa-native-models.md#antigravity-目录与价格)。
 - Claude 标准价格参照 [Anthropic API Pricing](https://platform.claude.com/docs/en/about-claude/pricing)。
   覆盖的模型是 `claude-fable-5-1`、`claude-fable-5-2`、`claude-opus-5-5`、`claude-opus-5-6`、
   `claude-sonnet-5-5`、`claude-sonnet-5-6`、`claude-haiku-4-5-20251001`
@@ -460,7 +461,8 @@ version 或完整 40 位 Git SHA，`GATEWAY_REVISION` 设为完整 SHA，
 ./scripts/compose.sh ps
 ```
 
-首次部署保持 `ANTIGRAVITY_MODEL_ROUTES_JSON={}`，启用[全部已审 Antigravity 模型](compatibility-upgrades.md#antigravity-模型限制)。
+首次部署保持 `ANTIGRAVITY_MODEL_ROUTES_JSON={}`，启用[全部已审 Gemini 模型](compatibility-upgrades.md#antigravity-模型限制)。
+若显式设置子集，请将正式模型 ID 映射到自身，勿填写[请求别名](client-config.md#gemini-api)。
 服务启动后按第 5 节在“上游账号”页面添加账号。已有实例还需核对[网关设置](#网关设置0083)中的模型范围。
 
 `scripts/compose.sh` 会先清除宿主环境中与两个 env 文件同名的变量，再依次读取

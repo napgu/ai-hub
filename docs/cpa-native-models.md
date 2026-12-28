@@ -11,9 +11,10 @@ Gateway 使用 CLIProxyAPI **v8.1.39**（commit `3fd0027da3ff6dd85e2f8d9e5d07a7c
 2026-12-28 核对了 [Gemini Developer API 的 Standard 付费价格](https://ai.google.dev/gemini-api/docs/pricing)。
 3.6 Flash 和 3.8 Flash 提前采用 Google 公布的 2027-01-01 新价，部署后即对新请求生效。
 下表是 Gateway 对文本和客户端函数调用的本地等价计费，Antigravity 订阅按自身条款收费。
-每个 Antigravity ID 都有独立的权限、价格和请求快照。第二列只用于查价，不改变发给 CPA 的模型 ID。
+每个正式 ID 都有独立的权限、价格和请求快照。第二列只用于查价，不改变发给 CPA 的模型 ID。
+[请求别名](client-config.md#gemini-api)共用对应正式 ID 的价格和权限。
 
-| Antigravity 模型 ID | Gemini Developer API 计价依据 | 未缓存输入 / 缓存读取 / 输出（美元／百万 Token） |
+| Gemini 正式模型 ID | Gemini Developer API 计价依据 | 未缓存输入 / 缓存读取 / 输出（美元／百万 Token） |
 | --- | --- | ---: |
 | `gemini-3-flash` | [3 Flash Preview](https://ai.google.dev/gemini-api/docs/pricing#gemini-3-flash-preview) | 0.50 / 0.05 / 3 |
 | `gemini-3.1-flash-lite` | [3.1 Flash-Lite](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.1-flash-lite) | 0.25 / 0.025 / 1.50 |
@@ -21,7 +22,7 @@ Gateway 使用 CLIProxyAPI **v8.1.39**（commit `3fd0027da3ff6dd85e2f8d9e5d07a7c
 | `gemini-3.1-pro-low`、`gemini-pro-agent` | [3.1 Pro Preview](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.1-pro-preview) | 输入 ≤200,000 为 2 / 0.20 / 12，输入 >200,000 为 4 / 0.40 / 18 |
 | `gemini-3.6-flash-high` | [3.6 Flash](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.6-flash) | 1.50 / 0.15 / 7.50 |
 | `gemini-3.7-flash`、`gemini-3.8-flash-high`、`gemini-3.8-flash-tiered` | [3.8 Flash](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.8-flash) | 1.50 / 0.15 / 7.50 |
-| `gemini-4-argon`、`gemini-4-argon-high`、`gemini-4-carbon-high` | [Carbon](https://ai.google.dev/gemini-api/docs/pricing#gemini-4-carbon) | 4 / 0.20 / 20 |
+| `gemini-4-argon`、`gemini-4-argon-high`、`gemini-4-carbon`、`gemini-4-carbon-high` | [Carbon](https://ai.google.dev/gemini-api/docs/pricing#gemini-4-carbon) | 4 / 0.20 / 20 |
 | `gemini-4-hydrogen-xhigh` | [Hydrogen](https://ai.google.dev/gemini-api/docs/pricing#gemini-4-hydrogen) | 1.50 / 0.075 / 7.50 |
 | `gemini-4-neon-xhigh` | [Neon](https://ai.google.dev/gemini-api/docs/pricing#gemini-4-neon) | 3 / 0.15 / 15 |
 
@@ -29,6 +30,10 @@ Google 将 [3.7 Flash](https://aistudio.google.com/docs/models/gemini-3.7-flash)
 自 2026-12-15 起将 [Argon](https://aistudio.google.com/docs/models/gemini-4-argon) 请求转至 Carbon 并按 Carbon 收费。
 `gemini-pro-agent` 沿用 [CPA 的 Pro Preview 对应关系](https://github.com/router-for-me/CLIProxyAPI/blob/v8.1.39/config.example.yaml#L1206-L1208)。
 `-high`、`-xhigh`、`-low`、`-tiered` 等变体参照各自的 API 家族，Google 未为这些后缀单独报价。
+
+`gemini-4-carbon` 仅通过 API Key 供应商提供，与 `gemini-4-carbon-high` 分别定价。
+两者内置单价相同，单独设置的覆盖价、倍率和 Key 白名单分别生效。Antigravity OAuth 仍按
+[账号模型目录](compatibility-upgrades.md#antigravity-模型限制)筛选，不从 Carbon High 推断 Carbon 可用。
 
 - 原生 Gemini 按 [usageMetadata](https://ai.google.dev/api/generate-content#UsageMetadata) 统计。
   输入为 `promptTokenCount + toolUsePromptTokenCount`，其中 `cachedContentTokenCount` 已包含在原始提示词中，

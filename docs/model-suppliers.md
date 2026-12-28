@@ -8,13 +8,25 @@ Owner 在“上游账号”页面选择协议标签页，点击“添加 API Key
 |---|---|
 | Codex | `/v1/models`、`/v1/responses`、`/v1/responses/compact`、`/v1/alpha/search`、`/v1/images/generations`、`/v1/images/edits` |
 | Claude | `/v1/models`、`/v1/messages`、`/v1/messages/count_tokens` |
-| Gemini | `/v1beta/models`、`/v1beta/models/{model}:generateContent` 或 `:streamGenerateContent` |
+| Gemini 原生 | `/v1beta/models`、`/v1beta/models/{model}:generateContent` 或 `:streamGenerateContent` |
+| Gemini OpenAI 兼容格式 | `/v1/models`、`/v1/responses` |
 
-Base URL 可包含供应商的路径前缀，例如 `https://api.example.com/compatible/v1`。同一供应商仅用于相应原生协议，不参与跨协议转换。Codex API Key 供应商可承接 `/v1/responses/compact`，但每家供应商的实现支持范围不同，管理员须在功能路由的「仅接受」中显式选择「Responses 上下文压缩」。选择「Responses 对话」会让供应商接收普通 Responses 请求；如果规则还选择其他普通 Responses 功能，则符合那些功能的请求也按现有规则参与。未显式选择 compact 的供应商继续不参与该接口，严格分流仍按原规则执行。供应商明确以 404、405 或 501 表示不支持接口时，网关会在响应开始前尝试下一可用账号；严格分流不允许官方账号兜底。超时等结果不确定时不会重试。压缩请求会把完整上下文发给被选中的供应商。`/v1/models` 可从 Codex 供应商追加普通 Responses 或已明确开启的 Images 模型，只有 compact 能力的供应商不会单独增补模型；列表仍按用户和 API Key 权限过滤。
+Base URL 可包含供应商的路径前缀，例如 `https://api.example.com/compatible/v1`。网关按请求格式直接调用 API Key 供应商。Codex API Key 供应商可承接 `/v1/responses/compact`，但每家供应商的实现支持范围不同，管理员须在功能路由的「仅接受」中显式选择「Responses 上下文压缩」。选择「Responses 对话」会让供应商接收普通 Responses 请求；如果规则还选择其他普通 Responses 功能，则符合那些功能的请求也按现有规则参与。未显式选择 compact 的供应商继续不参与该接口，严格分流仍按原规则执行。供应商明确以 404、405 或 501 表示不支持接口时，网关会在响应开始前尝试下一可用账号；严格分流不允许官方账号兜底。超时等结果不确定时不会重试。压缩请求会把完整上下文发给被选中的供应商。`/v1/models` 可从 Codex 供应商追加普通 Responses 或已明确开启的 Images 模型，只有 compact 能力的供应商不会单独增补模型；列表仍按用户和 API Key 权限过滤。
 
 供应商与官方账号共用账单、权限、分组、权重、并发限制和出口绑定。Key 加密保存，换 Key 保留账号索引；删除先停用、等待进行中的请求，然后删除凭据和出口绑定，保留历史账单和权限记录。API Key 供应商没有官方订阅额度查询。并发、短期会话与冷却状态由单个 Gateway 实例维护；不要以多副本部署此功能。
 
 Gateway 核验并转发供应商请求，不向 CPA 传送供应商 URL 或凭据。官方账号仍使用原有 CPA 路径。混合池使用 CPA 现有账号列表和权限接口，官方账号的实时模型可用性仍由 CPA 在每次派发时确认；CPA 管理接口不可用时不会阻断已配置的供应商。已开始输出的请求不会切换账号。一次请求最多向上游发出 4 次尝试；CPA 因并发已满当场拒绝的官方账号，以及没有抢到名额的供应商，不计入次数，请求会继续选择其余候选，因此已满的官方账号不会挡住仍有空位的供应商。
+
+## Gemini 请求格式与上游模型名
+
+1. 在 Gemini 标签页添加 API Key 供应商，填写 HTTPS 地址和 Key。建议地址只填主机和固定前缀，例如 `https://api.example.com/proxy`。末尾已有 `/v1` 或 `/v1beta` 也可识别。
+2. 在「功能路由」选择该供应商支持的格式。默认只开启「Gemini 原生」。如果供应商只支持 OpenAI Responses，添加时先勾选「OpenAI 兼容格式（Responses）」并关闭原生。两种格式都支持时可同时勾选。
+3. 保存时网关按已启用的格式获取模型列表。原生接口使用 `X-Goog-Api-Key`，Responses 使用 `Authorization: Bearer`。同一供应商的两种格式共用一把 Key。上游不提供模型列表时，按界面提示手动选择。
+4. 在已有供应商上新增格式后，点击「获取可用模型」或「手动设置可用模型」，核对该格式支持的模型。每种格式可分别指定实际名称，选择「不支持」会从对应格式中移除该模型。修改功能路由本身不会改写模型列表。
+
+发现模型时优先使用与网关正式 ID 完全一致的名称，再依次检查[已支持的别名](client-config.md#gemini-api)。例如同一供应商原生接口识别 `gemini-4-neon-xhigh`，Responses 接口只识别 `gemini-4-neon` 时，网关分别使用这两个名称。用户权限、Key 白名单、模型规则、用量和价格均按 `gemini-4-neon-xhigh` 判断。网关不改写推理参数。**`gemini-4-carbon` 与 `gemini-4-carbon-high` 分别配置**，其中一个可用不会自动启用另一个。Argon 同理。
+
+OpenAI 兼容格式支持普通和流式 HTTP Responses。供应商必须返回对应的 JSON 或 SSE、有效的完成状态和用量。仅提供 Chat Completions 的供应商不能通过这个开关接入。Gemini 原生请求也不会自动改发到 Responses 接口。
 
 ## 更新可用模型
 

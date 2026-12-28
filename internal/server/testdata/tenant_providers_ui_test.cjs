@@ -369,6 +369,153 @@ function supplierRulesUI(role) {
   return {...ui, button, dialog};
 }
 
+const geminiModel = "gemini-4-neon-xhigh";
+const geminiAlias = "gemini-4-neon";
+const geminiCatalog = {
+  catalog: [{id: "stream", label: "流式响应", group: "输出"}, {id: "function", label: "函数调用", group: "工具", declared: true}],
+  models: [geminiModel, "gemini-4-carbon", "gemini-4-carbon-high"], gemini_aliases: {[geminiModel]: [geminiAlias]},
+};
+
+function changeControl(control, value) {
+  if (typeof value === "boolean") control.checked = value;
+  else control.value = value;
+  control.listeners.change({target: control});
+}
+
+for (const role of ["member", "owner"]) for (const oauth of [false, true]) test(role + " edits and simulates Gemini formats for " + (oauth ? "OAuth" : "API Key"), async () => {
+  const ui = supplierRulesUI(role);
+  ui.run('upstreamAccountProvider = "antigravity"');
+  const id = listing.accounts[0].id;
+  const node = (key) => ui.node("supplier-rule-" + key);
+  const source = {id: "b000000000000002", rule: {gemini_formats: ["responses"], exclude: ["stream"]}};
+  const prefix = (role === "member" ? "/admin/me/providers" : "/admin/cpa/api") + "/antigravity/" + (oauth ? "oauth-accounts" : "suppliers");
+  ui.responses.push({...geminiCatalog, suppliers: [{id, revision: 2, rule: {}}, source]});
+  await ui.run(`openSupplierRules("${role}", "antigravity", "${id}", {oauth: ${oauth}})`);
+  assert.equal(node("native").checked, true);
+  assert.equal(node("responses").checked, oauth);
+  assert.equal(node("gemini").classList.contains("hidden"), false);
+  node("source").value = source.id;
+  ui.button("invert");
+  assert.equal(node("native").checked, true);
+  assert.equal(node("responses").checked, oauth, "inversion keeps the target's formats");
+  assert.match(node("summary").textContent, /仅接受 1 项/);
+  ui.button("clone");
+  assert.equal(node("native").checked, false);
+  assert.equal(node("responses").checked, true);
+  assert.match(node("summary").textContent, /OpenAI 兼容格式.*排除 1 项/);
+  changeControl(node("responses"), false);
+  await ui.button("apply");
+  assert.equal(ui.calls.length, 1, "an empty format selection cannot be saved");
+  ui.button("reset");
+  assert.equal(node("responses").checked, oauth);
+  changeControl(node("responses"), true);
+  changeControl(node("native"), false);
+  ui.button("preview");
+  assert.equal(node("format").value, "responses");
+  node("model").value = geminiModel;
+  ui.run('setSupplierRuleFeature(supplierRuleView, "features", "stream", true); setSupplierRuleFeature(supplierRuleView, "declared", "function", true)');
+  for (const format of ["responses", "native"]) {
+    changeControl(node("format"), format);
+    ui.responses.push({results: []});
+    await ui.button("apply");
+    const preview = ui.calls.at(-1);
+    assert.equal(preview.path, prefix + "/simulate");
+    assert.equal(preview.body.gemini_format, format);
+    assert.deepEqual(preview.body.rule.gemini_formats, ["responses"]);
+    assert.deepEqual(preview.body.features, ["stream"]);
+    assert.deepEqual(preview.body.declared, ["function"]);
+  }
+  ui.button("preview");
+  ui.responses.push({status: "ok", account_id: id, revision: 3});
+  await ui.button("apply");
+  assert.deepEqual(ui.calls.at(-1), {path: prefix + "/" + id + "/rule", method: "PUT", body: {
+    revision: 2, rule: {only: [], exclude: [], match: "declared", policy: "mixed", gemini_formats: ["responses"]},
+  }});
+  assert.deepEqual(source.rule.gemini_formats, ["responses"]);
+});
+
+for (const role of ["member", "owner"]) test(role + " edits upstream Gemini names per format and submits the canonical union", async () => {
+  const ui = supplierRulesUI(role);
+  const id = listing.accounts[0].id;
+  const dialog = ui.node("supplier-models-dialog");
+  dialog.id = "supplier-models-dialog";
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = () => { dialog.open = false; };
+  ui.run('upstreamAccountProvider = "antigravity"');
+  ui.responses.push({...geminiCatalog, suppliers: [{id, revision: 6, models: [geminiModel],
+    rule: {gemini_formats: ["native", "responses"]}, gemini_models: {native: {[geminiModel]: geminiAlias}}}]});
+  await ui.run(`openSupplierModels("${role}", {id: "${id}", provider: "antigravity", can_manage: true})`);
+  const selects = ui.node("supplier-models-list").querySelectorAll("select");
+  const choice = (id, format) => selects.find((item) => item.attributes["aria-label"].startsWith(id + " · " + format));
+  const native = choice(geminiModel, "Gemini");
+  assert.equal(native.value, geminiAlias);
+  assert.equal(choice(geminiModel, "OpenAI").value, "");
+  assert.deepEqual(choice("gemini-4-carbon-high", "Gemini").children.map((item) => item.attributes.value), ["", "gemini-4-carbon-high"]);
+  changeControl(native, "");
+  assert.equal(ui.node("supplier-models-save").disabled, true);
+  changeControl(native, geminiModel);
+  changeControl(choice(geminiModel, "OpenAI"), geminiAlias);
+  changeControl(choice("gemini-4-carbon", "OpenAI"), "gemini-4-carbon");
+  assert.equal(ui.node("supplier-models-save").disabled, false);
+  ui.responses.push({status: "ok", account_id: id, revision: 7});
+  await ui.run("saveSupplierModels()");
+  const prefix = role === "member" ? "/admin/me/providers" : "/admin/cpa/api";
+  assert.deepEqual(ui.calls.at(-1), {path: prefix + "/antigravity/suppliers/" + id + "/models", method: "PUT", body: {
+    revision: 6, models: ["gemini-4-carbon", geminiModel],
+    gemini_models: {native: {[geminiModel]: geminiModel}, responses: {[geminiModel]: geminiAlias, "gemini-4-carbon": "gemini-4-carbon"}},
+  }});
+});
+
+test("creating a Gemini supplier keeps partial discovery and recomputes manual choices on format changes", async () => {
+  const ui = supplierRulesUI("member");
+  ui.form("provider-add-form", {provider: "antigravity", egress_server_id: ""});
+  const form = ui.form("provider-supplier-form", {url: "https://api.example.test/v1", api_key: "fake"});
+  ui.context.event = {currentTarget: form};
+  const dialog = ui.node("provider-supplier-dialog");
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = () => { dialog.open = false; };
+  ui.run('openProviderSupplier("member")');
+  assert.match(ui.node("provider-supplier-rule-summary").textContent, /Gemini 原生/);
+  ui.responses.push({...geminiCatalog, suppliers: []});
+  await ui.run('openSupplierRules("member", "antigravity")');
+  changeControl(ui.node("supplier-rule-responses"), true);
+  await ui.button("apply");
+  ui.responses.push({...geminiCatalog, status: "models_required", gemini_formats: ["native", "responses"],
+    gemini_models: {native: {[geminiModel]: geminiModel}}});
+  await ui.run("submitProviderSupplier(event)");
+  assert.deepEqual(ui.calls.at(-1).body.rule.gemini_formats, ["native", "responses"]);
+  const list = ui.node("provider-supplier-model-list");
+  assert.deepEqual(JSON.parse(JSON.stringify(list.modelPicker.mappings())), {native: {[geminiModel]: geminiModel}});
+  changeControl(list.querySelectorAll("select").find((entry) => entry.attributes["aria-label"].startsWith(geminiModel + " · OpenAI")), geminiAlias);
+  ui.responses.push({...geminiCatalog, suppliers: []});
+  await ui.run('openSupplierRules("member", "antigravity")');
+  changeControl(ui.node("supplier-rule-native"), false);
+  await ui.button("apply");
+  ui.responses.push({status: "ok"});
+  await ui.run("submitProviderSupplier(event)");
+  const {models, gemini_models, rule} = ui.calls.at(-1).body;
+  assert.deepEqual(models, [geminiModel]);
+  assert.deepEqual(gemini_models, {responses: {[geminiModel]: geminiAlias}});
+  assert.deepEqual(rule.gemini_formats, ["responses"]);
+});
+
+test("rotating a Gemini key honors the server's enabled format without resending the rule", async () => {
+  const ui = supplierRulesUI("owner");
+  const id = listing.accounts[0].id;
+  const form = ui.form("provider-supplier-form", {url: "", api_key: "fake"});
+  ui.context.event = {currentTarget: form};
+  ui.node("provider-supplier-dialog").close = () => {};
+  ui.run(`upstreamAccountProvider = "antigravity"; openDialog = () => {}; openProviderSupplier("owner", {id: "${id}", provider: "antigravity"})`);
+  ui.responses.push({...geminiCatalog, status: "models_required", gemini_formats: ["responses"]});
+  await ui.run("submitProviderSupplier(event)");
+  const choices = ui.node("provider-supplier-model-list").querySelectorAll("select");
+  assert.ok(choices.every((item) => item.attributes["aria-label"].includes("OpenAI")));
+  changeControl(choices.find((item) => item.attributes["aria-label"].startsWith(geminiModel)), geminiAlias);
+  ui.responses.push({status: "ok"});
+  await ui.run("submitProviderSupplier(event)");
+  assert.deepEqual(ui.calls.at(-1).body, {api_key: "fake", models: [geminiModel], gemini_models: {responses: {[geminiModel]: geminiAlias}}});
+});
+
 for (const role of ["member", "owner"]) test(role + " switches only an external Codex credential, independent of its routing rule", async () => {
   const ui = supplierRulesUI(role);
   const member = {...listing.accounts[0], credential_kind: "supplier", supplier_revision: 3, supplier_rule: {only: ["stream"]},
@@ -546,20 +693,20 @@ for (const role of ["member", "owner"]) test(role + " can restrict OAuth models 
     rule: {only: [], exclude: [], match: "declared", policy: "mixed", exclude_models: ["gpt-legacy"]}}});
 });
 
-function combinationFixture(role) {
+function combinationFixture(role, provider = "codex") {
   const ui = dashboard(role);
   const node = name => ui.node("combination-" + name);
   const dialog = node("dialog");
   dialog.showModal = () => { dialog.open = true; };
   dialog.close = () => { dialog.open = false; };
-  const base = {...listing.accounts[0], credential_kind: "supplier", supplier_revision: 6, supplier_rule: {}, supplier_models: ["gpt-test"]};
+  const base = {...listing.accounts[0], provider, credential_kind: "supplier", supplier_revision: 6, supplier_rule: {}, supplier_models: [provider === "antigravity" ? geminiModel : "gpt-test"]};
   const suppliers = [base, {...base, id: "b000000000000002", alias: "备用"}];
   const entries = [...suppliers, {...base, id: "c000000000000003", status: "unavailable"},
     {...base, id: "d000000000000004", credential_kind: "oauth"}];
   if (role === "member") entries.push({...base, id: "e000000000000005", provider: "anthropic"});
-  ui.node("provider-add-provider").value = "codex";
+  ui.node("provider-add-provider").value = provider;
   ui.context.entries = entries;
-  ui.run('upstreamAccountProvider = "codex"; upstreamAccounts = entries; myProviders = {member_suppliers:true, accounts:entries}; bindCombinations();');
+  ui.run('upstreamAccountProvider = entries[0].provider; upstreamAccounts = entries; myProviders = {member_suppliers:true, accounts:entries}; bindCombinations();');
   ui.run(`openCombination("${role}")`);
   const options = node("candidates").children;
   assert.equal(options.length, 2);
@@ -571,6 +718,19 @@ function combinationFixture(role) {
   };
   return {...ui, node, choose, suppliers};
 }
+
+test("a Gemini combination labels each saved or drafted format and sends the draft to overlap checks", async () => {
+  const ui = combinationFixture("owner", "antigravity");
+  ui.choose(0);
+  ui.choose(1);
+  ui.run('combinationView.drafts.set(entries[1].id, {gemini_formats: ["responses"]}); renderCombinationSelection(combinationView)');
+  const rows = ui.node("candidates").querySelectorAll(".combination-coverage");
+  assert.equal(rows[0].textContent, "Gemini 原生");
+  assert.match(rows[1].textContent, /草稿.*OpenAI 兼容格式/);
+  ui.responses.push({valid: true});
+  await ui.node("preview").listeners.click();
+  assert.deepEqual(ui.calls.at(-1).body.members[1].rule, {gemini_formats: ["responses"]});
+});
 
 for (const role of ["owner", "member"]) test(role + " previews one revisioned combination and invalidates it after logout", async () => {
   const ui = combinationFixture(role);
