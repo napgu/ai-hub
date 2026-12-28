@@ -201,20 +201,19 @@ class CPAPluginDeploymentTests(unittest.TestCase):
             return any(re.fullmatch(".*".join(map(re.escape, rule.lower().split("*"))), model.lower())
                        for rule in rules)
 
-        # The reviewed models are the Gateway's own allowlist; no rule may hide
-        # one. Cover the embedded catalog and the unreviewed family IDs CPA
-        # derives from the discovered variants.
+        # The Gateway also prices Carbon for API key suppliers. CPA derives its
+        # bare name even from a Carbon High-only account, so it stays excluded.
         gateway = read(ROOT / "internal" / "config" / "antigravity.go")
         body = gateway[gateway.index("func AntigravityModels() []string {"):gateway.index("// RetiredAntigravityModels")]
         reviewed = re.findall(r'"([a-z0-9.-]+)"', body)
-        self.assertEqual(len(reviewed), 14)
+        self.assertEqual(len(reviewed), 15)
+        self.assertEqual([model for model in reviewed if excluded(model)], ["gemini-4-carbon"])
+        oauth_models = [model for model in reviewed if not excluded(model)]
         # Explicit routing subsets must accept the same IDs as the default catalog.
         validator = read(ROOT / "scripts" / "validate-compose.sh")
         routes = validator.split(".services.gateway.environment.ANTIGRAVITY_MODEL_ROUTES_JSON |", 1)[1]
-        routes = routes.split("Antigravity must be served by CPA alone", 1)[0]
+        routes = routes.split("Antigravity OAuth requires CPA", 1)[0]
         self.assertEqual(sorted(re.findall(r'"(gemini-[a-z0-9.-]+)"', routes)), sorted(reviewed))
-        for model in reviewed:
-            self.assertFalse(excluded(model), model)
         for model in ("claude-opus-4-6-thinking", "claude-sonnet-4-6", "claude-opus-5-5-high",
                       "claude-sonnet-5-5-high", "gemini-3.1-flash-image", "gpt-oss-120b-medium",
                       "gemini-3.1-pro", "gemini-3.6-flash", "gemini-3.8-flash",
@@ -232,7 +231,7 @@ class CPAPluginDeploymentTests(unittest.TestCase):
             catalog_test,
         )
         self.assertEqual(len(declared), 2)
-        self.assertEqual(sorted(re.findall(r'"([a-z0-9.-]+)"', "".join(declared))), sorted(reviewed))
+        self.assertEqual(sorted(re.findall(r'"([a-z0-9.-]+)"', "".join(declared))), sorted(oauth_models))
         self.assertIn("/v0/management/model-definitions/antigravity", catalog_test)
         self.assertIn("TestAntigravityModelCatalog", self.dockerfile)
         # The image probe confirms the shipped binary parsed the rule.

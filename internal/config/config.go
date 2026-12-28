@@ -56,7 +56,7 @@ type Config struct {
 	EgressControlKey   string
 	EgressControlURL   *url.URL
 	SuppliersEnabled   bool
-	// AntigravityModelRoutes names the reviewed CPA Antigravity models this
+	// AntigravityModelRoutes names the reviewed Gemini models this
 	// deployment serves, each mapped to itself. Unset means all of them.
 	AntigravityModelRoutes map[string]string
 	KeyPepper              []byte

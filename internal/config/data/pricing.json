@@ -715,6 +715,20 @@
         }
       }
     },
+    "gemini-4-carbon": {
+      "cache_write_mode": "included_in_input",
+      "max_input_tokens": 1048576,
+      "long_context_threshold_tokens": 1048576,
+      "service_tiers": {
+        "standard": {
+          "short": {
+            "input_usd_per_million": "4",
+            "cached_input_usd_per_million": "0.20",
+            "output_usd_per_million": "20"
+          }
+        }
+      }
+    },
     "gemini-4-carbon-high": {
       "cache_write_mode": "included_in_input",
       "max_input_tokens": 1048576,

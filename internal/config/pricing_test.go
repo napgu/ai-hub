@@ -55,7 +55,7 @@ func TestOfficialPricingV2TemplateMatrix(t *testing.T) {
 		"claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-5", "claude-sonnet-5-6",
 		"codex-auto-review", "gemini-3-flash", "gemini-3.1-flash-lite", "gemini-3.1-pro-low", "gemini-3.5-flash-lite",
 		"gemini-3.6-flash-high", "gemini-3.7-flash", "gemini-3.8-flash-high", "gemini-3.8-flash-tiered",
-		"gemini-4-argon", "gemini-4-argon-high", "gemini-4-carbon-high", "gemini-4-hydrogen-xhigh", "gemini-4-neon-xhigh",
+		"gemini-4-argon", "gemini-4-argon-high", "gemini-4-carbon", "gemini-4-carbon-high", "gemini-4-hydrogen-xhigh", "gemini-4-neon-xhigh",
 		"gemini-pro-agent", "gpt-5.4", "gpt-5.4-mini",
 		"gpt-5.6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-6-astra", "gpt-6-luna", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol",
 		"gpt-6.3-astra",
@@ -305,6 +305,7 @@ func TestGeminiCarbonPricingV2(t *testing.T) {
 	}{
 		{"gemini-4-argon", 1_048_576},
 		{"gemini-4-argon-high", 1_048_576},
+		{"gemini-4-carbon", 1_048_576},
 		{"gemini-4-carbon-high", 1_048_576},
 	} {
 		raw, rule, ok, err := pricing.ModelSnapshot(tc.model)
