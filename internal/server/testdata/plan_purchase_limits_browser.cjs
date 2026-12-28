@@ -13,9 +13,6 @@ const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const owner = {id: "synthetic-owner", username: "lin", display_name: "林同学", role: "owner", status: "active"};
 const member = {id: "synthetic-member", username: "chen", display_name: "陈同学", role: "member", status: "active"};
 const models = [{id: "gpt-example", group: "GPT"}, {id: "claude-example", group: "Claude"}];
-const channel = {id: "default", name: "默认渠道", is_default: true, revision: 1, families: {
-  gpt: {enabled: true, multiplier: "1"}, gemini: {enabled: true, multiplier: "1"}, claude: {enabled: true, multiplier: "1"},
-}};
 const since = "2099-01-01T08:00:00Z";
 const basePlans = () => [
   {id: "plan-limited", name: "限量月卡", tier: "month", period_days: 31, price_usd: "20", allowance_usd: "100", model_ids: ["family:gpt"],
@@ -24,7 +21,7 @@ const basePlans = () => [
     min_period_count: 1, active: true, version: 1, purchased_count: 7, purchases_counted_since: since},
   {id: "plan-few", name: "尝鲜日卡", tier: "day", period_days: 1, price_usd: "1", allowance_usd: "4", model_ids: ["gpt-example"],
     min_period_count: 1, active: true, version: 2, purchase_limit: 50, purchased_count: 48, purchases_remaining: 2, purchases_counted_since: since},
-].map((plan) => ({...plan, channel_id: channel.id, channel}));
+];
 
 // Members see the limit and what is left, never the count (the server strips it).
 const buyerView = (plans) => plans.map(({purchased_count: _, purchases_counted_since: __, ...plan}) => plan);
@@ -64,7 +61,6 @@ async function open(browser, user, viewport, memberRules = false) {
       if (url.pathname === "/admin/model-catalog") return send({models});
       if (url.pathname === "/admin/billing/plans") return send({plans: user.role === "owner" ? plans : buyerView(plans)});
       if (url.pathname === "/admin/market/plans") return send({plans: [...buyerView(plans), memberPlan, soldOutMember]});
-      if (url.pathname === "/admin/billing/channels") return send({channels: [channel]});
       if (url.pathname === "/admin/billing/me") return send({user, subscriptions: memberRules ? memberSubscriptions : [], cash_preferences: {priority: 100, charge_enabled: true},
         cash_balance_usd: "200", ledger_entries: [], pagination: {offset: 0, limit: 50, has_more: false}});
       if (url.pathname === "/admin/billing/users") return send({users: [owner, member].map((item) => ({...item, cash_balance_usd: "200"}))});

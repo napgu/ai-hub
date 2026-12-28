@@ -399,26 +399,107 @@ func (s *Server) officialCandidates(ctx context.Context, provider string) []stri
 }
 
 func (s *Server) responseSupplierCatalog(ctx context.Context, user string, allowed map[string]struct{}) []string {
-	return s.supplierCatalog(ctx, user, allowed, false)
+	return s.supplierCatalog(ctx, user, allowed, false, nil)
 }
 
-func (s *Server) supplierCatalog(ctx context.Context, user string, allowed map[string]struct{}, socket bool) []string {
+func (s *Server) supplierCatalog(ctx context.Context, user string, allowed map[string]struct{}, socket bool, access *store.ModelCatalogAccess) []string {
 	if !s.config.SuppliersEnabled || s.store == nil {
 		return nil
 	}
-	repo := s.store.WithUpstreamProvider(store.UpstreamProviderCodex)
+	providers := map[string]bool{}
+	for model := range allowed {
+		providers[modelProvider(model)] = true
+	}
+	var models []string
+	for provider := range providers {
+		models = append(models, s.providerSupplierCatalog(ctx, user, provider, allowed, socket, access)...)
+	}
+	slices.Sort(models)
+	return models
+}
+
+// Walk only opted-in seller routes. A seller can use the default channel
+// or another member plan. Visit each seller/model pair once so reciprocal
+// plans terminate, and fetch CPA's inventory at most once for the walk.
+func (s *Server) providerSupplierCatalog(ctx context.Context, user, provider string, allowed map[string]struct{}, socket bool, access *store.ModelCatalogAccess) []string {
+	models, ids := s.directSupplierCatalog(ctx, user, provider, allowed, socket, access)
+	if len(ids) == 0 {
+		return models
+	}
+	type hop struct {
+		buyer  string
+		ids    []string
+		models map[string]struct{}
+	}
+	type visit struct{ seller, model string }
+	seen := make(map[visit]bool)
+	repo := s.store.WithUpstreamProvider(provider)
+	official := sync.OnceValue(func() []string { return s.officialCandidates(ctx, provider) })
+	queue := []hop{{user, ids, allowed}}
+	for len(queue) > 0 && ctx.Err() == nil {
+		current := queue[0]
+		queue = queue[1:]
+		sellers, err := repo.SellerQuotaCatalog(ctx, current.buyer, current.ids)
+		if err != nil {
+			continue
+		}
+		for seller, scope := range sellers {
+			wanted := make(map[string]struct{})
+			for _, model := range scope {
+				step := visit{seller.UserID, model}
+				if _, ok := current.models[model]; !ok || seen[step] || modelProvider(model) != provider ||
+					config.IsImageModel(model) || slices.Contains(models, model) {
+					continue
+				}
+				seen[step] = true
+				wanted[model] = struct{}{}
+			}
+			if len(wanted) == 0 {
+				continue
+			}
+			next, err := repo.CatalogAccessForKey(ctx, seller.UserID, seller.KeyID)
+			if err != nil {
+				continue
+			}
+			direct, nested := s.directSupplierCatalog(ctx, seller.UserID, provider, wanted, socket, next)
+			models = append(models, direct...)
+			for _, model := range direct {
+				delete(wanted, model)
+			}
+			if len(wanted) > 0 {
+				for id, rule := range s.catalogOAuthRules(ctx, provider, seller.UserID, next, official()) {
+					for model := range wanted {
+						if next.Allows(id, model) && oauthOffersModel(provider, model, rule) {
+							models = append(models, model)
+							delete(wanted, model)
+						}
+					}
+				}
+			}
+			if len(wanted) > 0 && len(nested) > 0 {
+				queue = append(queue, hop{seller.UserID, nested, wanted})
+			}
+		}
+	}
+	return models
+}
+
+func (s *Server) directSupplierCatalog(ctx context.Context, user, provider string, allowed map[string]struct{}, socket bool, access *store.ModelCatalogAccess) ([]string, []string) {
+	repo := s.store.WithUpstreamProvider(provider)
 	// Members' suppliers count only when one of the user's member layers
 	// (self-use or a seller plan) reaches them now; any failure hides them.
-	reachable, err := repo.TenantReachableAccounts(ctx, user)
-	if err != nil {
-		reachable = nil
+	var reachable []string
+	if access != nil {
+		reachable = access.TenantIDs
+	} else {
+		reachable, _ = repo.TenantReachableAccounts(ctx, user)
 	}
 	values, err := repo.RoutableModelSuppliers(ctx, reachable)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	var platform []string
-	quotaReachable := false
+	var quotaIDs []string
 	byID := make(map[string][]string)
 	usable := make(map[string]bool)
 	for _, value := range values {
@@ -429,14 +510,16 @@ func (s *Server) supplierCatalog(ctx context.Context, user string, allowed map[s
 			continue
 		}
 		id := supplierAllocationID(value)
-		responses := offersResponses(value.Rule)
+		responses := value.Rule.OffersGeneration(provider)
 		if value.OwnQuota {
-			quotaReachable = quotaReachable || responses && slices.Contains(reachable, value.ID)
+			if responses && slices.Contains(reachable, value.ID) {
+				quotaIDs = append(quotaIDs, value.ID)
+			}
 			continue
 		}
 		images := offersImages(value.Rule)
 		for _, model := range value.Models {
-			if !value.Rule.AllowsModel(model) {
+			if modelProvider(model) != provider || !access.Allows(id, model) || !value.Rule.AllowsModel(model) {
 				continue
 			}
 			if config.IsImageModel(model) {
@@ -457,12 +540,12 @@ func (s *Server) supplierCatalog(ctx context.Context, user string, allowed map[s
 		}
 	}
 	if len(platform) > store.MaxUpstreamAllocationCandidates {
-		return nil
+		return nil, nil
 	}
 	if len(platform) > 0 {
 		eligible, err := repo.EligibleUpstreamAccountLimits(ctx, user, platform)
 		if err != nil {
-			return nil
+			return nil, nil
 		}
 		for _, item := range eligible {
 			usable[item.ID] = true
@@ -476,18 +559,7 @@ func (s *Server) supplierCatalog(ctx context.Context, user string, allowed map[s
 			}
 		}
 	}
-	if quotaReachable {
-		extra, err := repo.SellerQuotaModels(ctx, user)
-		if err == nil {
-			for _, model := range extra {
-				if _, ok := allowed[model]; ok && !config.IsImageModel(model) && !slices.Contains(models, model) {
-					models = append(models, model)
-				}
-			}
-		}
-	}
-	slices.Sort(models)
-	return models
+	return models, quotaIDs
 }
 
 func mixedUnavailable() *gatewayproxy.Failure {
@@ -558,21 +630,15 @@ func (s *Server) resolveMixedSelection(ctx context.Context, repo *store.Store, p
 	}
 	chain := supplierChain(ctx)
 
-	ordinary := 0
-	for _, id := range candidates {
-		if !suppliers[id].OwnQuota {
-			ordinary++
-		}
-	}
-	if len(candidates) == 0 || ordinary > store.MaxUpstreamAllocationCandidates {
+	// An empty admission scope cannot mean all platform accounts, including
+	// on a retry. Apply the candidate limit in LayerEligibleAccounts after
+	// intersecting each pool, not to unrelated channels' global inventory.
+	if len(candidates) == 0 || len(options.Groups) == 0 {
 		return mixedSelection{}, mixedUnavailable()
 	}
 	// Eligibility is judged per funding layer, exactly as for CPA's own
 	// accounts: a member's supplier or account only in the layer that pays.
 	groups := options.Groups
-	if len(groups) == 0 {
-		groups = []gatewayproxy.AllocationGroup{{GroupID: gatewayproxy.PersonalLayerID, AccountIDs: []string{}, AllAccounts: true}}
-	}
 	asked := make([]store.UpstreamAllocationGroup, 0, len(groups))
 	for _, group := range groups {
 		var ids []string
@@ -587,7 +653,6 @@ func (s *Server) resolveMixedSelection(ctx context.Context, repo *store.Store, p
 	if err != nil {
 		return mixedSelection{}, mixedUnavailable()
 	}
-	options.Groups = groups
 	selection, rejected := prepared.mixedSelection(eligible, suppliers, chain)
 	for _, id := range selection.conflicts {
 		s.logCombinationConflict(ctx, id)
@@ -602,7 +667,7 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared *
 	ctx := r.Context()
 	includeSuppliers := s.supportsMixedRequest(*prepared, provider)
 	checkResources := s.supplierRuntime.resources.active(provider, options.AffinityScope, time.Now())
-	if !includeSuppliers && !prepared.oauthRouting && !checkResources {
+	if !includeSuppliers && !prepared.oauthRouting && !checkResources && !prepared.pinFundingAccount {
 		return gatewayproxy.Result{}, nil, false
 	}
 	search := prepared.upstreamPath == gatewayproxy.AlphaSearchPath
@@ -618,7 +683,7 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared *
 		return gatewayproxy.Result{}, mixedUnavailable(), true
 	}
 	if prepared.body == nil || prepared.body.replay == nil {
-		if len(candidates) > 0 || checkResources {
+		if len(candidates) > 0 || checkResources || prepared.pinFundingAccount {
 			return gatewayproxy.Result{}, featureUnavailable(), true
 		}
 		return gatewayproxy.Result{}, nil, false
@@ -628,7 +693,7 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared *
 			return gatewayproxy.Result{}, failure, true
 		}
 	}
-	if len(candidates) == 0 && !prepared.features.Stateful {
+	if len(candidates) == 0 && !prepared.features.Stateful && !prepared.pinFundingAccount {
 		if !images {
 			prepared.features = feature.Facts{}
 		}

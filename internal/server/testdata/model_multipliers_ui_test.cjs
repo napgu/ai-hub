@@ -222,6 +222,14 @@ test("ledger displays model and channel snapshots with a legacy fallback", () =>
   assert.match(ui.nodes.get("billing-ledger-rows").textContent, /模型倍率 0\.75×/);
   assert.match(ui.nodes.get("billing-ledger-rows").textContent, /渠道 默认渠道 · 1\.25× · US\$0\.000000000001/);
   assert.doesNotMatch(ui.nodes.get("billing-ledger-rows").textContent, /渠道 现金余额/);
+  ui.run(`renderBillingLedger({ledger_entries: [
+    {entry_type:"usage", request_id:"paid", transaction_snapshot:{channel_charges:[
+      {channel_id:"member", channel_name:"成员渠道", multiplier:"1", amount_usd:"2"}]}},
+    {entry_type:"usage", request_id:"internal", transaction_snapshot:{channel_charges:[
+      {channel_id:"another", channel_name:"成员渠道", multiplier:"1.5", amount_usd:"3"}]}}
+  ]})`);
+  assert.match(ui.nodes.get("billing-ledger-rows").textContent, /渠道 成员渠道 · 1\.0× · US\$2\.00/);
+  assert.match(ui.nodes.get("billing-ledger-rows").textContent, /渠道 成员渠道（普通渠道） · 1\.5× · US\$3\.00/);
   ui.run('renderBillingLedger({ledger_entries: [{entry_type:"usage", request_id:"legacy", model:"gpt-example", amount_usd:"1"}]})');
   assert.match(ui.nodes.get("billing-ledger-rows").textContent, /模型倍率 1\.0×/);
   assert.doesNotMatch(ui.nodes.get("billing-ledger-rows").textContent, /渠道 默认渠道/);

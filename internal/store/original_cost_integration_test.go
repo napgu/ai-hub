@@ -115,18 +115,18 @@ func TestOriginalCostMixedFundingAndAllocationPostgresIntegration(t *testing.T) 
 	}, "4")
 	billingIntegrationAssertAllocations(t, ctx, s, search.Usage.RequestID, []string{"subscription"}, []string{"8.000000000000"})
 
-	// $3 at 3x leaves $9 to fund. The remaining $2 of the subscription
-	// covers $1, and the other $8 comes from cash.
+	// $3 at 3x model and 2x channel rates costs $18. The remaining $2 of
+	// the subscription pays first, then cash covers the other $16.
 	pricing := modelPriceAcceptanceCatalog(model, config.PricingSchemaV2, "3")
 	token := modelPriceAcceptanceAdmission(t, f.user, f.key, model, "original-cost-tokens-paid", pricing, f.now)
 	settleOriginalCostRequest(t, f, token, CompleteUsageRequestParams{
 		State: "completed", HTTPStatus: 200, UpstreamAccountID: tokenID, InputTokens: 1_000_000, ActualServiceTier: "standard",
 	}, "3")
-	billingIntegrationAssertAllocations(t, ctx, s, token.Usage.RequestID, []string{"subscription", "cash"}, []string{"2.000000000000", "8.000000000000"})
-	assertOriginalCostTotals(t, f, model, "7", "18")
+	billingIntegrationAssertAllocations(t, ctx, s, token.Usage.RequestID, []string{"subscription", "cash"}, []string{"2.000000000000", "16.000000000000"})
+	assertOriginalCostTotals(t, f, model, "7", "26")
 
 	// At equal weights the less expensive account by original price ($3 vs
-	// $4) is the more expensive one by actual charge ($10 vs $8).
+	// $4) is the more expensive one by actual charge ($18 vs $8).
 	until := f.now.Add(time.Minute)
 	ids := []string{searchID, tokenID}
 	if got, err := s.SelectUpstreamAccount(ctx, f.user.ID, ids, until); err != nil || got != tokenID {

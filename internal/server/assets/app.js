@@ -168,9 +168,9 @@ let billingPlanOrderBusy = false;
 let billingPurchaseDraft = null;
 let billingRefundDraft = null;
 let billingPlanEdit = null;
-let billingPlanChannelsReady = false;
-let billingPlanChannelSequence = 0;
 let billingChannels = [];
+let billingChannelCatalog = null;
+let modelChannelEditor = null;
 let billingChannelSequence = 0;
 let billingChannelsLoading = false;
 let billingChannelEdit = null;
@@ -445,7 +445,7 @@ function renderModelPicker(host, candidates, options = {}) {
   const chosen = new Set(options.selected || []);
   const models = [...new Map(candidates.filter((item) => item && typeof item.id === "string" && item.id)
     .map((item) => [item.id, item])).values()]
-    .filter((item) => !modelHiddenFromPickers(item.id) || chosen.has(item.id));
+    .filter((item) => options.includeSnapshots || !modelHiddenFromPickers(item.id) || chosen.has(item.id));
   const catalogIDs = models.map((item) => item.id);
   const available = new Set(catalogIDs);
   const selected = new Set((options.selected || []).filter((id) => available.has(id)).slice(0, single ? 1 : undefined));
@@ -2109,13 +2109,17 @@ async function loadConnect() {
       keyExpired(key) ? "原 Key 已过期，请重置有效期后继续使用。" : "已授权此应用，将继续使用原 API Key。";
     byId("connect-key").classList.toggle("hidden", !key);
     if (key) byId("connect-key").textContent = (key.name !== name ? `原名称「${key.name}」将在确认后更新。 ` : "") +
-      `创建于 ${formatDateTime(key.created_at, "—")} · ${key.expires_at ? formatDateTime(key.expires_at) + " 到期" : "永久有效"}`;
+      `创建于 ${formatDateTime(key.created_at, "—")} · ${key.expires_at ? formatDateTime(key.expires_at) + " 到期" : "永久有效"} · ${keyChannelLabel(key)}`;
     byId("connect-reset-label").classList.toggle("hidden", key?.status !== "active");
     byId("connect-reset").checked = false;
     byId("connect-days").value = "0";
     byId("connect-confirm").textContent = key ? "确认使用" : "确认授权";
+    const picker = byId("connect-channel");
+    picker.classList.toggle("hidden", Boolean(key));
+    picker.disabled = Boolean(key);
     syncConnectExpiry();
     show(form);
+    if (!key) await loadKeyChannelPicker("connect-channel");
   } catch (error) {
     if (error.status === 401) throw error;
     if (current()) connectMessage("无法授权此应用", friendlyError(error));
@@ -2128,6 +2132,7 @@ function syncConnectExpiry() {
   const reset = byId("connect-reset").checked;
   byId("connect-expiry").classList.toggle("hidden", Boolean(key && !reset));
   byId("connect-days").disabled = Boolean(busy || (key && !reset));
+  byId("connect-channel").disabled = Boolean(key || busy);
   byId("connect-reset").disabled = byId("connect-cancel").disabled = Boolean(busy);
   byId("connect-confirm").disabled = Boolean(busy || (key && (key.status !== "active" || (keyExpired(key) && !reset))));
 }
@@ -2153,7 +2158,10 @@ async function confirmConnect(event) {
   const form = event.currentTarget;
   const active = identityLinkCurrent();
   const current = () => draft === connectDraft && active();
-  const body = JSON.stringify({id: draft.id, name: draft.name, user_id: state.user.id, expected_key_id: draft.key?.id,
+  let channel;
+  try { channel = draft.key ? {} : keyChannelPayload("connect-channel"); }
+  catch (error) { setLocalMessage(form, friendlyError(error)); return; }
+  const body = JSON.stringify({...channel, id: draft.id, name: draft.name, user_id: state.user.id, expected_key_id: draft.key?.id,
     code_challenge: draft.params.code_challenge, expires_days: Number(byId("connect-days").value),
     reset_expiry: byId("connect-reset").checked});
   draft.busy = true;
@@ -2581,7 +2589,10 @@ function openDialog(id) {
   if (!dialog || dialog.open) return;
   setLocalMessage(dialog);
   dialog.showModal();
-  if (id === "key-dialog") syncKeyModelScope();
+  if (id === "key-dialog") {
+    syncKeyModelScope();
+    loadKeyChannelPicker("key-channel");
+  }
 }
 
 function renderResourceSummary() {
@@ -3045,8 +3056,11 @@ function renderAPIKeys() {
     remove.addEventListener("click", () => runButton(remove, () => deleteKey(key), key.app_id ? "撤销中…" : "删除中…"));
     const expiry = element("button", {type: "button", className: "secondary", text: "修改有效期"});
     expiry.addEventListener("click", () => editKeyExpiry(key));
-    actions.append(status, expiry);
+    const channel = element("button", {type: "button", className: "secondary", text: "修改渠道"});
+    channel.addEventListener("click", () => editKeyChannel(key));
+    actions.append(channel, status, expiry);
     const main = element("div", {className: "key-main"}, title,
+      element("span", {className: "key-channel-label", text: keyChannelLabel(key)}),
       element("span", {text: `到期：${formatDateTime(key.expires_at, "永久有效")}`}));
     if (expired) main.append(element("small", {text: key.status === "active" ? "修改有效期可恢复此 Key。" : "修改有效期不会启用已停用的 Key。"}));
     if (!key.secret_available) main.append(element("small", {text: "历史 Key 无法查看完整值。"}));
@@ -3158,11 +3172,12 @@ function renderBrowserHandoff() {
   keySelect.replaceChildren(...keys.map((key) => option(key.id, `${key.name} · ${key.key_prefix} · 到期 ${formatDateTime(key.expires_at, "长期有效")}`)));
   keySelect.value = draft.keyID;
   const selected = keys.find((key) => key.id === draft.keyID);
-  byId("browser-handoff-key-detail").textContent = selected ? `${selected.name} · ${selected.key_prefix} · 到期：${formatDateTime(selected.expires_at, "长期有效")}` : "";
+  byId("browser-handoff-key-detail").textContent = selected ? `${selected.name} · ${selected.key_prefix} · 到期：${formatDateTime(selected.expires_at, "长期有效")} · ${keyChannelLabel(selected)}` : "";
   byId("browser-handoff-existing").classList.toggle("hidden", draft.create || !keys.length);
   byId("browser-handoff-empty").classList.toggle("hidden", keys.length > 0);
   byId("browser-handoff-create").classList.toggle("hidden", !draft.create);
   const busy = draft.busy || Boolean(browserHandoffCreationPending);
+  byId("browser-handoff-channel").disabled = busy || !draft.create;
   for (const id of ["browser-handoff-key", "browser-handoff-remember"]) byId(id).disabled = busy;
   for (const id of ["browser-handoff-name", "browser-handoff-days"]) {
     byId(id).disabled = busy || !draft.create;
@@ -3202,6 +3217,12 @@ async function refreshBrowserHandoff(draft = browserHandoffDraft) {
     if (draft.initial) {
       draft.create = !browserHandoffKeys().length && !browserHandoffUncertain;
       draft.initial = false;
+    }
+    if (draft.create) {
+      const picker = byId("browser-handoff-channel").keyChannel;
+      const previous = draft.channelsLoaded && picker?.current?.() ? keyChannelPayload("browser-handoff-channel") : null;
+      await loadKeyChannelPicker("browser-handoff-channel", previous);
+      draft.channelsLoaded = true;
     }
   } finally {
     if (current()) { draft.busy = false; renderBrowserHandoff(); }
@@ -3256,6 +3277,7 @@ async function createBrowserHandoffResource(draft, kind, body) {
     if (!result.id) throw Object.assign(new Error("创建响应缺少资源 ID。"), {uncertain: true});
     requireCurrentRequest(identityCurrent);
     const key = {id: result.id, name: body.name, key_prefix: result.prefix,
+      channel_id: body.channel_id, channel_name: result.channel_name, allow_member_channel: body.allow_member_channel,
       expires_at: result.expires_at, status: "active", secret_available: true, model_allowlist: []};
     if (!state.api_keys.some((item) => item.id === result.id)) state.api_keys.push(key);
     draft.keyID = result.id;
@@ -3297,10 +3319,11 @@ async function submitBrowserHandoff(event) {
   renderBrowserHandoff();
   try {
     if (creating) {
+      const channel = keyChannelPayload("browser-handoff-channel");
       // Verify before creating the key so cancelling leaves the account untouched.
       await sensitiveAction(async () => {}, current);
       requireCurrentRequest(current);
-      await createBrowserHandoffResource(draft, "api-keys", {name, expires_days: days, model_scope: "unrestricted", models: []});
+      await createBrowserHandoffResource(draft, "api-keys", {...channel, name, expires_days: days, model_scope: "unrestricted", models: []});
     }
     requireCurrentRequest(current);
     if (!browserHandoffKeys().some((key) => key.id === draft.keyID)) throw new Error("该密钥已不可用，请刷新资源后重新选择。");
@@ -3341,7 +3364,12 @@ function bindBrowserHandoff() {
     const draft = browserHandoffDraft;
     if (!draft || draft.busy || browserHandoffCreationPending || !draft.resourcesReady || (browserHandoffUncertain && !browserHandoffUncertain.refreshed)) return;
     browserHandoffUncertain = null;
-    draft.create = !draft.create; renderBrowserHandoff();
+    draft.create = !draft.create;
+    if (draft.create) {
+      draft.channelsLoaded = true;
+      loadKeyChannelPicker("browser-handoff-channel");
+    }
+    renderBrowserHandoff();
   });
   byId("browser-handoff-refresh").addEventListener("click", async () => {
     const draft = browserHandoffDraft;
@@ -3951,11 +3979,123 @@ function modelSelectionIdentityCurrent() {
   return () => Boolean(actor) && !loggingOut && generation === identityGeneration && actor === state?.user?.id;
 }
 
+// Channel names are editable. A legacy name alone never implies the special
+// lifetime or pricing of the member channel, nor current default status.
+function ordinaryChannelName({name, id, is_default}) {
+  const label = name || id || "—";
+  if (label.trim() === "成员渠道") return `${label}（普通渠道）`;
+  if (label.trim() === "默认渠道" && is_default === false) return `${label}（非默认）`;
+  return label;
+}
+
+function keyChannelLabel(key) {
+  return `渠道：${ordinaryChannelName({name: key.channel_name, id: key.channel_id})} · 成员渠道${key.allow_member_channel === false ? "已关闭" : "已开启"}`;
+}
+
+function channelModels(channel, group) {
+  return (channel.model_ids || []).filter((id) => modelFamilyGroup(id) === group);
+}
+
+function keyChannelDetails(channel) {
+  const rows = billingChannelFamilyRows(channel).map((family) => {
+    const models = family.enabled ? channelModels(channel, family.group) : [];
+    return {family, models};
+  });
+  const rates = rows.map(({family, models}) => element("span", {dataset: {open: String(Boolean(models.length))}},
+    family.group, element("strong", {text: models.length ? billingChannelRate(family) : "未开放"})));
+  const count = rows.reduce((sum, row) => sum + row.models.length, 0);
+  return element("div", {className: "key-channel-preview"},
+    element("div", {className: "key-channel-rates"}, ...rates),
+    count ? element("details", {}, element("summary", {text: `查看开放的 ${count} 个模型`}),
+      ...rows.filter(({models}) => models.length).map(({family, models}) =>
+        element("p", {}, element("strong", {text: family.group}), element("span", {text: models.sort(compareModels).join("、")}))))
+      : element("small", {className: "channel-alert", text: "该渠道目前未开放任何模型，无法使用官方额度。"}));
+}
+
+// A fresh read on every creation prevents a past default or another identity’s
+// choices from pre-filling this Key. Existing keys keep their own binding.
+async function loadKeyChannelPicker(id, key = null) {
+  const host = byId(id);
+  const identity = modelSelectionIdentityCurrent();
+  const picker = {};
+  host.keyChannel = picker;
+  const current = () => identity() && host.keyChannel === picker;
+  host.replaceChildren(element("small", {text: "正在加载渠道…", attributes: {role: "status"}}));
+  host.setAttribute("aria-busy", "true");
+  try {
+    const {channels} = await api("/admin/api-keys/channels", {}, current);
+    if (!current()) return;
+    if (!Array.isArray(channels) || !channels.length) throw new Error("暂无可选渠道，请联系管理员。");
+    const initial = channels.find((channel) => key ? channel.id === key.channel_id : channel.is_default);
+    if (!initial) throw new Error("渠道已变更，请刷新后重新选择。");
+    const select = element("select", {attributes: {name: "channel_id", required: ""}}, ...channels.map((channel) =>
+      option(channel.id, ordinaryChannelName(channel) + (channel.is_default ? "（默认）" : ""))));
+    select.value = initial.id;
+    const preview = element("div", {attributes: {"aria-live": "polite"}});
+    const refresh = () => {
+      const channel = channels.find((item) => item.id === select.value);
+      preview.replaceChildren(channel ? keyChannelDetails(channel) : element("small", {text: "请选择渠道。"}));
+    };
+    refresh();
+    select.addEventListener("change", refresh);
+    const member = element("input", {type: "checkbox", attributes: {name: "allow_member_channel"}});
+    member.checked = key?.allow_member_channel !== false;
+    host.replaceChildren(element("label", {}, "普通渠道", select), preview,
+      element("label", {className: "check-label"}, member, element("span", {text: "允许使用成员渠道"})),
+      element("small", {className: "muted", text: "普通渠道适用于官方额度。成员渠道仅使用已购成员套餐，全模型固定 1.0×。实际可用模型仍受账号权限、Key 和额度来源限制。"}));
+    Object.assign(picker, {select, member, channels, current});
+  } catch (error) {
+    if (!current()) return;
+    const retry = element("button", {type: "button", className: "secondary", text: "重新加载渠道"});
+    retry.addEventListener("click", () => loadKeyChannelPicker(id, key));
+    host.replaceChildren(element("small", {className: "channel-alert", text: friendlyError(error), attributes: {role: "alert"}}), retry);
+  } finally {
+    if (current()) host.setAttribute("aria-busy", "false");
+  }
+}
+
+function keyChannelPayload(id) {
+  const picker = byId(id).keyChannel;
+  if (!picker?.current?.() || !picker.channels.some((item) => item.id === picker.select.value)) {
+    throw new Error("请等待渠道加载完成并选择渠道。");
+  }
+  return {channel_id: picker.select.value, allow_member_channel: picker.member.checked};
+}
+
+function editKeyChannel(key) {
+  const form = byId("key-channel-form");
+  form.editingKey = key;
+  byId("key-channel-name").textContent = `${key.name} · ${key.key_prefix}`;
+  openDialog("key-channel-dialog");
+  loadKeyChannelPicker("key-channel-edit", key);
+}
+
+async function updateKeyChannel(event) {
+  const form = event.currentTarget;
+  const key = form.editingKey;
+  const identity = modelSelectionIdentityCurrent();
+  const current = () => identity() && form.editingKey === key;
+  const payload = keyChannelPayload("key-channel-edit");
+  const result = await sensitiveAction(() => api(`/admin/api-keys/${encodeURIComponent(key.id)}/channel`, {
+    method: "PUT", body: JSON.stringify(payload),
+  }, current), current);
+  if (!current()) return;
+  if (result?.channel_id !== payload.channel_id || result.allow_member_channel !== payload.allow_member_channel) {
+    throw new Error("服务器返回的渠道设置不一致，请刷新后核对。");
+  }
+  Object.assign(key, payload, {channel_name: result.channel_name});
+  byId("key-channel-dialog").close();
+  renderAPIKeyMutation();
+  notice("渠道已更新，从下一次请求起生效。", "ok");
+  await refreshAfterMutation();
+}
+
 async function createKey(event) {
   const current = modelSelectionIdentityCurrent();
   const form = event.currentTarget;
   const data = Object.fromEntries(new FormData(form));
   data.expires_days = Number(data.expires_days);
+  Object.assign(data, keyChannelPayload("key-channel"));
   data.model_scope = form.elements.model_scope.value;
   data.models = data.model_scope === "restricted" ? selectedPickerModels("key-model-picker") : [];
   const result = await sensitiveAction(() => api("/admin/api-keys", {method: "POST", body: JSON.stringify(data)}, current), current);
@@ -5349,7 +5489,8 @@ function renderBillingLedger(detail) {
       if (Array.isArray(channelCharges)) {
         for (const charge of channelCharges) {
           if (!charge.channel_id) continue;
-          request.append(element("small", {text: `渠道 ${charge.channel_name || charge.channel_id} · ${displayModelMultiplier(charge.multiplier)}× · ${formatUSD(charge.amount_usd)}`}));
+          const name = charge.channel_id === "member" ? "成员渠道" : ordinaryChannelName({name: charge.channel_name, id: charge.channel_id});
+          request.append(element("small", {text: `渠道 ${name} · ${displayModelMultiplier(charge.multiplier)}× · ${formatUSD(charge.amount_usd)}`}));
         }
       }
       const tokenParts = [];
@@ -6592,6 +6733,18 @@ function billingChannelMessage(message = "", kind = "error") {
 function resetBillingChannels() {
   billingChannelSequence++;
   billingChannels = [];
+  billingChannelCatalog = null;
+  modelChannelEditor = null;
+  for (const id of ["model-channel-dialog", "key-channel-dialog", "key-dialog"]) {
+    if (byId(id)?.open) byId(id).close();
+  }
+  for (const id of ["key-channel", "key-channel-edit", "connect-channel", "browser-handoff-channel"]) {
+    const host = byId(id);
+    if (host) { host.keyChannel = null; host.replaceChildren?.(); }
+  }
+  for (const id of ["model-channel-options", "billing-channel-accounts", "billing-channel-models", "billing-channel-families"]) {
+    byId(id)?.replaceChildren?.();
+  }
   billingChannelsLoading = false;
   billingChannelEdit = null;
   billingChannelOperation = null;
@@ -6607,12 +6760,10 @@ function syncBillingChannelControls() {
   const busy = Boolean(billingChannelOperation);
   const loading = billingChannelsLoading || busy;
   byId("billing-channels-refresh").disabled = loading;
-  byId("billing-channel-create").disabled = loading;
+  byId("billing-channel-create").disabled = loading || !billingChannelCatalog;
   all("[data-billing-channel-action]", byId("billing-channels-list")).forEach((button) => { button.disabled = loading; });
   const form = byId("billing-channel-form");
-  for (const input of all("input", form)) {
-    input.disabled = busy || Boolean(billingChannelEdit?.is_default && (input.name === "name" || input.type === "checkbox"));
-  }
+  byId("billing-channel-settings").disabled = busy;
   form.querySelector("[data-close]").disabled = busy;
   byId("billing-channel-save").disabled = busy;
 }
@@ -6629,18 +6780,33 @@ function renderBillingChannels() {
       actions.append(remove);
     }
     return element("article", {className: "billing-plan-card billing-channel-card", dataset: {channelId: channel.id}},
-      element("header", {}, element("h3", {text: channel.name}),
+      element("header", {}, element("h3", {text: ordinaryChannelName(channel)}),
         channel.is_default ? element("span", {className: "status-badge", text: "默认", dataset: {status: "active"}}) : null),
-      billingChannelRates(channel), actions);
+      billingChannelRates(channel), billingChannelScopeSummary(channel), actions);
   });
   list.replaceChildren(...(cards.length ? cards : [emptyState("暂无渠道。")]));
   syncBillingChannelControls();
 }
 
+function billingChannelScopeSummary(channel) {
+  const models = billingChannelFamilyRows(channel).flatMap((family) => family.enabled ? channelModels(channel, family.group) : []);
+  const restricted = channel.provider_mode === "selected";
+  const ids = channel.account_ids || [];
+  const selected = billingChannelCatalog.accounts.filter((item) => ids.includes(item.id));
+  const available = selected.filter((item) => item.usable);
+  const summary = restricted ? `指定 ${ids.length} 个供应商 · 可用 ${available.length} 个` : "供应商不额外限制";
+  return element("details", {className: "channel-scope"},
+    element("summary", {text: `${models.length} 个模型 · ${summary}`}),
+    element("p", {text: models.length ? models.sort(compareModels).join("、") : "未开放模型。"}),
+    restricted ? element("p", {text: selected.map(scopeAccountLabel).join("、") || "没有可用的供应商。"}) : null);
+}
+
 async function fetchBillingChannels(current) {
   const result = await api(billingChannelsPath, undefined, current);
-  if (!Array.isArray(result?.channels)) throw new Error("渠道列表格式无效。");
-  return result.channels;
+  if (!Array.isArray(result?.channels) || !Array.isArray(result.models) || !Array.isArray(result.accounts)) {
+    throw new Error("渠道配置不完整，请刷新后重试。");
+  }
+  return result;
 }
 
 async function loadBillingChannels() {
@@ -6654,9 +6820,11 @@ async function loadBillingChannels() {
   syncBillingChannelControls();
   billingChannelMessage("正在加载渠道…", "ok");
   try {
-    const channels = await fetchBillingChannels(current);
+    const catalog = await fetchBillingChannels(current);
     if (!current()) return;
-    billingChannels = channels;
+    billingChannelCatalog = catalog;
+    billingChannels = catalog.channels;
+    if (adoptDefaultChannel(billingChannels.find((item) => item.is_default))) renderPromotionBanner();
     renderBillingChannels();
     billingChannelMessage();
   } catch (error) {
@@ -6671,7 +6839,7 @@ async function loadBillingChannels() {
 }
 
 function openBillingChannelEditor(channel = null) {
-  if (loggingOut || !isManagementOwner() || billingChannelOperation) return;
+  if (loggingOut || !isManagementOwner() || billingChannelOperation || !billingChannelCatalog) return;
   const form = byId("billing-channel-form");
   const rows = billingChannelFamilyRows(channel).map(({id, group, enabled, multiplier}) => {
     const toggle = element("input", {type: "checkbox", attributes: {name: `${id}_enabled`}});
@@ -6682,17 +6850,58 @@ function openBillingChannelEditor(channel = null) {
     rate.value = displayModelMultiplier(multiplier ?? "1");
     return element("fieldset", {className: "billing-channel-family"},
       element("legend", {text: group}),
-      element("label", {className: "check-label"}, toggle, "开放模型"),
+      element("label", {className: "check-label"}, toggle, "开放厂商"),
       element("label", {}, "倍率", rate));
   });
   billingChannelEdit = channel;
   form.elements.name.value = channel?.name || "";
   byId("billing-channel-families").replaceChildren(...rows);
+  form.elements.is_default.checked = form.elements.is_default.disabled = Boolean(channel?.is_default);
+  form.elements.provider_mode.value = channel?.provider_mode || "all";
+  const {models, accounts} = billingChannelCatalog;
+  byId("billing-channel-model-details").open = false;
+  renderModelPicker(byId("billing-channel-models"), models.map((id) => ({id, group: modelFamilyGroup(id)})), {
+    selected: channel ? channel.model_ids || [] : models, includeSnapshots: true, onChange: syncBillingChannelScope,
+  });
+  const listed = new Set(channel?.account_ids || []);
+  renderProviderPicker(byId("billing-channel-accounts"), accounts, listed);
+  const stale = [...listed].filter((id) => !accounts.some((item) => item.id === id));
+  byId("billing-channel-stale").textContent = stale.length ? `有 ${stale.length} 个账号已失效，保存时会从范围中移除。` : "";
+  syncBillingChannelScope();
   byId("billing-channel-dialog-title").textContent = channel ? `编辑渠道 · ${channel.name}` : "创建渠道";
   byId("billing-channel-save").textContent = channel ? "保存渠道" : "创建渠道";
   setLocalMessage(form);
   syncBillingChannelControls();
   byId("billing-channel-dialog").showModal();
+}
+
+function channelProviderIDs(form) {
+  if (form.elements.provider_mode.value !== "selected") return [];
+  return all(".plan-scope-account", byId("billing-channel-accounts")).filter((item) => item.checked).map((item) => item.value);
+}
+
+function syncBillingChannelScope() {
+  const form = byId("billing-channel-form");
+  const selected = form.elements.provider_mode.value === "selected";
+  byId("billing-channel-accounts").classList.toggle("hidden", !selected);
+  const stale = byId("billing-channel-stale");
+  stale.classList.toggle("hidden", !selected || !stale.textContent);
+  byId("billing-channel-default-help").textContent = billingChannelEdit?.is_default
+    ? "这是当前默认渠道。如需切换，请编辑其他渠道并设为默认。"
+    : "设为默认后，新 Key、新增模型和无 Key 的官方额度请求将采用此渠道。已有 Key 和模型保留原绑定。";
+  const ids = byId("billing-channel-models").modelPicker.values();
+  const open = billingChannelFamilyRows().filter(({id}) => form.elements[`${id}_enabled`].checked);
+  const count = ids.filter((model) => open.some(({group}) => modelFamilyGroup(model) === group)).length;
+  byId("billing-channel-model-count").textContent = `已选 ${ids.length} 个 · 开放 ${count} 个`;
+  const warnings = [];
+  if (!count) warnings.push("未开放任何模型");
+  const allowed = channelProviderIDs(form);
+  if (selected && !billingChannelCatalog.accounts.some((item) => item.usable && allowed.includes(item.id))) {
+    warnings.push("没有可用的指定供应商");
+  }
+  const warning = byId("billing-channel-warning");
+  warning.textContent = warnings.length ? `${warnings.join("，")}。保存后该渠道无法提供官方服务。` : "";
+  warning.classList.toggle("hidden", !warnings.length);
 }
 
 function billingChannelPayload(form, channel) {
@@ -6703,7 +6912,9 @@ function billingChannelPayload(form, channel) {
     if (!validBillingMultiplier(multiplier)) throw new Error(`${group} 倍率必须大于 0，最多 18 位整数、12 位小数。`);
     return [id, {enabled: form.elements[`${id}_enabled`].checked, multiplier}];
   }));
-  const payload = {name, families};
+  const payload = {name, families, is_default: form.elements.is_default.checked,
+    model_ids: byId("billing-channel-models").modelPicker.values(),
+    provider_mode: form.elements.provider_mode.value, account_ids: channelProviderIDs(form)};
   if (channel) payload.revision = channel.revision;
   return payload;
 }
@@ -6719,6 +6930,7 @@ async function mutateBillingChannel(channel, method, payload, form = null) {
   }
   const operation = billingChannelRetry;
   billingChannelOperation = operation;
+  let reload = false;
   const current = () => identity() && billingChannelOperation === operation;
   billingChannelMessage();
   setLocalMessage(form);
@@ -6730,6 +6942,11 @@ async function mutateBillingChannel(channel, method, payload, form = null) {
     if (method !== "DELETE" && !saved?.id) throw new Error("渠道表单返回不完整，请刷新列表核对。");
     billingChannelRetry = null;
     billingChannels = billingChannels.filter((item) => item.id !== (channel?.id || saved.id));
+    if (saved?.is_default && !channel?.is_default) {
+      // The old default's revision also changes in this transaction.
+      reload = true;
+      billingChannels = billingChannels.map((item) => ({...item, is_default: false}));
+    }
     if (saved) billingChannels.push(saved);
     billingChannels.sort((left, right) => Number(right.is_default) - Number(left.is_default) || left.name.localeCompare(right.name, "zh-CN"));
     renderBillingChannels();
@@ -6745,6 +6962,7 @@ async function mutateBillingChannel(channel, method, payload, form = null) {
     if (current()) {
       billingChannelOperation = null;
       syncBillingChannelControls();
+      if (reload) loadBillingChannels();
     }
   }
 }
@@ -6759,6 +6977,8 @@ function deleteBillingChannel(channel) {
 function bindBillingChannelUI() {
   byId("billing-channels-refresh")?.addEventListener("click", loadBillingChannels);
   byId("billing-channel-create")?.addEventListener("click", () => openBillingChannelEditor());
+  byId("billing-channel-settings")?.addEventListener("change", syncBillingChannelScope);
+  bindModelChannelUI();
   byId("billing-channel-dialog")?.addEventListener("cancel", (event) => {
     if (billingChannelOperation) event.preventDefault();
   });
@@ -6770,6 +6990,115 @@ function bindBillingChannelUI() {
       await mutateBillingChannel(channel, channel ? "PUT" : "POST", billingChannelPayload(form, channel), form);
     } catch (error) { setLocalMessage(form, friendlyError(error)); }
   });
+}
+
+async function openModelChannelEditor() {
+  const identity = billingOwnerCurrent();
+  if (!identity() || modelChannelEditor?.busy) return;
+  const dialog = byId("model-channel-dialog");
+  const form = byId("model-channel-form");
+  const initial = dialog.open ? form.elements.model.value : [...modelAccessSelectedModels][0];
+  const edit = {current: () => modelChannelEditor === edit && identity() && dialog.open};
+  modelChannelEditor = edit;
+  form.reset();
+  form.elements.model.replaceChildren(option("", "正在加载…"));
+  byId("model-channel-options").replaceChildren();
+  byId("model-channel-settings").disabled = byId("model-channel-save").disabled = true;
+  hide("model-channel-warning");
+  hide("model-channel-retry");
+  setLocalMessage(form);
+  if (!dialog.open) dialog.showModal();
+  try {
+    const {channels, models} = await fetchBillingChannels(edit.current);
+    if (!edit.current()) return;
+    if (!models.length || !channels.length) throw new Error("暂无可配置的模型或渠道。");
+    edit.channels = channels;
+    form.elements.model.replaceChildren(...models.sort(compareModels).map((id) => option(id, id)));
+    if (models.includes(initial)) form.elements.model.value = initial;
+    byId("model-channel-settings").disabled = false;
+    renderModelChannelOptions();
+  } catch (error) {
+    if (!edit.current()) return;
+    form.elements.model.replaceChildren(option("", "加载失败"));
+    show("model-channel-retry");
+    setLocalMessage(form, friendlyError(error));
+  }
+}
+
+function renderModelChannelOptions() {
+  const edit = modelChannelEditor, form = byId("model-channel-form");
+  if (!edit?.current() || !edit.channels) return;
+  const model = form.elements.model.value;
+  const group = modelFamilyGroup(model);
+  edit.model = model;
+  edit.options = edit.channels.map((channel) => {
+    const family = billingChannelFamilyRows(channel).find((item) => item.group === group);
+    const input = element("input", {type: "checkbox", attributes: {name: "channel_ids", value: channel.id}});
+    input.checked = Boolean(channel.model_ids?.includes(model));
+    const row = element("label", {className: "check-label model-channel-option"}, input,
+      element("span", {text: ordinaryChannelName(channel) + (channel.is_default ? "（默认）" : "")}),
+      element("small", {className: "muted", text: `${group} ${family?.enabled ? billingChannelRate(family) : "未开放"}`}));
+    return {input, row, initial: input.checked, open: family?.enabled};
+  });
+  form.elements.reason.value = "";
+  byId("model-channel-options").replaceChildren(...edit.options.map((item) => item.row));
+  syncModelChannelOptions();
+}
+
+function syncModelChannelOptions() {
+  const edit = modelChannelEditor;
+  if (!edit?.current() || !edit.options) return;
+  byId("model-channel-warning").classList.toggle("hidden", edit.options.some((item) => item.open && item.input.checked));
+  byId("model-channel-save").disabled = edit.busy || !edit.options.some((item) => item.initial !== item.input.checked);
+}
+
+async function submitModelChannels(event) {
+  event.preventDefault();
+  const edit = modelChannelEditor, form = event.currentTarget;
+  if (!edit?.current() || !edit.options || edit.busy || byId("model-channel-save").disabled) return;
+  const payload = {model: edit.model, reason: form.elements.reason.value.trim() || undefined,
+    channel_ids: edit.options.filter((item) => item.input.checked).map((item) => item.input.value),
+    revisions: Object.fromEntries(edit.channels.map((item) => [item.id, item.revision]))};
+  const fingerprint = JSON.stringify(payload);
+  edit.busy = true;
+  byId("model-channel-settings").disabled = form.querySelector("[data-close]").disabled = true;
+  syncModelChannelOptions();
+  hide("model-channel-retry");
+  setLocalMessage(form);
+  try {
+    if (edit.retry?.fingerprint !== fingerprint) {
+      edit.retry = {fingerprint, body: JSON.stringify({...payload, operation_id: crypto.randomUUID()})};
+    }
+    await sensitiveAction(() => api(`${billingChannelsPath}/models`, {
+      method: "PUT", body: edit.retry.body,
+    }, edit.current), edit.current);
+    if (!edit.current()) return;
+    notice(`已保存 ${edit.model} 的渠道，从下一次请求起生效。`, "ok");
+    byId("model-channel-dialog").close();
+  } catch (error) {
+    if (!edit.current()) return;
+    if (error.status === 409 || error.status === 404) show("model-channel-retry");
+    setLocalMessage(form, friendlyError(error));
+  } finally {
+    if (edit === modelChannelEditor) {
+      edit.busy = false;
+      byId("model-channel-settings").disabled = form.querySelector("[data-close]").disabled = false;
+      syncModelChannelOptions();
+    }
+  }
+}
+
+function bindModelChannelUI() {
+  byId("model-channel-edit")?.addEventListener("click", openModelChannelEditor);
+  byId("model-channel-retry")?.addEventListener("click", openModelChannelEditor);
+  byId("model-channel-dialog")?.addEventListener("cancel", (event) => {
+    if (modelChannelEditor?.busy) event.preventDefault();
+  });
+  byId("model-channel-dialog")?.addEventListener("close", () => { modelChannelEditor = null; });
+  const form = byId("model-channel-form");
+  form?.elements.model.addEventListener("change", renderModelChannelOptions);
+  byId("model-channel-options")?.addEventListener("change", syncModelChannelOptions);
+  form?.addEventListener("submit", submitModelChannels);
 }
 
 function modelMultiplierMessage(message = "", kind = "error") {
@@ -7370,8 +7699,6 @@ function resetBillingPlans() {
   const host = byId("billing-plans");
   if (host) delete host.dataset.selectedOffer;
   billingPlansSequence++;
-  billingPlanChannelSequence++;
-  billingPlanChannelsReady = false;
   billingSubscriptionEdit = null;
   if (byId("billing-subscription-dialog")?.open) byId("billing-subscription-dialog").close();
   billingPlans = [];
@@ -7463,13 +7790,11 @@ function syncBillingPlanControls() {
     });
     const picker = kind === "plan" && byId("billing-plan-models");
     if (picker) picker.disabled = Boolean(pending);
-    const channel = form.elements?.channel_id;
-    if (channel) channel.disabled = Boolean(pending) || !billingPlanChannelsReady || billingPlanEdit?.delete === true;
     if (kind === "plan" && form.elements?.pricing_mode) syncBillingPlanPricing(form);
     const button = byId("billing-" + kind + "-submit");
     if (!button) continue;
     button.disabled = Boolean(pending?.busy) || Boolean(pending && !matches) || (kind === "plan"
-      ? !owner || Boolean(form.planDraft?.conflict) || !matches && !billingPlanEdit?.delete && !billingPlanChannelsReady : !billingSourceReady() || kind === "refund" && !matches && !billingRefundDraft?.quote);
+      ? !owner || Boolean(form.planDraft?.conflict) : !billingSourceReady() || kind === "refund" && !matches && !billingRefundDraft?.quote);
     button.textContent = matches ? pending.busy ? "正在确认结果…" : "重试原操作" : kind === "plan"
       ? billingPlanEdit?.delete ? "确认删除" : billingPlanEdit ? "保存修改" : planCatalog === "official" ? "创建官方订阅" : "创建套餐"
       : kind === "refund" ? "确认退款" : billingPurchaseDraft?.kind === "renewal" ? "确认续费" : "确认购买";
@@ -7547,31 +7872,12 @@ function marketPlanProviderText(plan) {
   return parts.length ? `供应商：${parts.join("；")}` : "供应商：当前没有可用账号";
 }
 
-// An existing plan can outlive a channel change. Both the card and the
-// catalog filters must use the intersection, without changing stored IDs.
-function billingPlanAvailableModels(plan) {
-  const models = billingModels(plan);
-  if (!plan?.channel || billingPlanMember(plan)) return models;
-  const enabled = billingChannelFamilyRows(plan.channel).filter((family) => family.enabled);
-  return models.filter((model) => enabled.some((family) =>
-    model === `family:${family.id}` || modelFamilyGroup(model) === family.group));
-}
-
 function billingPlanModelText(plan) {
-  return billingModelText(billingPlanAvailableModels(plan)) || "无";
+  return billingModelText(billingModels(plan)) || "无";
 }
 
 function billingPlanCoverage(plan, prefix = "") {
-  const models = billingPlanModelText(plan);
-  if (!plan.channel || billingPlanMember(plan)) return element("p", {text: `${prefix || "适用模型："}${models}`});
-  return element("div", {className: "billing-plan-coverage"},
-    element("p", {text: `${prefix}适用模型：${models}`}),
-    element("details", {className: "billing-plan-channel"},
-      element("summary", {},
-        element("span", {text: "查看渠道倍率"}),
-        element("span", {text: `渠道倍率 · ${plan.channel.name}`})),
-      billingChannelRates(plan.channel),
-      element("small", {text: "倍率仅用于计费，套餐支持的模型见上方「适用模型」。"})));
+  return element("p", {text: `${prefix}适用模型：${billingPlanModelText(plan)}`});
 }
 
 function billingTierGrantText(multiplier) {
@@ -7731,7 +8037,7 @@ function billingPlanMatchesFilters(plan, filters = readBillingPlanFilters()) {
       !billingPlanRangeMatches(plan?.allowance_usd, filters.allowanceMin, filters.allowanceMax)) return false;
 
   if (filters.families.length) {
-    const models = billingPlanAvailableModels(plan);
+    const models = billingModels(plan);
     if (!modelFamilyScopes.some(({token, group}) => filters.families.includes(token.slice("family:".length)) &&
       models.some((id) => id === token || modelFamilyGroup(id) === group))) return false;
   }
@@ -7794,7 +8100,7 @@ function renderBillingPlans() {
     plans.sort((a, b) => planCoverLevel(a) - planCoverLevel(b));
     if (!owner) {
       const available = plans.filter((plan) => !planSoldOut(plan) && !plan.own &&
-        billingPlanAvailableModels(plan).length && (plan.amount_tiers?.length || subscriptionQuote(plan)));
+        billingModels(plan).length && (plan.amount_tiers?.length || subscriptionQuote(plan)));
       syncOfferComparison(available.length >= 2);
       if (comparedOfferIDs) renderOfferComparison(host, available);
       else renderSubscriptionGallery(host, plans);
@@ -8048,6 +8354,22 @@ function openBillingPlanScope(plan, seller = false) {
   byId("billing-plan-scope-plan").textContent = plan.name;
   const listed = new Set((scope.accounts || []).map((account) => account.id));
   const candidates = new Set(pool.map((account) => account.id));
+  renderProviderPicker(byId("billing-plan-scope-accounts"), pool, listed, seller);
+  const stale = (scope.accounts || []).filter((account) => !candidates.has(account.id));
+  byId("billing-plan-scope-stale").textContent = stale.length
+    ? `以下账号已不属于${seller ? "你" : "平台"}或已删除，保存时将移出范围：${stale.map((account) => account.label).join("、")}` : "";
+  byId("billing-plan-scope-stale").classList.toggle("hidden", !stale.length);
+  setLocalMessage(form);
+  syncBillingPlanScopeForm();
+  byId("billing-plan-scope-dialog").showModal();
+}
+
+function scopeAccountLabel(account) {
+  const kind = {oauth: "OAuth", supplier: "API Key", combination: "组合"}[account.credential_kind];
+  return `${account.label}${kind ? " · " + kind : ""}${account.usable ? "" : "（已停用）"}`;
+}
+
+function renderProviderPicker(host, pool, listed, seller = false) {
   const groups = new Map();
   for (const account of pool) {
     if (!groups.has(account.provider)) groups.set(account.provider, []);
@@ -8073,37 +8395,29 @@ function openBillingPlanScope(plan, seller = false) {
       all.checked = n > 0 && n === inputs.length;
       all.indeterminate = n > 0 && n < inputs.length;
     };
-    inputs.forEach((input) => input.addEventListener("change", () => { count(); syncPlanScopeSelectAll(); }));
-    all.addEventListener("change", () => { inputs.forEach((input) => { input.checked = all.checked; }); count(); syncPlanScopeSelectAll(); });
+    inputs.forEach((input) => input.addEventListener("change", () => { count(); syncProviderSelectAll(host); }));
+    all.addEventListener("change", () => { inputs.forEach((input) => { input.checked = all.checked; }); count(); syncProviderSelectAll(host); });
     count();
     counters.push(count);
     return element("details", {className: "plan-scope-provider collapsible"},
       element("summary", {}, element("span", {text: name}),
         element("label", {className: "check-label plan-scope-group-label"}, all, element("span", {text: "全选"})), meta),
       element("div", {className: "plan-scope-provider-accounts"}, ...inputs.map((input, index) =>
-        element("label", {className: "check-label"}, input, `${accounts[index].label}${accounts[index].usable ? "" : "（已停用）"}`))));
+        element("label", {className: "check-label"}, input, scopeAccountLabel(accounts[index])))));
   });
   const everything = element("input", {type: "checkbox", className: "plan-scope-all", attributes: {"aria-label": "全选所有账号"}});
   everything.addEventListener("change", () => {
-    all(".plan-scope-account", byId("billing-plan-scope-accounts")).forEach((input) => { input.checked = everything.checked; });
+    all(".plan-scope-account", host).forEach((input) => { input.checked = everything.checked; });
     counters.forEach((count) => count());
-    syncPlanScopeSelectAll();
+    syncProviderSelectAll(host);
   });
-  byId("billing-plan-scope-accounts").replaceChildren(...(fieldsets.length
+  host.replaceChildren(...(fieldsets.length
     ? [element("label", {className: "check-label plan-scope-all-label"}, everything, element("span", {text: "全选所有账号"})), ...fieldsets]
     : [element("p", {className: "muted", text: seller ? "你还没有可用的供应商账号。" : "还没有平台账号。"})]));
-  syncPlanScopeSelectAll();
-  const stale = (scope.accounts || []).filter((account) => !candidates.has(account.id));
-  byId("billing-plan-scope-stale").textContent = stale.length
-    ? `以下账号已不属于${seller ? "你" : "平台"}或已删除，保存时将移出范围：${stale.map((account) => account.label).join("、")}` : "";
-  byId("billing-plan-scope-stale").classList.toggle("hidden", !stale.length);
-  setLocalMessage(form);
-  syncBillingPlanScopeForm();
-  byId("billing-plan-scope-dialog").showModal();
+  syncProviderSelectAll(host);
 }
 
-function syncPlanScopeSelectAll() {
-  const host = byId("billing-plan-scope-accounts");
+function syncProviderSelectAll(host) {
   const everything = host?.querySelector(".plan-scope-all");
   if (!everything) return;
   const inputs = all(".plan-scope-account", host);
@@ -8302,7 +8616,7 @@ function billingDiscountedPrice(price, ratio) {
 }
 
 function billingPlanOfficial(plan) {
-  return !billingPlanMember(plan) && Boolean(plan?.channel_id || plan?.channel?.id);
+  return Boolean(plan) && !billingPlanMember(plan);
 }
 
 function validOfficialDiscount(value) {
@@ -8348,7 +8662,7 @@ function adoptOfficialDiscount(value) {
 function adoptDefaultChannel(value) {
   if (!value || typeof value !== "object" || !value.families || typeof value.families !== "object" || !Number.isSafeInteger(value.revision)) return false;
   if (defaultChannelView && defaultChannelView.id === value.id && value.revision < defaultChannelView.revision) return false;
-  const next = {id: value.id, name: value.name, revision: value.revision, families: value.families};
+  const next = {id: value.id, name: value.name, revision: value.revision, families: value.families, model_ids: value.model_ids};
   const changed = JSON.stringify(next) !== JSON.stringify(defaultChannelView);
   defaultChannelView = next;
   return changed;
@@ -8391,7 +8705,8 @@ function resetPromotions() {
 
 function defaultChannelReductions() {
   if (!defaultChannelView) return [];
-  return billingChannelFamilyRows(defaultChannelView).filter((family) => family.enabled === true && decimalBelowOne(family.multiplier));
+  return billingChannelFamilyRows(defaultChannelView).filter((family) => family.enabled === true && decimalBelowOne(family.multiplier) &&
+    (!Array.isArray(defaultChannelView.model_ids) || channelModels(defaultChannelView, family.group).length));
 }
 
 function promotionBannerSignature() {
@@ -8434,7 +8749,7 @@ function renderPromotionBanner() {
     items.push(element("p", {className: "promotion-item", dataset: {promotion: "default-channel"}},
       element("span", {className: "status-badge", text: "渠道降价", dataset: {status: "discount"}}),
       element("span", {className: "promotion-text"}, element("span", {text: "默认渠道降价："}), ...rates,
-        element("span", {text: "，绑定默认渠道的官方套餐额度消耗更少。"}))));
+        element("span", {text: `。API Key 选择「${ordinaryChannelName(defaultChannelView)}」后，对应模型消耗的官方额度更少。`}))));
   }
   const close = element("button", {type: "button", className: "promotion-banner-close", text: "×", attributes: {"aria-label": "关闭优惠提示", title: "关闭优惠提示"}});
   close.addEventListener("click", () => {
@@ -8759,37 +9074,6 @@ function updateBillingPurchaseSummary() {
     : "购买会新增独立订阅，立即开始计时。可重复购买相同套餐，每期剩余额度不结转。";
 }
 
-async function loadBillingPlanChannels(plan) {
-  const identity = billingOwnerCurrent();
-  const sequence = ++billingPlanChannelSequence;
-  const dialog = byId("billing-plan-dialog");
-  const current = () => identity() && sequence === billingPlanChannelSequence && dialog.open;
-  const form = byId("billing-plan-form");
-  const select = form.elements.channel_id;
-  billingPlanChannelsReady = false;
-  hide("billing-plan-channel-retry");
-  select.replaceChildren(element("option", {text: "正在加载渠道…", attributes: {value: ""}}));
-  syncBillingPlanControls();
-  try {
-    const channels = await fetchBillingChannels(current);
-    if (!current()) return;
-    select.replaceChildren(element("option", {text: "请选择渠道", attributes: {value: ""}}), ...channels.map((channel) =>
-      element("option", {text: channel.name, attributes: {value: channel.id}})));
-    select.value = plan ? plan.channel_id || plan.channel?.id || "" : channels.find((channel) => channel.is_default)?.id || "";
-    if (form.planDraft) form.planDraft.channel = select.value;
-    updatePlanCoverPreview();
-    billingPlanChannelsReady = channels.length > 0;
-    if (!billingPlanChannelsReady) throw new Error("渠道列表为空。");
-  } catch (error) {
-    if (current()) {
-      select.replaceChildren(element("option", {text: `渠道加载失败：${friendlyError(error)}`, attributes: {value: ""}}));
-      show("billing-plan-channel-retry");
-    }
-  } finally {
-    if (current()) syncBillingPlanControls();
-  }
-}
-
 function addBillingPlanTier(tier = {}) {
   const threshold = element("input", {className: "tier-threshold", attributes: {inputmode: "decimal", autocomplete: "off", required: "", placeholder: "例如 10"}});
   const multiplier = element("input", {className: "tier-multiplier", attributes: {inputmode: "decimal", autocomplete: "off", required: "", placeholder: "例如 1.5"}});
@@ -8879,7 +9163,6 @@ function planDraftChanged(prefix) {
   const form = byId(`${prefix}-plan-form`), draft = form?.planDraft;
   if (!draft?.current() || !byId(`${prefix}-plan-dialog`).open) return false;
   if (draft.fields !== planEditorFields(prefix)) return true;
-  if (prefix === "billing" && billingPlanChannelsReady && form.elements.channel_id.value !== draft.channel) return true;
   const picker = byId(`${prefix}-plan-models`).modelPicker;
   return Boolean(picker?.initialValues && JSON.stringify(picker.values().sort()) !== JSON.stringify(picker.initialValues));
 }
@@ -8937,9 +9220,7 @@ function planComparisonValues(plan, seller) {
     "适用模型": billingModelText([...billingModels(plan)].sort()), "限购": planPurchaseLimit(plan) ? `${planPurchaseLimit(plan)} 份` : "不限购",
     [seller ? "上架意向" : "上架状态"]: plan.active ? "上架" : "下架"};
   if (seller) return {...values, "套餐说明": plan.description || "无", "使用自己的额度": plan.use_own_quota ? "是" : "否"};
-  const channelID = plan.channel_id || plan.channel?.id;
-  const channelName = plan.channel?.name || all("option", byId("billing-plan-form").elements.channel_id).find((option) => option.value === channelID)?.textContent;
-  return {...values, "卡面": planCoverNames[planCoverLevel(plan)], "渠道": channelName || channelID, "最低购买周期数": `${plan.min_period_count || 1} 期`};
+  return {...values, "卡面": planCoverNames[planCoverLevel(plan)], "最低购买周期数": `${plan.min_period_count || 1} 期`};
 }
 
 async function showPlanEditConflict(prefix, edit, operation) {
@@ -9027,7 +9308,7 @@ function updatePlanCoverPreview() {
   const amount = (input) => billingPlanDecimalPattern.test(input.value.trim()) ? input.value.trim() : "";
   const plan = {
     name: fields.name.value.trim() || "官方订阅", cover_level: cover,
-    channel_id: fields.channel_id.value, tier: fields.tier.value,
+    tier: fields.tier.value,
     period_days: Number(fields.period_days.value) || 1,
     price_usd: amount(fields.price_usd), allowance_usd: amount(fields.allowance_usd),
     amount_tiers: custom ? [{}] : [], active: true,
@@ -9038,7 +9319,6 @@ function updatePlanCoverPreview() {
 function openBillingPlanEditor(plan = null, deleting = false) {
   if (loggingOut || !isManagementOwner() || billingPlanOperation) return;
   billingPlanEdit = plan ? {...plan, delete: deleting} : null;
-  billingPlanChannelsReady = false;
   const form = byId("billing-plan-form");
   form.reset();
   const amountPricing = Boolean(plan?.amount_tiers?.length);
@@ -9055,16 +9335,12 @@ function openBillingPlanEditor(plan = null, deleting = false) {
   updatePlanCoverPreview();
   byId("billing-plan-dialog-title").textContent = (plan ? "编辑" : "创建") + (level ? "官方订阅" : "套餐");
   byId("billing-plan-edit-warning").classList.toggle("hidden", !plan);
-  byId("billing-plan-edit-warning").textContent = "修改配置保留已有绑定。周期、额度和模型范围的新配置用于之后的购买与续费；切换渠道从下一次请求起生效。下架后已有订阅仍可续费。";
-  byId("billing-plan-channel-field").classList.toggle("hidden", deleting);
-  hide("billing-plan-channel-retry");
-  byId("billing-plan-channel-help").classList.toggle("hidden", deleting);
+  byId("billing-plan-edit-warning").textContent = "周期、额度和模型范围的新配置用于之后的购买与续费。下架后已有订阅仍可续费。";
   setLocalMessage(form);
   if (!deleting) beginPlanDraft("billing");
   syncBillingPlanControls();
   byId("billing-plan-dialog").showModal();
   loadFormModelPicker("billing-plan-models", "manageable", billingModels(plan), {families: true});
-  if (!deleting) return loadBillingPlanChannels(plan);
 }
 
 function editablePlanDecimal(value) {
@@ -9186,7 +9462,7 @@ async function submitBillingPlan() {
     return;
   }
   const payload = {name: String(data.get("name") || "").trim(), tier: String(data.get("tier") || ""),
-    channel_id: String(data.get("channel_id") || ""), period_days: billingFormPeriodDays(form), model_ids: selectedPickerModels("billing-plan-models"),
+    period_days: billingFormPeriodDays(form), model_ids: selectedPickerModels("billing-plan-models"),
     min_period_count: billingPlanPeriodCount(data.get("min_period_count")), purchase_limit: planPurchaseLimitInput(data.get("purchase_limit")),
     active: data.get("active") === "true", reason: billingReason(form)};
   if (!payload.name) throw new Error("请输入套餐名称。");
@@ -9194,7 +9470,6 @@ async function submitBillingPlan() {
     payload.cover_level = Number(data.get("cover_level"));
     if (!planCoverLevel(payload)) throw new Error("请选择订阅卡面。");
   }
-  if (!billingPlanChannelsReady || !payload.channel_id) throw new Error("请选择套餐渠道。");
   if (form.elements.pricing_mode.value === "amount") {
     payload.amount_tiers = readBillingPlanAmountTiers();
   } else {
@@ -9338,7 +9613,6 @@ function bindBillingPlanUI() {
     renderBillingPlans();
   });
   byId("billing-plan-create")?.addEventListener("click", () => openBillingPlanEditor());
-  byId("billing-plan-channel-retry")?.addEventListener("click", () => loadBillingPlanChannels(billingPlanEdit));
   byId("billing-plan-form")?.elements.tier.addEventListener("change", (event) => syncBillingPlanPricing(event.currentTarget.form));
   byId("billing-plan-form")?.elements.pricing_mode.addEventListener("change", (event) => {
     const form = event.currentTarget.form;
@@ -20651,6 +20925,11 @@ function bindUI() {
   byId("connect-cancel").addEventListener("click", () => finishConnect());
   byId("connect-form").addEventListener("submit", confirmConnect);
   bindAsync("key-form", "submit", createKey, "创建中…", modelSelectionIdentityCurrent);
+  bindAsync("key-channel-form", "submit", updateKeyChannel, "保存中…", modelSelectionIdentityCurrent);
+  byId("key-channel-dialog").addEventListener("close", () => {
+    byId("key-channel-form").editingKey = null;
+    byId("key-channel-edit").keyChannel = null;
+  });
   bindAsync("key-expiry-form", "submit", updateAPIKeyExpiry, "保存中…", modelSelectionIdentityCurrent);
   byId("key-expiry-dialog").addEventListener("close", () => {
     keyExpiryEditing = null;

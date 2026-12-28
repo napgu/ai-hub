@@ -25,10 +25,11 @@ const MaxPlanProviderScopeAccounts = 3 * MaxUpstreamAllocationCandidates
 // account no longer belongs to the plan's seller, is released or is
 // suspended by the Owner: it stays listed but serves no subscription.
 type PlanProviderScopeAccount struct {
-	ID       string `json:"id"`
-	Provider string `json:"provider"`
-	Label    string `json:"label"`
-	Usable   bool   `json:"usable"`
+	CredentialKind string `json:"credential_kind,omitempty"`
+	ID             string `json:"id"`
+	Provider       string `json:"provider"`
+	Label          string `json:"label"`
+	Usable         bool   `json:"usable"`
 }
 
 // PlanProviderScope is which accounts a plan's subscriptions pay for.
@@ -441,7 +442,7 @@ func (s *Store) SetThirdPartyConsent(ctx context.Context, params SetThirdPartyCo
 // provider. sellerUserID empty means platform accounts. Usable is false while
 // the Owner suspends the account.
 func (s *Store) PlanScopeCandidates(ctx context.Context, sellerUserID string) ([]PlanProviderScopeAccount, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT a.id, a.provider,
+	rows, err := s.db.QueryContext(ctx, `SELECT a.id, a.provider, a.credential_kind,
 			COALESCE(NULLIF(a.alias,''), NULLIF(a.display_name,''), NULLIF(a.masked_email,''), a.id), NOT a.admin_suspended
 		FROM upstream_accounts a
 		WHERE a.owner_user_id IS NOT DISTINCT FROM $1::uuid AND a.combination_id IS NULL AND a.credential_removed_at IS NULL AND a.credential_kind<>'plan_quota'
@@ -453,7 +454,7 @@ func (s *Store) PlanScopeCandidates(ctx context.Context, sellerUserID string) ([
 	result := make([]PlanProviderScopeAccount, 0)
 	for rows.Next() {
 		var account PlanProviderScopeAccount
-		if err := rows.Scan(&account.ID, &account.Provider, &account.Label, &account.Usable); err != nil {
+		if err := rows.Scan(&account.ID, &account.Provider, &account.CredentialKind, &account.Label, &account.Usable); err != nil {
 			return nil, fmt.Errorf("scan plan scope candidate: %w", err)
 		}
 		result = append(result, account)

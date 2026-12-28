@@ -154,6 +154,7 @@
             <p id="connect-summary"></p>
             <p id="connect-key" class="muted hidden"></p>
           </div>
+          <fieldset id="connect-channel" class="key-channel hidden" aria-label="新 Key 渠道"></fieldset>
           <label class="check-label hidden" id="connect-reset-label"><input type="checkbox" id="connect-reset">重置有效期</label>
           <label id="connect-expiry">从现在起有效天数
             <input type="number" id="connect-days" min="0" max="365" value="0" required aria-describedby="connect-expiry-help">
@@ -573,7 +574,7 @@
                 <details id="guide-prepare-details" class="guide-prepare-details collapsible">
                   <summary>准备步骤：<span id="guide-node-label">安装 Node.js、</span>创建 API Key<span id="guide-prepare-meta" class="collapsible-meta"></span></summary>
                   <p id="guide-node-install">安装 <a href="https://nodejs.org/en/download" target="_blank" rel="noopener noreferrer">Node.js LTS</a>（包含 npm）。安装后重新打开终端，运行 <code>node --version</code> 和 <code>npm --version</code> 确认安装成功。</p>
-                  <p>创建 API Key，并确认账号与 Key 已获得要使用的模型权限。新建 Key 可在控制台再次查看。项目为选填项，用于标记请求归属。</p>
+                  <p>创建 API Key 时选择普通渠道并确认模型范围与倍率。默认允许使用已购成员套餐，可在 Key 列表中修改。请确认账号与 Key 已获得要使用的模型权限。新建 Key 可在控制台再次查看。项目为选填项，用于标记请求归属。</p>
                   <div id="guide-resource-status" class="guide-resource-status" aria-live="polite"></div>
                   <div class="button-group guide-actions">
                     <a class="button secondary" href="#resources">管理 API Keys 与项目</a>
@@ -1072,11 +1073,12 @@ cli_auth_credentials_store = "file"</code></pre>
 
           <section class="view owner-only hidden" data-section="billing-channels" aria-labelledby="billing-channels-title">
             <div class="section-head">
-              <div><h2 id="billing-channels-title">渠道管理</h2><p>为官方套餐配置 GPT、Gemini 和 Claude 的可用性与计费倍率。</p></div>
+              <div><h2 id="billing-channels-title">渠道管理</h2><p>普通渠道决定 API Key 使用官方额度时开放的模型、倍率和上游供应商。</p></div>
               <div class="actions"><button id="billing-channels-refresh" type="button" class="secondary">刷新渠道</button><button id="billing-channel-create" type="button">创建渠道</button></div>
             </div>
-            <p class="callout" role="note">套餐扣费按基础费用 × 模型倍率 × 渠道倍率计算。默认渠道始终开放三家模型，倍率可修改。渠道配置从下一次请求起生效。</p>
+            <p class="callout" role="note">默认渠道用于新建 Key、新增模型和未使用 Key 的官方额度请求。切换默认项会保留已有绑定。修改渠道从下一次请求起生效。</p>
             <p id="billing-channels-message" class="form-message hidden" role="status" aria-live="polite"></p>
+            <div class="member-channel-note"><strong>成员渠道</strong><span>全模型 1.0×</span><small>仅用于已购成员套餐，按套餐范围和权限提供服务。系统固定，无需配置。</small></div>
             <div id="billing-channels-list" class="billing-plan-list" aria-busy="false"><p class="empty">打开页面后加载渠道。</p></div>
           </section>
 
@@ -1355,7 +1357,7 @@ cli_auth_credentials_store = "file"</code></pre>
                 <h3 id="alpha-search-price-title">Alpha Search 联网搜索</h3>
                 <span id="alpha-search-price-status" class="badge">未加载</span>
               </header>
-              <p class="model-price-meta">仅对成功的 <code>POST /v1/alpha/search</code> 请求按次计费。单价默认为 0，表示免费。搜索费用不乘以模型倍率，官方订阅仍按渠道倍率扣减。</p>
+              <p class="model-price-meta">仅对成功的 <code>POST /v1/alpha/search</code> 请求按次计费。单价默认为 0，表示免费。搜索费用不乘以模型倍率，官方额度仍按渠道倍率扣减。</p>
               <form id="alpha-search-price-form" autocomplete="off">
                 <div class="model-price-actions">
                   <label>搜索单价（USD / 次）<input name="usd_per_request" type="text" inputmode="decimal" maxlength="31" required disabled></label>
@@ -1371,7 +1373,7 @@ cli_auth_credentials_store = "file"</code></pre>
                 <h3 id="images-price-title">Images 图片生成与编辑</h3>
                 <span id="images-price-status" class="badge">未加载</span>
               </header>
-              <p class="model-price-meta"><code>/v1/images/generations</code> 和 <code>/v1/images/edits</code> 共用单价，默认每次 0.05 美元。成功出图才计费，一次返回多张也只计一次。设为 0 表示免费。图片单价不乘模型倍率，官方订阅仍按渠道倍率扣减。Responses 中的图片生成工具沿用原计费规则。</p>
+              <p class="model-price-meta"><code>/v1/images/generations</code> 和 <code>/v1/images/edits</code> 共用单价，默认每次 0.05 美元。成功出图才计费，一次返回多张也只计一次。设为 0 表示免费。图片单价不乘模型倍率，官方额度仍按渠道倍率扣减。Responses 中的图片生成工具沿用原计费规则。</p>
               <form id="images-price-form" autocomplete="off">
                 <div class="model-price-actions">
                   <label>图片单价（USD / 次）<input name="usd_per_request" type="text" inputmode="decimal" maxlength="31" required disabled></label>
@@ -1888,6 +1890,10 @@ cli_auth_credentials_store = "file"</code></pre>
               </div>
               <p id="protocol-conversion-meta" class="protocol-conversion-meta" aria-live="polite"></p>
             </article>
+            <div class="panel-heading model-channel-heading">
+              <div><h3>模型可用渠道</h3><p>新增模型自动加入默认渠道。可为每个模型选择多个普通渠道。</p></div>
+              <button id="model-channel-edit" type="button" class="secondary">配置模型渠道</button>
+            </div>
             <div id="model-access-loading" class="inline-loading hidden" role="status">正在加载模型权限…</div>
             <fieldset id="model-access-controls" class="model-access-grid" aria-label="模型权限设置">
               <article class="panel model-access-settings">
@@ -2659,7 +2665,7 @@ cli_auth_credentials_store = "file"</code></pre>
         <label>密钥名称<input id="browser-handoff-name" maxlength="80" value="网页工作台" autocomplete="off"></label>
         <label>有效天数<input id="browser-handoff-days" type="number" min="0" max="365" value="0" inputmode="numeric"></label>
         <small class="muted">0 表示无限期，最多可设置 365 天。</small>
-        <p class="muted">新密钥继承账户当前的模型权限。</p>
+        <fieldset id="browser-handoff-channel" class="key-channel" aria-label="新 Key 渠道"></fieldset>
       </div>
       <label class="check-label"><input id="browser-handoff-remember" type="checkbox"><span>在这台设备记住密钥</span></label>
       <p id="browser-handoff-remember-help" class="muted">未勾选：密钥仅用于本次页面，刷新工作台后需要重新连接。</p>
@@ -2753,9 +2759,6 @@ cli_auth_credentials_store = "file"</code></pre>
         <div id="billing-plan-amount-tiers"></div>
         <button type="button" id="billing-plan-add-tier" class="secondary">添加金额档位</button>
       </fieldset>
-      <label id="billing-plan-channel-field">渠道<select name="channel_id" required aria-describedby="billing-plan-channel-help"></select></label>
-      <small id="billing-plan-channel-help" class="muted">套餐仅支持渠道中已开放的模型。</small>
-      <button id="billing-plan-channel-retry" class="secondary hidden" type="button">重新加载渠道</button>
       <fieldset id="billing-plan-models" aria-label="套餐适用模型"></fieldset>
       <label>最低购买周期数<input name="min_period_count" type="number" required min="1" max="99" step="1" value="1"></label>
       <label>限购数量（份）<input name="purchase_limit" type="number" required min="0" max="1000000" step="1" value="0" aria-describedby="billing-plan-limit-help"></label>
@@ -2769,11 +2772,42 @@ cli_auth_credentials_store = "file"</code></pre>
     </form>
   </dialog>
 
+  <dialog id="model-channel-dialog" aria-labelledby="model-channel-title">
+    <form id="model-channel-form">
+      <div class="dialog-heading"><h2 id="model-channel-title">配置模型渠道</h2><p>勾选的渠道还需开放对应厂商。成员渠道全模型固定 1.0×。</p></div>
+      <fieldset class="channel-fields" id="model-channel-settings">
+        <label>模型<select name="model" required></select></label>
+        <div id="model-channel-options" role="group" aria-label="可用的普通渠道"></div>
+        <p id="model-channel-warning" role="status" class="billing-purchase-warning hidden">此模型没有开放的普通渠道，将无法使用官方额度。</p>
+        <label>操作原因<input name="reason" autocomplete="off" maxlength="500" placeholder="选填，说明本次调整原因"></label>
+      </fieldset>
+      <p class="form-message hidden" role="alert"></p>
+      <div class="actions"><button type="button" class="secondary" data-close>关闭</button><button type="button" id="model-channel-retry" class="secondary hidden">重新加载</button><button type="submit" id="model-channel-save">保存渠道</button></div>
+    </form>
+  </dialog>
+
   <dialog id="billing-channel-dialog" aria-labelledby="billing-channel-dialog-title">
     <form id="billing-channel-form">
       <div class="dialog-heading"><h2 id="billing-channel-dialog-title">创建渠道</h2></div>
-      <label>渠道名称<input name="name" required maxlength="120" autocomplete="off"></label>
-      <div id="billing-channel-families" class="billing-channel-families"></div>
+      <fieldset id="billing-channel-settings" class="channel-fields">
+        <label>渠道名称<input name="name" required maxlength="100" autocomplete="off"></label>
+        <label class="check-label"><input type="checkbox" name="is_default"><span>设为默认渠道</span></label>
+        <small id="billing-channel-default-help" class="muted"></small>
+        <div id="billing-channel-families" class="billing-channel-families"></div>
+        <details class="collapsible channel-models" id="billing-channel-model-details">
+          <summary>开放模型<span class="collapsible-meta" id="billing-channel-model-count"></span></summary>
+          <p class="muted">模型需同时勾选并开放对应厂商。关闭厂商会保留已选模型。以后新增的模型仅自动加入默认渠道。</p>
+          <div id="billing-channel-models" role="group" aria-label="渠道模型"></div>
+        </details>
+        <label>上游供应商<select name="provider_mode">
+          <option value="all">不额外限制</option>
+          <option value="selected">仅限指定供应商</option>
+        </select></label>
+        <small class="muted">仅使用渠道与用户权限、套餐或群组范围共同允许的供应商。选中组合后，只有符合条件的组合成员可以接收请求。</small>
+        <div id="billing-channel-accounts" class="plan-scope-accounts hidden" role="group" aria-label="可选供应商"></div>
+        <small id="billing-channel-stale" class="muted hidden"></small>
+        <p id="billing-channel-warning" role="status" class="billing-purchase-warning hidden"></p>
+      </fieldset>
       <p class="form-message hidden" role="alert"></p>
       <div class="actions"><button type="button" class="secondary" data-close>关闭</button><button type="submit" id="billing-channel-save">创建渠道</button></div>
     </form>
@@ -2793,7 +2827,7 @@ cli_auth_credentials_store = "file"</code></pre>
         <label>限购数量（份）<input name="purchase_limit" type="number" required min="0" max="1000000" step="1" value="0" aria-describedby="seller-plan-limit-help"></label>
         <small id="seller-plan-limit-help" class="muted">每份订阅固定 1 期，只能续费下一期。每买一份或续费一次均计 1 份，0 表示不限购。修改限购无需重新审核，可随时重置“已购”。</small>
         <label><input type="checkbox" name="use_own_quota" checked aria-describedby="seller-plan-quota-help"> 使用自己的额度</label>
-        <small id="seller-plan-quota-help" class="muted">套餐供应商均不可用时，按你的 Key 的扣费顺序使用额度，包括群组额度。</small>
+        <small id="seller-plan-quota-help" class="muted">套餐供应商均不可用时，按你的扣费顺序使用额度。官方额度（含群组额度）按管理员默认渠道转发和计费，成员套餐按 1.0× 消耗。</small>
         <label>上架意向<select name="active"><option value="true">审核通过后上架</option><option value="false">暂不上架</option></select></label>
       </fieldset>
       <p id="seller-plan-review-warning" class="billing-purchase-warning hidden">修改价格、额度、周期、模型、名称或说明时，受信任卖家可自动通过，其他卖家在审核期间暂停销售。已售订阅的权益不变。</p>
@@ -2831,21 +2865,34 @@ cli_auth_credentials_store = "file"</code></pre>
 
   <dialog id="key-dialog" aria-labelledby="key-dialog-title">
     <form id="key-form">
-      <div class="dialog-heading"><p class="eyebrow">CREDENTIAL</p><h2 id="key-dialog-title">创建 API Key</h2><p>开启敏感操作二次验证后，创建时会按需验证身份。</p></div>
+      <div class="dialog-heading"><p class="eyebrow">CREDENTIAL</p><h2 id="key-dialog-title">创建 API Key</h2><p>创建时会按需验证身份。</p></div>
       <label>名称
         <input name="name" required maxlength="80" autocomplete="off" placeholder="Codex CLI">
       </label>
-      <label>默认项目
-        <select name="default_project_id" id="key-project"><option value="">未分配</option></select>
-      </label>
-      <label>有效天数
-        <input name="expires_days" type="number" min="0" max="365" value="0">
-      </label>
-      <small class="muted">0 表示无限期，最多可设置 365 天。</small>
+      <div class="key-project-expiry">
+        <label>默认项目
+          <select name="default_project_id" id="key-project"><option value="">未分配</option></select>
+        </label>
+        <label>有效天数
+          <input name="expires_days" type="number" min="0" max="365" value="0" aria-describedby="key-expiry-help">
+        </label>
+        <small id="key-expiry-help" class="muted">0 表示无限期，最多可设置 365 天。</small>
+      </div>
+      <fieldset id="key-channel" class="key-channel" aria-label="新 Key 渠道"></fieldset>
       <label>模型范围<select name="model_scope" id="key-model-scope"><option value="unrestricted">不额外限制模型</option><option value="restricted">仅允许所选模型</option></select></label>
       <div id="key-model-picker" class="hidden" aria-label="API Key 模型范围"></div>
       <p class="form-message hidden" role="alert"></p>
       <div class="actions"><button type="button" class="secondary" data-close>取消</button><button type="submit">创建 Key</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="key-channel-dialog" aria-labelledby="key-channel-title">
+    <form id="key-channel-form">
+      <div class="dialog-heading"><h2 id="key-channel-title">修改 API Key 渠道</h2><p id="key-channel-name"></p></div>
+      <fieldset id="key-channel-edit" class="key-channel" aria-label="修改 Key 渠道"></fieldset>
+      <small class="muted">修改从下一次请求起生效，密钥、有效期及模型限制保持不变。</small>
+      <p class="form-message hidden" role="alert"></p>
+      <div class="actions"><button type="button" class="secondary" data-close>取消</button><button type="submit">保存渠道</button></div>
     </form>
   </dialog>
 

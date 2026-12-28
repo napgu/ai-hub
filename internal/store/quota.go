@@ -65,6 +65,8 @@ type RequestAdmission struct {
 	Quota                QuotaReservation
 	Usage                UsageRequest
 	Billing              *BillingReservation
+	CatalogAccess        *ModelCatalogAccess
+	UnbilledGroups       []UpstreamAllocationGroup
 }
 
 // AdmitRequest makes quota admission, optional billing-source binding, and
@@ -157,8 +159,18 @@ func (s *Store) AdmitRequest(ctx context.Context, params AdmitRequestParams) (Re
 		if txErr != nil {
 			return txErr
 		}
+		var groups []UpstreamAllocationGroup
+		if admission.Billing != nil {
+			groups = admission.Billing.AllocationGroups
+		} else {
+			admission.CatalogAccess, groups, txErr = unbilledAccessTx(ctx, tx, quota, params.UpstreamProvider, usage.Model, usage.Endpoint == "models")
+			if txErr != nil {
+				return txErr
+			}
+			admission.UnbilledGroups = groups
+		}
 		if params.UpstreamProvider != "" && usage.Endpoint != "models" {
-			admission.CombinationRevisions, admission.OAuthRouting, txErr = routingSnapshot(ctx, tx, params.UpstreamProvider, quota.UserID, admission.Billing)
+			admission.CombinationRevisions, admission.OAuthRouting, txErr = routingSnapshot(ctx, tx, params.UpstreamProvider, quota.UserID, groups)
 			if txErr != nil {
 				return txErr
 			}

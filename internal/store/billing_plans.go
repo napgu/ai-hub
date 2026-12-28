@@ -39,8 +39,6 @@ type BillingPlan struct {
 	DisplayOrder   int64                   `json:"sort_order"`
 	PeriodDays     int                     `json:"period_days"`
 	ModelIDs       []string                `json:"model_ids"`
-	ChannelID      string                  `json:"channel_id,omitempty"`
-	Channel        *BillingChannel         `json:"channel,omitempty"`
 	DeletedAt      *time.Time              `json:"deleted_at,omitempty"`
 	ID             string                  `json:"id"`
 	Name           string                  `json:"name"`
@@ -68,7 +66,6 @@ type CreateBillingPlanParams struct {
 	AmountTiers                        []BillingPlanAmountTier
 	PeriodDays                         int
 	ModelIDs                           []string
-	ChannelID                          string
 	Name, PriceUSD, Tier, AllowanceUSD string
 	MinPeriodCount                     int
 	Active                             bool
@@ -81,7 +78,6 @@ type UpdateBillingPlanParams struct {
 	AmountTiers                        []BillingPlanAmountTier
 	PeriodDays                         int
 	ModelIDs                           []string
-	ChannelID                          string
 	PlanID                             string
 	Version                            int64
 	Name, PriceUSD, Tier, AllowanceUSD string
@@ -164,9 +160,6 @@ func billingPlanAuditMetadata(plan BillingPlan) map[string]any {
 	if plan.PurchaseLimit != 0 {
 		metadata["purchase_limit"] = plan.PurchaseLimit
 	}
-	if plan.ChannelID != "" {
-		metadata["channel_id"] = plan.ChannelID
-	}
 	if len(plan.AmountTiers) != 0 {
 		// The ledger snapshot holds the full schedule. Audit metadata is size-limited.
 		metadata["amount_tier_count"] = len(plan.AmountTiers)
@@ -177,26 +170,10 @@ func billingPlanAuditMetadata(plan BillingPlan) map[string]any {
 const fixedBillingPlanColumns = `id,name,COALESCE(price_usd::text,''),tier,COALESCE(allowance_usd::text,''),min_period_count,active,version,created_at,updated_at,period_days,model_ids,deleted_at`
 const billingPlanColumns = fixedBillingPlanColumns + `,amount_tiers,display_order,cover_level`
 
-const billingPlanChannelProjection = `,(SELECT ` + billingChannelJSON + ` FROM billing_channels c WHERE c.id=channel_id)`
-
-func billingPlanColumnsWithChannel(hasChannels bool) string {
-	if hasChannels {
-		return billingPlanColumns + billingPlanChannelProjection
-	}
-	return billingPlanColumns
-}
-
 func scanBillingPlan(row rowScanner) (BillingPlan, error) {
-	return scanBillingPlanWithChannel(row, false)
-}
-
-func scanBillingPlanWithChannel(row rowScanner, hasChannels bool) (BillingPlan, error) {
 	var p BillingPlan
-	var models, tiers, channel []byte
+	var models, tiers []byte
 	fields := []any{&p.ID, &p.Name, &p.PriceUSD, &p.Tier, &p.AllowanceUSD, &p.MinPeriodCount, &p.Active, &p.Version, &p.CreatedAt, &p.UpdatedAt, &p.PeriodDays, &models, &p.DeletedAt, &tiers, &p.DisplayOrder, &p.CoverLevel}
-	if hasChannels {
-		fields = append(fields, &channel)
-	}
 	err := row.Scan(fields...)
 	if err == nil {
 		err = json.Unmarshal(models, &p.ModelIDs)
@@ -204,22 +181,7 @@ func scanBillingPlanWithChannel(row rowScanner, hasChannels bool) (BillingPlan, 
 	if err == nil && tiers != nil {
 		err = json.Unmarshal(tiers, &p.AmountTiers)
 	}
-	if err == nil {
-		err = p.decodeChannel(channel)
-	}
 	return p, err
-}
-
-func (p *BillingPlan) decodeChannel(raw []byte) error {
-	if len(raw) == 0 {
-		return nil
-	}
-	var channel BillingChannel
-	if err := json.Unmarshal(raw, &channel); err != nil {
-		return err
-	}
-	p.Channel, p.ChannelID = &channel, channel.ID
-	return nil
 }
 
 // ListBillingPlans lists platform plans. Seller plans are listed by the
@@ -229,12 +191,12 @@ func (s *Store) ListBillingPlans(ctx context.Context, includeInactive bool) ([]B
 	platformOnly := ""
 	// Upgrade checks also list the catalog on historical schemas. The seller,
 	// custom pricing, display order and cover columns arrived in different migrations.
-	var sellers, customAmounts, hasChannels, hasDisplayOrder, hasCoverLevel bool
+	var sellers, customAmounts, hasDisplayOrder, hasCoverLevel bool
 	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE attname='seller_user_id') > 0,
-		count(*) FILTER (WHERE attname='amount_tiers') > 0, `+billingChannelSchemaSQL+`,
+		count(*) FILTER (WHERE attname='amount_tiers') > 0,
 		count(*) FILTER (WHERE attname='display_order') > 0,
 		count(*) FILTER (WHERE attname='cover_level') > 0 FROM pg_attribute
-		WHERE attrelid='billing_plans'::regclass AND NOT attisdropped`).Scan(&sellers, &customAmounts, &hasChannels, &hasDisplayOrder, &hasCoverLevel); err != nil {
+		WHERE attrelid='billing_plans'::regclass AND NOT attisdropped`).Scan(&sellers, &customAmounts, &hasDisplayOrder, &hasCoverLevel); err != nil {
 		return nil, mapDBError("check plan catalog schema", err)
 	}
 	if customAmounts {
@@ -255,9 +217,6 @@ func (s *Store) ListBillingPlans(ctx context.Context, includeInactive bool) ([]B
 	if sellers {
 		platformOnly = ` AND seller_user_id IS NULL`
 	}
-	if hasChannels {
-		columns += billingPlanChannelProjection
-	}
 	orderBy := `created_at,id`
 	if hasDisplayOrder {
 		orderBy = `display_order,id`
@@ -274,7 +233,7 @@ func (s *Store) ListBillingPlans(ctx context.Context, includeInactive bool) ([]B
 	plans := make([]BillingPlan, 0)
 	ids := make([]string, 0)
 	for rows.Next() {
-		p, err := scanBillingPlanWithChannel(rows, hasChannels)
+		p, err := scanBillingPlan(rows)
 		if err != nil {
 			return nil, mapDBError("scan billing plan", err)
 		}
@@ -399,7 +358,7 @@ func (s *Store) CreateBillingPlan(ctx context.Context, params CreateBillingPlanP
 		params.MinPeriodCount = 1
 	}
 	return s.writeBillingPlan(ctx, params.BillingWriteParams, BillingPlan{
-		AmountTiers: params.AmountTiers, PeriodDays: params.PeriodDays, ModelIDs: params.ModelIDs, ChannelID: params.ChannelID,
+		AmountTiers: params.AmountTiers, PeriodDays: params.PeriodDays, ModelIDs: params.ModelIDs,
 		Name: params.Name, PriceUSD: params.PriceUSD, Tier: params.Tier, AllowanceUSD: params.AllowanceUSD,
 		MinPeriodCount: params.MinPeriodCount, Active: params.Active,
 	}, billingPlanOptions{coverLevel: params.CoverLevel, purchaseLimit: params.PurchaseLimit}, true, nil)
@@ -411,7 +370,7 @@ func (s *Store) UpdateBillingPlan(ctx context.Context, params UpdateBillingPlanP
 	}
 	return s.writeBillingPlan(ctx, params.BillingWriteParams, BillingPlan{
 		ID: params.PlanID, Version: params.Version, AmountTiers: params.AmountTiers,
-		PeriodDays: params.PeriodDays, ModelIDs: params.ModelIDs, ChannelID: params.ChannelID,
+		PeriodDays: params.PeriodDays, ModelIDs: params.ModelIDs,
 		Name: params.Name, PriceUSD: params.PriceUSD, Tier: params.Tier, AllowanceUSD: params.AllowanceUSD,
 		MinPeriodCount: params.MinPeriodCount, Active: params.Active,
 	}, billingPlanOptions{
@@ -468,9 +427,6 @@ func (s *Store) writeBillingPlan(ctx context.Context, params BillingWriteParams,
 		}
 		seller.Description = description
 	}
-	if plan.ChannelID != "" && (seller != nil || !validUUIDText(plan.ChannelID)) {
-		return result, fmt.Errorf("%w: invalid billing plan channel", ErrInvalid)
-	}
 	params.At = normalizedBillingTime(params.At, s.now)
 	params.Reason = strings.TrimSpace(params.Reason)
 	opType := "plan_update"
@@ -488,9 +444,6 @@ func (s *Store) writeBillingPlan(ctx context.Context, params BillingWriteParams,
 		if seller.UseOwnQuota != nil {
 			fingerprintParts = append(fingerprintParts, "use_own_quota", strconv.FormatBool(*seller.UseOwnQuota))
 		}
-	}
-	if plan.ChannelID != "" {
-		fingerprintParts = append(fingerprintParts, "channel", plan.ChannelID)
 	}
 	if options.coverLevel != nil {
 		fingerprintParts = append(fingerprintParts, "cover_level", strconv.Itoa(plan.CoverLevel))
@@ -534,13 +487,6 @@ func (s *Store) writeBillingPlan(ctx context.Context, params BillingWriteParams,
 		if err := validateBillingModelsTx(ctx, tx, plan.ModelIDs); err != nil {
 			return err
 		}
-		var hasChannels bool
-		if seller == nil {
-			hasChannels, err = billingChannelSchema(ctx, tx)
-			if err != nil {
-				return err
-			}
-		}
 		modelsJSON, _ := json.Marshal(plan.ModelIDs)
 		switch {
 		case create && seller != nil:
@@ -549,11 +495,11 @@ func (s *Store) writeBillingPlan(ctx context.Context, params BillingWriteParams,
 			}
 			result, err = scanBillingPlan(tx.QueryRowContext(ctx, `INSERT INTO billing_plans (name,price_usd,tier,allowance_usd,min_period_count,active,created_at,updated_at,updated_by_user_id,period_days,model_ids,seller_user_id,review_status,description) VALUES ($1,$2::numeric,$3,$4::numeric,$5,$6,$7,$7,$8,$9,$10::jsonb,$8,'draft',$11) RETURNING `+billingPlanColumns, plan.Name, plan.PriceUSD, plan.Tier, plan.AllowanceUSD, plan.MinPeriodCount, plan.Active, params.At, params.ActorUserID, plan.PeriodDays, modelsJSON, seller.Description))
 		case create:
-			result, err = createPlatformBillingPlanTx(ctx, tx, params, plan, modelsJSON, tiersJSON, hasChannels)
+			result, err = createPlatformBillingPlanTx(ctx, tx, params, plan, modelsJSON, tiersJSON)
 		case seller != nil:
 			result, err = updateSellerPlanTx(ctx, tx, params, plan, *seller, modelsJSON)
 		default:
-			result, err = updatePlatformBillingPlanTx(ctx, tx, params, plan, modelsJSON, tiersJSON, hasChannels, options.coverLevel != nil)
+			result, err = updatePlatformBillingPlanTx(ctx, tx, params, plan, modelsJSON, tiersJSON, options.coverLevel != nil)
 		}
 		if err != nil {
 			return mapDBError("save billing plan", err)
@@ -602,34 +548,18 @@ func (s *Store) writeBillingPlan(ctx context.Context, params BillingWriteParams,
 	return result, err
 }
 
-func createPlatformBillingPlanTx(ctx context.Context, tx *sql.Tx, params BillingWriteParams, plan BillingPlan, models, tiers []byte, hasChannels bool) (BillingPlan, error) {
-	columns, values := "", ""
+func createPlatformBillingPlanTx(ctx context.Context, tx *sql.Tx, params BillingWriteParams, plan BillingPlan, models, tiers []byte) (BillingPlan, error) {
 	args := []any{plan.Name, valueOrNil(plan.PriceUSD), plan.Tier, valueOrNil(plan.AllowanceUSD), plan.MinPeriodCount, plan.Active,
 		params.At, params.ActorUserID, plan.PeriodDays, models, tiers, plan.CoverLevel}
-	var channel *BillingChannel
-	if hasChannels {
-		selected, err := resolveBillingPlanChannelTx(ctx, tx, plan.ChannelID)
-		if err != nil {
-			return BillingPlan{}, err
-		}
-		channel = &selected
-		columns, values = ",channel_id", ",$13::uuid"
-		args = append(args, channel.ID)
-	}
-	// #nosec G202 -- optional fragments are fixed SQL; every value is bound.
-	saved, err := scanBillingPlan(tx.QueryRowContext(ctx, `INSERT INTO billing_plans
-		(name,price_usd,tier,allowance_usd,min_period_count,active,created_at,updated_at,updated_by_user_id,period_days,model_ids,amount_tiers,cover_level`+columns+`)
-		VALUES ($1,$2::numeric,$3,$4::numeric,$5,$6,$7,$7,$8,$9,$10::jsonb,$11::jsonb,$12::smallint`+values+`)
+	return scanBillingPlan(tx.QueryRowContext(ctx, `INSERT INTO billing_plans
+		(name,price_usd,tier,allowance_usd,min_period_count,active,created_at,updated_at,updated_by_user_id,period_days,model_ids,amount_tiers,cover_level)
+		VALUES ($1,$2::numeric,$3,$4::numeric,$5,$6,$7,$7,$8,$9,$10::jsonb,$11::jsonb,$12::smallint)
 		RETURNING `+billingPlanColumns, args...))
-	if err == nil && channel != nil {
-		saved.Channel, saved.ChannelID = channel, channel.ID
-	}
-	return saved, err
 }
 
-func updatePlatformBillingPlanTx(ctx context.Context, tx *sql.Tx, params BillingWriteParams, plan BillingPlan, models, tiers []byte, hasChannels, setCover bool) (BillingPlan, error) {
+func updatePlatformBillingPlanTx(ctx context.Context, tx *sql.Tx, params BillingWriteParams, plan BillingPlan, models, tiers []byte, setCover bool) (BillingPlan, error) {
 	// #nosec G202 -- the projection is fixed SQL; the ID is bound.
-	current, err := scanBillingPlanWithChannel(tx.QueryRowContext(ctx, `SELECT `+billingPlanColumnsWithChannel(hasChannels)+` FROM billing_plans WHERE id=$1 FOR UPDATE`, plan.ID), hasChannels)
+	current, err := scanBillingPlan(tx.QueryRowContext(ctx, `SELECT `+billingPlanColumns+` FROM billing_plans WHERE id=$1 FOR UPDATE`, plan.ID))
 	if err != nil {
 		return BillingPlan{}, mapDBError("lock billing plan", err)
 	}
@@ -643,35 +573,15 @@ func updatePlatformBillingPlanTx(ctx context.Context, tx *sql.Tx, params Billing
 	if !setCover {
 		plan.CoverLevel = current.CoverLevel
 	}
-	var channel *BillingChannel
-	setChannel, channelChanged := "", ""
 	args := []any{plan.ID, plan.Name, valueOrNil(plan.PriceUSD), plan.Tier, valueOrNil(plan.AllowanceUSD), plan.MinPeriodCount, plan.Active,
 		params.At, params.ActorUserID, plan.PeriodDays, models, tiers, plan.CoverLevel}
-	if hasChannels {
-		if plan.ChannelID == "" {
-			plan.ChannelID = current.ChannelID
-		}
-		selected, err := resolveBillingPlanChannelTx(ctx, tx, plan.ChannelID)
-		if err != nil {
-			return BillingPlan{}, err
-		}
-		channel = &selected
-		setChannel, channelChanged = ",channel_id=$14::uuid", " OR channel_id IS DISTINCT FROM $14::uuid"
-		args = append(args, selected.ID)
-	}
-
-	// #nosec G202 -- optional fragments are fixed SQL; every value is bound.
-	saved, err := scanBillingPlan(tx.QueryRowContext(ctx, `UPDATE billing_plans SET
+	return scanBillingPlan(tx.QueryRowContext(ctx, `UPDATE billing_plans SET
 		version=version+CASE WHEN (name,price_usd,tier,allowance_usd,min_period_count,active,period_days,model_ids,amount_tiers,cover_level)
-			IS DISTINCT FROM ($2::text,$3::numeric,$4::text,$5::numeric,$6::integer,$7::boolean,$10::integer,$11::jsonb,$12::jsonb,$13::smallint)`+channelChanged+`
+			IS DISTINCT FROM ($2::text,$3::numeric,$4::text,$5::numeric,$6::integer,$7::boolean,$10::integer,$11::jsonb,$12::jsonb,$13::smallint)
 			THEN 1 ELSE 0 END,
 		name=$2,price_usd=$3::numeric,tier=$4,allowance_usd=$5::numeric,min_period_count=$6,active=$7,updated_at=$8,
-		updated_by_user_id=$9,period_days=$10,model_ids=$11::jsonb,amount_tiers=$12::jsonb,cover_level=$13::smallint`+setChannel+`
+		updated_by_user_id=$9,period_days=$10,model_ids=$11::jsonb,amount_tiers=$12::jsonb,cover_level=$13::smallint
 		WHERE id=$1 RETURNING `+billingPlanColumns, args...))
-	if err == nil && channel != nil {
-		saved.Channel, saved.ChannelID = channel, channel.ID
-	}
-	return saved, err
 }
 
 // Fixed 24-hour days are added as seconds, avoiding time.Duration's 292-year
@@ -1072,12 +982,7 @@ func (s *Store) transactBillingPlan(ctx context.Context, order PurchaseBillingPl
 			}
 			planID = boundID.String
 		}
-		hasChannels, err := billingChannelSchema(ctx, tx)
-		if err != nil {
-			return err
-		}
-		// #nosec G202 -- the projection is fixed SQL; the ID is bound.
-		plan, err := scanBillingPlanWithChannel(tx.QueryRowContext(ctx, `SELECT `+billingPlanColumnsWithChannel(hasChannels)+` FROM billing_plans WHERE id=$1 FOR SHARE`, planID), hasChannels)
+		plan, err := scanBillingPlan(tx.QueryRowContext(ctx, `SELECT `+billingPlanColumns+` FROM billing_plans WHERE id=$1 FOR SHARE`, planID))
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrBillingPlanChanged
 		}

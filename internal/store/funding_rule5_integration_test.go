@@ -154,7 +154,7 @@ func TestFundingRule5PostgresIntegration(t *testing.T) {
 		if _, err := s.db.ExecContext(ctx, `ALTER TABLE billing_plans DISABLE TRIGGER billing_plans_seller_immutable`); err != nil {
 			t.Fatal(err)
 		}
-		_, err := s.db.ExecContext(ctx, `UPDATE billing_plans SET seller_user_id=$2,channel_id=NULL WHERE id=$1`, plan.ID, seller.ID)
+		_, err := s.db.ExecContext(ctx, `UPDATE billing_plans SET seller_user_id=$2 WHERE id=$1`, plan.ID, seller.ID)
 		if _, enableErr := s.db.ExecContext(ctx, `ALTER TABLE billing_plans ENABLE TRIGGER billing_plans_seller_immutable`); enableErr != nil {
 			t.Fatal(enableErr)
 		}
@@ -418,8 +418,8 @@ func TestFundingRule5PostgresIntegration(t *testing.T) {
 		if err := s.db.QueryRowContext(ctx, `SELECT count(DISTINCT l.subscription_period_id)
 			FROM billing_reservation_layers l JOIN billing_reservations r USING (request_id)
 			WHERE l.request_id=$1 AND l.kind='subscription'
-			AND r.channel_snapshot->(l.subscription_period_id::text)->>'channel_id'=$2`, id, plan.ChannelID).Scan(&periods); err != nil || periods != quantity {
-			t.Fatalf("admitted subscription periods with the plan channel = %d, %v", periods, err)
+			AND r.channel_snapshot->'platform'->>'channel_id'=$2`, id, k.ChannelID).Scan(&periods); err != nil || periods != quantity {
+			t.Fatalf("admitted subscription periods with the Key channel = %d, %v", periods, err)
 		}
 		complete(id, platform, quantity)
 		if settled := settle(id); amounts(settled) != [3]string{"99.000000000000", "99.000000000000", "0.000000000000"} {

@@ -138,11 +138,15 @@ func (s *ResponseSocket) Begin(ctx context.Context, options ForwardOptions, mode
 	l := c.ledger
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.sockets[s.id] != nil || len(s.used) >= MaxSocketTurns {
+	// Reject a continuation before sending its frame if the current turn's
+	// channel has removed the pinned account. Record checks the attempt too.
+	entry := l.entries[d.token]
+	if entry == nil || (pinned != "" && !entry.personal && !entry.scope[pinned]) ||
+		l.sockets[s.id] != nil || len(s.used) >= MaxSocketTurns {
 		delete(l.entries, d.token)
 		return nil, ErrUnknownDispatch
 	}
-	l.entries[d.token].pinned = pinned
+	entry.pinned = pinned
 	l.sockets[s.id] = turn
 	return turn, nil
 }

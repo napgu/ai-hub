@@ -1,4 +1,5 @@
 "use strict";
+const {keyChannels} = require("./dashboard-assets.cjs");
 // Optional screenshots and browser checks. All sessions, codes and data are synthetic.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -32,6 +33,7 @@ async function main() {
         const id = searchParams.get("id"), name = searchParams.get("name"), official = id === "baichuan_writer";
         return route.fulfill({json: {id, name, user_id: user.id, official, official_name: official ? "百川阁写作助手" : "", key: official ? key : null}});
       }
+      if (pathname === "/admin/api-keys/channels") return route.fulfill({json: keyChannels});
       if (pathname === "/admin/state") return route.fulfill({json: {user, recently_verified: verified, recent_verification_required: true, login_methods: {password: true}}});
       if (pathname === "/api/connect/confirm") {
         writes.push(route.request().postDataJSON());
@@ -50,6 +52,7 @@ async function main() {
     await open("baichuan_writer", "写作助手");
     await page.locator("#connect-confirm").waitFor();
     assert.equal(await page.locator("#connect-days").isVisible(), false);
+    assert.equal(await page.locator("#connect-channel").isVisible(), false);
     await page.screenshot({path: path.join(screenshots, "reuse-mobile.png"), fullPage: true});
     await page.locator("#connect-reset").check();
     await page.locator("#connect-days").fill("7");
@@ -67,6 +70,8 @@ async function main() {
     await page.locator("#password-login-form input[name=password]").fill("example");
     await page.locator("#password-login-form button[type=submit]").click();
     await page.locator("#connect-confirm").waitFor();
+    await page.locator("#connect-channel select").selectOption("light");
+    await page.locator("#connect-channel [name=allow_member_channel]").uncheck();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await page.locator("#connect-confirm").click();
     await page.locator("#reauth-form input[name=password]").fill("example");
@@ -74,6 +79,9 @@ async function main() {
     await page.locator("#reauth-form button[type=submit]").click();
     await page.getByText("一次性领取码", {exact: true}).waitFor();
     assert.equal(writes.length, 2);
+    assert.equal(writes[0].channel_id, undefined);
+    assert.equal(writes[1].channel_id, "light");
+    assert.equal(writes[1].allow_member_channel, false);
     assert.equal(await page.locator("#secret-value").textContent(), "sample-code");
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }

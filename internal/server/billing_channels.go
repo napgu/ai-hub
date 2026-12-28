@@ -16,6 +16,9 @@ import (
 
 type billingChannelRepository interface {
 	ListBillingChannels(context.Context) ([]store.BillingChannel, error)
+	PlanScopeCandidates(context.Context, string) ([]store.PlanProviderScopeAccount, error)
+	BillingChannelModels(context.Context) ([]string, error)
+	SetModelChannels(context.Context, store.ModelChannelWriteParams) error
 	CreateBillingChannel(context.Context, store.BillingChannelWriteParams) (store.BillingChannel, error)
 	UpdateBillingChannel(context.Context, store.BillingChannelWriteParams) (store.BillingChannel, error)
 	DeleteBillingChannel(context.Context, store.DeleteBillingChannelParams) error
@@ -29,6 +32,9 @@ func (s *Server) billingChannelStorage() billingChannelRepository {
 }
 
 func (s *Server) billingChannelRoutes() {
+	s.mux.Handle("GET /admin/api-keys/channels", s.requireSession(http.HandlerFunc(s.apiKeyChannels)))
+	s.mux.Handle("PUT /admin/api-keys/{id}/channel", s.browserOrigin(s.requireRecentVerification(http.HandlerFunc(s.setAPIKeyChannel))))
+	s.mux.Handle("PUT /admin/billing/channels/models", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.setModelChannels)))))
 	s.mux.Handle("GET /admin/billing/channels", s.requireSession(s.ownerOnly(http.HandlerFunc(s.billingChannels))))
 	s.mux.Handle("POST /admin/billing/channels", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.writeBillingChannel)))))
 	s.mux.Handle("PUT /admin/billing/channels/{channel_id}", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.writeBillingChannel)))))
@@ -44,7 +50,17 @@ func (s *Server) billingChannels(w http.ResponseWriter, r *http.Request) {
 	if channels == nil {
 		channels = []store.BillingChannel{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"channels": channels})
+	accounts, err := s.billingChannelStorage().PlanScopeCandidates(r.Context(), "")
+	if err != nil {
+		s.billingChannelError(w, r, "list channel providers", err)
+		return
+	}
+	models, err := s.billingChannelStorage().BillingChannelModels(r.Context())
+	if err != nil {
+		s.billingChannelError(w, r, "list channel models", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"channels": channels, "accounts": accounts, "models": models})
 }
 
 func decodeBillingChannelFamilies(raw json.RawMessage) (map[string]store.BillingChannelFamily, error) {
@@ -81,7 +97,11 @@ func (s *Server) writeBillingChannel(w http.ResponseWriter, r *http.Request) {
 	var rawFamilies json.RawMessage
 	var name, operationID string
 	var revision int64
-	fields := map[string]any{"name": &name, "families": &rawFamilies, "operation_id": &operationID}
+	var mode string
+	var accountIDs, modelIDs []string
+	var isDefault bool
+	fields := map[string]any{"name": &name, "families": &rawFamilies, "operation_id": &operationID,
+		"is_default": &isDefault, "provider_mode": &mode, "account_ids": &accountIDs, "model_ids": &modelIDs}
 	updating := r.Method == http.MethodPut
 	channelID := r.PathValue("channel_id")
 	if updating {
@@ -91,8 +111,7 @@ func (s *Server) writeBillingChannel(w http.ResponseWriter, r *http.Request) {
 		s.billingChannelError(w, r, "decode billing channel", store.ErrInvalid)
 		return
 	}
-	if err := decodeExactJSONFields(r, 32<<10, fields); err != nil {
-		badJSON(w, r, err)
+	if !decodeAllowedJSONFields(w, r, 256<<10, fields) {
 		return
 	}
 	if !validBillingResourceID(operationID) || strings.TrimSpace(name) == "" ||
@@ -107,7 +126,7 @@ func (s *Server) writeBillingChannel(w http.ResponseWriter, r *http.Request) {
 	}
 	params := store.BillingChannelWriteParams{
 		BillingWriteParams: s.billingWriteParams(r, operationID, "渠道配置变更"), ChannelID: channelID,
-		Name: name, Families: families, Revision: revision,
+		Name: name, Families: families, Revision: revision, IsDefault: isDefault, ProviderMode: mode, AccountIDs: accountIDs, ModelIDs: modelIDs,
 	}
 	var channel store.BillingChannel
 	if updating {
@@ -151,9 +170,9 @@ func (s *Server) deleteBillingChannel(w http.ResponseWriter, r *http.Request) {
 func (s *Server) billingChannelError(w http.ResponseWriter, r *http.Request, operation string, err error) {
 	switch {
 	case errors.Is(err, store.ErrDefaultBillingChannel):
-		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "default_billing_channel", "默认渠道只允许修改倍率")
+		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "default_billing_channel", "请先将其他渠道设为默认，再删除此渠道")
 	case errors.Is(err, store.ErrBillingChannelInUse):
-		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "billing_channel_in_use", "仍有套餐引用此渠道，无法删除")
+		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "billing_channel_in_use", "仍有 API Key 或模型使用此渠道，无法删除")
 	case errors.Is(err, store.ErrConflict):
 		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "billing_channel_conflict", "渠道已变更或名称已存在，请刷新后重试")
 	case errors.Is(err, store.ErrNotFound):
@@ -163,4 +182,74 @@ func (s *Server) billingChannelError(w http.ResponseWriter, r *http.Request, ope
 	default:
 		internalError(s, w, r, operation, err)
 	}
+}
+
+// A member can see rates and model coverage, but never the underlying
+// upstream account grants, internal labels or ownership details.
+func (s *Server) apiKeyChannels(w http.ResponseWriter, r *http.Request) {
+	channels, err := s.billingChannelStorage().ListBillingChannels(r.Context())
+	if err != nil {
+		s.billingChannelError(w, r, "list API key channels", err)
+		return
+	}
+	options := make([]map[string]any, 0, len(channels))
+	for _, c := range channels {
+		options = append(options, map[string]any{"id": c.ID, "name": c.Name, "is_default": c.IsDefault, "families": c.Families, "model_ids": c.ModelIDs})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"channels": options})
+}
+
+// Only omission selects the current default. Explicit null, empty, or
+// malformed identifiers must never silently switch the key's channel.
+func (s *Server) setNewKeyChannel(w http.ResponseWriter, r *http.Request, p *store.CreateAPIKeyParams, raw, allow json.RawMessage) bool {
+	if raw != nil && (json.Unmarshal(raw, &p.ChannelID) != nil || !validBillingResourceID(p.ChannelID)) {
+		s.storeWriteError(w, r, "invalid API key channel", store.ErrInvalidAPIKeyChannel)
+		return false
+	}
+	if allow != nil && (json.Unmarshal(allow, &p.AllowMemberChannel) != nil || p.AllowMemberChannel == nil) {
+		s.billingChannelError(w, r, "invalid member channel setting", store.ErrInvalid)
+		return false
+	}
+	return true
+}
+
+func (s *Server) setAPIKeyChannel(w http.ResponseWriter, r *http.Request) {
+	var channelID string
+	var allow *bool
+	if !decodeAllowedJSONFields(w, r, 4096, map[string]any{"channel_id": &channelID, "allow_member_channel": &allow}) {
+		return
+	}
+	if !validBillingResourceID(channelID) || allow == nil || !validBillingResourceID(r.PathValue("id")) {
+		s.billingChannelError(w, r, "invalid API key channel", store.ErrInvalid)
+		return
+	}
+	key, err := s.store.SetAPIKeyChannel(r.Context(), s.billingWriteParams(r, "", "修改 API Key 渠道"), r.PathValue("id"), channelID, *allow)
+	if err != nil {
+		s.storeWriteError(w, r, "update API key channel", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"channel_id": key.ChannelID, "channel_name": key.ChannelName, "allow_member_channel": key.AllowMemberChannel})
+}
+
+func (s *Server) setModelChannels(w http.ResponseWriter, r *http.Request) {
+	var p store.ModelChannelWriteParams
+	reason := "模型渠道配置变更"
+	var operationID string
+	if !strictJSONRequest(r) {
+		s.billingChannelError(w, r, "decode model channels", store.ErrInvalid)
+		return
+	}
+	if !decodeAllowedJSONFields(w, r, 256<<10, map[string]any{"model": &p.Model, "channel_ids": &p.ChannelIDs, "revisions": &p.Revisions, "operation_id": &operationID, "reason": &reason}) {
+		return
+	}
+	if !validBillingResourceID(operationID) || len(p.Revisions) == 0 || p.ChannelIDs == nil || p.Model == "" {
+		s.billingChannelError(w, r, "invalid model channels", store.ErrInvalid)
+		return
+	}
+	p.BillingWriteParams = s.billingWriteParams(r, operationID, reason)
+	if err := s.billingChannelStorage().SetModelChannels(r.Context(), p); err != nil {
+		s.billingChannelError(w, r, "set model channels", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

@@ -329,6 +329,22 @@ func TestAnthropicMessagesAndCountTokensPostgresIntegration(t *testing.T) {
 	}
 	interruptStream.Store(false)
 
+	// Counts have no billing reservation but must still honor channel
+	// restrictions before opening a dispatch.
+	for _, blocked := range []string{"claude_enabled=false", "claude_enabled=true, provider_mode='selected'"} {
+		if _, err := repo.DB().ExecContext(ctx, "UPDATE billing_channels SET "+blocked+" WHERE is_default"); err != nil {
+			t.Fatal(err)
+		}
+		before := upstreamCalls.Load()
+		w = send("/v1/messages/count_tokens", `{"model":"claude-test","messages":[]}`)
+		if w.Code != 403 || before != upstreamCalls.Load() {
+			t.Fatalf("channel denied count: %d %s", w.Code, w.Body)
+		}
+	}
+	if _, err := repo.DB().ExecContext(ctx, "UPDATE billing_channels SET provider_mode='all' WHERE is_default"); err != nil {
+		t.Fatal(err)
+	}
+
 	// Explicit empty account scope denies counting too; a Codex account cannot
 	// satisfy Anthropic scope through a globally shared account identifier.
 	if _, err := repo.WithUpstreamProvider(store.UpstreamProviderAnthropic).SetUserUpstreamAccess(ctx, store.SetUserUpstreamAccessParams{UserID: f.owner.ID, Mode: "selected", AccountIDs: []string{}, Reason: "Disable Claude", ActorUserID: f.owner.ID}); err != nil {

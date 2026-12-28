@@ -22,7 +22,7 @@ const officialPlans = [
   {id: "plan-ten", name: "十日体验", tier: "custom", period_days: 10, price_usd: "8.000000000000", allowance_usd: "30.000000000000", model_ids: ["family:gpt"], min_period_count: 1, active: true, version: 2},
   {id: "plan-day", name: "轻量日卡", tier: "day", period_days: 1, price_usd: "0.990000000000", allowance_usd: "3.000000000000", model_ids: ["gpt-example"], min_period_count: 2, active: true, version: 1},
   {id: "plan-custom", name: "自选额度包", tier: "custom", period_days: 10, amount_tiers: [{threshold_usd: "10", multiplier: "1.5"}, {threshold_usd: "50", multiplier: "2"}], model_ids: ["family:gpt"], min_period_count: 1, active: true, version: 1},
-].map((plan) => ({...plan, platform: true, channel_id: standard.id, channel: standard, providers: [], third_party_api: false, own: false}));
+].map((plan) => ({...plan, platform: true, providers: [], third_party_api: false, own: false}));
 const sellerPlan = {id: "seller-plan", name: "Alice 的 Claude 包", platform: false, seller_name: "Alice", description: "官方 Claude 账号，晚间高峰也稳定。",
   price_usd: "12.000000000000", tier: "week", period_days: 7, allowance_usd: "40.000000000000", min_period_count: 1, active: true, version: 3,
   model_ids: ["family:claude"], providers: [{provider: "anthropic", official: 2, third_party: 0}], third_party_api: false, own: false};
@@ -151,7 +151,7 @@ async function main() {
     // The banner is only displayed in the buyer workspace.
     assert.equal(await banner.isVisible(), false);
     assert.match(await banner.textContent(), /购买或续费官方套餐享 8\.5 折/);
-    assert.match(await banner.textContent(), /默认渠道降价：GPT 0\.8×（8 折）、Claude 0\.9×（9 折），绑定默认渠道的官方套餐额度消耗更少。/);
+    assert.match(await banner.textContent(), /默认渠道降价：GPT 0\.8×（8 折）、Claude 0\.9×（9 折）。API Key 选择「默认渠道」后，对应模型消耗的官方额度更少。/);
     assert.equal(await ownerPage.locator("#official-discount-panel").isVisible(), true);
     await ownerPage.locator("#official-discount-panel > summary").click();
     assert.equal(await form.locator('[name="enabled"]').isChecked(), true);

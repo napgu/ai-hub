@@ -4,10 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 
 	decimal "github.com/wsw/codex-gateway/internal/billing"
+	"github.com/wsw/codex-gateway/internal/config"
 )
 
 type billingChannelCharge struct {
@@ -15,22 +18,61 @@ type billingChannelCharge struct {
 	AmountUSD string `json:"amount_usd"`
 }
 
-func fundingChannelSnapshot(sources []BillingFundingSource, restricted []restrictedSubscription, layers []fundingLayer) map[string]fundingChannel {
-	channels := make(map[string]fundingChannel)
-	for _, source := range sources {
-		if source.channel.ID != "" {
-			channels[source.PeriodID] = source.channel
+// Each hop resolves its own channel. Only the trusted seller-quota identity
+// may operate without a live Key. A deleted or unknown Key must never inherit
+// the default channel. Historical schema replays predate Key channels.
+func requestBillingChannelTx(ctx context.Context, tx *sql.Tx, userID, keyID string) (*BillingChannel, bool, error) {
+	var migrated bool
+	if err := tx.QueryRowContext(ctx, `SELECT `+billingKeyChannelSchemaSQL).Scan(&migrated); err != nil {
+		return nil, false, mapDBError("check key channel schema", err)
+	}
+	if !migrated {
+		return nil, true, nil
+	}
+	var channelID string
+	allowMember := true
+	if keyID != "" {
+		err := tx.QueryRowContext(ctx, `SELECT channel_id, allow_member_channel FROM api_keys
+			WHERE id=$1 AND user_id=$2 FOR SHARE`, keyID, userID).Scan(&channelID, &allowMember)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = tx.QueryRowContext(ctx, `SELECT true FROM api_key_history
+				WHERE id=$1 AND user_id=$2 AND key_prefix='plan-quota'`, keyID, userID).Scan(&allowMember)
+		}
+		if err != nil {
+			return nil, false, mapDBError("resolve API key channel", err)
 		}
 	}
-	restrictedChannels := make(map[string]fundingChannel)
-	for _, subscription := range restricted {
-		if subscription.source.channel.ID != "" {
-			restrictedChannels[subscription.source.PeriodID] = subscription.source.channel
-		}
+	c, err := readBillingChannelTx(ctx, tx, channelID)
+	if err != nil {
+		return nil, false, err
+	}
+	return &c, allowMember, nil
+}
+
+// AllowsModel is the platform-side gate only. Tenant suppliers keep their
+// own catalog and the internal governance model retains its zero price.
+func (c *BillingChannel) AllowsModel(model string) bool {
+	return c == nil || model == config.InternalGovernanceModel ||
+		(c.Families[config.ModelFamilyOf(model)].Enabled && slices.Contains(c.ModelIDs, model))
+}
+
+// Old reservations use subscription period UUIDs as keys. New reservations
+// use a single platform rate for every official source plus a separate
+// member rate. The serving layer, not the first candidate, decides which
+// one is applied at settlement.
+func fundingChannelSnapshot(c *BillingChannel, model string, layers []fundingLayer) map[string]fundingChannel {
+	channels := make(map[string]fundingChannel)
+	if c == nil || model == config.InternalGovernanceModel {
+		return channels
 	}
 	for _, layer := range layers {
-		if channel, ok := restrictedChannels[layer.subscriptionPeriodID]; ok {
-			channels[layer.subscriptionPeriodID] = channel
+		switch {
+		case layer.layerKind() == FundingLayerSelf:
+			continue
+		case layer.tenant:
+			channels["member"] = fundingChannel{ID: "member", Name: "成员渠道", Multiplier: "1"}
+		default:
+			channels["platform"] = fundingChannel{ID: c.ID, Name: c.Name, Multiplier: c.Families[config.ModelFamilyOf(model)].Multiplier}
 		}
 	}
 	return channels

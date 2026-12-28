@@ -8,11 +8,11 @@ const {dashboardAsset} = require("./dashboard-assets.cjs");
 const dir = process.env.SCREENSHOT_DIR;
 const origin = "http://127.0.0.1:8765";
 const member = {id: "member", username: "lin", display_name: "林同学", role: "member", status: "active"};
-const channel = {id: "first", name: "默认渠道", families: {gpt: {enabled: true, multiplier: "1"}}};
+
 const plans = ["晨曦体验", "碧川标准", "云梦进阶", "星穹专业", "雪境旗舰", "天阙尊享"].map((name, i) => ({
   id: "plan-" + i, cover_level: i + 1, name, tier: "custom", period_days: 28,
   price_usd: String([8, 24, 40, 68, 120, 160][i]), allowance_usd: String([20, 100, 200, 400, 800, 1200][i]),
-  model_ids: ["family:gpt"], min_period_count: 1, active: true, version: 1, platform: true, channel_id: channel.id, channel,
+  model_ids: ["family:gpt"], min_period_count: 1, active: true, version: 1, platform: true,
 }));
 const ordinary = {...plans[0], id: "standard", cover_level: 0, name: "常规套餐"};
 const capture = async (page, name, fullPage = false) => {
@@ -122,7 +122,8 @@ async function main() {
     await comparison.waitFor();
     assert.ok(await toggle.evaluate(button => document.activeElement === button));
     assert.deepEqual(await selectedIDs(), ["plan-0", "plan-1", "plan-2"]);
-    assert.match(await comparison.textContent(), /钱包实付.*24\.00.*API 额度.*US\$100\.00.*28 天.*GPT 全系.*GPT 1\.0×/s);
+    assert.match(await comparison.textContent(), /钱包实付.*24\.00.*API 额度.*US\$100\.00.*28 天.*GPT 全系/s);
+    assert.doesNotMatch(await comparison.textContent(), /渠道倍率/);
     assert.match(await comparison.textContent(), /比参考价省.*7:1.*97%.*比余额直付省.*1:1.*76%/s);
     await capture(page, "comparison-desktop", true);
     await choose.first().focus();

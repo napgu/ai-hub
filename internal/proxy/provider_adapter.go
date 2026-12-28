@@ -121,7 +121,7 @@ func (m TrustedRequestMetadata) Validate() error {
 			return err
 		}
 		encoded, err := json.Marshal(m.Groups)
-		if err != nil || len(encoded) > 8192 {
+		if err != nil || len(encoded) > maxGroupsHeaderBytes {
 			return errors.New("trusted group context is too large")
 		}
 	}

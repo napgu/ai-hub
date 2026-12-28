@@ -215,11 +215,13 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Name             string   `json:"name"`
-		DefaultProjectID string   `json:"default_project_id"`
-		ExpiresDays      int      `json:"expires_days"`
-		Models           []string `json:"models"`
-		ModelScope       string   `json:"model_scope"`
+		Name               string          `json:"name"`
+		DefaultProjectID   string          `json:"default_project_id"`
+		ExpiresDays        int             `json:"expires_days"`
+		Models             []string        `json:"models"`
+		ModelScope         string          `json:"model_scope"`
+		ChannelID          json.RawMessage `json:"channel_id"`
+		AllowMemberChannel json.RawMessage `json:"allow_member_channel"`
 	}
 	if err := decodeJSON(w, r, &input, 64<<10); err != nil {
 		badJSON(w, r, err)
@@ -269,6 +271,9 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) {
 		internalError(s, w, r, "prepare API key", err)
 		return
 	}
+	if !s.setNewKeyChannel(w, r, &params, input.ChannelID, input.AllowMemberChannel) {
+		return
+	}
 	params.DefaultProjectID, params.ModelAllowlist = input.DefaultProjectID, input.Models
 	key, err := s.store.CreateAPIKey(r.Context(), params)
 	if err != nil {
@@ -278,6 +283,7 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) {
 	s.notifyAPIKeyCreated(r, key)
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"id": key.ID, "api_key": token, "prefix": params.KeyPrefix,
+		"channel_id": key.ChannelID, "channel_name": key.ChannelName, "allow_member_channel": key.AllowMemberChannel,
 		"expires_at": apiKeyExpiryJSON(key.ExpiresAt), "warning": "请安全保存 API Key，之后可在控制台再次查看。",
 	})
 }
@@ -304,7 +310,7 @@ func (s *Server) newAPIKey(userID, name string, days int) (store.CreateAPIKeyPar
 }
 
 func (s *Server) notifyAPIKeyCreated(r *http.Request, key store.APIKey) {
-	s.audit(r, key.UserID, sessionFrom(r.Context()).ID, "api_key.created", true, "api_key", key.ID, map[string]any{"prefix": key.KeyPrefix})
+	s.audit(r, key.UserID, sessionFrom(r.Context()).ID, "api_key.created", true, "api_key", key.ID, map[string]any{"prefix": key.KeyPrefix, "channel_id": key.ChannelID, "allow_member_channel": key.AllowMemberChannel})
 	_, _ = s.store.CreateAlert(r.Context(), store.CreateAlertParams{
 		Type: "api_key_created", Severity: "info", UserID: key.UserID,
 		Title: "已创建新的 API Key", Details: map[string]any{"prefix": key.KeyPrefix},
@@ -609,6 +615,9 @@ type adminProject struct {
 }
 
 type adminAPIKey struct {
+	ChannelID            string     `json:"channel_id"`
+	ChannelName          string     `json:"channel_name"`
+	AllowMemberChannel   bool       `json:"allow_member_channel"`
 	AppID                string     `json:"app_id,omitempty"`
 	AppOfficial          bool       `json:"app_official,omitempty"`
 	ID                   string     `json:"id"`
@@ -662,6 +671,7 @@ func newAdminStateResponse(
 		models := append([]string{}, value.ModelAllowlist...)
 		response.APIKeys = append(response.APIKeys, adminAPIKey{
 			ID: value.ID, Name: value.Name, KeyPrefix: value.KeyPrefix, AppID: value.AppID,
+			ChannelID: value.ChannelID, ChannelName: value.ChannelName, AllowMemberChannel: value.AllowMemberChannel,
 			DefaultProjectID: value.DefaultProjectID,
 			Status:           value.Status, SecretAvailable: value.SecretAvailable,
 			ModelAllowlist: models, CreatedAt: value.CreatedAt,
@@ -707,6 +717,10 @@ func (s *Server) authenticationFailure(w http.ResponseWriter, r *http.Request, o
 }
 
 func (s *Server) storeWriteError(w http.ResponseWriter, r *http.Request, operation string, err error) {
+	if errors.Is(err, store.ErrInvalidAPIKeyChannel) {
+		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid_api_key_channel", "所选渠道已失效，请刷新后重新选择。")
+		return
+	}
 	if errors.Is(err, store.ErrConflict) {
 		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "resource_conflict", "名称或资源已存在")
 		return

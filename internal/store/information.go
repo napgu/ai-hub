@@ -304,7 +304,7 @@ const informationBillingAuditKinds = `('billing.rate_updated','billing.model_mul
 	'billing.recharged','billing.adjusted','billing.subscription_updated','billing.subscription_disabled',
 	'billing.plan_create','billing.plan_update','billing.plan_delete','billing.plan_purchase','billing.plan_renewal',
 	'billing.subscription_preferences','billing.cash_preferences','billing.cash_models_updated',
-	'billing.channel_create','billing.channel_update','billing.channel_delete',
+	'billing.channel_create','billing.channel_update','billing.channel_delete','billing.model_channels_changed',
 	'billing.official_discount_updated','billing.alpha_search_price_updated','billing.images_price_updated','billing.plan_refund')`
 
 func informationReportTx(ctx context.Context, tx *sql.Tx, cutoff time.Time, report *InformationCleanupReport) error {

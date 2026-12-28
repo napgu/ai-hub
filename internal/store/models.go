@@ -131,21 +131,24 @@ type Project struct {
 }
 
 type APIKey struct {
-	AppID             string // Empty for ordinary keys.
-	ID                string
-	PublicID          string
-	KeyPrefix         string
-	KeyHash           []byte
-	UserID            string
-	DefaultProjectID  *string
-	Name              string
-	Status            string
-	ModelAllowlist    []string
-	RPMLimit          *int
-	ConcurrentLimit   *int
-	DailyRequestLimit *int
-	DailyTokenLimit   *int64
-	CreatedAt         time.Time
+	ChannelID          string
+	ChannelName        string
+	AllowMemberChannel bool
+	AppID              string // Empty for ordinary keys.
+	ID                 string
+	PublicID           string
+	KeyPrefix          string
+	KeyHash            []byte
+	UserID             string
+	DefaultProjectID   *string
+	Name               string
+	Status             string
+	ModelAllowlist     []string
+	RPMLimit           *int
+	ConcurrentLimit    *int
+	DailyRequestLimit  *int
+	DailyTokenLimit    *int64
+	CreatedAt          time.Time
 	// ExpiresAt is zero when the key has no expiration.
 	ExpiresAt          time.Time
 	LastUsedAt         *time.Time

@@ -7,43 +7,19 @@ import (
 	"errors"
 	"testing"
 	"time"
-
-	"github.com/wsw/codex-gateway/internal/config"
 )
 
 func TestBillingPlanCustomAmountQuantityPostgresIntegration(t *testing.T) {
 	f := newBillingPlanFixture(t)
-	channels, err := f.s.ListBillingChannels(f.ctx)
-	if err != nil || len(channels) != 1 || !channels[0].IsDefault {
-		t.Fatalf("initial channels: %+v, %v", channels, err)
-	}
-	defaultID := channels[0].ID
-	families := channels[0].Families
-	families[config.ModelFamilyGPT] = BillingChannelFamily{Enabled: true, Multiplier: "0.5"}
-	channel, err := f.s.CreateBillingChannel(f.ctx, BillingChannelWriteParams{
-		BillingWriteParams: billingIntegrationWrite(t, f.actor.ID, "configure plan channel", f.now),
-		Name:               "Custom billing channel", Families: families,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertQuotedChannel := func(plan *BillingPlan) {
-		t.Helper()
-		if plan == nil || plan.ChannelID != channel.ID || plan.Channel == nil || plan.Channel.ID != channel.ID ||
-			!equalAllocationDecimal(plan.Channel.Families[config.ModelFamilyGPT].Multiplier, "0.5") {
-			t.Fatalf("wrong channel in quotation: %+v", plan)
-		}
-	}
 	p, err := f.s.CreateBillingPlan(f.ctx, CreateBillingPlanParams{
 		BillingWriteParams: billingIntegrationWrite(t, f.actor.ID, "custom amount plan", f.now),
-		Name:               "Ten days", Tier: BillingTierCustom, PeriodDays: 10, Active: true, ChannelID: channel.ID,
+		Name:               "Ten days", Tier: BillingTierCustom, PeriodDays: 10, Active: true,
 		ModelIDs:    billingIntegrationSubscriptionModels(t, f.ctx, f.s),
 		AmountTiers: []BillingPlanAmountTier{{ThresholdUSD: "15", Multiplier: "1.5"}, {ThresholdUSD: "20", Multiplier: "2"}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertQuotedChannel(&p)
 	order := f.purchase(t, p, 0, 3)
 	order.Quantity, order.AmountUSD = 2, "15.00"
 	f.fund(t, "45") // Enough for only one of the two subscriptions.
@@ -69,17 +45,15 @@ func TestBillingPlanCustomAmountQuantityPostgresIntegration(t *testing.T) {
 		*first.Subscriptions[0].PeriodID == *first.Subscriptions[1].PeriodID {
 		t.Fatal("copies need separate usage periods")
 	}
-	assertQuotedChannel(&first.Plan)
 	for _, sub := range first.Subscriptions {
-		if sub.Plan == nil || sub.Plan.ChannelID != channel.ID {
-			t.Fatalf("purchased subscription lost channel: %+v", sub)
+		if sub.Plan == nil || sub.Plan.ID != p.ID {
+			t.Fatalf("purchased subscription lost plan: %+v", sub)
 		}
 		if sub.PeriodCount != 3 || sub.ExpiresAt == nil || !sub.ExpiresAt.Equal(f.now.AddDate(0, 0, 30)) ||
 			!equalAllocationDecimal(sub.RemainingUSD, "22.5") || len(sub.Entitlements) != 1 ||
 			sub.Entitlements[0].Plan == nil || !equalAllocationDecimal(sub.Entitlements[0].Plan.PriceUSD, "15") {
 			t.Fatalf("incorrect purchased entitlement: %+v", sub)
 		}
-		assertQuotedChannel(sub.Entitlements[0].Plan)
 	}
 	changed := order
 	changed.Quantity = 1
@@ -98,7 +72,6 @@ func TestBillingPlanCustomAmountQuantityPostgresIntegration(t *testing.T) {
 	if err != nil || updated.Version != p.Version+1 {
 		t.Fatalf("edit tiers: %+v, %v", updated, err)
 	}
-	assertQuotedChannel(&updated)
 	renew := f.renewal(t, p, first.Subscriptions[1], 2)
 	renew.AmountUSD = "20"
 	if _, err := f.s.RenewBillingSubscription(f.ctx, renew); !errors.Is(err, ErrBillingPlanChanged) {
@@ -114,18 +87,6 @@ func TestBillingPlanCustomAmountQuantityPostgresIntegration(t *testing.T) {
 		!equalAllocationDecimal(sub.RemainingUSD, "22.5") || !equalAllocationDecimal(sub.Entitlements[1].AllowanceUSD, "60") ||
 		!sub.ExpiresAt.Equal(f.now.Add(50*24*time.Hour)) || !equalAllocationDecimal(extended.TotalUSD, "40") {
 		t.Fatalf("renewal should append only the new tier entitlement: %+v", extended)
-	}
-	assertQuotedChannel(&extended.Plan)
-	for _, entitlement := range sub.Entitlements {
-		assertQuotedChannel(entitlement.Plan)
-	}
-
-	// Rebinding changes the live plan for both subscriptions. Their purchased
-	// segments and both operation receipts keep the channel and quota sold.
-	rebind := f.edit(t, updated)
-	rebind.ChannelID, rebind.AmountTiers = defaultID, updated.AmountTiers
-	if _, err := f.s.UpdateBillingPlan(f.ctx, rebind); err != nil {
-		t.Fatal(err)
 	}
 	renewedReplay, err := f.s.RenewBillingSubscription(f.ctx, renew)
 	if err != nil {
@@ -143,12 +104,10 @@ func TestBillingPlanCustomAmountQuantityPostgresIntegration(t *testing.T) {
 		t.Fatalf("unexpected state after replay: %+v, %v", state, err)
 	}
 	for _, current := range state.Subscriptions {
-		if current.Plan == nil || current.Plan.ID != p.ID || current.Plan.ChannelID != defaultID {
+		if current.Plan == nil || current.Plan.ID != p.ID {
 			t.Fatalf("subscription does not follow the current plan binding: %+v", current.Plan)
 		}
-		for _, entitlement := range current.Entitlements {
-			assertQuotedChannel(entitlement.Plan)
-		}
+
 	}
 }
 

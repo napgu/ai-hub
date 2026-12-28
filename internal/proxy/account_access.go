@@ -144,6 +144,19 @@ func (c *Client) prepareAccountScope(ctx context.Context, options *ForwardOption
 	return c.requireAccountAccessCapability(ctx, len(groups) > 0)
 }
 
+const maxGroupsHeaderBytes = 8192
+
+// FundingLayersNeedPinning reports whether forwarding the entire admission
+// snapshot would exceed CPA's group header. A single layer has at most 256
+// fixed-width IDs and always fits. Larger scopes can be selected locally.
+func FundingLayersNeedPinning(groups []AllocationGroup) bool {
+	if len(groups) < 2 {
+		return false
+	}
+	encoded, err := json.Marshal(groups)
+	return err != nil || len(encoded) > maxGroupsHeaderBytes
+}
+
 func setGroupAccountScope(headers http.Header, options ForwardOptions) error {
 	if len(options.Groups) == 0 {
 		return nil
@@ -155,7 +168,7 @@ func setGroupAccountScope(headers http.Header, options ForwardOptions) error {
 		return err
 	}
 	encoded, err := json.Marshal(options.Groups)
-	if err != nil || len(encoded) > 8192 {
+	if err != nil || len(encoded) > maxGroupsHeaderBytes {
 		return errors.New("upstream group context is too large")
 	}
 	headers.Set(gatewayGroupsHeader, string(encoded))

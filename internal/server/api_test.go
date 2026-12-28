@@ -577,12 +577,12 @@ func (c responsesWebSocketTestConn) QueryContext(_ context.Context, query string
 	}
 	now := time.Now().UTC()
 	return &responsesWebSocketTestRows{
-		columns: make([]string, 20),
+		columns: make([]string, 22),
 		values: [][]driver.Value{{
 			c.database.keyID, c.database.publicID, c.database.keyPrefix, c.database.keyHash,
 			c.database.userID, nil, "Codex CLI", c.database.status,
 			[]byte("[]"), nil, nil, nil, nil, now, c.database.expiresAt, nil, true,
-			nil, store.StatusActive, nil,
+			nil, store.StatusActive, nil, "ca853215-1632-4e7e-b076-c4f020315166", true,
 		}},
 	}, nil
 }

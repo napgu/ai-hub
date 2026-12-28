@@ -9,11 +9,8 @@ const screenshots = process.env.SCREENSHOT_DIR;
 const {dashboardAsset} = require("./dashboard-assets.cjs");
 const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
-const channel = {id: "standard", name: "标准渠道", is_default: true, revision: 1, families: {
-  gpt: {enabled: true, multiplier: "1"}, gemini: {enabled: true, multiplier: "1"}, claude: {enabled: true, multiplier: "1"},
-}};
 const saved = {id: "plan-1", name: "标准月卡", tier: "month", period_days: 31, active: true, version: 4,
-  model_ids: ["gpt-example"], min_period_count: 1, purchase_limit: 10, price_usd: "5", allowance_usd: "10", channel, channel_id: channel.id};
+  model_ids: ["gpt-example"], min_period_count: 1, purchase_limit: 10, price_usd: "5", allowance_usd: "10"};
 
 async function exercise(browser, seller) {
   const prefix = seller ? "seller" : "billing";
@@ -55,7 +52,6 @@ async function exercise(browser, seller) {
       return send(latest);
     }
     if (url.pathname === "/admin/model-catalog") return send({models: [{id: "gpt-example", group: "GPT"}]});
-    if (url.pathname === "/admin/billing/channels") return send({channels: [channel]});
     if (url.pathname === (seller ? "/admin/me/plans" : "/admin/billing/plans")) return send({plans: newOffer ? [latest, newOffer] : [latest]});
     return send({});
   });

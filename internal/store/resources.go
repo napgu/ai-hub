@@ -3,9 +3,12 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const projectColumns = `id, user_id, slug, name, status, created_at, updated_at, archived_at`
@@ -103,30 +106,45 @@ func (s *Store) ArchiveProject(ctx context.Context, userID, projectID string, at
 	return requireAffected("archive project", result)
 }
 
+// An explicit channel can disappear while a key form is open. Surface this
+// separately from unrelated validation errors; never substitute the default.
+var ErrInvalidAPIKeyChannel = fmt.Errorf("%w: unknown API key channel", ErrInvalid)
+
+func mapAPIKeyWriteError(operation string, err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == "api_keys_channel_id_fkey" {
+		return ErrInvalidAPIKeyChannel
+	}
+	return mapDBError(operation, err)
+}
+
 type CreateAPIKeyParams struct {
-	ID                string
-	PublicID          string
-	KeyPrefix         string
-	KeyHash           []byte
-	SecretCiphertext  []byte
-	UserID            string
-	DefaultProjectID  string
-	Name              string
-	ModelAllowlist    []string
-	RPMLimit          *int
-	ConcurrentLimit   *int
-	DailyRequestLimit *int
-	DailyTokenLimit   *int64
-	CreatedAt         time.Time
-	ExpiresAt         time.Time
-	RotatedFromID     string
+	ChannelID          string // Empty selects the default at insertion.
+	AllowMemberChannel *bool  // nil is enabled for clients predating channel selection.
+	ID                 string
+	PublicID           string
+	KeyPrefix          string
+	KeyHash            []byte
+	SecretCiphertext   []byte
+	UserID             string
+	DefaultProjectID   string
+	Name               string
+	ModelAllowlist     []string
+	RPMLimit           *int
+	ConcurrentLimit    *int
+	DailyRequestLimit  *int
+	DailyTokenLimit    *int64
+	CreatedAt          time.Time
+	ExpiresAt          time.Time
+	RotatedFromID      string
 }
 
 // #nosec G101 -- This constant contains SQL column names and expressions, not API key values.
 const apiKeyCoreColumns = `id, public_id, key_prefix, key_hash, user_id,
 	default_project_id, name, status, to_json(model_allowlist)::text,
 	rpm_limit, concurrent_limit, daily_request_limit, daily_token_limit,
-	created_at, expires_at, last_used_at, secret_ciphertext IS NOT NULL, rotated_from_id, COALESCE(app_id, '')`
+	created_at, expires_at, last_used_at, secret_ciphertext IS NOT NULL, rotated_from_id, COALESCE(app_id, ''),
+	channel_id, (SELECT c.name FROM billing_channels c WHERE c.id=channel_id), allow_member_channel`
 
 func scanAPIKeyCore(row rowScanner, extra ...any) (APIKey, error) {
 	var key APIKey
@@ -137,7 +155,7 @@ func scanAPIKeyCore(row rowScanner, extra ...any) (APIKey, error) {
 		&key.DefaultProjectID, &key.Name, &key.Status, &allowlist, &key.RPMLimit,
 		&key.ConcurrentLimit, &key.DailyRequestLimit, &key.DailyTokenLimit,
 		&key.CreatedAt, &expiresAt, &key.LastUsedAt, &key.SecretAvailable,
-		&key.RotatedFromID, &key.AppID,
+		&key.RotatedFromID, &key.AppID, &key.ChannelID, &key.ChannelName, &key.AllowMemberChannel,
 	}
 	err := row.Scan(append(fields, extra...)...)
 	if err == nil {
@@ -184,7 +202,7 @@ func (s *Store) prepareAPIKey(params *CreateAPIKeyParams) error {
 	params.Name = strings.TrimSpace(params.Name)
 	if len(params.KeyHash) != 32 || len(params.SecretCiphertext) == 0 ||
 		params.PublicID == "" || params.KeyPrefix == "" ||
-		params.UserID == "" || params.Name == "" {
+		params.UserID == "" || params.Name == "" || (params.ChannelID != "" && !validUUIDText(params.ChannelID)) {
 		return fmt.Errorf("%w: invalid API key metadata", ErrInvalid)
 	}
 	if params.CreatedAt.IsZero() {
@@ -219,18 +237,20 @@ func insertAPIKeyTx(ctx context.Context, tx *sql.Tx, params CreateAPIKeyParams, 
 		INSERT INTO api_keys
 			(id, public_id, key_prefix, key_hash, secret_ciphertext, user_id,
 			 default_project_id, name, model_allowlist, rpm_limit, concurrent_limit,
-			 daily_request_limit, daily_token_limit, created_at, expires_at, rotated_from_id, app_id)
+			 daily_request_limit, daily_token_limit, created_at, expires_at, rotated_from_id, app_id,
+			 channel_id, allow_member_channel)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
-			ARRAY(SELECT jsonb_array_elements_text($9::jsonb)), $10, $11, $12, $13, $14, $15, $16, $17)
+			ARRAY(SELECT jsonb_array_elements_text($9::jsonb)), $10, $11, $12, $13, $14, $15, $16, $17,
+			COALESCE($18::uuid,default_billing_channel_id()), COALESCE($19::boolean,true))
 		RETURNING `+apiKeyCoreColumns,
 		params.ID, params.PublicID, params.KeyPrefix, params.KeyHash,
 		params.SecretCiphertext, params.UserID,
 		valueOrNil(params.DefaultProjectID), params.Name, allowlist,
 		params.RPMLimit, params.ConcurrentLimit, params.DailyRequestLimit,
 		params.DailyTokenLimit, params.CreatedAt, valueOrNilTime(params.ExpiresAt),
-		valueOrNil(params.RotatedFromID), valueOrNil(appID),
+		valueOrNil(params.RotatedFromID), valueOrNil(appID), valueOrNil(params.ChannelID), params.AllowMemberChannel,
 	))
-	return key, mapDBError("create API key", err)
+	return key, mapAPIKeyWriteError("create API key", err)
 }
 
 // LookupAPIKey returns key material and owning-user state in one query.
@@ -245,7 +265,7 @@ func (s *Store) LookupAPIKey(ctx context.Context, publicID string) (APIKey, erro
 			k.default_project_id, k.name, k.status, to_json(k.model_allowlist)::text,
 			k.rpm_limit, k.concurrent_limit, k.daily_request_limit, k.daily_token_limit,
 			k.created_at, k.expires_at, k.last_used_at,
-			k.secret_ciphertext IS NOT NULL, k.rotated_from_id, u.status, p.slug
+			k.secret_ciphertext IS NOT NULL, k.rotated_from_id, u.status, p.slug, k.channel_id, k.allow_member_channel
 		FROM api_keys k
 		JOIN users u ON u.id = k.user_id
 		LEFT JOIN projects p ON p.id = k.default_project_id AND p.user_id = k.user_id
@@ -256,7 +276,7 @@ func (s *Store) LookupAPIKey(ctx context.Context, publicID string) (APIKey, erro
 		&key.ConcurrentLimit, &key.DailyRequestLimit, &key.DailyTokenLimit,
 		&key.CreatedAt, &expiresAt, &key.LastUsedAt, &key.SecretAvailable,
 		&key.RotatedFromID, &key.UserStatus,
-		&key.DefaultProjectSlug,
+		&key.DefaultProjectSlug, &key.ChannelID, &key.AllowMemberChannel,
 	)
 	if err == nil && expiresAt.Valid {
 		key.ExpiresAt = expiresAt.Time
@@ -379,6 +399,37 @@ func (s *Store) SetAPIKeyStatus(
 		return APIKey{}, false, err
 	}
 	return key, changed, nil
+}
+
+// SetAPIKeyChannel changes only the caller's credential. Repeating the same
+// selection does not produce a second audit event.
+func (s *Store) SetAPIKeyChannel(ctx context.Context, actor BillingWriteParams, keyID, channelID string, allowMember bool) (APIKey, error) {
+	if !validUUIDText(actor.ActorUserID) || !validUUIDText(keyID) || !validUUIDText(channelID) {
+		return APIKey{}, fmt.Errorf("%w: invalid API key channel selection", ErrInvalid)
+	}
+	actor.At = normalizedBillingTime(actor.At, s.now)
+	var key APIKey
+	err := s.withTx(ctx, nil, func(tx *sql.Tx) error {
+		current, err := scanAPIKeyCore(tx.QueryRowContext(ctx, `SELECT `+apiKeyCoreColumns+`
+			FROM api_keys WHERE id=$1 AND user_id=$2 FOR UPDATE`, keyID, actor.ActorUserID))
+		if err != nil {
+			return mapDBError("lock API key channel", err)
+		}
+		if current.ChannelID == channelID && current.AllowMemberChannel == allowMember {
+			key = current
+			return nil
+		}
+		key, err = scanAPIKeyCore(tx.QueryRowContext(ctx, `UPDATE api_keys SET channel_id=$3, allow_member_channel=$4
+			WHERE id=$1 AND user_id=$2 RETURNING `+apiKeyCoreColumns, keyID, actor.ActorUserID, channelID, allowMember))
+		if err != nil {
+			return mapAPIKeyWriteError("change API key channel", err)
+		}
+		return appendBillingAuditTx(ctx, tx, actor, "api_key.channel_changed", "api_key", keyID, map[string]any{
+			"previous_channel_id": current.ChannelID, "previous_allow_member_channel": current.AllowMemberChannel,
+			"channel_id": channelID, "allow_member_channel": allowMember,
+		})
+	})
+	return key, err
 }
 
 // SetAPIKeyExpiry changes the expiry without changing the key's enabled state.

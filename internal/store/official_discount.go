@@ -149,11 +149,19 @@ func (s *Store) BillingPromotions(ctx context.Context) (BillingPromotions, error
 		if present {
 			value.OfficialDiscount = &discount
 		}
-		channels, err := billingChannelSchema(ctx, tx)
-		if err != nil || !channels {
-			return err
+		var channels, keyChannels bool
+		if err := tx.QueryRowContext(ctx, `SELECT `+billingChannelSchemaSQL+`, `+billingKeyChannelSchemaSQL).Scan(&channels, &keyChannels); err != nil {
+			return mapDBError("check promotion channel schema", err)
 		}
-		channel, err := scanBillingChannel(tx.QueryRowContext(ctx, `SELECT `+billingChannelJSON+` FROM billing_channels c WHERE c.is_default`))
+		if !channels {
+			return nil
+		}
+		projection := billingChannelJSON
+		if keyChannels {
+			projection = billingChannelModelsJSON
+		}
+		// #nosec G202 -- both projections are fixed SQL, chosen by migration state.
+		channel, err := scanBillingChannel(tx.QueryRowContext(ctx, `SELECT `+projection+` FROM billing_channels c WHERE c.is_default`))
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}

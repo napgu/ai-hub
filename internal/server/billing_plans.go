@@ -136,7 +136,6 @@ type billingPlanInput struct {
 	billingOperationInput
 	CoverLevel            *int
 	Name                  string
-	ChannelID             string
 	PriceUSD              string
 	Tier                  string
 	PeriodDays            int
@@ -155,7 +154,7 @@ func (s *Server) decodeBillingPlan(w http.ResponseWriter, r *http.Request, updat
 	var rawTiers []json.RawMessage
 	fields := map[string]any{
 		"operation_id": &input.OperationID, "reason": &input.Reason,
-		"name": &input.Name, "price_usd": &input.PriceUSD, "channel_id": &input.ChannelID,
+		"name": &input.Name, "price_usd": &input.PriceUSD,
 		"tier": &input.Tier, "allowance_usd": &input.AllowanceUSD,
 		"amount_tiers": &rawTiers,
 		"period_days":  &input.PeriodDays, "model_ids": &input.ModelIDs,
@@ -169,7 +168,7 @@ func (s *Server) decodeBillingPlan(w http.ResponseWriter, r *http.Request, updat
 	if !s.decodeBillingPlanFields(w, r, fields) {
 		return input, false
 	}
-	if validateBillingOperation(input.OperationID, input.Reason) != nil || !validBillingResourceID(input.ChannelID) ||
+	if validateBillingOperation(input.OperationID, input.Reason) != nil ||
 		!validPlanPurchaseLimit(input.PurchaseLimit, input.ExpectedPurchaseLimit) ||
 		(input.CoverLevel != nil && (*input.CoverLevel < 0 || *input.CoverLevel > store.MaxPlanCoverLevel)) ||
 		(input.MinPeriodCount != nil && (*input.MinPeriodCount < 1 || *input.MinPeriodCount > 99)) ||
@@ -215,7 +214,7 @@ func (s *Server) createBillingPlan(w http.ResponseWriter, r *http.Request) {
 	plan, err := s.billingPlanStorage().CreateBillingPlan(r.Context(), store.CreateBillingPlanParams{
 		BillingWriteParams: s.billingWriteParams(r, input.OperationID, input.Reason),
 		Name:               input.Name, PriceUSD: input.PriceUSD, Tier: input.Tier, AllowanceUSD: input.AllowanceUSD,
-		PeriodDays: input.PeriodDays, ModelIDs: input.ModelIDs, ChannelID: input.ChannelID, AmountTiers: input.AmountTiers,
+		PeriodDays: input.PeriodDays, ModelIDs: input.ModelIDs, AmountTiers: input.AmountTiers,
 		MinPeriodCount: minPeriodCount, Active: active, PurchaseLimit: input.PurchaseLimit, CoverLevel: input.CoverLevel,
 	})
 	if err != nil {
@@ -234,7 +233,7 @@ func (s *Server) updateBillingPlan(w http.ResponseWriter, r *http.Request) {
 		BillingWriteParams: s.billingWriteParams(r, input.OperationID, input.Reason),
 		PlanID:             r.PathValue("plan_id"), Version: *input.Version,
 		Name: input.Name, PriceUSD: input.PriceUSD, Tier: input.Tier, AllowanceUSD: input.AllowanceUSD,
-		PeriodDays: input.PeriodDays, ModelIDs: input.ModelIDs, ChannelID: input.ChannelID, AmountTiers: input.AmountTiers,
+		PeriodDays: input.PeriodDays, ModelIDs: input.ModelIDs, AmountTiers: input.AmountTiers,
 		MinPeriodCount: *input.MinPeriodCount, Active: *input.Active, PurchaseLimit: input.PurchaseLimit, CoverLevel: input.CoverLevel,
 		ExpectedPurchaseLimit: input.ExpectedPurchaseLimit,
 	})

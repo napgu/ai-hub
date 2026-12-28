@@ -123,7 +123,7 @@ cp deploy/env.example .env && chmod 0600 .env
 
 ## 接入客户端
 
-1. 登录后在「API Keys」创建密钥。
+1. 登录后在「API Keys」创建密钥，选择[渠道](docs/billing-channels-validation.md)并设置是否允许使用成员渠道。
 2. 打开「使用指导」，选择客户端和操作系统，复制配置命令到终端运行。
 3. 发送一条消息，在「使用统计」确认调用成功。
 

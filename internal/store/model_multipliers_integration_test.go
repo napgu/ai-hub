@@ -69,9 +69,7 @@ func TestModelMultipliersPostgresIntegration(t *testing.T) {
 
 	t.Run("snapshots survive out of order completion restart and changing current settings", func(t *testing.T) {
 		const model = "multiplier-snapshot"
-		if err := s.SyncModelAccessCatalog(ctx, []string{model}); err != nil {
-			t.Fatal(err)
-		}
+		// Keep the full fixture catalog active for subsequent pricing cases.
 		user, key := billingIntegrationPrincipal(t, ctx, s, "multiplier-snapshot")
 		credit(user.ID, "5")
 		if _, err := s.PutSubscription(ctx, PutSubscriptionParams{Name: "Multiplier subscription", ModelIDs: []string{model},

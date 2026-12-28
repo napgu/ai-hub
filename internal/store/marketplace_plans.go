@@ -335,14 +335,10 @@ func (s *Store) planProviderSummaries(ctx context.Context, planIDs []string) (ma
 	rows, err := s.db.QueryContext(ctx, `SELECT p.id::text, a.provider,
 			count(*) FILTER (WHERE a.credential_kind = 'oauth'), count(*) FILTER (WHERE a.credential_kind <> 'oauth')
 		FROM billing_plans p
-		LEFT JOIN billing_channels c ON c.id = p.channel_id
 		LEFT JOIN billing_plan_provider_scopes sc ON sc.plan_id = p.id
 		JOIN upstream_accounts a ON a.owner_user_id IS NOT DISTINCT FROM p.seller_user_id
 			AND a.combination_id IS NULL AND NOT a.admin_suspended AND a.credential_removed_at IS NULL
 		WHERE p.id = ANY($1::uuid[])
-		  AND (p.channel_id IS NULL OR CASE a.provider
-			WHEN 'codex' THEN c.gpt_enabled WHEN 'antigravity' THEN c.gemini_enabled
-			WHEN 'anthropic' THEN c.claude_enabled ELSE false END)
 		  AND `+planScopeAccountSQL+`
 		GROUP BY p.id, a.provider ORDER BY p.id, a.provider`, planIDs)
 	if err != nil {
@@ -367,7 +363,7 @@ func (s *Store) MarketPlans(ctx context.Context, viewerUserID string) ([]MarketP
 	rows, err := s.db.QueryContext(ctx, `SELECT p.id,p.name,COALESCE(p.price_usd::text,''),p.tier,COALESCE(p.allowance_usd::text,''),p.min_period_count,p.active,
 			p.version,p.created_at,p.updated_at,p.period_days,p.model_ids,p.deleted_at,p.amount_tiers,p.display_order,p.cover_level,
 			p.seller_user_id IS NULL, COALESCE(NULLIF(u.display_name,''),u.username,''), p.description,
-			p.seller_user_id IS NOT DISTINCT FROM $1::uuid`+billingPlanChannelProjection+`
+			p.seller_user_id IS NOT DISTINCT FROM $1::uuid
 		FROM billing_plans p LEFT JOIN users u ON u.id = p.seller_user_id
 		WHERE `+planOnSaleSQL+` ORDER BY p.cover_level, p.display_order, p.id`, valueOrNil(viewerUserID))
 	if err != nil {
@@ -378,17 +374,14 @@ func (s *Store) MarketPlans(ctx context.Context, viewerUserID string) ([]MarketP
 	ids := make([]string, 0)
 	for rows.Next() {
 		var plan MarketPlan
-		var models, tiers, channel []byte
+		var models, tiers []byte
 		if err := rows.Scan(&plan.ID, &plan.Name, &plan.PriceUSD, &plan.Tier, &plan.AllowanceUSD, &plan.MinPeriodCount, &plan.Active,
 			&plan.Version, &plan.CreatedAt, &plan.UpdatedAt, &plan.PeriodDays, &models, &plan.DeletedAt, &tiers, &plan.DisplayOrder, &plan.CoverLevel,
-			&plan.Platform, &plan.SellerName, &plan.Description, &plan.Own, &channel); err != nil {
+			&plan.Platform, &plan.SellerName, &plan.Description, &plan.Own); err != nil {
 			return nil, fmt.Errorf("scan market plan: %w", err)
 		}
 		if err := json.Unmarshal(models, &plan.ModelIDs); err != nil {
 			return nil, fmt.Errorf("decode market plan models: %w", err)
-		}
-		if err := plan.decodeChannel(channel); err != nil {
-			return nil, fmt.Errorf("decode market plan channel: %w", err)
 		}
 		if tiers != nil {
 			if err := json.Unmarshal(tiers, &plan.AmountTiers); err != nil {

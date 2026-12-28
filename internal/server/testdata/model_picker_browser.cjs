@@ -1,5 +1,5 @@
 "use strict";
-const {dashboardAsset} = require("./dashboard-assets.cjs");
+const {dashboardAsset, keyChannels} = require("./dashboard-assets.cjs");
 // Exercise the real key form against a synthetic catalog and intercepted requests.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -32,6 +32,7 @@ async function main() {
       if (url.pathname.startsWith("/static/")) return route.fulfill({path: path.join(assets, path.basename(url.pathname))});
       if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
       if (url.pathname === "/admin/model-catalog") return route.fulfill({json: {models}});
+      if (url.pathname === "/admin/api-keys/channels") return route.fulfill({json: keyChannels});
       if (url.pathname === "/admin/state") return route.fulfill({json: session});
       if (url.pathname === "/admin/api-keys" && request.method() === "POST") {
         writes.push(request.postDataJSON());

@@ -10,7 +10,15 @@ const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../..
 const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const owner = {id: "synthetic-owner", username: "lin", display_name: "林同学", role: "owner", status: "active"};
-const session = {user: owner, recently_verified: true, login_methods: {password: true}, projects: [], api_keys: [], passkeys: []};
+const key = {id: "api-old", name: "工作凭证", key_prefix: "gw_test", status: "active", secret_available: true,
+  channel_id: "standard", channel_name: "标准渠道", allow_member_channel: true};
+const session = {user: owner, recently_verified: true, login_methods: {password: true}, projects: [], api_keys: [key], passkeys: []};
+const accounts = [
+  {id: "oauth", label: "写作", credential_kind: "oauth", provider: "codex", usable: true},
+  {id: "combo", label: "多模态", credential_kind: "combination", provider: "codex", usable: true},
+  {id: "claude", label: "推理", credential_kind: "supplier", provider: "anthropic", usable: false},
+];
+const models = ["gpt-5.4", "gpt-image-2", "claude-sonnet-4-6", "gemini-3.8-flash-high"];
 const channelPath = "/admin/billing/channels";
 const standard = {id: "standard", name: "默认渠道", is_default: true, revision: 1, families: {
   gpt: {enabled: true, multiplier: "1"}, gemini: {enabled: true, multiplier: "1"}, claude: {enabled: true, multiplier: "1"},
@@ -26,7 +34,9 @@ async function main() {
   const browser = await chromium.launch({headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});
   try {
     const page = await browser.newPage({viewport: {width: 1440, height: 1000}, locale: "zh-CN", timezoneId: "Asia/Shanghai"});
+    page.setDefaultTimeout(7000);
     const errors = [], writes = [], events = [], channels = [standard, discount, premium];
+    for (const channel of channels) Object.assign(channel, {model_ids: [...models], provider_mode: "all", account_ids: []});
     let failSave = false;
     let reads = 0;
     page.on("pageerror", (error) => errors.push(error.message));
@@ -36,7 +46,7 @@ async function main() {
       assert.equal(url.origin, "http://127.0.0.1:8765");
       const send = (value, status = 200, contentType = "application/json") =>
         route.fulfill({status, contentType, body: typeof value === "string" ? value : JSON.stringify(value)});
-      if (url.pathname === "/manage") return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
+      if (["/manage", "/keys"].includes(url.pathname)) return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
       if (url.pathname.startsWith("/static/")) {
         const name = path.basename(url.pathname);
         return send(name === "app.js" ? app : dashboardAsset(name), 200,
@@ -45,7 +55,36 @@ async function main() {
       if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
       if (url.pathname === channelPath && request.method() === "GET") {
         reads++;
-        return send({channels});
+        return send({channels, models, accounts});
+      }
+      if (url.pathname === "/admin/state") return send(session);
+      if (url.pathname === "/admin/api-keys/channels") return send({channels});
+      if (url.pathname === "/admin/api-keys/api-old/channel") {
+        assert.equal(request.method(), "PUT");
+        const body = request.postDataJSON();
+        assert.deepEqual(body, {channel_id: "discount", allow_member_channel: false});
+        Object.assign(key, body, {channel_name: "轻量创作"});
+        return send(key);
+      }
+      if (url.pathname === "/admin/model-access/models") {
+        return send({models: models.map((model) => ({model, default_enabled: true, enabled_user_count: 1, disabled_user_count: 0}))});
+      }
+      if (url.pathname === "/admin/model-catalog") {
+        return send({models: models.map((id) => ({id, group: id.startsWith("gpt") ? "GPT" : id.startsWith("gemini") ? "Gemini" : "Claude"}))});
+      }
+      if (url.pathname === "/admin/model-access/users") return send({models: [models[0]], users: []});
+      if (url.pathname === channelPath + "/models") {
+        assert.equal(request.method(), "PUT");
+        const body = request.postDataJSON();
+        assert.equal(body.model, "gpt-5.4");
+        assert.deepEqual(body.channel_ids.sort(), ["discount", "standard"]);
+        assert.deepEqual(body.revisions, Object.fromEntries(channels.map((item) => [item.id, item.revision])));
+        assert.match(body.operation_id, /^[a-f0-9-]{36}$/);
+        for (const channel of channels) if (!body.channel_ids.includes(channel.id)) {
+          channel.model_ids = channel.model_ids.filter((item) => item !== body.model);
+          channel.revision++;
+        }
+        return route.fulfill({status: 204});
       }
       if (url.pathname === "/auth/password/reauth") {
         events.push("verified");
@@ -61,12 +100,17 @@ async function main() {
         const index = channels.findIndex((channel) => channel.id === id);
         if (method === "DELETE") {
           assert.equal(body.revision, channels[index].revision);
-          if (id === "discount") return send({error: {message: "渠道仍有套餐引用"}}, 409);
+          if (channels[index].model_ids.length) return send({error: {message: "仍有 API Key 或模型使用此渠道"}}, 409);
           channels.splice(index, 1);
           return route.fulfill({status: 204});
         }
         if (method === "PUT") assert.equal(body.revision, channels[index].revision);
-        const saved = {id, name: body.name, families: body.families, is_default: channels[index]?.is_default || false,
+        if (body.is_default) for (const channel of channels) if (channel.is_default && channel.id !== id) {
+          channel.is_default = false;
+          channel.revision++;
+        }
+        const saved = {id, name: body.name, families: body.families, is_default: body.is_default,
+          provider_mode: body.provider_mode, account_ids: body.account_ids, model_ids: body.model_ids,
           revision: method === "POST" ? 1 : body.revision + 1};
         if (method === "POST") channels.push(saved);
         else channels[index] = saved;
@@ -87,8 +131,10 @@ async function main() {
     assert.match(await card("standard").textContent(), /GPT1\.0×Gemini1\.0×Claude1\.0×/);
     assert.equal(await card("standard").getByRole("button", {name: "删除"}).count(), 0);
     await card("standard").getByRole("button", {name: "编辑"}).click();
-    assert.equal(await field("name").isDisabled(), true);
-    assert.equal(await field("gemini_enabled").isDisabled(), true);
+    assert.equal(await field("name").isDisabled(), false);
+    await field("name").fill("标准渠道");
+    assert.equal(await field("is_default").isDisabled(), true);
+    assert.equal(await field("gemini_enabled").isDisabled(), false);
     assert.equal(await field("gemini_enabled").isChecked(), true);
     await field("gpt_multiplier").fill("0");
     await save();
@@ -111,6 +157,10 @@ async function main() {
     await field("name").fill("临时渠道");
     await field("claude_enabled").uncheck();
     await field("gemini_multiplier").fill("1.125");
+    await dialog.locator("#billing-channel-model-details > summary").click();
+    await dialog.getByRole("button", {name: "清空", exact: true}).click();
+    assert.match(await dialog.locator("#billing-channel-warning").textContent(), /未开放任何模型/);
+    await dialog.locator("#billing-channel-model-details > summary").click();
     failSave = true;
     await save();
     await dialog.getByText("模拟保存失败").waitFor();
@@ -124,27 +174,95 @@ async function main() {
     await card("created").waitFor({state: "detached"});
     assert.match(await message.textContent(), /已删除/);
     await card("discount").getByRole("button", {name: "删除"}).click();
-    await message.getByText(/渠道仍有套餐引用/).waitFor();
+    await message.getByText(/仍有 API Key 或模型使用此渠道/).waitFor();
     assert.equal(await card("discount").count(), 1);
+    assert.deepEqual(writes[2].body.model_ids, []);
+    await card("discount").getByRole("button", {name: "编辑"}).click();
+    await field("is_default").check();
+    await field("provider_mode").selectOption("selected");
+    assert.match(await dialog.locator("#billing-channel-warning").textContent(), /没有可用的指定供应商/);
+    await dialog.locator("#billing-channel-accounts [aria-label='全选 Codex 账号']").check();
+    await dialog.locator("#billing-channel-accounts .plan-scope-provider").filter({hasText: "Codex"}).locator("summary").click();
+    assert.equal(await dialog.locator("#billing-channel-warning").isVisible(), false);
+    await dialog.locator("#billing-channel-model-details > summary").click();
+    await dialog.locator("#billing-channel-models [data-brand='GPT'] summary").click();
+    await dialog.locator("#billing-channel-models [value='gpt-image-2']").uncheck();
+    await dialog.locator("#billing-channel-model-details > summary").click();
+    fs.mkdirSync(screenshots, {recursive: true});
+    await page.screenshot({animations: "disabled", path: path.join(screenshots, "billing-channel-edit-desktop.png")});
+    await page.setViewportSize({width: 390, height: 844});
+    assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    await page.screenshot({animations: "disabled", path: path.join(screenshots, "billing-channel-edit-mobile.png")});
+    await save();
+    await dialog.waitFor({state: "hidden"});
+    await page.waitForFunction(() => !billingChannelsLoading);
+    assert.equal(writes.at(-1).body.is_default, true);
+    assert.equal(writes.at(-1).body.provider_mode, "selected");
+    assert.deepEqual(writes.at(-1).body.account_ids, ["oauth", "combo"]);
+    assert.deepEqual(writes.at(-1).body.model_ids, ["gpt-5.4", "claude-sonnet-4-6", "gemini-3.8-flash-high"]);
+    assert.equal(await card("discount").getByRole("button", {name: "删除"}).count(), 0);
+    assert.equal(await card("standard").getByRole("button", {name: "删除"}).count(), 1);
+    await page.setViewportSize({width: 1440, height: 1000});
     await page.locator("#billing-channels-refresh").click();
     await page.waitForFunction(() => !billingChannelsLoading);
     await page.evaluate(() => hide("notice"));
 
     fs.mkdirSync(screenshots, {recursive: true});
-    await page.screenshot({path: path.join(screenshots, "billing-channels-desktop.png"), fullPage: true});
+    await page.screenshot({animations: "disabled", path: path.join(screenshots, "billing-channels-desktop.png"), fullPage: true});
     await page.setViewportSize({width: 390, height: 844});
     await page.evaluate(() => window.scrollTo(0, 0));
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-    await page.screenshot({path: path.join(screenshots, "billing-channels-mobile.png"), fullPage: true});
+    await page.screenshot({animations: "disabled", path: path.join(screenshots, "billing-channels-mobile.png"), fullPage: true});
 
+    await page.evaluate(() => { location.hash = "model-access"; });
+    await page.locator("#model-channel-edit").click();
+    const model = page.locator("#model-channel-dialog");
+    await model.locator("select").selectOption("gpt-5.4");
+    await model.locator('[value="premium"]').uncheck();
+    await model.locator("#model-channel-save:enabled").waitFor();
+    await page.screenshot({animations: "disabled", path: path.join(screenshots, "model-channels-mobile.png")});
+    await model.locator("#model-channel-save").click();
+    await model.waitFor({state: "hidden"});
+    assert.equal(channels.find((c) => c.id === "premium").model_ids.includes("gpt-5.4"), false);
+    await page.evaluate(() => { location.hash = "billing-channels"; });
+    await page.waitForFunction(() => !billingChannelsLoading && location.hash === "#billing-channels");
     const ownerReads = reads;
     await page.evaluate(() => { renderState({...state, user: {...state.user, role: "member"}}); });
     assert.equal(await page.locator('nav [data-view="billing-channels"]').isVisible(), false);
     assert.equal(await page.locator('[data-section="billing-channels"]').isVisible(), false);
     assert.equal(await page.evaluate(() => location.pathname + location.hash), "/manage");
     assert.equal(reads, ownerReads);
+    session.user = {...owner, role: "member"};
+    await page.goto("http://127.0.0.1:8765/keys");
+    await page.evaluate((value) => { bindUI(); initializeDateFilters(); renderState(value); setConnection("已连接", "ok"); }, session);
+    await page.locator("#new-key").click();
+    const create = page.locator("#key-dialog");
+    await create.locator("[name=channel_id]").waitFor();
+    assert.equal(await create.locator("[name=channel_id]").inputValue(), "discount");
+    assert.equal(await create.locator("[name=allow_member_channel]").isChecked(), true);
+    assert.match(await create.innerText(), /未开放/);
+    await create.locator("summary").click();
+    assert.match(await create.innerText(), /gpt-5.4/);
+    assert.doesNotMatch(await create.innerText(), /claude-sonnet-4-6|gpt-image-2/);
+    assert.ok(await create.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    await create.locator("summary").click();
+    await page.screenshot({animations: "disabled", path: path.join(screenshots, "key-channels-mobile.png")});
+    await page.setViewportSize({width: 1440, height: 1000});
+    await page.screenshot({animations: "disabled", path: path.join(screenshots, "key-channels-desktop.png")});
+    await create.locator("[data-close]").click();
+    await page.getByRole("button", {name: "修改渠道"}).first().click();
+    const edit = page.locator("#key-channel-dialog");
+    await edit.locator("[name=channel_id]").waitFor();
+    assert.equal(await edit.locator("[name=channel_id]").inputValue(), "standard");
+    await edit.locator("[name=channel_id]").selectOption("discount");
+    await edit.locator("[name=allow_member_channel]").uncheck();
+    await edit.locator("[type=submit]").click();
+    await edit.waitFor({state: "hidden"});
+    await page.locator("#keys").getByText(/轻量创作 · 成员渠道已关闭/).waitFor();
+    assert.equal(key.allow_member_channel, false);
+    assert.equal(reads, ownerReads);
     assert.deepEqual(errors, []);
-    console.log("Billing channels: default protection, validation, reauthentication, stable retry, deletion, role isolation and responsive screenshots passed.");
+    console.log("Billing channels: default switch, provider and model scopes, key creation and edit, reauthentication, retry, deletion and responsive checks passed.");
   } finally {
     await browser.close();
   }

@@ -79,7 +79,7 @@ func TestAdminStateDTOFieldWhitelist(t *testing.T) {
 	assertJSONKeys(t, document["user"].(map[string]any), "display_name", "id", "role", "username")
 	assertJSONKeys(t, document["projects"].([]any)[0].(map[string]any), "created_at", "id", "name", "slug", "status")
 	assertJSONKeys(t, document["api_keys"].([]any)[0].(map[string]any),
-		"created_at", "default_project_id", "expires_at", "has_successful_request", "id", "key_prefix", "last_used_at", "model_allowlist", "name", "secret_available", "status",
+		"allow_member_channel", "channel_id", "channel_name", "created_at", "default_project_id", "expires_at", "has_successful_request", "id", "key_prefix", "last_used_at", "model_allowlist", "name", "secret_available", "status",
 	)
 	assertJSONKeys(t, document["passkeys"].([]any)[0].(map[string]any),
 		"backup_eligible", "backup_state", "created_at", "id", "last_used_at", "nickname",

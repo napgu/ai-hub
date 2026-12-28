@@ -138,9 +138,10 @@ func TestCPAV848ModelMigrationPostgresIntegration(t *testing.T) {
 		// 0053, third_party_acknowledged_at in 0056, channel_snapshot in 0059,
 		// and the cash overdraft and entitlement purchase metadata in 0064.
 		// Compare the fields present on both sides of the cutover. Model the
-		// missing pre-0077 app_id as null: existing keys must stay unassigned.
+		// missing pre-0077 app_id as null. Migration 0084 enables member access
+		// and assigns a generated default channel ID, checked separately below.
 		rows, err := s.db.QueryContext(ctx, `SELECT key, value::text FROM jsonb_each(jsonb_build_object(
-			'key',(SELECT '{"app_id":null}'::jsonb || (to_jsonb(k) - 'device_id') FROM api_keys k WHERE id=$1),
+			'key',(SELECT '{"app_id":null,"allow_member_channel":true}'::jsonb || (to_jsonb(k) - 'device_id' - 'channel_id') FROM api_keys k WHERE id=$1),
 			'account',(SELECT to_jsonb(a) - 'self_use_enabled' FROM billing_accounts a WHERE user_id=$2),
 			'usage',(SELECT to_jsonb(u) - 'device_id' FROM usage_requests u WHERE request_id=$3),
 			'reservation',(SELECT to_jsonb(r) - 'channel_snapshot' - 'cash_overdraft_allowed' FROM billing_reservations r WHERE request_id=$3),
@@ -170,6 +171,11 @@ func TestCPAV848ModelMigrationPostgresIntegration(t *testing.T) {
 	}
 	assertProtected := func(stage string, want, got map[string]string, ignored ...string) {
 		t.Helper()
+		var boundToDefault bool
+		if err := s.db.QueryRowContext(ctx, `SELECT c.is_default FROM api_keys k
+			JOIN billing_channels c ON c.id=k.channel_id WHERE k.id=$1`, key.ID).Scan(&boundToDefault); err != nil || !boundToDefault {
+			t.Fatalf("%s legacy key bound to default = %t, err %v", stage, boundToDefault, err)
+		}
 		for name, value := range want {
 			if !slices.Contains(ignored, name) && got[name] != value {
 				t.Fatalf("%s changed protected %s", stage, name)

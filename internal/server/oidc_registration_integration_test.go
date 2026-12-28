@@ -239,7 +239,6 @@ func TestOIDCHTTPPostgresSSOOnlySensitiveActions(t *testing.T) {
 	}
 	planResponse := f.request(t, "/admin/billing/plans", "POST", f.cookie, "", map[string]any{
 		"operation_id": uuid.NewString(), "reason": "SSO regression", "model_ids": f.s.config.UsagePricing.ManageableModelNames(), "name": "SSO daily", "price_usd": "1", "tier": "day", "allowance_usd": "5", "min_period_count": 1, "active": true,
-		"channel_id": channels[0].ID,
 	}, 200)
 	var plan store.BillingPlan
 	if err := json.Unmarshal(planResponse.Body.Bytes(), &plan); err != nil {

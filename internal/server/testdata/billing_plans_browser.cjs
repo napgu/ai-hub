@@ -6,19 +6,15 @@ const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const assets = path.join(__dirname, "../assets");
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../../docs/screenshots/multi-subscriptions");
-const {dashboardAsset} = require("./dashboard-assets.cjs");
+const {dashboardAsset, keyChannels} = require("./dashboard-assets.cjs");
 const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const owner = {id: "synthetic-owner", username: "lin", display_name: "林同学", role: "owner", status: "active"};
 const other = {id: "synthetic-other", username: "chen", display_name: "陈同学", role: "member", status: "active"};
 const session = {user: owner, recently_verified: true, login_methods: {password: true}, projects: [], api_keys: [], passkeys: []};
 const models = [{id: "gpt-example", group: "GPT"}, {id: "gpt-extra", group: "GPT"}, {id: "gemini-example", group: "Gemini"}, {id: "claude-example", group: "Claude"}];
-const channel = {id: "default", name: "默认渠道", is_default: true, revision: 1, families: {
-  gpt: {enabled: true, multiplier: "1"}, gemini: {enabled: true, multiplier: "1"}, claude: {enabled: true, multiplier: "1"},
-}};
 const plans = [{id: "plan-one", name: "创作月卡", tier: "month", period_days: 31, price_usd: "20.000000000001", allowance_usd: "100", model_ids: ["family:claude", "family:gpt", "gemini-example"], min_period_count: 1, active: true, version: 4, sort_order: 1},
-  {id: "plan-custom", name: "十日自选金额", tier: "custom", period_days: 10, amount_tiers: [{threshold_usd: "10", multiplier: "1.5"}, {threshold_usd: "20", multiplier: "2"}], model_ids: ["gpt-example"], min_period_count: 1, active: true, version: 1, sort_order: 2}]
-  .map((plan) => ({...plan, channel_id: channel.id, channel}));
+  {id: "plan-custom", name: "十日自选金额", tier: "custom", period_days: 10, amount_tiers: [{threshold_usd: "10", multiplier: "1.5"}, {threshold_usd: "20", multiplier: "2"}], model_ids: ["gpt-example"], min_period_count: 1, active: true, version: 1, sort_order: 2}];
 let subscriptions = [{id: "sub-one", name: "已购月卡", tier: "month", period_days: 31, model_ids: ["gpt-example"], priority: 1, charge_enabled: true, enabled: true, quota_usd: "80", remaining_usd: "61.25", period_count: 3, current_period_number: 1, period_started_at: "2099-01-01T00:00:00Z", period_ends_at: "2099-02-01T00:00:00Z", expires_at: "2099-04-04T00:00:00Z", plan: plans[0], can_renew: true, config_version: 8},
   {id: "sub-two", name: "团队月卡", tier: "month", period_days: 31, model_ids: ["family:claude", "gemini-example"], priority: 2, charge_enabled: false, enabled: true, quota_usd: "50", remaining_usd: "49.000000000001", period_count: 0, current_period_number: 1, period_started_at: "2099-01-01T00:00:00Z", period_ends_at: "2099-02-01T00:00:00Z", expires_at: null, plan: null, can_renew: false, config_version: 1},
   {id: "expired", name: "已到期", enabled: true, expires_at: "2000-01-01"}, {id: "disabled", name: "已停用", enabled: false}];
@@ -61,9 +57,9 @@ async function main() {
         if (url.pathname === "/admin/model-catalog") return send({models});
         if (url.pathname === "/admin/model-identifications/options") return send({accounts: [{id: "account", masked_email: "test@example.invalid"}], models: models.map((m) => m.id), model_catalog: models, reference_version: "test"});
         if (url.pathname === "/admin/model-identifications") return send({records: []});
+        if (url.pathname === "/admin/api-keys/channels") return send(keyChannels);
         if (url.pathname === "/admin/state") return send(session);
         if (url.pathname === "/admin/billing/plans") return send({plans});
-        if (url.pathname === "/admin/billing/channels") return send({channels: [channel]});
         if (url.pathname === "/admin/billing/me") return send(billing());
         if (url.pathname === refundPath) return send(refundQuote);
         if (url.pathname === `/admin/billing/users/${other.id}`) return send(billing(other));
@@ -144,38 +140,16 @@ async function main() {
     assert.equal(await page.locator("#billing-plans .billing-plan-card").count(), 2);
     assert.equal(await page.locator("#billing-plans [data-billing-plan-order]").count(), 4);
     assert.equal(await page.locator("#billing-plans [data-billing-buy]").count(), 0);
-    const catalogRates = page.locator("#billing-plans .billing-plan-channel");
     const customCard = page.locator("#billing-plans .billing-plan-card").filter({hasText: "十日自选金额"});
-    const channelToggle = customCard.locator(".billing-plan-channel > summary");
-    assert.equal(await catalogRates.count(), 2);
-    assert.equal(await catalogRates.locator("dl:visible").count(), 0);
-    assert.equal(await channelToggle.innerText(), "查看渠道倍率");
     assert.match(await customCard.innerText(), /适用模型：gpt-example/);
-    assert.doesNotMatch(await customCard.innerText(), /Gemini|Claude|默认渠道/);
-    await channelToggle.press("Enter");
-    assert.equal(await catalogRates.locator("dl:visible").count(), 1);
-    assert.equal(await channelToggle.innerText(), "渠道倍率 · 默认渠道");
-    assert.deepEqual(await customCard.locator("dt").allInnerTexts(), ["GPT", "Gemini", "Claude"]);
-    assert.deepEqual(await customCard.locator("dd").allInnerTexts(), ["1.0×", "1.0×", "1.0×"]);
-    await channelToggle.press("Space");
-    assert.equal(await catalogRates.locator("dl:visible").count(), 0);
+    assert.doesNotMatch(await customCard.innerText(), /Gemini|Claude|渠道/);
     await page.locator("#plan-filter-family-gemini").check();
     assert.equal(await page.locator("#billing-plans .billing-plan-card").count(), 1);
     assert.match(await page.locator("#billing-plans").textContent(), /创作月卡/);
     await page.locator("#plan-filter-family-gemini").uncheck();
-    // A channel can close a family without changing the models stored on a plan.
-    channel.families.claude.enabled = false;
-    await page.locator("#billing-plans-refresh").click();
-    await settled();
-    assert.doesNotMatch(await page.locator("#billing-plans .billing-plan-coverage > p").first().textContent(), /Claude/);
     await page.locator("#plan-filter-family-claude").check();
-    await snapshot("plan-catalog-channel-filter");
-    assert.equal(await page.locator("#billing-plans .billing-plan-card").count(), 0);
-    channel.families.claude.enabled = true;
-    await page.locator("#billing-plans-refresh").click();
-    await settled();
     assert.equal(await page.locator("#billing-plans .billing-plan-card").count(), 1);
-    assert.match(await page.locator("#billing-plans .billing-plan-coverage > p").textContent(), /Claude 全系/);
+    assert.match(await page.locator("#billing-plans").textContent(), /Claude 全系/);
     await page.locator("#plan-filter-family-claude").uncheck();
     await page.locator("#plan-filter-price-min").fill("100");
     await page.locator("#plan-filter-price-max").fill("200");
@@ -186,11 +160,6 @@ async function main() {
     await snapshot("plan-catalog-desktop");
     await page.setViewportSize({width: 390, height: 844});
     await snapshot("plan-catalog-mobile");
-    await channelToggle.click();
-    assert.equal(await customCard.locator("dl").isVisible(), true);
-    await snapshot("plan-channel-rates-mobile");
-    await channelToggle.click();
-    assert.equal(await customCard.locator("dl").isVisible(), false);
     await page.setViewportSize({width: 1440, height: 1080});
     await page.evaluate(() => { location.hash = "billing"; });
     await page.waitForSelector('[data-section="billing"]:visible');
@@ -207,9 +176,7 @@ async function main() {
     // Renew an existing binding while its plan is off sale; current benefits stay.
     await page.evaluate(() => { billingDetail.subscriptions[0].plan.active = false; renderBillingSubscriptions(billingDetail); syncBillingSourceControls(); });
     await page.locator('[data-billing-renew="sub-one"]').click();
-    const quoteRates = page.locator("#billing-purchase-summary .billing-plan-channel");
-    assert.equal(await quoteRates.locator("summary").isVisible(), true);
-    assert.equal(await quoteRates.locator("dl").isVisible(), false);
+    assert.doesNotMatch(await page.locator("#billing-purchase-summary").textContent(), /渠道倍率/);
     assert.match(await page.locator("#billing-purchase-summary").textContent(), /追加权益生效.*2099/);
     assert.match(await page.locator("#billing-purchase-summary").textContent(), /每期可用额度：US\$100\.00.*剩余额度 US\$61\.25.*保留本周期和剩余额度/);
     await snapshot("renewal-entitlements-desktop");
@@ -266,13 +233,9 @@ async function main() {
     assert.equal(await purchase.locator('.guga-input [name="amount_usd"]').isVisible(), true);
     assert.equal(await purchase.locator("#billing-purchase-rules .guga-mark").count(), 5);
     assert.match(await purchase.locator("#billing-purchase-rules").textContent(), /未达到门槛时，每 Guga\u00a01\.00 提供 US\$1\.00 额度/);
-    assert.equal(await quoteRates.locator("dl").isVisible(), false);
-    await quoteRates.locator("summary").click();
     await purchase.locator('[name="quantity"]').fill("2");
     await purchase.locator('[name="period_count"]').fill("3");
     await purchase.locator('[name="amount_usd"]').fill("50");
-    assert.equal(await quoteRates.locator("dl").isVisible(), true);
-    await quoteRates.locator("summary").click();
     const preview = purchase.locator(".purchase-balance");
     assert.equal(await preview.locator(".balance-shortfall .guga-mark").count(), 1);
     assert.match(await preview.textContent(), /余额不足，还差/);
@@ -309,7 +272,7 @@ async function main() {
     // Catalog metadata, partial checkbox state, keyboard, search and exact ranges.
     await page.locator('[data-billing-plan-edit="plan-one"]').first().click();
     await pickerReady("#billing-plan-models");
-    assert.match(await page.locator("#billing-plan-edit-warning").textContent(), /保留已有绑定/);
+    assert.match(await page.locator("#billing-plan-edit-warning").textContent(), /之后的购买与续费/);
     // Saved family scopes load as families; the models they cover are locked.
     assert.equal(await page.locator("#billing-plan-models").getByLabel("GPT 全系", {exact: true}).isChecked(), true);
     assert.equal(await page.locator('#billing-plan-models [value="gpt-extra"]').isDisabled(), true);
@@ -344,7 +307,7 @@ async function main() {
     await tierRows.last().getByRole("button", {name: "移除此金额档位"}).click();
     await page.locator("#billing-plan-submit").click(); await settled();
     assert.deepEqual(writes.at(-1).body.model_ids, ["family:claude", "gpt-example", "gemini-example"]); assert.equal(writes.at(-1).body.period_days, 10);
-    assert.equal(writes.at(-1).body.channel_id, channel.id);
+    assert.equal(writes.at(-1).body.channel_id, undefined);
     assert.deepEqual(writes.at(-1).body.amount_tiers, [{threshold_usd: "10", multiplier: "1.5"}, {threshold_usd: "20", multiplier: "2"}]);
     assert.ok(!("price_usd" in writes.at(-1).body || "allowance_usd" in writes.at(-1).body));
 
@@ -375,6 +338,8 @@ async function main() {
     assert.equal(writes.length, before); assert.match(await page.locator("#key-form .form-message").textContent(), /至少选择一个/);
     await page.locator('#key-model-picker [value="gpt-example"]').check(); await page.locator('#key-form [type="submit"]').click();
     await page.waitForSelector("#secret-dialog:visible");
+    assert.equal(writes.at(-1).body.channel_id, "standard");
+    assert.equal(writes.at(-1).body.allow_member_channel, true);
     assert.equal(writes.at(-1).body.model_scope, "restricted"); assert.deepEqual(writes.at(-1).body.models, ["gpt-example"]);
     await page.evaluate(() => byId("secret-dialog").close());
 

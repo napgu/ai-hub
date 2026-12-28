@@ -1,5 +1,5 @@
 "use strict";
-const {dashboardAsset} = require("./dashboard-assets.cjs");
+const {dashboardAsset, keyChannels} = require("./dashboard-assets.cjs");
 // Synthetic identities and credentials only. Standalone dashboard browser checks;
 // the workbench suite exercises exchange and CORS with two live local origins.
 const assert = require("node:assert/strict");
@@ -30,11 +30,12 @@ async function main() {
         if (url.pathname === "/static/style.css") return send(dashboardAsset("style.css"), 200, "text/css");
         if (url.pathname === "/static/theme.js") return send(fs.readFileSync(path.join(assets, "theme.js"), "utf8"), 200, "application/javascript");
         if (url.pathname === "/static/favicon.svg") return send(fs.readFileSync(path.join(assets, "favicon.svg"), "utf8"), 200, "image/svg+xml");
+        if (url.pathname === "/admin/api-keys/channels") return send(keyChannels);
         if (url.pathname === "/admin/state") return send(state);
         if (url.pathname === "/admin/api-keys") {
           creates++;
           const body = route.request().postDataJSON();
-          assert.deepEqual(body, {name: "网页工作台", expires_days: 0, model_scope: "unrestricted", models: []});
+          assert.deepEqual(body, {name: "网页工作台", channel_id: "standard", allow_member_channel: true, expires_days: 0, model_scope: "unrestricted", models: []});
           state.api_keys.push({id: "created-key", name: body.name, key_prefix: "gw_created", status: "active", secret_available: true, expires_at: null});
           return send({id: "created-key", api_key: "synthetic_secret", prefix: "gw_created", expires_at: null}, 201);
         }

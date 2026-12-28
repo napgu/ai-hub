@@ -1,4 +1,5 @@
 "use strict";
+const {keyChannels} = require("./dashboard-assets.cjs");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -218,8 +219,46 @@ test("custom cycles validate integer days and renewal uses the purchased plan le
   assert.equal(ui.run('billingRenewalExpiry({expires_at: "2099-01-01T00:00:00Z"}, {tier: "custom", period_days: 10}, 2)'), "2099-01-21T00:00:00.000Z");
 });
 
+async function loadKeyChannel(ui, key = null) {
+  ui.context.channels = keyChannels;
+  ui.context.key = key;
+  await ui.run('api = async () => channels; loadKeyChannelPicker("key-channel", key)');
+}
+
+test("API Key channel defaults, explicit member opt-out and existing bindings are independent", async () => {
+  const ui = dashboard();
+  const payload = () => JSON.parse(ui.run('JSON.stringify(keyChannelPayload("key-channel"))'));
+  assert.throws(payload, /选择渠道/);
+  await loadKeyChannel(ui);
+  assert.deepEqual(payload(), {channel_id: "standard", allow_member_channel: true});
+  const picker = ui.node("key-channel").keyChannel;
+  picker.select.value = "light";
+  picker.select.listeners.change();
+  picker.member.checked = false;
+  assert.deepEqual(payload(), {channel_id: "light", allow_member_channel: false});
+  assert.match(ui.node("key-channel").textContent, /0\.75×/);
+  assert.doesNotMatch(ui.node("key-channel").textContent, /claude-opus/);
+  await loadKeyChannel(ui, payload());
+  assert.deepEqual(payload(), {channel_id: "light", allow_member_channel: false});
+  ui.node("key-channel").keyChannel.select.value = "unknown";
+  assert.throws(payload, /选择渠道/);
+  await loadKeyChannel(ui);
+  assert.deepEqual(payload(), {channel_id: "standard", allow_member_channel: true});
+  ui.run('identityGeneration++; state.user.id = "replacement"');
+  assert.throws(payload, /选择渠道/);
+});
+
+test("a failed channel read never falls back to a hidden default or an old choice", async () => {
+  const ui = dashboard();
+  await loadKeyChannel(ui);
+  await ui.run('api = async () => ({channels: []}); loadKeyChannelPicker("key-channel")');
+  assert.match(ui.node("key-channel").textContent, /重新加载渠道/);
+  assert.throws(() => ui.run('keyChannelPayload("key-channel")'), /选择渠道/);
+});
+
 test("restricted API Key creation rejects empty selections before any write", async () => {
   const ui = dashboard(); let writes = 0;
+  await loadKeyChannel(ui);
   ui.context.form = {elements: {model_scope: {value: "restricted"}}};
   ui.context.FormData = class { *[Symbol.iterator]() { yield ["name", "limited"]; yield ["expires_days", "90"]; } };
   ui.context.request = async () => { writes++; return {}; };
@@ -230,6 +269,7 @@ test("restricted API Key creation rejects empty selections before any write", as
 
 test("late API Key creation cannot expose a key to a replacement identity", async () => {
   const ui = dashboard(); let resolve, shown = 0;
+  await loadKeyChannel(ui);
   ui.context.form = {elements: {model_scope: {value: "unrestricted"}}};
   ui.context.FormData = class { *[Symbol.iterator]() { yield ["name", "unrestricted"]; yield ["expires_days", "90"]; } };
   ui.context.request = () => new Promise((done) => { resolve = done; });

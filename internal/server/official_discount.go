@@ -112,5 +112,13 @@ func (s *Server) promotionsState(ctx context.Context) adminPromotionsState {
 	if err != nil {
 		return adminPromotionsState{}
 	}
-	return adminPromotionsState{OfficialDiscount: promotions.OfficialDiscount, DefaultChannel: promotions.DefaultChannel}
+	state := adminPromotionsState{OfficialDiscount: promotions.OfficialDiscount}
+	// Promotions are visible to every signed-in user. Only expose pricing,
+	// never the administrator's provider assignments.
+	if c := promotions.DefaultChannel; c != nil {
+		state.DefaultChannel = &store.BillingChannel{
+			ID: c.ID, Name: c.Name, IsDefault: c.IsDefault, Families: c.Families, ModelIDs: c.ModelIDs, Revision: c.Revision,
+		}
+	}
+	return state
 }
