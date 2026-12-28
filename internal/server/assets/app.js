@@ -385,10 +385,9 @@ function billingModelText(ids) {
   return [...families.map((family) => family.label), ...exact, ...unknown].join("、");
 }
 
-// Antigravity serves these, but CPA excludes them until the Gateway reviews
-// their price (oauth-excluded-models in deploy/codex-compat/plugin-entrypoint.sh).
-// Selectors list them as pending and never let them be chosen.
-const modelsPendingPricing = ["gemini-4-neon-xhigh", "gemini-4-hydrogen-xhigh", "gemini-4-carbon-high", "gemini-3.8-flash-tiered"];
+// List a new Antigravity ID here only while CPA excludes it pending price
+// review. Once priced, its visibility comes from the caller's catalog.
+const modelsPendingPricing = [];
 
 // Dated snapshot IDs (claude-haiku-4-5-20251001) stay billable and can still
 // be typed in full; selectors leave them out unless already chosen.

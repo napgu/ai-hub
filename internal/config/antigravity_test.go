@@ -92,6 +92,7 @@ func TestAntigravityCatalogUsesExactCPAIDs(t *testing.T) {
 		"gemini-3-flash", "gemini-3.8-flash-high", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite",
 		"gemini-4-argon-high", "gemini-3.1-pro-low", "gemini-3.6-flash-high", "gemini-3.7-flash",
 		"gemini-4-argon", "gemini-pro-agent",
+		"gemini-3.8-flash-tiered", "gemini-4-carbon-high", "gemini-4-hydrogen-xhigh", "gemini-4-neon-xhigh",
 	}
 	if !reflect.DeepEqual(models, want) {
 		t.Fatalf("catalog = %#v, want %#v", models, want)
@@ -117,6 +118,39 @@ func TestAntigravityCatalogUsesExactCPAIDs(t *testing.T) {
 	for _, model := range []string{"gemini-3.1-pro-high", "gemini-3.6-flash-medium", "gemini-3.7-flash-high", "gemini-3.1-pro-preview", "gemini-3.1-pro-preview-customtools", "gemini-3.8-flash", "gemini-3.8-flash-low", "gemini-3.8-flash-high-extra"} {
 		if IsAntigravityModel(model) {
 			t.Fatalf("accepted non-catalog model %q", model)
+		}
+	}
+}
+
+func TestAntigravityPricingFamilies(t *testing.T) {
+	families := map[string][]string{
+		"gemini-3-flash-preview": {"gemini-3-flash"},
+		"gemini-3.1-flash-lite":  {"gemini-3.1-flash-lite"},
+		"gemini-3.5-flash-lite":  {"gemini-3.5-flash-lite"},
+		"gemini-3.1-pro-preview": {"gemini-3.1-pro-low", "gemini-pro-agent"},
+		"gemini-3.6-flash":       {"gemini-3.6-flash-high"},
+		"gemini-3.8-flash":       {"gemini-3.7-flash", "gemini-3.8-flash-high", "gemini-3.8-flash-tiered"},
+		"gemini-4-carbon":        {"gemini-4-argon", "gemini-4-argon-high", "gemini-4-carbon-high"},
+		"gemini-4-hydrogen":      {"gemini-4-hydrogen-xhigh"},
+		"gemini-4-neon":          {"gemini-4-neon-xhigh"},
+	}
+	pricing, err := DefaultUsagePricing()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for family, models := range families {
+		for _, model := range models {
+			if got, ok := AntigravityPricingModel(model); !ok || got != family {
+				t.Errorf("%s pricing family = %q, want %q", model, got, family)
+			}
+			if rule, ok := pricing.Models[model]; !ok || !reflect.DeepEqual(rule, pricing.Models[models[0]]) {
+				t.Errorf("%s lacks the built-in prices of %s", model, family)
+			}
+		}
+	}
+	for _, model := range []string{"gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-3.1-flash-image"} {
+		if IsAntigravityModel(model) {
+			t.Errorf("accepted unsupported ID %q", model)
 		}
 	}
 }

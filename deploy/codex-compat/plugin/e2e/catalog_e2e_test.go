@@ -14,7 +14,9 @@ import (
 // The Gateway's reviewed catalog combines models embedded in CPA with models
 // that CPA registers after querying the account's provider catalog.
 var embeddedReviewedAntigravityModels = []string{
-	"gemini-3-flash", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.8-flash-high", "gemini-4-argon-high",
+	"gemini-3-flash", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite",
+	"gemini-3.8-flash-high", "gemini-3.8-flash-tiered", "gemini-4-argon-high",
+	"gemini-4-carbon-high", "gemini-4-hydrogen-xhigh", "gemini-4-neon-xhigh",
 }
 
 var discoveredReviewedAntigravityModels = []string{

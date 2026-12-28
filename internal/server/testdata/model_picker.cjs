@@ -155,6 +155,7 @@ test("filtered toolbar, group toggles and clear keep unmatched models unchanged"
 
 test("a search cannot change family scope or select pending or absent matches", () => {
   const ui = dashboard(); ui.context.candidates = candidates;
+  ui.run('modelsPendingPricing.push("gemini-future")');
   ui.run('renderModelPicker(byId("picker"), candidates, {families: true, selected: ["family:gpt", "final-id"]})');
   const host = ui.node("picker");
   const all = find(host, "全选当前目录模型"), family = find(host, "GPT 全系");
@@ -171,7 +172,7 @@ test("a search cannot change family scope or select pending or absent matches", 
   assert.deepEqual(ui.values(), ["family:gpt", "final-id", "different-id"]);
   change(all, false);
   assert.deepEqual(ui.values(), ["family:gpt", "final-id"]);
-  host.modelPicker.filter("neon");
+  host.modelPicker.filter("gemini-future");
   assert.equal(all.disabled, true);
   assert.match(host.textContent, /匹配的模型均待定价/);
   host.modelPicker.filter("does-not-exist");
@@ -332,27 +333,37 @@ test("display names use x.x versions and the catalog sorts newest first by tier"
     "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.4", "gpt-5.4-mini"]);
   assert.deepEqual(byGroup("Claude"), ["claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
     "claude-fable-5-2", "claude-fable-5-1", "claude-haiku-4-5-20251001"]);
-  assert.deepEqual(byGroup("Gemini"), ["gemini-4-argon", "gemini-4-argon-high", "gemini-3.8-flash-high", "gemini-3.7-flash", "gemini-3.6-flash-high",
+  assert.deepEqual(byGroup("Gemini"), ["gemini-4-argon", "gemini-4-argon-high", "gemini-4-carbon-high", "gemini-4-hydrogen-xhigh", "gemini-4-neon-xhigh",
+    "gemini-3.8-flash-high", "gemini-3.8-flash-tiered", "gemini-3.7-flash", "gemini-3.6-flash-high",
     "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.1-pro-low", "gemini-3-flash", "gemini-pro-agent"]);
 });
 
-test("pickers hide dated snapshots unless chosen and list unpriced Gemini models as unselectable", () => {
+test("pickers hide unchosen snapshots and allow only priced Gemini models in the user's catalog", () => {
   const ui = dashboard();
+  ui.run('modelsPendingPricing.push("gemini-future")');
   ui.context.catalog = pricedModels.map((id) => ({id, group: group(id)}));
   ui.run('renderModelPicker(byId("picker"), catalog, {})');
   const host = ui.node("picker");
   const choice = (id) => descendants(host).find((node) => node.dataset?.model === id);
   assert.equal(choice("claude-haiku-4-5-20251001"), undefined, "dated snapshot hidden");
-  const pending = choice("gemini-4-neon-xhigh");
+  for (const id of ["gemini-4-carbon-high", "gemini-4-hydrogen-xhigh", "gemini-4-neon-xhigh", "gemini-3.8-flash-tiered"]) {
+    assert.equal(choice(id).children[0].disabled, false, id);
+    assert.doesNotMatch(choice(id).textContent, /待定价/);
+    change(choice(id).children[0], true);
+    assert.ok(ui.values().includes(id), id);
+  }
+  const pending = choice("gemini-future");
   assert.ok(pending, "pending model listed");
   assert.match(pending.className, /model-picker-pending/);
-  assert.match(pending.textContent, /Gemini 4\.0 Neon XHigh.*gemini-4-neon-xhigh.*待定价/);
+  assert.match(pending.textContent, /gemini-future.*待定价/);
   assert.equal(pending.children[0].attributes.disabled, "");
   change(find(host, "全选 Gemini 模型"), true);
   assert.deepEqual(ui.values().sort(), pricedModels.filter((id) => group(id) === "Gemini").sort(), "select-all never picks pending models");
   ui.run('renderModelPicker(byId("picker"), catalog, {selected: ["claude-haiku-4-5-20251001"]})');
   assert.ok(choice("claude-haiku-4-5-20251001"), "a chosen snapshot stays visible so saving keeps it");
   assert.deepEqual(ui.values(), ["claude-haiku-4-5-20251001"]);
+  ui.run('renderModelPicker(byId("picker"), [], {})');
+  assert.equal(choice("gemini-4-neon-xhigh"), undefined, "unavailable models must not reappear as pending");
 });
 
 test("pending models are exactly unpriced models that CPA still excludes", () => {

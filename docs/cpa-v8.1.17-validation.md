@@ -12,7 +12,7 @@
 - 上游内置模型目录摘要为 `144866f37fe78987d25683e755d084c3f9b49f8506527257b888802cbddc00a7`。
   Gateway 采用的内置目录中，Codex Free 移除了 `gpt-6.1-terra`，Team、Plus、Pro 仍提供该 ID。
 - 本次支持 CPA 按 Antigravity 账号发现的五个额外模型。价格单位为美元／百万 tokens，依次为输入、
-  缓存读取、输出。两个 Pro ID 的价格按整次请求的总输入选档。[当前完整价格](cpa-native-models.md#v8117-antigravity-目录与价格)
+  缓存读取、输出。两个 Pro ID 的价格按整次请求的总输入选档。[当前完整价格](cpa-native-models.md#antigravity-目录与价格)
 
 | Antigravity ID | 定价依据 | Standard 价格 |
 | --- | --- | ---: |

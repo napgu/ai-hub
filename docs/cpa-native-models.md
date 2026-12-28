@@ -6,6 +6,41 @@ Gateway 使用 CLIProxyAPI **v8.1.39**（commit `3fd0027da3ff6dd85e2f8d9e5d07a7c
 请求使用账号实际提供的精确模型 ID。Owner 可在[网关设置](operations.md#网关设置0083)选择全部已审核模型或指定子集。
 继承部署配置时，`ANTIGRAVITY_MODEL_ROUTES_JSON` 留空或为 `{}` 会启用全部已审模型，显式配置时仅启用列出的 ID。
 
+## Antigravity 目录与价格
+
+2026-12-28 核对了 [Gemini Developer API 的 Standard 付费价格](https://ai.google.dev/gemini-api/docs/pricing)。
+下表是 Gateway 对文本和客户端函数调用的本地等价计费，Antigravity 订阅按自身条款收费。
+每个 Antigravity ID 都有独立的权限、价格和请求快照。第二列只用于查价，不改变发给 CPA 的模型 ID。
+
+| Antigravity 模型 ID | Gemini Developer API 计价依据 | 未缓存输入 / 缓存读取 / 输出（美元／百万 Token） |
+| --- | --- | ---: |
+| `gemini-3-flash` | [3 Flash Preview](https://ai.google.dev/gemini-api/docs/pricing#gemini-3-flash-preview) | 0.50 / 0.05 / 3 |
+| `gemini-3.1-flash-lite` | [3.1 Flash-Lite](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.1-flash-lite) | 0.25 / 0.025 / 1.50 |
+| `gemini-3.5-flash-lite` | [3.5 Flash-Lite](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.5-flash-lite) | 0.30 / 0.03 / 2.50 |
+| `gemini-3.1-pro-low`、`gemini-pro-agent` | [3.1 Pro Preview](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.1-pro-preview) | 输入 ≤200,000 为 2 / 0.20 / 12，输入 >200,000 为 4 / 0.40 / 18 |
+| `gemini-3.6-flash-high` | [3.6 Flash](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.6-flash) | 0.75 / 0.075 / 3.75 |
+| `gemini-3.7-flash`、`gemini-3.8-flash-high`、`gemini-3.8-flash-tiered` | [3.8 Flash](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.8-flash) | 0.75 / 0.075 / 3.75 |
+| `gemini-4-argon`、`gemini-4-argon-high`、`gemini-4-carbon-high` | [Carbon](https://ai.google.dev/gemini-api/docs/pricing#gemini-4-carbon) | 4 / 0.20 / 20 |
+| `gemini-4-hydrogen-xhigh` | [Hydrogen](https://ai.google.dev/gemini-api/docs/pricing#gemini-4-hydrogen) | 1.50 / 0.075 / 7.50 |
+| `gemini-4-neon-xhigh` | [Neon](https://ai.google.dev/gemini-api/docs/pricing#gemini-4-neon) | 3 / 0.15 / 15 |
+
+Google 将 [3.7 Flash](https://aistudio.google.com/docs/models/gemini-3.7-flash) 请求转至 3.8 Flash，
+自 2026-12-15 起将 [Argon](https://aistudio.google.com/docs/models/gemini-4-argon) 请求转至 Carbon 并按 Carbon 收费。
+`gemini-pro-agent` 沿用 [CPA 的 Pro Preview 对应关系](https://github.com/router-for-me/CLIProxyAPI/blob/v8.1.39/config.example.yaml#L1206-L1208)。
+`-high`、`-xhigh`、`-low`、`-tiered` 等变体参照各自的 API 家族，Google 未为这些后缀单独报价。
+
+- 原生 Gemini 按 [usageMetadata](https://ai.google.dev/api/generate-content#UsageMetadata) 统计。
+  输入为 `promptTokenCount + toolUsePromptTokenCount`，其中 `cachedContentTokenCount` 已包含在原始提示词中，
+  只按缓存读取价收取一次。[工具提示词](https://ai.google.dev/gemini-api/docs/pricing#pricing-for-tools)按普通输入计费。
+  输出为 `candidatesTokenCount + thoughtsTokenCount`。Responses 的 `output_tokens` 已含思考量，不重复加收。
+- 只有 3.1 Pro Preview 按总输入（含缓存）选档，超过 200,000 时整次请求的三项价格一起切换。
+  其余型号采用单档。缓存写入包含在输入中，网关未开放显式缓存存储、音频、图像生成和 Google 搜索增强。
+- 本次补齐 Flash Tiered、Carbon High、Hydrogen XHigh 和 Neon XHigh。部署时同时重建 Gateway 和
+  `codex-compat`，启动时沿用目录同步机制。已有单独设置的路由、受限 Key 白名单、覆盖价与倍率保持不变。
+  已准入的请求继续按原快照结算，历史账单不重算。
+- **2027-01-01 调价。** 3.6 Flash 和 3.8 Flash 的上述价格截至 2026-12-31。Google 已公布新价
+  `1.50 / 0.15 / 7.50`，届时应按[官方价格同步流程](operations.md#同步当前官方-api-价格)更新这两行共四个 ID。
+
 ## v8.1.39 目录变更
 
 CPA 内置目录已包含 `claude-opus-5-6` 和 `claude-sonnet-5-6`，定义与 v8.1.35 镜像补入的两条记录一致。
@@ -34,36 +69,6 @@ Gateway 新增[两款模型的标准 API 定价](claude-code.md#标准-api-定�
 原有 29 条模型价格、已有授权和 Antigravity 排除规则不变。Gateway 启动时按现有目录同步规则
 默认启用新模型，并为已有用户补齐缺失的权限记录。受限 API Key 仍须满足白名单，实际可用性
 还取决于上游账号。详见 [v8.1.22 验证记录](cpa-v8.1.22-validation.md)。
-
-## v8.1.17 Antigravity 目录与价格
-
-| Antigravity 模型 ID | 计费参照的 Gemini Developer API 模型 | Standard 输入 / 缓存读取 / 输出（美元／百万 tokens） |
-| --- | --- | ---: |
-| `gemini-3-flash` | `gemini-3-flash-preview` | 0.50 / 0.05 / 3 |
-| `gemini-3.1-flash-lite` | `gemini-3.1-flash-lite-preview` | 0.25 / 0.025 / 1.50 |
-| `gemini-3.5-flash-lite` | `gemini-3.5-flash-lite` | 0.30 / 0.03 / 2.50 |
-| `gemini-3.8-flash-high` | `gemini-3.8-flash` | 0.75 / 0.075 / 3.75 |
-| `gemini-4-argon-high` | `gemini-4-argon` | 2 / 0.10 / 10 |
-| `gemini-3.1-pro-low`、`gemini-pro-agent` | `gemini-3.1-pro-preview` | 输入 ≤200,000 为 2 / 0.20 / 12，输入 >200,000 为 4 / 0.40 / 18 |
-| `gemini-3.6-flash-high` | `gemini-3.6-flash` | 0.75 / 0.075 / 3.75 |
-| `gemini-3.7-flash` | `gemini-3.8-flash` | 0.75 / 0.075 / 3.75 |
-| `gemini-4-argon` | `gemini-4-argon` | 4 / 0.20 / 20 |
-
-本次为表中后五个 ID 增加 Antigravity 路由和等价用量价格，前五个沿用原价。CPA 根据 Antigravity
-OAuth 账号的发现结果注册这些 ID。Google 的按量价格用于 Gateway 本地计费，Antigravity 订阅
-按自身条款收费。来源见 [v8.1.17 验证记录](cpa-v8.1.17-validation.md#模型目录与定价)。
-
-Google 将 Gemini Developer API 的 `gemini-3.7-flash` 请求送往 `gemini-3.8-flash`，并公布自
-2026-12-15 起将 `gemini-4-argon` 请求送往 `gemini-4-carbon`。Gemini 3.6 Flash 和 3.8 Flash
-的当前 Standard 价格持续至 2026-12-31，2027-01-01 起为 `1.50 / 0.15 / 7.50`。这些日期由 Google
-规定，Gateway 价格随内置目录更新。Antigravity 端的可用性以账号发现为准。
-[Gemini 3.7 Flash](https://aistudio.google.com/docs/models/gemini-3.7-flash) ·
-[Gemini 4 Argon](https://aistudio.google.com/docs/models/gemini-4-argon) ·
-[Gemini 3.6 Flash 定价](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.6-flash) ·
-[Gemini 3.8 Flash 定价](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.8-flash)
-
-启动时，目录同步会把重新纳入的 ID 标为活动并保留已有默认权限、用户权限和计费倍率。
-受限 API Key 仍依其白名单校验。`gemini-3.7-flash-high` 继续保留为退役 ID。
 
 ## v8.0.59 目录变更
 
@@ -110,9 +115,8 @@ OAuth 账号发现。
 以上价格于 2026-10-17 核对 [Anthropic 官方定价](https://platform.claude.com/docs/en/about-claude/pricing)
 和 [Google 官方定价](https://ai.google.dev/gemini-api/docs/pricing)。Haiku 5.5 使用 TTL 缓存模式，
 5 分钟／1 小时写入价在短档为 `0.125 / 0.20`，长档为 `0.625 / 1`。总输入包含普通输入、缓存读取
-和缓存写入；超过 100,000 后整个请求按长档五价结算。Argon-high 对应 `gemini-4-argon` API 家族，
-使用 `included_in_input` 缓存模式，现价持续至 2026-11-30；2026-12-01 起官方已公布的输入／缓存读取／输出为
-`4 / 0.20 / 20`，需届时复核并更新。实际 CPA 账号上下文能力仍须通过真实账号验收。
+和缓存写入；超过 100,000 后整个请求按长档五价结算。Argon-high 的表中价格为当时的优惠价，
+现价见[Antigravity 目录与价格](#antigravity-目录与价格)。实际 CPA 账号上下文能力仍须通过真实账号验收。
 
 v8.0.30 从活动目录移除以下上游删除的 ID：
 

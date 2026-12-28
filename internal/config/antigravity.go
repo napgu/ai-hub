@@ -24,6 +24,7 @@ func AntigravityModels() []string {
 		"gemini-4-argon-high",
 		"gemini-3.1-pro-low", "gemini-3.6-flash-high", "gemini-3.7-flash",
 		"gemini-4-argon", "gemini-pro-agent",
+		"gemini-3.8-flash-tiered", "gemini-4-carbon-high", "gemini-4-hydrogen-xhigh", "gemini-4-neon-xhigh",
 	}
 }
 
@@ -45,20 +46,21 @@ func AntigravityPricingModel(model string) (string, bool) {
 	switch model {
 	case "gemini-3-flash":
 		return "gemini-3-flash-preview", true
-	case "gemini-3.8-flash-high":
+	case "gemini-3.7-flash", "gemini-3.8-flash-high", "gemini-3.8-flash-tiered":
 		return "gemini-3.8-flash", true
-	case "gemini-3.1-flash-lite":
-		return "gemini-3.1-flash-lite-preview", true
-	case "gemini-3.5-flash-lite":
-		return "gemini-3.5-flash-lite", true
+	case "gemini-3.1-flash-lite", "gemini-3.5-flash-lite":
+		return model, true
 	case "gemini-3.1-pro-low", "gemini-pro-agent":
 		return "gemini-3.1-pro-preview", true
 	case "gemini-3.6-flash-high":
 		return "gemini-3.6-flash", true
-	case "gemini-3.7-flash":
-		return "gemini-3.8-flash", true
-	case "gemini-4-argon", "gemini-4-argon-high":
-		return "gemini-4-argon", true
+	case "gemini-4-argon", "gemini-4-argon-high", "gemini-4-carbon-high":
+		// Google redirected the Argon API to Carbon on 2026-12-15.
+		return "gemini-4-carbon", true
+	case "gemini-4-hydrogen-xhigh":
+		return "gemini-4-hydrogen", true
+	case "gemini-4-neon-xhigh":
+		return "gemini-4-neon", true
 	default:
 		return "", false
 	}

@@ -27,25 +27,38 @@ type nativeGeminiFrame struct {
 	Usage json.RawMessage `json:"usageMetadata"`
 }
 
+var errIncompleteGeminiUsage = errors.New("incomplete native Gemini usage")
+
 func nativeGeminiUsage(data []byte) (Usage, error) {
-	if err := nativeUsageCounts(data, "promptTokenCount", "candidatesTokenCount", "thoughtsTokenCount", "cachedContentTokenCount", "totalTokenCount"); err != nil {
+	if err := nativeUsageCounts(data, "promptTokenCount", "toolUsePromptTokenCount", "candidatesTokenCount", "thoughtsTokenCount", "cachedContentTokenCount", "totalTokenCount"); err != nil {
 		return Usage{}, err
 	}
 	var u struct {
 		Prompt     *int64 `json:"promptTokenCount"`
+		ToolPrompt int64  `json:"toolUsePromptTokenCount"`
 		Candidates *int64 `json:"candidatesTokenCount"`
 		Thoughts   int64  `json:"thoughtsTokenCount"`
 		Cached     int64  `json:"cachedContentTokenCount"`
 		Total      *int64 `json:"totalTokenCount"`
 	}
-	if json.Unmarshal(data, &u) != nil || u.Prompt == nil || u.Candidates == nil || *u.Prompt < 0 || *u.Candidates < 0 || u.Thoughts < 0 || u.Cached < 0 || u.Cached > *u.Prompt || *u.Candidates > math.MaxInt64-u.Thoughts {
+	if json.Unmarshal(data, &u) != nil {
 		return Usage{}, errors.New("invalid native Gemini usage")
 	}
+	if u.Prompt == nil || u.Candidates == nil {
+		return Usage{}, errIncompleteGeminiUsage
+	}
+	// Gemini includes cached tokens in the original prompt, but reports
+	// tool-use prompts separately. Only the original prompt can be cached.
+	if *u.Prompt < 0 || u.ToolPrompt < 0 || *u.Candidates < 0 || u.Thoughts < 0 || u.Cached < 0 || u.Cached > *u.Prompt ||
+		*u.Prompt > math.MaxInt64-u.ToolPrompt || *u.Candidates > math.MaxInt64-u.Thoughts {
+		return Usage{}, errors.New("invalid native Gemini usage")
+	}
+	in := *u.Prompt + u.ToolPrompt
 	out := *u.Candidates + u.Thoughts
-	if *u.Prompt > math.MaxInt64-out || *u.Prompt+out == 0 || u.Total != nil && *u.Total != *u.Prompt+out {
+	if in > math.MaxInt64-out || in+out == 0 || u.Total != nil && *u.Total != in+out {
 		return Usage{}, errors.New("inconsistent native Gemini usage")
 	}
-	return Usage{InputTokens: *u.Prompt, CachedTokens: u.Cached, OutputTokens: out, ReasoningTokens: u.Thoughts}, nil
+	return Usage{InputTokens: in, CachedTokens: u.Cached, OutputTokens: out, ReasoningTokens: u.Thoughts}, nil
 }
 
 func nativeUsageCounts(data []byte, keys ...string) error {
@@ -217,27 +230,12 @@ func (c *Client) forwardNativeGemini(ctx context.Context, w http.ResponseWriter,
 			}
 		}
 		if f.Usage != nil {
-			fields, err := cpaprotocol.Object(f.Usage)
-			if err != nil {
-				return errors.New("invalid native Gemini usage")
-			}
 			// Google may send an early usage snapshot containing only prompt
 			// tokens. It cannot be used to settle the completed response.
-			for _, key := range []string{"promptTokenCount", "candidatesTokenCount", "thoughtsTokenCount", "cachedContentTokenCount", "totalTokenCount"} {
-				if raw, ok := fields[key]; ok {
-					var count *int64
-					if json.Unmarshal(raw, &count) != nil || count == nil || *count < 0 {
-						return errors.New("invalid native Gemini usage count")
-					}
-				}
-			}
-			if fields["promptTokenCount"] == nil || fields["candidatesTokenCount"] == nil {
-				if finished {
-					return errors.New("missing terminal native Gemini usage")
-				}
+			u, err := nativeGeminiUsage(f.Usage)
+			if !finished && errors.Is(err, errIncompleteGeminiUsage) {
 				return write(data, token)
 			}
-			u, err := nativeGeminiUsage(f.Usage)
 			if err != nil {
 				return err
 			}

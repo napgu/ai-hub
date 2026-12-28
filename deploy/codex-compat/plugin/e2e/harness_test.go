@@ -923,10 +923,9 @@ oauth-excluded-models:
     - "gemini-3.1-pro"
     - "gemini-3.6-flash"
     - "gemini-3.8-flash"
-    - "gemini-3.8-flash-tiered"
-    - "gemini-4-carbon-high"
-    - "gemini-4-hydrogen-xhigh"
-    - "gemini-4-neon-xhigh"
+    - "gemini-4-carbon"
+    - "gemini-4-hydrogen"
+    - "gemini-4-neon"
 response-compression:
   enabled: false
 plugins:

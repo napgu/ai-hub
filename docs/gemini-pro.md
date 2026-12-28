@@ -11,14 +11,15 @@
 
 ## 当前 CPA 模型目录
 
-Antigravity 默认使用 `gemini-3.8-flash-high`。十个已审 ID 为 `gemini-3-flash`、`gemini-3.1-flash-lite`、`gemini-3.5-flash-lite`、
-`gemini-3.8-flash-high`、`gemini-4-argon-high`、`gemini-3.1-pro-low`、`gemini-3.6-flash-high`、
+Antigravity 默认使用 `gemini-3.8-flash-high`。十四个已审 ID 为 `gemini-3-flash`、`gemini-3.1-flash-lite`、`gemini-3.5-flash-lite`、
+`gemini-3.8-flash-high`、`gemini-3.8-flash-tiered`、`gemini-4-argon-high`、`gemini-4-carbon-high`、
+`gemini-4-hydrogen-xhigh`、`gemini-4-neon-xhigh`、`gemini-3.1-pro-low`、`gemini-3.6-flash-high`、
 `gemini-3.7-flash`、`gemini-4-argon` 和 `gemini-pro-agent`。
 后五个由 CPA 根据 Antigravity OAuth 账号的发现结果注册。`/v1/models` 仅列出已定价、用户和 Key
 获准访问且有可用账号的模型。
 
 Antigravity 路径支持文本、流式输出与客户端函数工具。Gateway 的等价用量价格与 Google 公布的
-API 价格变动日期见 [CPA 原生模型与定价](cpa-native-models.md#v8117-antigravity-目录与价格)。
+API 价格变动日期见 [CPA 原生模型与定价](cpa-native-models.md#antigravity-目录与价格)。
 
 ## 当前请求与升级
 

@@ -36,7 +36,7 @@
 - 构建（`plugin.Dockerfile`）、CI 步骤、镜像探针、部署静态校验。
 - 自动化测试包括插件单测与竞态检测、[22 组端到端测试](cpa-v8.1.39-validation.md#验证范围)、Gateway 单测和部署静态校验。
 - 账号出口不回退（第 7 步）：每个凭证都带显式出口，CPA 不配置任何代理，插件后台对账。
-- Antigravity 账号只注册十个已审模型（第 7 步），构建时核对 CPA 内置目录和模拟账号的发现结果。
+- Antigravity 账号只注册十四个已审模型（第 7 步），构建时核对 CPA 内置目录和模拟账号的发现结果。
 - Provider 缓存键已逐项核对（第 7 步），结果见
   [CPA Provider 缓存键核对](cpa-provider-cache-audit.md)。
 - 额度只读取 CPA 的被动观测（第 4 步），插件不再自行发出供应商请求。
@@ -104,7 +104,7 @@ Docker 守护进程，以下几处只有 CI 能暴露问题，需重点看：
 
 | 项 | 通过条件 |
 |---|---|
-| 模型列表 | Codex、Claude、Antigravity 模型与切换前的部署一致。Antigravity 只列出[十个已审 ID](compatibility-upgrades.md#antigravity-模型限制) 中账号支持且调用方获准使用的型号 |
+| 模型列表 | Codex、Claude、Antigravity 模型与切换前的部署一致。Antigravity 只列出[十四个已审 ID](compatibility-upgrades.md#antigravity-模型限制) 中账号支持且调用方获准使用的型号 |
 | Responses 普通与 SSE、compact | 成功；请求明细中的上游账号、会话哈希、扣费层正确 |
 | `/v1/messages`、Claude 模型走 `/v1/responses` | 成功；Claude 账号归因正确 |
 | Gemini 原生 `/v1beta/models/*` | 成功；Antigravity 账号归因正确 |

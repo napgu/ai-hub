@@ -78,13 +78,16 @@ Gateway 仍是账号出口的唯一来源，插件只负责让 CPA 照着执行�
 
 ### Antigravity 模型限制
 
-Gateway 为十个 Antigravity ID 提供已审价格和路由。具体 ID 为 `gemini-3-flash`、`gemini-3.1-flash-lite`、`gemini-3.5-flash-lite`、
-`gemini-3.8-flash-high`、`gemini-4-argon-high`、`gemini-3.1-pro-low`、`gemini-3.6-flash-high`、
-`gemini-3.7-flash`、`gemini-4-argon` 和 `gemini-pro-agent`。
-前五个在 CPA 内置的 Antigravity 目录中。后五个可由 CPA 根据账号模型发现结果注册。
+Gateway 为十四个 Antigravity ID 提供已审价格和路由。
+
+- CPA 内置九个已审模型，包括 `gemini-3-flash`、`gemini-3.1-flash-lite`、`gemini-3.5-flash-lite`、
+  `gemini-3.8-flash-high`、`gemini-3.8-flash-tiered`、`gemini-4-argon-high`、`gemini-4-carbon-high`、
+  `gemini-4-hydrogen-xhigh` 和 `gemini-4-neon-xhigh`。
+- CPA 还可根据账号模型发现结果注册 `gemini-3.1-pro-low`、`gemini-3.6-flash-high`、
+  `gemini-3.7-flash`、`gemini-4-argon` 和 `gemini-pro-agent`。
+
 Gateway 公开模型还要通过配置路由、用户权限、API Key 白名单和可用账号筛选。
-CPA 内置目录包含 Claude、GPT、图像模型和未定价的 Gemini，入口脚本使用下列
-`oauth-excluded-models` 规则。
+入口脚本使用下列 `oauth-excluded-models` 规则，排除 Claude、GPT、图像模型和未审核的 Gemini ID。
 
 ```yaml
 oauth-excluded-models:
@@ -95,16 +98,14 @@ oauth-excluded-models:
     - "gemini-3.1-pro"
     - "gemini-3.6-flash"
     - "gemini-3.8-flash"
-    - "gemini-3.8-flash-tiered"
-    - "gemini-4-carbon-high"
-    - "gemini-4-hydrogen-xhigh"
-    - "gemini-4-neon-xhigh"
+    - "gemini-4-carbon"
+    - "gemini-4-hydrogen"
+    - "gemini-4-neon"
 ```
 
-Gemini 3.8 Flash Tiered、Gemini 4 Carbon 与 Gemini 4 Hydrogen 在 v8.0.69 加入排除列表。
-Gemini 4 Neon XHigh 在 v8.1.1 加入。v8.1.27 会从账号发现的带档位型号生成不带档位的 ID。
-仅排除未定价的 `gemini-3.1-pro`、`gemini-3.6-flash`、`gemini-3.8-flash`，保留对应的
-`-low` 或 `-high` 型号。已审核的 `gemini-4-argon` 和 `gemini-4-argon-high` 均保留。
+CPA 会从账号发现的带档位型号生成不带档位的 ID。排除规则按完整 ID 匹配，例如排除
+`gemini-4-neon` 时仍保留 `gemini-4-neon-xhigh`。已审核的 `gemini-4-argon` 和
+`gemini-4-argon-high` 均保留。
 
 构建与部署使用三项检查核对排除规则与模型目录。
 

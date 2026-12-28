@@ -15,8 +15,8 @@ func TestCPANativeGeminiStreamUsageAndSignature(t *testing.T) {
 	const model = "gemini-3.8-flash-high"
 	const scope = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	frames := []string{
-		`{"responseId":"r","modelVersion":"gemini-3.1-pro-preview","candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"thinking","thought":true,"thoughtSignature":"opaque"}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":0,"thoughtsTokenCount":2,"cachedContentTokenCount":3,"totalTokenCount":12}}`,
-		`{"responseId":"r","candidates":[{"content":{"parts":[{"functionCall":{"name":"lookup","args":{"q":"x"}},"thoughtSignature":"opaque-tool-signature"}]},"finishReason":"STOP","safetyRatings":[]}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5,"thoughtsTokenCount":2,"cachedContentTokenCount":3,"totalTokenCount":17},"createTime":"2026-09-30T00:00:00Z"}`,
+		`{"responseId":"r","modelVersion":"gemini-3.1-pro-preview","candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"thinking","thought":true,"thoughtSignature":"opaque"}]}}],"usageMetadata":{"promptTokenCount":10,"toolUsePromptTokenCount":2,"candidatesTokenCount":0,"thoughtsTokenCount":2,"cachedContentTokenCount":3,"totalTokenCount":14}}`,
+		`{"responseId":"r","candidates":[{"content":{"parts":[{"functionCall":{"name":"lookup","args":{"q":"x"}},"thoughtSignature":"opaque-tool-signature"}]},"finishReason":"STOP","safetyRatings":[]}],"usageMetadata":{"promptTokenCount":10,"toolUsePromptTokenCount":4,"candidatesTokenCount":5,"thoughtsTokenCount":2,"cachedContentTokenCount":3,"totalTokenCount":21},"createTime":"2026-09-30T00:00:00Z"}`,
 	}
 	ledger := NewAllocationLedger()
 	u := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -48,11 +48,32 @@ func TestCPANativeGeminiStreamUsageAndSignature(t *testing.T) {
 	if failure != nil {
 		t.Fatal(failure)
 	}
-	if result.Usage.InputTokens != 10 || result.Usage.OutputTokens != 7 || result.Usage.ReasoningTokens != 2 || result.Usage.CachedTokens != 3 {
+	if result.Usage.InputTokens != 14 || result.Usage.OutputTokens != 7 || result.Usage.ReasoningTokens != 2 || result.Usage.CachedTokens != 3 {
 		t.Fatalf("cumulative usage duplicated: %+v", result.Usage)
 	}
 	if !strings.Contains(w.Body.String(), "opaque-tool-signature") || result.UpstreamAccountID != "0123456789abcdef" {
 		t.Fatal("signature or attribution lost")
+	}
+}
+
+func TestNativeGeminiToolPromptUsage(t *testing.T) {
+	const counts = `{"promptTokenCount":10,"cachedContentTokenCount":3,"candidatesTokenCount":5,"thoughtsTokenCount":2,`
+	want := Usage{InputTokens: 14, CachedTokens: 3, OutputTokens: 7, ReasoningTokens: 2}
+	got, err := nativeGeminiUsage([]byte(counts + `"toolUsePromptTokenCount":4}`))
+	if err != nil || got != want {
+		t.Fatalf("tool prompt usage without optional total: got %+v, %v, want %+v", got, err, want)
+	}
+	for _, bad := range []string{
+		counts + `"toolUsePromptTokenCount":null}`,
+		counts + `"toolUsePromptTokenCount":-1}`,
+		counts + `"toolUsePromptTokenCount":1.5}`,
+		counts + `"toolUsePromptTokenCount":9223372036854775807}`,
+		counts + `"toolUsePromptTokenCount":4,"totalTokenCount":17}`,
+		`{"promptTokenCount":10,"cachedContentTokenCount":11,"toolUsePromptTokenCount":4,"candidatesTokenCount":5}`,
+	} {
+		if _, err := nativeGeminiUsage([]byte(bad)); err == nil {
+			t.Errorf("accepted invalid tool prompt usage: %s", bad)
+		}
 	}
 }
 
@@ -105,6 +126,7 @@ func TestCPANativeGeminiRequiresTerminalUsageAndPreservesSignatureOnly(t *testin
 		valid      bool
 	}{
 		{"partial then final", "data: " + initial + "\n\ndata: " + signature + "\n\n", true},
+		{"invalid partial tool count", "data: " + strings.Replace(initial, `"promptTokenCount":10`, `"promptTokenCount":10,"toolUsePromptTokenCount":-1`, 1) + "\n\ndata: " + signature + "\n\n", false},
 		{"stale usage", `data: {"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":1}}` + "\n\n" + `data: {"candidates":[{"content":{"parts":[{"text":"more"}]},"finishReason":"STOP"}]}` + "\n\n", false},
 		{"null usage", "data: " + strings.Replace(signature, `"thoughtsTokenCount":3`, `"thoughtsTokenCount":null`, 1) + "\n\n", false},
 	} {

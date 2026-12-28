@@ -392,7 +392,7 @@ func generation(raw []byte) error {
 					valid = valid && integer(value, -1, 1<<20)
 				case "thinkingLevel":
 					s, ok := text(value)
-					valid = valid && ok && (s == "MINIMAL" || s == "LOW" || s == "MEDIUM" || s == "HIGH")
+					valid = valid && ok && (s == "MINIMAL" || s == "LOW" || s == "MEDIUM" || s == "HIGH" || s == "XHIGH")
 				}
 			}
 		}

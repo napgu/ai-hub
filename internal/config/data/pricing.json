@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "catalog_as_of": "2026-12-22",
+  "catalog_as_of": "2026-12-28",
   "fx_as_of": "2026-08-20",
   "usd_cny_rate": "7.20",
   "fallback_policy": {
@@ -694,9 +694,65 @@
       "service_tiers": {
         "standard": {
           "short": {
-            "input_usd_per_million": "2",
-            "cached_input_usd_per_million": "0.10",
-            "output_usd_per_million": "10"
+            "input_usd_per_million": "4",
+            "cached_input_usd_per_million": "0.20",
+            "output_usd_per_million": "20"
+          }
+        }
+      }
+    },
+    "gemini-3.8-flash-tiered": {
+      "cache_write_mode": "included_in_input",
+      "max_input_tokens": 1048576,
+      "long_context_threshold_tokens": 1048576,
+      "service_tiers": {
+        "standard": {
+          "short": {
+            "input_usd_per_million": "0.75",
+            "cached_input_usd_per_million": "0.075",
+            "output_usd_per_million": "3.75"
+          }
+        }
+      }
+    },
+    "gemini-4-carbon-high": {
+      "cache_write_mode": "included_in_input",
+      "max_input_tokens": 1048576,
+      "long_context_threshold_tokens": 1048576,
+      "service_tiers": {
+        "standard": {
+          "short": {
+            "input_usd_per_million": "4",
+            "cached_input_usd_per_million": "0.20",
+            "output_usd_per_million": "20"
+          }
+        }
+      }
+    },
+    "gemini-4-hydrogen-xhigh": {
+      "cache_write_mode": "included_in_input",
+      "max_input_tokens": 1048576,
+      "long_context_threshold_tokens": 1048576,
+      "service_tiers": {
+        "standard": {
+          "short": {
+            "input_usd_per_million": "1.50",
+            "cached_input_usd_per_million": "0.075",
+            "output_usd_per_million": "7.50"
+          }
+        }
+      }
+    },
+    "gemini-4-neon-xhigh": {
+      "cache_write_mode": "included_in_input",
+      "max_input_tokens": 1048576,
+      "long_context_threshold_tokens": 1048576,
+      "service_tiers": {
+        "standard": {
+          "short": {
+            "input_usd_per_million": "3",
+            "cached_input_usd_per_million": "0.15",
+            "output_usd_per_million": "15"
           }
         }
       }
