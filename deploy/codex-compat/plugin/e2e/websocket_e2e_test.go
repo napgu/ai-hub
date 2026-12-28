@@ -192,6 +192,23 @@ func (h *harness) checkWebSocketReady(want bool) {
 	}
 }
 
+func (h *harness) postResponsesSSE(want account) {
+	h.t.Helper()
+	before := len(h.provider.seen())
+	res := h.do(call{})
+	if res.status != http.StatusOK || !strings.HasPrefix(res.headers.Get("Content-Type"), "text/event-stream") ||
+		!strings.Contains(res.body, "response.completed") {
+		h.t.Fatalf("expected completed HTTP/SSE response, got %d", res.status)
+	}
+	calls := h.provider.seen()
+	if len(calls) != before+1 || calls[before].Method != http.MethodPost || calls[before].Bearer != want.token {
+		h.t.Fatal("expected exactly one upstream POST on the WebSocket account")
+	}
+	if reports := h.gateway.reportsFor(res.token); len(reports) != 1 || reports[0].AccountID != want.id {
+		h.t.Fatal("missing independent POST attribution")
+	}
+}
+
 func TestResponsesWebSocket(t *testing.T) {
 	t.Run("native_prewarm_and_incremental_turns", func(t *testing.T) {
 		h := newHarness(t)
@@ -209,10 +226,15 @@ func TestResponsesWebSocket(t *testing.T) {
 			if want := fmt.Sprintf("resp_%d", i+1); prev != want {
 				t.Fatalf("response %d = %q, want %q", i, prev, want)
 			}
+			if i == 1 {
+				// A client POST between generations must leave the live WSS session intact.
+				h.postResponsesSSE(account)
+			}
 		}
 		calls := h.provider.seen()
-		if len(calls) != 1 || calls[0].Method != http.MethodGet || calls[0].Via != "account-egress" || calls[0].Bearer != account.token {
-			t.Fatalf("wanted one account-bound WSS upgrade, got %d calls via %v", len(calls), h.served())
+		if len(calls) != 2 || calls[0].Method != http.MethodGet || calls[0].Via != "account-egress" || calls[0].Bearer != account.token ||
+			calls[1].Via != "account-egress" {
+			t.Fatalf("expected one WSS upgrade and one client POST on the bound route, got %v", h.served())
 		}
 		if u, p, ok := parseProxyBasic(calls[0].ProxyAuth); !ok || u != "route-a" || p != "secret-a" {
 			t.Fatal("wrong CONNECT credentials")
@@ -255,7 +277,7 @@ func TestResponsesWebSocket(t *testing.T) {
 		h.provider.mu.Lock()
 		count := len(h.provider.wsFrames)
 		h.provider.mu.Unlock()
-		if count != 3 || len(h.provider.seen()) != 1 {
+		if count != 3 || len(h.provider.seen()) != len(calls) {
 			t.Fatal("revoked turn reached provider")
 		}
 	})
@@ -282,21 +304,22 @@ func TestResponsesWebSocket(t *testing.T) {
 			h.checkWebSocketReady(enabled)
 		}
 		setEnabled(true)
-		if res := h.do(call{}); res.status != 200 || !strings.Contains(res.body, "response.completed") {
-			t.Fatalf("HTTP/SSE failed: %d", res.status)
-		}
+		h.postResponsesSSE(account)
 		c := h.dialResponses(true)
 		prev := responseTurn(t, c, "", false, true)
-		if calls := h.provider.seen(); len(calls) != 2 || calls[0].Method != http.MethodPost || calls[0].Bearer != account.token ||
-			calls[1].Method != http.MethodGet || calls[1].Bearer != account.token {
+		if calls := h.provider.seen(); len(calls) != 2 || calls[1].Method != http.MethodGet || calls[1].Bearer != account.token {
 			t.Fatal("expected HTTP POST and WSS upgrade on the opted-in account")
 		}
 		setEnabled(false)
 		expectWebSocketUnsupported(t, c, prev)
+		if len(h.provider.seen()) != 2 {
+			t.Fatal("WebSocket refusal triggered an automatic upstream request")
+		}
+		h.postResponsesSSE(account)
 		h.provider.mu.Lock()
 		defer h.provider.mu.Unlock()
-		if len(h.provider.wsFrames) != 1 || len(h.provider.calls) != 2 {
-			t.Fatal("disabled credential still accepted a turn")
+		if len(h.provider.wsFrames) != 1 || len(h.provider.calls) != 3 {
+			t.Fatal("expected only the explicit client POST after disabling WebSockets")
 		}
 	})
 	t.Run("capability_changed_during_pick", func(t *testing.T) {

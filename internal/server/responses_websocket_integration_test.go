@@ -24,6 +24,7 @@ import (
 type wsIntegrationCPA struct {
 	calls, upgrades atomic.Int32
 	ready, routed   atomic.Bool
+	expectPost      atomic.Bool
 }
 
 func startWSIntegrationCPA(t *testing.T, f alphaSearchHTTPFixture, model, account, other string) *wsIntegrationCPA {
@@ -65,6 +66,21 @@ func startWSIntegrationCPA(t *testing.T, f alphaSearchHTTPFixture, model, accoun
 		case pluginPath("upstream-accounts/quota"):
 			writeJSON(w, 409, map[string]string{"error": "quota_not_observed"})
 		case "/v1/responses":
+			if r.Method == http.MethodPost && stub.expectPost.CompareAndSwap(true, false) {
+				var body struct {
+					Model, Input string
+					Stream       bool
+					Previous     string `json:"previous_response_id"`
+				}
+				if json.NewDecoder(r.Body).Decode(&body) != nil || body.Model != model || body.Input != "full context" || !body.Stream ||
+					body.Previous != "" || r.Header.Get("X-Codex-Gateway-WS-Connection") != "" {
+					t.Error("unexpected fallback POST")
+				}
+				reportAllocation(t, s, store.UpstreamProviderCodex, r, account)
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprintf(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_http\",\"model\":%q,\"status\":\"completed\",\"usage\":{\"input_tokens\":100,\"output_tokens\":5,\"total_tokens\":105}}}\n\n", model)
+				return
+			}
 			if r.Method != "GET" || !websocket.IsWebSocketUpgrade(r) {
 				t.Error("unexpected HTTP generation")
 				http.Error(w, "not a websocket", 400)
@@ -140,6 +156,11 @@ func startWSIntegrationCPA(t *testing.T, f alphaSearchHTTPFixture, model, accoun
 				}
 				rid := fmt.Sprintf("resp_%d", n)
 				response := map[string]any{"id": rid, "model": model, "status": "completed"}
+				if msg.Input == "first" {
+					// Successful CPA events stay on the client socket regardless
+					// of how CPA obtained the response.
+					response["metadata"] = map[string]string{"upstream_transport": "https"}
+				}
 				if generate && msg.Input != "missing" {
 					response["usage"] = map[string]int{"input_tokens": 100, "output_tokens": 5, "total_tokens": 105}
 				}
@@ -189,14 +210,26 @@ func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
 	defer gateway.Close()
 	addr := "ws" + strings.TrimPrefix(gateway.URL, "http") + "/v1/responses"
 	header := http.Header{"Authorization": {"Bearer " + f.token}, "Cookie": {"secret=value"}, "X-Codex-Gateway-Request": {"fake"}, "X-Client-Request-Id": {"untrusted"}}
-	if conn, resp, err := websocket.DefaultDialer.Dial(addr, header); err == nil || resp == nil || resp.StatusCode != 426 {
+	header.Set("Session-Id", uuid.NewString())
+	expectFallback := func() {
+		t.Helper()
+		conn, resp, err := websocket.DefaultDialer.Dial(addr, header)
 		if conn != nil {
 			_ = conn.Close()
 		}
-		t.Fatalf("pool unavailable: got %v, %v", resp, err)
-	} else {
-		_ = resp.Body.Close()
+		if err == nil || resp == nil || resp.StatusCode != http.StatusUpgradeRequired {
+			t.Fatalf("expected HTTP 426, got %v, %v", resp, err)
+		}
+		defer resp.Body.Close()
+		var body struct {
+			Error struct{ Code, Message string }
+		}
+		if json.NewDecoder(resp.Body).Decode(&body) != nil || body.Error.Code != "responses_websocket_unsupported" ||
+			!strings.Contains(body.Error.Message, "HTTPS/SSE") {
+			t.Fatalf("invalid fallback response: %+v", body)
+		}
 	}
+	expectFallback()
 	stub.ready.Store(true)
 	dial := func() *websocket.Conn {
 		t.Helper()
@@ -244,14 +277,28 @@ func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
 			t.Fatalf("expected policy close, got %v", err)
 		}
 	}
-	for _, mode := range []string{"refuse", "replay"} {
-		unsupported(dial(), fmt.Sprintf(`{"type":"response.create","model":"alias","input":%q}`, mode))
+	// Codex redials WS after an error frame. Its next handshake must see
+	// the same HTTP refusal even though CPA still advertises WS support.
+	unsupported(dial(), `{"type":"response.create","model":"alias","input":"replay"}`)
+	expectFallback()
+	// A client that follows the error frame directly can POST immediately.
+	// No HTTP request is authorized in this stub until the client sends it.
+	unsupported(dial(), `{"type":"response.create","model":"alias","input":"refuse"}`)
+	stub.expectPost.Store(true)
+	req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"alias","stream":true,"input":"full context"}`))
+	req.Header = header.Clone()
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "resp_http") || stub.expectPost.Load() {
+		t.Fatalf("explicit SSE fallback: %d %s", w.Code, w.Body)
 	}
 	c := dial()
 	send(c, `{"type":"response.create","model":"alias","input":"warm","generate":false}`, "response.completed")
 	stub.ready.Store(false)
 	unsupported(c, `{"type":"response.create","previous_response_id":"resp_1","input":"lost capability"}`)
 	stub.ready.Store(true)
+	expectFallback()
 	c = dial()
 	send(c, `{"type":"response.create","model":"alias","input":"first"}`, "resp_1")
 	send(c, `{"type":"response.create","previous_response_id":"resp_1","input":"second"}`, "resp_2")
@@ -270,7 +317,7 @@ func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
  (SELECT count(*) FROM billing_ledger_entries WHERE entry_type='usage_charge' AND amount_usd<>0),
  (SELECT count(*) FROM concurrency_leases)
  FROM usage_requests u JOIN billing_reservations b USING(request_id)`, model, account).Scan(&total, &settled, &failed, &refused, &billed, &leases)
-	if err != nil || total != 9 || settled != 2 || failed != 3 || refused != 3 || billed != 2 || leases != 0 {
+	if err != nil || total != 10 || settled != 3 || failed != 3 || refused != 3 || billed != 3 || leases != 0 {
 		t.Fatalf("total=%d settled=%d failed=%d refused=%d charged=%d leases=%d err=%v", total, settled, failed, refused, billed, leases, err)
 	}
 

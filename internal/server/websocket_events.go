@@ -269,7 +269,12 @@ func wsUsage(raw json.RawMessage) (gatewayproxy.Usage, error) {
 }
 
 func wsTransportRefused(o wsFields) bool {
-	return wsString(o["type"]) == "error" && string(o["status"]) == "426"
+	if wsString(o["type"]) != "error" {
+		return false
+	}
+	// CPA can also represent a replay request as a structured error.
+	// Never infer a transport change from a message or success metadata.
+	return string(o["status"]) == "426" || wsString(wsObject(o["error"])["code"]) == "upstream_http_replay_required"
 }
 
 func (t *wsTurn) upstreamError(o, response wsFields) error {

@@ -203,13 +203,16 @@ func (f *wsSupplierFixture) serveSupplier(t *testing.T, w http.ResponseWriter, r
 	}
 }
 
-func (f *wsSupplierFixture) dial(t *testing.T, token string) *websocket.Conn {
-	t.Helper()
-	headers := http.Header{
+func wsSupplierHeaders(token string) http.Header {
+	return http.Header{
 		"Authorization": {"Bearer " + token}, "Cookie": {"untrusted=cookie"}, "Session-Id": {"untrusted-session"},
 		"X-Codex-Gateway-Request": {"untrusted-request"}, "X-Client-Request-Id": {"untrusted-id"}, "Thread-Id": {"untrusted-thread"},
 	}
-	c, resp, err := websocket.DefaultDialer.Dial(f.addr, headers)
+}
+
+func (f *wsSupplierFixture) dial(t *testing.T, token string) *websocket.Conn {
+	t.Helper()
+	c, resp, err := websocket.DefaultDialer.Dial(f.addr, wsSupplierHeaders(token))
 	if err != nil {
 		if resp != nil {
 			_ = resp.Body.Close()
@@ -414,15 +417,18 @@ func TestResponsesWebSocketSupplierPolicyPostgresIntegration(t *testing.T) {
 		actor := store.EgressActor{UserID: f.owner.ID}
 		rule := feature.Rule{Only: []string{"stream"}, Policy: "strict"}
 		f.addSupplier(t, wsSupplierID, "", rule, false)
-		headers := http.Header{"Authorization": {"Bearer " + f.token}}
-		if c, resp, err := websocket.DefaultDialer.Dial(f.addr, headers); err == nil || resp == nil || resp.StatusCode != 426 {
+		expectFallback := func() {
+			t.Helper()
+			c, resp, err := websocket.DefaultDialer.Dial(f.addr, wsSupplierHeaders(f.token))
 			if c != nil {
 				_ = c.Close()
 			}
-			t.Fatalf("no native path: expected 426, got %v (%v)", resp, err)
-		} else {
+			if err == nil || resp == nil || resp.StatusCode != 426 {
+				t.Fatalf("expected 426, got %v (%v)", resp, err)
+			}
 			_ = resp.Body.Close()
 		}
+		expectFallback()
 		if _, err := repo.DB().ExecContext(ctx, `INSERT INTO upstream_accounts(id,provider,status,credential_kind) VALUES($1,'codex','available','oauth')`, wsOAuthID); err != nil {
 			t.Fatal(err)
 		}
@@ -454,6 +460,7 @@ func TestResponsesWebSocketSupplierPolicyPostgresIntegration(t *testing.T) {
 		supplierTurn(t, c, wsFirstTurn, "responses_websocket_unsupported")
 		_ = c.Close()
 		f.cpa.ready.Store(true)
+		expectFallback() // One handshake for the same client, then native WS is available again.
 		turn(wsFirstTurn, "resp_1")
 		if err := repo.UpdateSupplierWebSocket(ctx, wsSupplierID, 2, true, actor); err != nil {
 			t.Fatal(err)

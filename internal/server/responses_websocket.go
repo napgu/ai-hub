@@ -60,6 +60,10 @@ func (s *Server) responsesWebSocket(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, 400, "invalid_request_error", "invalid_ws_handshake", "无效的 WebSocket 握手")
 		return
 	}
+	if s.wsConnections.takeHTTPFallback(key.ID, r.Header, time.Now()) {
+		s.responsesWebSocketUnsupported(w, r)
+		return
+	}
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	unregister, ok := s.registerWebSocket(ctx, key.ID, cancel)
@@ -152,11 +156,18 @@ type socketRead struct {
 	err  error
 }
 
-// Code 1012 alone means service restart. Never infer that a generation
-// was not attempted, even when CPA explicitly asks for HTTP replay.
-func (msg socketRead) requiresHTTPReplay() bool {
-	var closed *websocket.CloseError
-	return errors.As(msg.err, &closed) && closed.Code == websocket.CloseServiceRestart && closed.Text == "upstream requires HTTP replay"
+// Even before attribution, CPA can explicitly refuse WS. Only return
+// gateway-owned errors. A generic 1012 close is just a service restart.
+func (msg socketRead) cpaRefusal() *wsEventError {
+	if msg.err != nil {
+		var closed *websocket.CloseError
+		if errors.As(msg.err, &closed) && closed.Code == websocket.CloseServiceRestart && closed.Text == "upstream requires HTTP replay" {
+			return &wsEventError{wsUnsupported.status, wsUnsupported.code, "原生 WebSocket 无法续接，请先核对本轮执行状态，再改用 HTTPS/SSE 并提供完整上下文"}
+		}
+	} else if o, err := cpaprotocol.Object(msg.body); err == nil && wsTransportRefused(o) {
+		return wsUnsupported
+	}
+	return nil
 }
 
 // One reader per peer and no unbounded queues. Only the handler writes data
@@ -246,7 +257,15 @@ func (s *Server) serveSocket(ctx context.Context, r *http.Request, session *wsSe
 		case <-idle.C:
 			closeSocket(session.client, websocket.CloseNormalClosure)
 			return
-		case <-session.out:
+		case msg, ok := <-session.out:
+			if ok && session.cpa != nil {
+				if refusal := msg.cpaRefusal(); refusal != nil {
+					s.wsConnections.requestHTTPFallback(apiKeyFrom(ctx).ID, r.Header, time.Now())
+					_ = writeSocket(session.client, wsErrorEvent(refusal))
+					closeSocket(session.client, websocket.ClosePolicyViolation)
+					return
+				}
+			}
 			// Unsolicited data or a lost upstream connection invalidates incremental state.
 			closeSocket(session.client, websocket.CloseInternalServerErr)
 			return
@@ -317,6 +336,10 @@ func (s *Server) runSocketTurn(ctx context.Context, r *http.Request, session *ws
 		_ = writeSocket(session.client, payload)
 	} else if exchange.failure != nil {
 		code = exchange.failure.Code
+		if code == wsUnsupported.code {
+			// Publish before the error frame: the client can immediately redial.
+			s.wsConnections.requestHTTPFallback(apiKeyFrom(ctx).ID, r.Header, time.Now())
+		}
 		_ = writeSocket(session.client, wsErrorEvent(&wsEventError{status: exchange.failure.Status, code: code, message: exchange.failure.Message}))
 	} else if len(exchange.terminal) == 0 {
 		code = "ws_missing_terminal"
@@ -457,22 +480,21 @@ func (x *wsExchange) relay(ctx context.Context, p *preparedAPIRequest, options g
 				return result, wsFailure(502, "ws_upstream_disconnected", "上游连接已断开")
 			}
 		case msg, ok := <-x.out:
-			if !ok || msg.err != nil {
-				if d != nil && msg.requiresHTTPReplay() {
-					return result, wsFailure(wsUnsupported.status, wsUnsupported.code, "原生 WebSocket 无法续接，请先核对本轮执行状态，再改用 HTTPS/SSE 并提供完整上下文")
+			// A refusal is the sole event accepted before attribution. An
+			// ordinary response, including one CPA got over HTTPS, goes
+			// through the same WS validation and billing as every other turn.
+			unattributed := ok && msg.err == nil && result.FirstByteAt.IsZero() && d != nil && !d.Attribute(&result)
+			if ok && d != nil && (msg.err != nil || unattributed) {
+				if refusal := msg.cpaRefusal(); refusal != nil {
+					return result, refusal.failure()
 				}
+			}
+			if !ok || msg.err != nil {
 				return result, wsFailure(502, "ws_upstream_disconnected", "上游响应未完整结束")
 			}
 			raw := msg.body
 			if result.FirstByteAt.IsZero() {
-				if (d != nil && !d.Attribute(&result)) || result.UpstreamAccountID == "" {
-					// CPA can refuse a turn before picking an account. Accept
-					// only the refusal, never unattributed output or usage.
-					if d != nil {
-						if o, err := cpaprotocol.Object(raw); err == nil && wsTransportRefused(o) {
-							return result, wsUnsupported.failure()
-						}
-					}
+				if unattributed || result.UpstreamAccountID == "" {
 					return result, wsFailure(502, "ws_attribution_missing", "上游未确认本次调度")
 				}
 				result.FirstByteAt = time.Now().UTC()

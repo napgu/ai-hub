@@ -39,6 +39,7 @@ func (s *Server) responsesWebSocketUnsupported(w http.ResponseWriter, r *http.Re
 }
 
 func (s *Server) proxyResponses(w http.ResponseWriter, r *http.Request) {
+	s.wsConnections.takeHTTPFallback(apiKeyFrom(r.Context()).ID, r.Header, time.Now())
 	s.proxyCodex(w, r, "/v1/responses", "responses", "")
 }
 

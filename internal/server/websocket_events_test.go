@@ -229,6 +229,25 @@ func TestWSEventsPrewarmUsageIsNotAssumedFree(t *testing.T) {
 	}
 }
 
+func TestWSEventsCPAReplaySignal(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want bool
+	}{
+		{`{"type":"error","error":{"code":"upstream_http_replay_required","status":426}}`, true},
+		{`{"type":"error","status":426}`, true},
+		{`{"type":"error","status":502,"error":{"message":"upstream requires HTTP replay"}}`, false},
+		{`{"type":"error","status":502,"error":{"code":"upstream_websocket_lost"}}`, false},
+		{`{"type":"response.completed","response":{"id":"resp_ok","metadata":{"upstream_transport":"https"}}}`, false},
+		{`{"type":"error","status":502,"status":426}`, false},
+	} {
+		got := (socketRead{body: []byte(tc.raw)}).cpaRefusal()
+		if (got != nil) != tc.want {
+			t.Errorf("unexpected CPA fallback decision for %s: %v", tc.raw, got)
+		}
+	}
+}
+
 func TestWSEventsInterruptAcknowledgementDoesNotFinishGeneration(t *testing.T) {
 	turn := wsTurn{generate: true}
 	var result gatewayproxy.Result

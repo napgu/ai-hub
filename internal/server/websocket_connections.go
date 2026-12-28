@@ -3,7 +3,9 @@ package server
 import (
 	"context"
 	"maps"
+	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -11,16 +13,73 @@ import (
 // Connections are counted separately from the per-generation quota leases.
 // Their registrations live through the final usage write, including on cancel.
 type websocketConnections struct {
-	mu        sync.Mutex
-	active    map[*websocketRegistration]struct{}
-	suppliers map[*supplierSocketWatch]struct{}
-	perKey    map[string]int
-	drain     chan struct{}
-	drained   chan struct{} // non-nil once shutdown starts
+	mu           sync.Mutex
+	active       map[*websocketRegistration]struct{}
+	suppliers    map[*supplierSocketWatch]struct{}
+	perKey       map[string]int
+	httpFallback map[string]time.Time
+	drain        chan struct{}
+	drained      chan struct{} // non-nil once shutdown starts
 }
 
 type websocketRegistration struct {
 	cancel context.CancelFunc
+}
+
+const (
+	wsFallbackTTL   = 30 * time.Second
+	wsFallbackLimit = 4096
+)
+
+// A 426 event on an upgraded connection can make Codex reconnect over WS.
+// Only an HTTP 426 on its next handshake selects the HTTPS/SSE transport.
+// Never remember a fallback for an entire key or a shared parent session.
+func wsFallbackScope(keyID string, h http.Header) string {
+	for _, name := range []string{"Session-Id", "Session_id", "Thread-Id", "Thread_id"} {
+		values := h.Values(name)
+		if len(values) == 0 {
+			continue
+		}
+		id := strings.TrimSpace(values[0])
+		if len(values) != 1 || len(id) > 512 {
+			return ""
+		}
+		return mixedConversationHash(keyID, id)
+	}
+	return ""
+}
+
+func (ws *websocketConnections) requestHTTPFallback(keyID string, h http.Header, now time.Time) {
+	scope := wsFallbackScope(keyID, h)
+	if scope == "" {
+		return
+	}
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	if ws.httpFallback == nil {
+		ws.httpFallback = make(map[string]time.Time)
+	}
+	if len(ws.httpFallback) >= wsFallbackLimit {
+		maps.DeleteFunc(ws.httpFallback, func(_ string, until time.Time) bool { return !now.Before(until) })
+		if len(ws.httpFallback) >= wsFallbackLimit {
+			return
+		}
+	}
+	ws.httpFallback[scope] = now.Add(wsFallbackTTL)
+}
+
+// A client that switches directly to POST has already followed the hint.
+// In either case it cannot affect a later independent WS connection.
+func (ws *websocketConnections) takeHTTPFallback(keyID string, h http.Header, now time.Time) bool {
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	if len(ws.httpFallback) == 0 {
+		return false
+	}
+	scope := wsFallbackScope(keyID, h)
+	until, ok := ws.httpFallback[scope]
+	delete(ws.httpFallback, scope)
+	return ok && now.Before(until)
 }
 
 func (s *Server) registerWebSocket(ctx context.Context, keyID string, cancel context.CancelFunc) (unregister func(), ok bool) {
