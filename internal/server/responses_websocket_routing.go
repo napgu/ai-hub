@@ -41,7 +41,7 @@ func (x *wsExchange) routeSocket(ctx context.Context, s *Server, p *preparedAPIR
 	if err != nil {
 		return gatewayproxy.Result{}, mixedUnavailable()
 	}
-	if !s.config.SuppliersEnabled && len(candidates) == 0 {
+	if !s.config.SuppliersEnabled && len(candidates) == 0 && !p.pinFundingAccount {
 		// The last OAuth rule was cleared after admission. The CPA callback
 		// still requires the final account to have no configured rule.
 		return x.forwardCPA(ctx, s, p, options, body)

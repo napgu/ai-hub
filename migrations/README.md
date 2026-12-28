@@ -199,6 +199,7 @@ Current migrations:
 - `internal/store/migrations/0081_supplier_combination_access.sql` adds logical accounts, enforces member access restrictions and indexes allocation costs.
 - `internal/store/migrations/0082_supplier_responses_websocket.sql` adds an opt-in for native Responses WebSocket on each API key supplier. Existing and new suppliers default to off.
 - `internal/store/migrations/0083_gateway_runtime_settings.sql` stores the Owner’s runtime overrides for concurrency, Connect, Gemini and Responses WebSocket. Each group starts at revision 1 and inherits its deployment defaults. The existing global API switch is unchanged.
+- `internal/store/migrations/0084_api_key_channels.sql` binds existing API keys to the previous default channel with member access enabled, removes plan bindings, initializes model grants and adds provider restrictions. The Owner can change the default for new keys, new models and keyless platform funding. Existing keys and reservations retain their assignments.
 
 Run migrations through `store.Migrate`; do not execute copied, out-of-band SQL.
 The runner verifies the SHA-256 checksum of every migration that has already

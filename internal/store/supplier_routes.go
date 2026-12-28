@@ -117,14 +117,12 @@ func (s *Store) ReplaceOAuthRule(ctx context.Context, id string, revision int64,
 // dispatch. In-flight requests retain their original funding identity.
 // The same snapshot detects whether an OAuth route can constrain this
 // request. Without one, CPA-only forwarding needs no discovery or rule scan.
-func routingSnapshot(ctx context.Context, tx *sql.Tx, provider, user string, billing *BillingReservation) (map[string]int64, bool, error) {
+func routingSnapshot(ctx context.Context, tx *sql.Tx, provider, user string, groups []UpstreamAllocationGroup) (map[string]int64, bool, error) {
 	var ids []string
-	allPlatform := billing == nil
-	if billing != nil {
-		for _, layer := range billing.AllocationGroups {
-			allPlatform = allPlatform || layer.AllAccounts
-			ids = append(ids, layer.AccountIDs...)
-		}
+	allPlatform := false
+	for _, layer := range groups {
+		allPlatform = allPlatform || layer.AllAccounts
+		ids = append(ids, layer.AccountIDs...)
 	}
 	// Funding snapshots already narrow non-personal layers to their
 	// authorized IDs. For a personal layer also honor the user's grants.

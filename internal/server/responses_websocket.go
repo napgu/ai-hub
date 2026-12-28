@@ -80,7 +80,12 @@ func (s *Server) responsesWebSocket(w http.ResponseWriter, r *http.Request) {
 	// Keep the original CPA-only handshake (and its HTTP error semantics).
 	// Mixed pools cannot select the executor until the first admitted frame.
 	if cfg.SuppliersEnabled {
-		if len(s.supplierCatalog(ctx, key.UserID, allowed, true)) == 0 && (s.upstream == nil || !s.upstream.WebSocketReady(ctx)) {
+		access, err := s.store.CatalogAccessForKey(ctx, key.UserID, key.ID)
+		if err != nil {
+			internalError(s, w, r, "read WebSocket channel", err)
+			return
+		}
+		if len(s.supplierCatalog(ctx, key.UserID, allowed, true, access)) == 0 && (s.upstream == nil || !s.upstream.WebSocketReady(ctx)) {
 			s.responsesWebSocketUnsupported(w, r)
 			return
 		}
@@ -351,7 +356,7 @@ func (x *wsExchange) forward(ctx context.Context, s *Server, p *preparedAPIReque
 	if err != nil || len(body) > wsClientLimit {
 		return result, wsFailure(413, "request_too_large", "请求过大或读取失败")
 	}
-	if s.config.SuppliersEnabled || p.oauthRouting {
+	if s.config.SuppliersEnabled || p.oauthRouting || p.pinFundingAccount {
 		return x.routeSocket(ctx, s, p, options, body)
 	}
 	return x.forwardCPA(ctx, s, p, options, body)

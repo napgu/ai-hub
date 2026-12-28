@@ -10,6 +10,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -85,6 +86,7 @@ type preparedAPIRequest struct {
 	// allocation, settlement and display.
 	combinationRevisions map[string]int64
 	oauthRouting         bool
+	pinFundingAccount    bool
 	combinationID        string
 	combinationName      string
 	body                 *countingBody
@@ -457,9 +459,15 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 	prepared.oauthRouting = admission.OAuthRouting
 	usageStore := s.store.WithUpstreamProvider(provider)
 	allocationGroups := []gatewayproxy.AllocationGroup{}
-	if policyMethod == http.MethodPost && key.UserID != "" && admission.Billing != nil {
-		if len(admission.Billing.AllocationGroups) == 0 {
-			// Every funded request carries its admission funding layers. Never
+	if policyMethod == http.MethodPost && key.UserID != "" {
+		groups := admission.UnbilledGroups
+		var kinds []string
+		if admission.Billing != nil {
+			groups, kinds = admission.Billing.AllocationGroups, admission.Billing.AllocationLayerKinds
+			s.createEmptySubscriptionLayerAlerts(r.Context(), key.UserID, requestID, provider, model, admission.Billing.EmptySubscriptionLayers)
+		}
+		if len(groups) == 0 {
+			// Even free token counting requires an admission scope. Never
 			// silently fall back to CPA's live account discovery without them.
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 			_ = s.store.ReleaseRequest(ctx, requestID, time.Now().UTC())
@@ -467,10 +475,9 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 			internalError(s, w, r, "read admission account-pool snapshot", errors.New("missing account-pool snapshot"))
 			return
 		}
-		kinds := admission.Billing.AllocationLayerKinds
-		for i, group := range admission.Billing.AllocationGroups {
+		for i, group := range groups {
 			kind := ""
-			if len(kinds) == len(admission.Billing.AllocationGroups) {
+			if len(kinds) == len(groups) {
 				kind = kinds[i]
 			}
 			allocationGroups = append(allocationGroups, gatewayproxy.AllocationGroup{
@@ -478,8 +485,10 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 				AllAccounts: group.AllAccounts, Tenant: group.Tenant, Kind: kind,
 			})
 		}
-		s.createEmptySubscriptionLayerAlerts(r.Context(), key.UserID, requestID, provider, model, admission.Billing.EmptySubscriptionLayers)
 	}
+	// Repeated group and channel pools can exceed the sidecar wire limit.
+	// Keep every layer for settlement and pin one eligible account per try.
+	prepared.pinFundingAccount = gatewayproxy.FundingLayersNeedPinning(allocationGroups)
 	forwardingStarted := false
 	// Upstream account attribution arrives with the response headers, which can
 	// be substantially earlier than the terminal usage write for a streaming
@@ -561,7 +570,7 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 	if prepared.socket != nil || mixed || failure != nil {
 		// Settle the reserved request below using the same failure path as forwarding.
 	} else if policyMethod == http.MethodGet && upstreamPath == "/v1/models" {
-		supplierModels := s.responseSupplierCatalog(r.Context(), key.UserID, allowedModels)
+		supplierModels := s.supplierCatalog(r.Context(), key.UserID, allowedModels, false, admission.CatalogAccess)
 		// Claude discovery uses the same CPA catalog and per-user eligibility.
 		// A failed metadata sync hides Claude until its scope can be verified.
 		if s.anthropic != nil {
@@ -571,14 +580,14 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 				s.upstreamAccountSyncMu.Unlock()
 				if err != nil {
 					for name := range allowedModels {
-						if strings.HasPrefix(name, "claude-") {
+						if strings.HasPrefix(name, "claude-") && !slices.Contains(supplierModels, name) {
 							delete(allowedModels, name)
 						}
 					}
 				}
 			} else {
 				for name := range allowedModels {
-					if strings.HasPrefix(name, "claude-") {
+					if strings.HasPrefix(name, "claude-") && !slices.Contains(supplierModels, name) {
 						delete(allowedModels, name)
 					}
 				}
@@ -595,7 +604,7 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 				upstreams = gatewayproxy.NewRouter(s.upstream, nil, routes)
 			}
 		}
-		s.filterOAuthCatalog(r.Context(), key.UserID, allowedModels, supplierModels)
+		s.filterOAuthCatalog(r.Context(), key.UserID, allowedModels, supplierModels, admission.CatalogAccess)
 		if len(supplierModels) != 0 {
 			result, failure = s.upstream.ForwardModelsWithSuppliers(r.Context(), w, r, allowedModels, options, supplierModels)
 		} else {

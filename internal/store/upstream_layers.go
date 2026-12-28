@@ -107,7 +107,7 @@ func (s *Store) LayerEligibleAccounts(ctx context.Context, userID string, layers
 func (s *Store) layerSubscriptions(ctx context.Context, userID string, layers []UpstreamAllocationGroup) (map[string]layerSubscription, error) {
 	ids := make([]string, 0, len(layers))
 	for _, layer := range layers {
-		if layer.GroupID != SelfFundingLayerID && layer.GroupID != PersonalFundingLayerID && validUUIDText(layer.GroupID) {
+		if layer.GroupID != SelfFundingLayerID && layer.GroupID != PersonalFundingLayerID && layer.GroupID != scopedPersonalLayerID && validUUIDText(layer.GroupID) {
 			ids = append(ids, layer.GroupID)
 		}
 	}

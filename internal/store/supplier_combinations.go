@@ -263,12 +263,14 @@ func (s *Store) SaveSupplierCombination(ctx context.Context, input SupplierCombi
 }
 
 // Never inherit a member's grants, or resurrect them on dissolution. Invalidate
-// open plan editors when their saved selection changes.
+// open plan and channel editors when their saved selection changes.
 func clearSupplierAccess(ctx context.Context, tx *sql.Tx, ids []string) error {
 	for _, statement := range []string{
 		`DELETE FROM upstream_account_users WHERE upstream_account_id=ANY($1::text[])`,
 		`DELETE FROM group_upstream_accounts WHERE upstream_account_id=ANY($1::text[])`,
 		`DELETE FROM user_upstream_access_accounts WHERE upstream_account_id=ANY($1::text[])`,
+		`WITH changed AS (DELETE FROM billing_channel_accounts WHERE account_id=ANY($1::text[]) RETURNING channel_id)
+   UPDATE billing_channels SET revision=revision+1 WHERE id IN (SELECT channel_id FROM changed)`,
 		`WITH changed AS (DELETE FROM billing_plan_provider_accounts WHERE account_id=ANY($1::text[]) RETURNING plan_id)
    UPDATE billing_plan_provider_scopes SET revision=revision+1,updated_at=now() WHERE plan_id IN (SELECT plan_id FROM changed)`,
 	} {

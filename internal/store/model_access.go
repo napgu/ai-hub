@@ -137,7 +137,8 @@ func normalizeModelAccessWrite(params ModelAccessWriteParams, now func() time.Ti
 // SyncModelAccessCatalog makes models the authoritative manageable catalog.
 // Removed models are retained as inactive history. Existing defaults and user
 // choices are never overwritten; only missing snapshots are filled. Locking
-// users closes the race with the registration trigger.
+// users closes the race with the registration trigger. The new_model_channel
+// trigger assigns only first inserts to the current default channel.
 func (s *Store) SyncModelAccessCatalog(ctx context.Context, models []string) error {
 	models, err := normalizeModelAccessCatalog(models)
 	if err != nil {

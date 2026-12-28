@@ -24,7 +24,7 @@ func TestEmbeddedMigrationsCoverRequiredSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EmbeddedMigrations: %v", err)
 	}
-	const wantMigrations = 84
+	const wantMigrations = 85
 	if len(migrations) != wantMigrations {
 		t.Fatalf("migration count = %d, want %d", len(migrations), wantMigrations)
 	}
@@ -50,7 +50,7 @@ func TestEmbeddedMigrationsCoverRequiredSchema(t *testing.T) {
 		"group_memberships", "group_upstream_account_policies", "group_upstream_accounts",
 		"egress_state", "egress_servers", "upstream_account_egress", "egress_registrations", "egress_allowed_domains",
 		"site_settings", "site_images", "user_model_routes", "protocol_conversion_settings", "gateway_settings", "gateway_runtime_settings",
-		"marketplace_settings", "billing_channels", "official_discount_settings", "alpha_search_price_settings", "images_price_settings", "billing_plan_purchase_limits", "billing_subscription_refunds",
+		"marketplace_settings", "billing_channels", "billing_channel_models", "billing_channel_accounts", "official_discount_settings", "alpha_search_price_settings", "images_price_settings", "billing_plan_purchase_limits", "billing_subscription_refunds",
 	} {
 		needle := "CREATE TABLE " + table
 		if !strings.Contains(sql, needle) {
@@ -763,5 +763,40 @@ func TestGlobalPricingBreakdownSQLQualifiesFallbackValues(t *testing.T) {
 		if strings.Contains(query, ambiguous) {
 			t.Errorf("global pricing breakdown query contains ambiguous alias %q", ambiguous)
 		}
+	}
+}
+
+func TestBillingChannelSelectionValidation(t *testing.T) {
+	t.Parallel()
+	const account = "a000000000000001"
+	for _, tc := range []struct {
+		name, mode       string
+		accounts, models []string
+		valid            bool
+	}{
+		{name: "older clients omit both settings", valid: true},
+		{name: "empty selections stay restricted", mode: "selected", accounts: []string{}, models: []string{}, valid: true},
+		{name: "multiple exact models", mode: "selected", accounts: []string{account}, models: []string{"gpt-test", "claude-test"}, valid: true},
+		{name: "mode missing", accounts: []string{account}},
+		{name: "unrestricted with accounts", mode: "all", accounts: []string{account}},
+		{name: "unknown mode", mode: "member"},
+		{name: "duplicate provider", mode: "selected", accounts: []string{account, account}},
+		{name: "malformed provider", mode: "selected", accounts: []string{"invalid"}},
+		{name: "duplicate model", models: []string{"gpt-test", "gpt-test"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			params := BillingChannelWriteParams{Name: "test", ProviderMode: tc.mode, AccountIDs: tc.accounts, ModelIDs: tc.models, Families: map[string]BillingChannelFamily{}}
+			for _, family := range billingChannelFamilies {
+				params.Families[family] = BillingChannelFamily{Enabled: true, Multiplier: "1"}
+			}
+			err := normalizeBillingChannel(&params)
+			if tc.valid {
+				if err != nil || params.ProviderMode != tc.mode || (params.ModelIDs == nil) != (tc.models == nil) {
+					t.Fatalf("selection changed: %+v, %v", params, err)
+				}
+			} else if !errors.Is(err, ErrInvalid) {
+				t.Fatalf("invalid channel accepted: %v", err)
+			}
+		})
 	}
 }

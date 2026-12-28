@@ -4,8 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -15,11 +15,14 @@ import (
 )
 
 type BillingChannel struct {
-	ID        string                          `json:"id"`
-	Name      string                          `json:"name"`
-	IsDefault bool                            `json:"is_default"`
-	Families  map[string]BillingChannelFamily `json:"families"`
-	Revision  int64                           `json:"revision"`
+	ProviderMode string                          `json:"provider_mode,omitzero"`
+	AccountIDs   []string                        `json:"account_ids,omitzero"`
+	ModelIDs     []string                        `json:"model_ids,omitzero"`
+	ID           string                          `json:"id"`
+	Name         string                          `json:"name"`
+	IsDefault    bool                            `json:"is_default"`
+	Families     map[string]BillingChannelFamily `json:"families"`
+	Revision     int64                           `json:"revision"`
 }
 
 type BillingChannelFamily struct {
@@ -29,10 +32,14 @@ type BillingChannelFamily struct {
 
 type BillingChannelWriteParams struct {
 	BillingWriteParams
-	ChannelID string
-	Name      string
-	Families  map[string]BillingChannelFamily
-	Revision  int64
+	ProviderMode string
+	AccountIDs   []string
+	ModelIDs     []string
+	IsDefault    bool
+	ChannelID    string
+	Name         string
+	Families     map[string]BillingChannelFamily
+	Revision     int64
 }
 
 type DeleteBillingChannelParams struct {
@@ -43,7 +50,7 @@ type DeleteBillingChannelParams struct {
 
 var (
 	ErrDefaultBillingChannel = fmt.Errorf("default billing channel must stay available: %w", ErrConflict)
-	ErrBillingChannelInUse   = fmt.Errorf("billing channel is assigned to a plan: %w", ErrConflict)
+	ErrBillingChannelInUse   = fmt.Errorf("billing channel is assigned to a key or model: %w", ErrConflict)
 )
 
 var billingChannelFamilies = [...]string{config.ModelFamilyGPT, config.ModelFamilyGemini, config.ModelFamilyClaude}
@@ -57,11 +64,22 @@ const billingChannelJSON = `jsonb_build_object(
 		'gemini',jsonb_build_object('enabled',c.gemini_enabled,'multiplier',c.gemini_multiplier::text),
 		'claude',jsonb_build_object('enabled',c.claude_enabled,'multiplier',c.claude_multiplier::text)))`
 
+// Public promotions include active models, never upstream account grants.
+const billingChannelModelsJSON = billingChannelJSON + ` || jsonb_build_object(
+	'model_ids',ARRAY(SELECT cm.model FROM billing_channel_models cm JOIN model_access_defaults d USING(model)
+		WHERE cm.channel_id=c.id AND d.catalog_active ORDER BY cm.model))`
+
+// Administrative reads and admission use this single statement snapshot.
+const billingChannelDetailsJSON = billingChannelModelsJSON + ` || jsonb_build_object(
+	'provider_mode',c.provider_mode,
+	'account_ids',ARRAY(SELECT ca.account_id FROM billing_channel_accounts ca WHERE ca.channel_id=c.id ORDER BY ca.account_id))`
+
 // Older integration fixtures can shadow the billing tables with copies from
 // before the migration while leaving the channel table on the search path.
+const billingKeyChannelSchemaSQL = `EXISTS (SELECT 1 FROM pg_attribute
+	WHERE attrelid=to_regclass('api_keys') AND attname='channel_id' AND NOT attisdropped)`
+
 const billingChannelSchemaSQL = `EXISTS (SELECT 1 FROM pg_attribute
-	WHERE attrelid=to_regclass('billing_plans') AND attname='channel_id' AND NOT attisdropped)
-	AND EXISTS (SELECT 1 FROM pg_attribute
 	WHERE attrelid=to_regclass('billing_reservations') AND attname='channel_snapshot' AND NOT attisdropped)`
 
 func billingChannelSchema(ctx context.Context, db interface {
@@ -83,7 +101,7 @@ func scanBillingChannel(row rowScanner) (BillingChannel, error) {
 }
 
 func (s *Store) ListBillingChannels(ctx context.Context) ([]BillingChannel, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+billingChannelJSON+` FROM billing_channels c ORDER BY c.is_default DESC,c.name,c.id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+billingChannelDetailsJSON+` FROM billing_channels c ORDER BY c.is_default DESC,c.name,c.id`)
 	if err != nil {
 		return nil, mapDBError("list billing channels", err)
 	}
@@ -116,6 +134,25 @@ func normalizeBillingChannel(params *BillingChannelWriteParams) error {
 		normalized[family] = BillingChannelFamily{Enabled: value.Enabled, Multiplier: multiplier}
 	}
 	params.Families = normalized
+	if params.ProviderMode != "" && params.ProviderMode != PlanProviderScopeAll && params.ProviderMode != PlanProviderScopeSelected {
+		return fmt.Errorf("%w: invalid channel scope", ErrInvalid)
+	}
+	if (params.ProviderMode != PlanProviderScopeSelected && len(params.AccountIDs) > 0) || len(params.AccountIDs) > MaxPlanProviderScopeAccounts {
+		return fmt.Errorf("%w: invalid channel accounts", ErrInvalid)
+	}
+	params.AccountIDs = slices.Sorted(slices.Values(params.AccountIDs))
+	for i, id := range params.AccountIDs {
+		if !upstreamAccountIDPattern.MatchString(id) || (i > 0 && id == params.AccountIDs[i-1]) {
+			return fmt.Errorf("%w: duplicate or invalid channel account", ErrInvalid)
+		}
+	}
+	if params.ModelIDs != nil {
+		models, err := normalizeModelAccessCatalog(params.ModelIDs)
+		if err != nil || len(models) != len(params.ModelIDs) {
+			return fmt.Errorf("%w: invalid channel models", ErrInvalid)
+		}
+		params.ModelIDs = models
+	}
 	return nil
 }
 
@@ -157,6 +194,13 @@ func (s *Store) writeBillingChannel(ctx context.Context, params BillingChannelWr
 		value := params.Families[family]
 		fingerprintParts = append(fingerprintParts, family, strconv.FormatBool(value.Enabled), value.Multiplier)
 	}
+	if params.IsDefault || params.ModelIDs != nil || params.ProviderMode != "" {
+		settings, err := json.Marshal([]any{params.IsDefault, params.ProviderMode, params.AccountIDs, params.ModelIDs})
+		if err != nil {
+			return channel, err
+		}
+		fingerprintParts = append(fingerprintParts, string(settings))
+	}
 	fingerprint := billingOperationFingerprint(fingerprintParts...)
 	err := s.withTx(ctx, nil, func(tx *sql.Tx) error {
 		created, replayID, err := claimBillingOperationTx(ctx, tx, params.BillingWriteParams, "channel_write", "", fingerprint)
@@ -171,40 +215,65 @@ func (s *Store) writeBillingChannel(ctx context.Context, params BillingChannelWr
 			return json.Unmarshal(entry.TransactionSnapshot, &channel)
 		}
 
+		// Follow combination management's lock order: upstream accounts, then
+		// channel configuration. Model and channel editors share one write lock.
+		if len(params.AccountIDs) > 0 {
+			if err := checkChannelAccountsTx(ctx, tx, params.AccountIDs); err != nil {
+				return err
+			}
+		}
+		if err := lockBillingChannelsTx(ctx, tx); err != nil {
+			return err
+		}
 		var previous BillingChannel
 		if action != "create" {
-			previous, err = scanBillingChannel(tx.QueryRowContext(ctx, `SELECT `+billingChannelJSON+` FROM billing_channels c WHERE c.id=$1 FOR UPDATE`, params.ChannelID))
+			previous, err = readBillingChannelTx(ctx, tx, params.ChannelID)
 			if err != nil {
-				return mapDBError("lock billing channel", err)
+				return err
 			}
 			if previous.Revision != params.Revision {
 				return fmt.Errorf("billing channel changed: %w", ErrConflict)
 			}
-			if previous.IsDefault && (action == "delete" || params.Name != previous.Name || !params.Families["gpt"].Enabled ||
-				!params.Families["gemini"].Enabled || !params.Families["claude"].Enabled) {
+			if previous.IsDefault && action == "delete" {
 				return ErrDefaultBillingChannel
 			}
+		}
+		if params.IsDefault && !previous.IsDefault {
+			if _, err = tx.ExecContext(ctx, `UPDATE billing_channels SET is_default=false,revision=revision+1 WHERE is_default`); err != nil {
+				return mapDBError("change default billing channel", err)
+			}
+		}
+		mode := params.ProviderMode
+		if mode == "" {
+			mode = previous.ProviderMode
+		}
+		if mode == "" {
+			mode = PlanProviderScopeAll
 		}
 		gpt, gemini, claude := params.Families["gpt"], params.Families["gemini"], params.Families["claude"]
 		switch action {
 		case "create":
-			channel, err = scanBillingChannel(tx.QueryRowContext(ctx, `INSERT INTO billing_channels AS c
-				(name,gpt_enabled,gpt_multiplier,gemini_enabled,gemini_multiplier,claude_enabled,claude_multiplier)
-				VALUES ($1,$2,$3::numeric,$4,$5::numeric,$6,$7::numeric) RETURNING `+billingChannelJSON,
-				params.Name, gpt.Enabled, gpt.Multiplier, gemini.Enabled, gemini.Multiplier, claude.Enabled, claude.Multiplier))
+			err = tx.QueryRowContext(ctx, `INSERT INTO billing_channels
+				(name,gpt_enabled,gpt_multiplier,gemini_enabled,gemini_multiplier,claude_enabled,claude_multiplier,provider_mode,is_default)
+				VALUES ($1,$2,$3::numeric,$4,$5::numeric,$6,$7::numeric,$8,$9) RETURNING id`,
+				params.Name, gpt.Enabled, gpt.Multiplier, gemini.Enabled, gemini.Multiplier, claude.Enabled, claude.Multiplier, mode, params.IsDefault).Scan(&params.ChannelID)
 		case "update":
-			channel, err = scanBillingChannel(tx.QueryRowContext(ctx, `UPDATE billing_channels c SET
+			_, err = tx.ExecContext(ctx, `UPDATE billing_channels SET
 				name=$1,gpt_enabled=$2,gpt_multiplier=$3::numeric,gemini_enabled=$4,gemini_multiplier=$5::numeric,
-				claude_enabled=$6,claude_multiplier=$7::numeric,revision=revision+1
-				WHERE id=$8 RETURNING `+billingChannelJSON,
-				params.Name, gpt.Enabled, gpt.Multiplier, gemini.Enabled, gemini.Multiplier, claude.Enabled, claude.Multiplier, params.ChannelID))
+				claude_enabled=$6,claude_multiplier=$7::numeric,provider_mode=$8,is_default=$9,revision=revision+1
+				WHERE id=$10`, params.Name, gpt.Enabled, gpt.Multiplier, gemini.Enabled, gemini.Multiplier, claude.Enabled, claude.Multiplier, mode, params.IsDefault || previous.IsDefault, params.ChannelID)
 		case "delete":
 			var referenced bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM billing_plans WHERE channel_id=$1)`, params.ChannelID).Scan(&referenced); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM api_keys WHERE channel_id=$1)`, params.ChannelID).Scan(&referenced); err != nil {
 				return mapDBError("check billing channel references", err)
 			}
-			if referenced {
+			if referenced || len(previous.ModelIDs) > 0 {
 				return ErrBillingChannelInUse
+			}
+			// Retired models have no editable grant. Keep their choices until
+			// the corresponding channel is explicitly removed.
+			if _, err = tx.ExecContext(ctx, `DELETE FROM billing_channel_models WHERE channel_id=$1`, params.ChannelID); err != nil {
+				return mapDBError("remove retired channel grants", err)
 			}
 			_, err = tx.ExecContext(ctx, `DELETE FROM billing_channels WHERE id=$1`, params.ChannelID)
 			channel = previous
@@ -212,22 +281,21 @@ func (s *Store) writeBillingChannel(ctx context.Context, params BillingChannelWr
 		if err != nil {
 			return mapDBError("save billing channel", err)
 		}
-		snapshot, err := json.Marshal(channel)
-		if err != nil {
-			return err
+		if action != "delete" {
+			if err = saveChannelGrantsTx(ctx, tx, params, action == "create"); err != nil {
+				return err
+			}
+			channel, err = readBillingChannelTx(ctx, tx, params.ChannelID)
+			if err != nil {
+				return err
+			}
 		}
-		var ledgerID int64
-		if err := tx.QueryRowContext(ctx, `INSERT INTO billing_ledger_entries
-			(operation_id,entry_type,reason,actor_user_id,created_at,transaction_snapshot)
-			VALUES($1,'channel_write',$2,$3,$4,$5::jsonb) RETURNING id`,
-			params.OperationID, params.Reason, params.ActorUserID, params.At, snapshot).Scan(&ledgerID); err != nil {
-			return mapDBError("record billing channel change", err)
-		}
-		if err := finishBillingOperationTx(ctx, tx, params.OperationID, ledgerID); err != nil {
+		if err = recordChannelWriteTx(ctx, tx, params.BillingWriteParams, channel); err != nil {
 			return err
 		}
 		return appendBillingAuditTx(ctx, tx, params.BillingWriteParams, "billing.channel_"+action, "billing_channel", channel.ID,
 			map[string]any{"operation_id": params.OperationID, "reason": params.Reason, "name": channel.Name, "revision": channel.Revision,
+				"is_default": channel.IsDefault, "provider_mode": channel.ProviderMode, "account_count": len(channel.AccountIDs), "model_count": len(channel.ModelIDs),
 				"gpt":    map[string]any{"enabled": channel.Families["gpt"].Enabled, "multiplier": channel.Families["gpt"].Multiplier},
 				"gemini": map[string]any{"enabled": channel.Families["gemini"].Enabled, "multiplier": channel.Families["gemini"].Multiplier},
 				"claude": map[string]any{"enabled": channel.Families["claude"].Enabled, "multiplier": channel.Families["claude"].Multiplier}})
@@ -235,17 +303,30 @@ func (s *Store) writeBillingChannel(ctx context.Context, params BillingChannelWr
 	return channel, err
 }
 
-func resolveBillingPlanChannelTx(ctx context.Context, tx *sql.Tx, id string) (BillingChannel, error) {
-	query := `SELECT ` + billingChannelJSON + ` FROM billing_channels c WHERE c.id=$1 FOR SHARE`
-	var row *sql.Row
-	if id == "" {
-		row = tx.QueryRowContext(ctx, `SELECT `+billingChannelJSON+` FROM billing_channels c WHERE c.is_default FOR SHARE`)
-	} else {
-		row = tx.QueryRowContext(ctx, query, id)
+func recordChannelWriteTx(ctx context.Context, tx *sql.Tx, params BillingWriteParams, value any) error {
+	snapshot, err := json.Marshal(value)
+	if err != nil {
+		return err
 	}
-	channel, err := scanBillingChannel(row)
-	if errors.Is(err, sql.ErrNoRows) && id != "" {
-		return BillingChannel{}, fmt.Errorf("billing channel does not exist: %w", ErrInvalid)
+	var ledgerID int64
+	if err := tx.QueryRowContext(ctx, `INSERT INTO billing_ledger_entries
+		(operation_id,entry_type,reason,actor_user_id,created_at,transaction_snapshot)
+		VALUES($1,'channel_write',$2,$3,$4,$5::jsonb) RETURNING id`,
+		params.OperationID, params.Reason, params.ActorUserID, params.At, snapshot).Scan(&ledgerID); err != nil {
+		return mapDBError("record billing channel change", err)
 	}
-	return channel, mapDBError("read billing plan channel", err)
+	return finishBillingOperationTx(ctx, tx, params.OperationID, ledgerID)
+}
+
+// Admission only needs a consistent statement snapshot. A subsequent edit
+// cannot affect grants or prices copied into a reservation.
+func readBillingChannelTx(ctx context.Context, tx *sql.Tx, id string) (BillingChannel, error) {
+	channel, err := scanBillingChannel(tx.QueryRowContext(ctx, `SELECT `+billingChannelDetailsJSON+`
+		FROM billing_channels c WHERE c.id=COALESCE($1::uuid,default_billing_channel_id())`, valueOrNil(id)))
+	return channel, mapDBError("read billing channel", err)
+}
+
+func lockBillingChannelsTx(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `LOCK TABLE billing_channels IN SHARE ROW EXCLUSIVE MODE`)
+	return mapDBError("lock billing channel configuration", err)
 }

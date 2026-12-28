@@ -2418,21 +2418,106 @@ code {
 
 .billing-channel-rates dd[data-enabled="false"] { color: var(--muted); }
 
-.billing-plan-channel { margin-top: .25rem; font-size: .875rem; }
-.billing-plan-channel > summary {
-  display: flex;
-  align-items: center;
-  min-height: 2rem;
-  color: var(--accent-text);
-  cursor: pointer;
-  font-weight: 600;
+/* Channel selection is shared by manual, application and workspace Keys. */
+.key-channel,
+.channel-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .7rem;
+  min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
 }
-.billing-plan-channel[open] > summary > span:first-child,
-.billing-plan-channel:not([open]) > summary > span:last-child { display: none; }
-.billing-plan-channel .billing-channel-rates div { padding: .3rem 0; }
-.billing-plan-channel small { display: block; margin-top: .4rem; color: var(--muted); font-size: .8rem; }
-@media (max-width: 760px) {
-  .billing-plan-channel > summary { min-height: 44px; }
+.key-project-expiry {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: .4rem .8rem;
+}
+.key-project-expiry small { grid-column: 1 / -1; }
+.key-project-expiry :is(select, input) { min-width: 0; max-width: 100%; }
+.key-channel { gap: .5rem; }
+.key-channel select { min-width: 0; max-width: 100%; }
+.key-channel small,
+.channel-fields small { display: block; margin: 0; line-height: 1.55; font-size: .82rem; }
+.key-channel-label,
+.key-channel-preview,
+.channel-scope,
+#key-channel-name { overflow-wrap: anywhere; }
+.key-channel-label { color: var(--accent-text); }
+.key-channel-preview {
+  border: 1px solid var(--line);
+  border-radius: .7rem;
+  padding: .65rem .75rem;
+  font-size: .83rem;
+}
+.key-channel-rates { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
+.key-channel-rates span { color: var(--muted); text-align: center; }
+.key-channel-rates span + span { border-inline-start: 1px solid var(--line); }
+.key-channel-rates strong { display: block; font-variant-numeric: tabular-nums; }
+.key-channel-rates [data-open="true"] strong { color: var(--text); }
+.key-channel-preview details,
+.key-channel-preview .channel-alert { margin-top: .5rem; border-top: 1px solid var(--line); padding-top: .5rem; }
+.key-channel-preview summary,
+.channel-scope summary { cursor: pointer; font-weight: 600; color: var(--accent-text); }
+.key-channel-preview p,
+.channel-scope p { margin: .5rem 0 0; font-size: .82rem; color: var(--muted); }
+.key-channel-preview p strong { display: block; color: var(--text); }
+.channel-alert { color: var(--danger); }
+.channel-scope { font-size: .86rem; }
+.member-channel-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem 1rem;
+  padding: .85rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+  margin-block: 1rem;
+}
+.member-channel-note span { color: var(--accent-text); font-weight: 600; }
+.member-channel-note small { color: var(--muted); }
+#billing-channel-dialog { width: min(44rem, calc(100vw - 2rem)); }
+#billing-channel-form,
+#key-form,
+#key-channel-form,
+#browser-handoff-form,
+#model-channel-form { grid-template-columns: minmax(0, 1fr); }
+#billing-channel-form > .actions {
+  position: sticky;
+  bottom: -.5rem;
+  z-index: 1;
+  background: var(--surface);
+  box-shadow: 0 -.45rem .45rem var(--surface);
+  padding-block: .5rem;
+}
+#billing-channel-dialog { scroll-padding-bottom: 5rem; }
+#billing-channel-models { max-height: 22rem; overflow: auto; }
+#billing-channel-accounts { max-height: 18rem; }
+#billing-channel-dialog .muted { font-size: .84rem; margin-block: 0; }
+.channel-models { min-width: 0; margin: 0; border: 1px solid var(--line); padding: .65rem; border-radius: .6rem; }
+.channel-models summary { font-weight: 600; cursor: pointer; }
+.channel-models[open] summary { margin-bottom: .5rem; }
+.channel-models .model-picker { padding: .6rem 0 0; border: 0; border-radius: 0; }
+.model-channel-heading { flex-wrap: wrap; gap: .75rem; margin-block: 1rem; }
+#model-channel-options { display: grid; max-height: 24rem; overflow: auto; }
+#model-channel-options .model-channel-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .65rem;
+  padding: .65rem .25rem;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--line);
+}
+#model-channel-options small { max-width: 8rem; text-align: right; }
+@media (max-width: 600px) {
+  .key-channel-preview summary, .channel-scope summary { min-height: 2rem; }
+  .key-channel .check-label, #model-channel-options .model-channel-option { min-height: 44px; }
+  #billing-channel-dialog .billing-channel-families { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .35rem; }
+  #billing-channel-dialog .billing-channel-family { padding: .45rem; }
+  #billing-channel-dialog .billing-channel-family .check-label { font-size: .82rem; gap: .25rem; }
+  #billing-channel-dialog .billing-channel-family input[type=text] { padding-inline: .3rem; }
 }
 
 #billing-plan-models { min-width: 0; margin: 0; }

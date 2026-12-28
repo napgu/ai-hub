@@ -191,6 +191,9 @@ type BillingUserSummary struct {
 }
 
 type BillingReservationParams struct {
+	// Resolved inside the admission transaction, never taken from the caller.
+	Channel *BillingChannel
+
 	RequestID                string
 	UserID                   string
 	APIKeyID                 string
@@ -608,16 +611,26 @@ func reserveBillingTx(ctx context.Context, tx *sql.Tx, params BillingReservation
 	).Scan(&balance, &nextSequence, &disabled.Day, &disabled.Week, &disabled.Month, &disabled.Cash, &cashPriority, &debtSchema); err != nil {
 		return BillingReservation{}, mapDBError("lock billing account", err)
 	}
-	groups, group, err := userFundingGroupsTx(ctx, tx, params.UserID, params.Now, params.Model)
+	channel, allowMember, err := requestBillingChannelTx(ctx, tx, params.UserID, params.APIKeyID)
 	if err != nil {
 		return BillingReservation{}, err
+	}
+	params.Channel = channel
+	platformAllowed := channel.AllowsModel(params.Model)
+	var groups []GroupSummary
+	var group *GroupSummary
+	if platformAllowed {
+		groups, group, err = userFundingGroupsTx(ctx, tx, params.UserID, params.Now, params.Model)
+		if err != nil {
+			return BillingReservation{}, err
+		}
 	}
 	if _, err := rollBillingSubscriptionsTx(ctx, tx, params.UserID, params.Now); err != nil {
 		return BillingReservation{}, err
 	}
 	var cashCutoff *int64
 	cashAllowed := false
-	if !disabled.Cash && (debtSchema || billingPositive(balance)) {
+	if platformAllowed && !disabled.Cash && (debtSchema || billingPositive(balance)) {
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT CASE WHEN models_initialized THEN model_ids ?| $1::text[] ELSE false END
 			FROM billing_settings WHERE singleton),false)`, config.ModelScopeKeys(params.Model)).Scan(&cashAllowed); err != nil {
 			return BillingReservation{}, mapDBError("read cash model scope", err)
@@ -643,8 +656,9 @@ func reserveBillingTx(ctx context.Context, tx *sql.Tx, params BillingReservation
 	if err != nil {
 		return BillingReservation{}, err
 	}
+	memberAllowed := tenantFeatures && allowMember
 	sources, restricted, err := snapshotBillingFundingTx(ctx, tx, params.UserID, params.Model, params.Now,
-		balance, cashPriority, cashCutoff, planScopes, tenantFeatures, channelSchema)
+		balance, cashPriority, cashCutoff, planScopes, tenantFeatures, platformAllowed, memberAllowed)
 	if err != nil {
 		return BillingReservation{}, err
 	}
@@ -657,8 +671,8 @@ func reserveBillingTx(ctx context.Context, tx *sql.Tx, params BillingReservation
 		}
 	}
 	noSources := len(sources) == 0 && len(groups) == 0 && len(restricted) == 0 && len(selfPool) == 0
-	if noSources && unitPrice != "0" && params.BillingMode != BillingModeInternalZero {
-		retry, err := billingFundingRetryTx(ctx, tx, params.UserID, params.Model, params.Now, channelSchema)
+	if noSources && (!platformAllowed || unitPrice != "0") && params.BillingMode != BillingModeInternalZero {
+		retry, err := billingFundingRetryTx(ctx, tx, params.UserID, params.Model, params.Now, planScopes, platformAllowed, memberAllowed)
 		if err != nil {
 			return BillingReservation{}, err
 		}
@@ -726,7 +740,7 @@ func reserveBillingTx(ctx context.Context, tx *sql.Tx, params BillingReservation
 		nil, cashCutoff, params.Now, groupID, groupPeriodID, pricingMultiplier, fundingSnapshot, ruleVersion,
 	}
 	if channelSchema {
-		channelSnapshot, err := json.Marshal(fundingChannelSnapshot(sources, restricted, layers))
+		channelSnapshot, err := json.Marshal(fundingChannelSnapshot(channel, params.Model, layers))
 		if err != nil {
 			return BillingReservation{}, err
 		}
@@ -2419,6 +2433,22 @@ func settleBillingTx(ctx context.Context, tx *sql.Tx, requestID string, at time.
 		return BillingReservation{}, fmt.Errorf("invalid reserved pricing multiplier: %w", ErrInvalid)
 	}
 	originalCost := new(big.Rat).Quo(costRemaining, factor).FloatString(decimal.AmountScale)
+	// Key-based billing prices the entire platform portion once, before
+	// splitting it across groups, subscriptions, cash lots and overdraft.
+	// Legacy period-keyed rates below remain valid for pre-upgrade requests.
+	appliedChannel := channels["platform"]
+	if supplierSettlement {
+		appliedChannel = channels["member"]
+	} else if rule5.selfUse {
+		appliedChannel = fundingChannel{}
+	}
+	if appliedChannel.ID != "" {
+		rate, err := billingRat(appliedChannel.Multiplier)
+		if err != nil || rate.Sign() <= 0 {
+			return BillingReservation{}, fmt.Errorf("invalid channel multiplier: %w", ErrInvalid)
+		}
+		costRemaining.Mul(costRemaining, rate)
+	}
 	if tokenPricingV2 {
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE usage_requests SET cache_write_tokens = $2,
@@ -2675,6 +2705,9 @@ func settleBillingTx(ctx context.Context, tx *sql.Tx, requestID string, at time.
 	var ledgerAppliedInput, ledgerAppliedCached, ledgerAppliedCacheWrite, ledgerAppliedOutput any
 	var ledgerFallback any
 	var ledgerSnapshot any
+	if appliedChannel.ID != "" && billingPositive(charged) {
+		channelCharges = append(channelCharges, billingChannelCharge{fundingChannel: appliedChannel, AmountUSD: charged})
+	}
 	if len(channelCharges) > 0 || setting != nil {
 		snapshot := make(map[string]any, 2)
 		if setting != nil {

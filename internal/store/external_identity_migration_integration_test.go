@@ -88,7 +88,10 @@ func TestExternalIdentityMigrationPreservesLegacyPostgresIntegration(t *testing.
 	if got, err := s.GetPasswordCredential(ctx, user.ID); err != nil || got.EncodedHash != password {
 		t.Fatalf("migration changed password: %v", err)
 	}
-	if got, err := s.LookupAPIKey(ctx, key.PublicID); err != nil || got.ID != key.ID || got.UserID != user.ID || !bytes.Equal(got.KeyHash, key.KeyHash) {
+	// Check the 0028 schema directly. LookupAPIKey also reads 0084 channel fields.
+	var stored APIKey
+	if err := s.db.QueryRowContext(ctx, `SELECT id,user_id,key_hash FROM api_keys WHERE public_id=$1`, key.PublicID).
+		Scan(&stored.ID, &stored.UserID, &stored.KeyHash); err != nil || stored.ID != key.ID || stored.UserID != user.ID || !bytes.Equal(stored.KeyHash, key.KeyHash) {
 		t.Fatalf("migration changed API key: %v", err)
 	}
 	var balance string

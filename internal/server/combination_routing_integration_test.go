@@ -82,6 +82,12 @@ func TestCombinationRoutingPostgresIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := repo.DB().ExecContext(ctx, `UPDATE billing_channels SET provider_mode='selected' WHERE is_default`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.DB().ExecContext(ctx, `INSERT INTO billing_channel_accounts(channel_id,account_id) SELECT id,$1 FROM billing_channels WHERE is_default`, combination.ID); err != nil {
+		t.Fatal(err)
+	}
 	if got := s.responseSupplierCatalog(ctx, f.owner.ID, map[string]struct{}{searchTestModel: {}, searchTestDeniedModel: {}}); !slices.Equal(got, []string{searchTestModel}) {
 		t.Fatalf("wrong combination model catalog: %v", got)
 	}
@@ -120,6 +126,9 @@ func TestCombinationRoutingPostgresIntegration(t *testing.T) {
 	if _, err := repo.SaveSupplierCombination(ctx, store.SupplierCombination{ID: combination.ID, Revision: combination.Revision}, false, true, actor); err != nil {
 		t.Fatal(err)
 	}
+	// Dissolving the only authorized combination cannot make its members
+	// directly accessible or restore a sticky binding.
+	sendRoutedResponse(t, f, combinationPlain, 503, "upstream_account_unavailable")
 	monitor, err := repo.Monitoring(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -161,7 +170,7 @@ func TestOAuthOnlyRoutingPostgresIntegration(t *testing.T) {
 	}
 	s.config.SidecarToken = "sidecar-test-secret"
 	var calls atomic.Int32
-	var edit, unrestricted atomic.Bool
+	var edit, unrestricted, scoped atomic.Bool
 	cpa := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case pluginPath("upstream-accounts"):
@@ -178,7 +187,7 @@ func TestOAuthOnlyRoutingPostgresIntegration(t *testing.T) {
 		case "/v1/responses":
 			calls.Add(1)
 			var scope []gatewayproxy.AllocationGroup
-			if !unrestricted.Load() && (json.Unmarshal([]byte(r.Header.Get("X-Codex-Gateway-Groups")), &scope) != nil || len(scope) != 1 || !slices.Equal(scope[0].AccountIDs, []string{a})) {
+			if (!unrestricted.Load() || scoped.Load()) && (json.Unmarshal([]byte(r.Header.Get("X-Codex-Gateway-Groups")), &scope) != nil || len(scope) != 1 || !slices.Equal(scope[0].AccountIDs, []string{a})) {
 				t.Error("CPA could retry an ineligible account")
 			}
 			report := func(id string) int {
@@ -187,7 +196,7 @@ func TestOAuthOnlyRoutingPostgresIntegration(t *testing.T) {
 				s.recordUpstreamAttempt(result, attemptRequest("/internal/upstream-accounts/attempt", body))
 				return result.Code
 			}
-			if !unrestricted.Load() && report(b) != 403 {
+			if (!unrestricted.Load() || scoped.Load()) && report(b) != 403 {
 				t.Error("out-of-scope account accepted")
 			}
 			if edit.Load() {
@@ -217,7 +226,7 @@ func TestOAuthOnlyRoutingPostgresIntegration(t *testing.T) {
 	s.upstream = withManagement(gatewayproxy.New(base, "internal"))
 	useLedger(s, s.upstream)
 	allowed := map[string]struct{}{searchTestModel: {}, searchTestDeniedModel: {}}
-	s.filterOAuthCatalog(ctx, f.owner.ID, allowed, nil)
+	s.filterOAuthCatalog(ctx, f.owner.ID, allowed, nil, nil)
 	if _, ok := allowed[searchTestModel]; !ok || len(allowed) != 1 {
 		t.Fatalf("wrong OAuth catalog %v", allowed)
 	}
@@ -240,10 +249,111 @@ func TestOAuthOnlyRoutingPostgresIntegration(t *testing.T) {
 	}
 	unrestricted.Store(true)
 	edit.Store(false)
+	// Direct CPA forwarding must also receive an explicit account pool when
+	// there are no OAuth rules, and the dispatch ledger must enforce it.
+	scoped.Store(true)
+	if _, err := repo.DB().ExecContext(ctx, `UPDATE billing_channels SET provider_mode='selected' WHERE is_default`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.DB().ExecContext(ctx, `INSERT INTO billing_channel_accounts(channel_id,account_id) SELECT id,$1 FROM billing_channels WHERE is_default`, a); err != nil {
+		t.Fatal(err)
+	}
+	sendRoutedResponse(t, f, combinationPlain, 200, "resp_official")
+	scoped.Store(false)
+	if _, err := repo.DB().ExecContext(ctx, `UPDATE billing_channels SET provider_mode='all' WHERE is_default`); err != nil {
+		t.Fatal(err)
+	}
 	sendRoutedResponse(t, f, combinationPlain, 200, "resp_official")
 	edit.Store(true)
 	sendRoutedResponse(t, f, combinationPlain, 503, "upstream_allocation_unavailable")
-	if calls.Load() != 4 {
+	if calls.Load() != 5 {
 		t.Fatalf("unexpected direct CPA calls %d", calls.Load())
 	}
+
+	// With no OAuth rule and no supplier integration, overlapping group and
+	// personal pools still fit CPA's protocol by pinning a single account.
+	unrestricted.Store(false)
+	edit.Store(false)
+	if err := repo.ReplaceOAuthRule(ctx, a, 5, feature.Rule{Match: "declared", Policy: "mixed"}, actor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.DB().ExecContext(ctx, `UPDATE billing_channels SET provider_mode='selected' WHERE is_default`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.DB().ExecContext(ctx, `WITH extra AS (
+		INSERT INTO upstream_accounts(id,provider,status,credential_kind)
+		SELECT lpad(to_hex(n),16,'0'),'codex','available','oauth' FROM generate_series(1,219) n RETURNING id)
+		INSERT INTO billing_channel_accounts(channel_id, account_id)
+		SELECT c.id,extra.id FROM billing_channels c CROSS JOIN extra WHERE c.is_default`); err != nil {
+		t.Fatal(err)
+	}
+	write := func() store.BillingWriteParams {
+		return store.BillingWriteParams{OperationID: uuid.NewString(), ActorUserID: f.owner.ID, Reason: "large overlapping pools"}
+	}
+	group, err := s.store.PutGroup(ctx, store.PutGroupParams{BillingWriteParams: write(), Name: "large pool", LimitUSD: "5", Period: "day", ModelIDsSet: true, ModelIDs: []string{searchTestModel}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.store.SetGroupMembers(ctx, store.SetGroupMembersParams{BillingWriteParams: write(), GroupID: group.ID, Action: "add", UserIDs: []string{f.owner.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	requestID := sendRoutedResponse(t, f, combinationPlain, 200, "resp_official")
+	var pools int
+	if err := repo.DB().QueryRowContext(ctx, `SELECT count(*) FROM billing_reservation_layers WHERE request_id=$1 AND cardinality(account_ids)=220`, requestID).Scan(&pools); err != nil || pools != 2 {
+		t.Fatalf("expected two complete pools after dispatch: %d, %v", pools, err)
+	}
+}
+
+func TestChannelModelCatalogPostgresIntegration(t *testing.T) {
+	f := combinationRoutingFixture(t)
+	s, ctx := f.s, t.Context()
+	const a, b = "aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"
+	repo := s.store.WithUpstreamProvider("codex")
+	sqlExec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := repo.DB().ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sqlExec(`INSERT INTO upstream_accounts(id,provider,status,credential_kind) VALUES($1,'codex','available','oauth'),($2,'codex','available','oauth')`, a, b)
+	sqlExec(`UPDATE billing_channels SET provider_mode='selected' WHERE is_default`)
+	if err := repo.ReplaceOAuthRule(ctx, a, 1, feature.Rule{ExcludeModels: []string{searchTestModel}}, store.EgressActor{UserID: f.owner.ID}); err != nil {
+		t.Fatal(err)
+	}
+	cpa := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case pluginPath("upstream-accounts"):
+			var accounts []gatewayproxy.UpstreamAccount
+			for _, id := range []string{a, b} {
+				accounts = append(accounts, gatewayproxy.UpstreamAccount{ID: id, DisplayName: "official", MaskedEmail: "o***@example.com", Plan: "unknown", Status: "available", CliproxyStatus: "active", GatewayManualStatus: "enabled", GatewayQuotaStatus: "available", LastSyncedAt: time.Now().UTC()})
+			}
+			writeJSON(w, 200, map[string]any{"accounts": accounts})
+		case "/v1/models":
+			writeJSON(w, 200, map[string]any{"object": "list", "data": []map[string]string{{"id": searchTestModel, "object": "model"}}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer cpa.Close()
+	base, _ := url.Parse(cpa.URL)
+	s.upstream = withManagement(gatewayproxy.New(base, "internal"))
+	s.antigravity, s.anthropic = nil, nil
+	useLedger(s, s.upstream)
+	catalog := func(want bool) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+		r.Header.Set("Authorization", "Bearer "+f.token)
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if w.Code != http.StatusOK || strings.Contains(w.Body.String(), searchTestModel) != want {
+			t.Fatalf("catalog %d %s, want model=%v", w.Code, w.Body, want)
+		}
+	}
+	catalog(false)
+	sqlExec(`INSERT INTO billing_channel_accounts(channel_id,account_id) SELECT id,$1 FROM billing_channels WHERE is_default`, a)
+	catalog(false) // B is unrestricted, but cannot override A's rule.
+	sqlExec(`UPDATE billing_channel_accounts SET account_id=$1 WHERE account_id=$2`, b, a)
+	catalog(true)
+	sqlExec(`DELETE FROM billing_channel_models WHERE model=$1`, searchTestModel)
+	catalog(false)
 }

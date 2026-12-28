@@ -198,8 +198,8 @@ func TestImagesFundingLayersPostgresIntegration(t *testing.T) {
 	settleOriginalCostRequest(t, f, self, complete(own), "0.05")
 	billingIntegrationAssertAllocations(t, ctx, s, self.Usage.RequestID, nil, nil)
 
-	// Official discounts apply to purchasing the plan. Only the remainder
-	// after group funding is charged at the official channel's multiplier.
+	// Official discounts apply to purchasing the plan. The Key rate prices
+	// the entire image request before the group and subscription split it.
 	f.fund(t, "3")
 	setTestOfficialDiscount(t, f, true, "0.5")
 	p := f.purchase(t, officialDiscountTestPlan(t, f, "2"), 0, 1)
@@ -268,9 +268,9 @@ func TestImagesFundingLayersPostgresIntegration(t *testing.T) {
 
 	official := imageTestAdmission(f, "images-split-official", "images.generations")
 	settleOriginalCostRequest(t, f, official, complete(platform), "0.05")
-	billingIntegrationAssertAllocations(t, ctx, s, official.Usage.RequestID, []string{"group", "subscription"}, []string{"0.020000000000", "0.060000000000"})
+	billingIntegrationAssertAllocations(t, ctx, s, official.Usage.RequestID, []string{"group", "subscription"}, []string{"0.020000000000", "0.080000000000"})
 	if balance := officialDiscountTestBalance(t, f, f.user.ID); balance != "1.000000000000" {
 		t.Fatalf("unexpected cash balance = %s", balance)
 	}
-	assertOriginalCostTotals(t, f, config.DefaultImageModel, "0.15", "0.11")
+	assertOriginalCostTotals(t, f, config.DefaultImageModel, "0.15", "0.13")
 }

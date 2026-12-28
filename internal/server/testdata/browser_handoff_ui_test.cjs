@@ -1,4 +1,5 @@
 "use strict";
+const {keyChannels} = require("./dashboard-assets.cjs");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -29,7 +30,7 @@ function setup(value = initial(), handler = () => ({})) {
   node("browser-handoff-name").value = "网页工作台"; node("browser-handoff-days").value = "0";
   const context = vm.createContext({URLSearchParams, initial: value, document: {getElementById: node, querySelectorAll: () => [], createElement: () => new Element()},
     location: {assign: (url) => navigation.push(url)}, localMessage: (_, message) => messages.push(message),
-    request: async (pathname, options = {}, current) => { calls.push({pathname, options}); if (current && !current()) throw Object.assign(new Error("stale"), {code: "stale_request"}); return pathname === "/admin/state" ? value : handler(pathname, options); },
+    request: async (pathname, options = {}, current) => { calls.push({pathname, options}); if (current && !current()) throw Object.assign(new Error("stale"), {code: "stale_request"}); return pathname === "/admin/api-keys/channels" ? keyChannels : pathname === "/admin/state" ? value : handler(pathname, options); },
   });
   vm.runInContext(application, context);
   const run = (code) => vm.runInContext(code, context);
@@ -74,18 +75,31 @@ test("create defaults to unlimited validity; issuance failure retries the same k
   await ui.run("openBrowserHandoff()"); await ui.submit();
   assert.equal(result.api_key, ""); assert.equal(ui.run("browserHandoffDraft.keyID"), "new-key"); assert.equal(ui.run("browserHandoffDraft.create"), false);
   const create = ui.calls.find(c => c.pathname === "/admin/api-keys");
-  assert.deepEqual(JSON.parse(create.options.body), {name: "网页工作台", expires_days: 0, model_scope: "unrestricted", models: []});
+  assert.deepEqual(JSON.parse(create.options.body), {name: "网页工作台", channel_id: "standard", allow_member_channel: true, expires_days: 0, model_scope: "unrestricted", models: []});
   await ui.submit(); assert.equal(ui.calls.filter(c => c.pathname === "/admin/api-keys").length, 1); assert.equal(ui.navigation.length, 1);
+});
+
+test("refreshing resources preserves an explicit channel and member opt-out", async () => {
+  const ui = setup(initial({api_keys: []}));
+  await ui.run("openBrowserHandoff()");
+  const picker = ui.node("browser-handoff-channel").keyChannel;
+  picker.select.value = "light";
+  picker.member.checked = false;
+  await ui.run("refreshBrowserHandoff()");
+  await ui.submit();
+  const saved = JSON.parse(ui.calls.find(c => c.pathname === "/admin/api-keys").options.body);
+  assert.equal(saved.channel_id, "light");
+  assert.equal(saved.allow_member_channel, false);
 });
 
 test("key creation does not require a device; verification cancellation creates nothing", async () => {
   const ui = setup(initial({api_keys: []}), (pathname) => pathname === "/admin/api-keys" ? {id: "created-key", prefix: "gw_created", expires_at: null} : {launch_url: "https://ai-browser.xxx.xx/#code=valid"});
   await ui.run("openBrowserHandoff()"); await ui.submit();
-  assert.deepEqual(JSON.parse(ui.calls.find(c => c.pathname === "/admin/api-keys").options.body), {name: "网页工作台", expires_days: 0, model_scope: "unrestricted", models: []});
+  assert.deepEqual(JSON.parse(ui.calls.find(c => c.pathname === "/admin/api-keys").options.body), {name: "网页工作台", channel_id: "standard", allow_member_channel: true, expires_days: 0, model_scope: "unrestricted", models: []});
   const cancelled = setup(initial({api_keys: [], recently_verified: false}));
   cancelled.run(`reauthenticate = async () => {throw Object.assign(new Error("已取消"), {code: "reauth_cancelled"});}`);
   await cancelled.run("openBrowserHandoff()"); await cancelled.submit();
-  assert.equal(cancelled.calls.length, 1); assert.equal(cancelled.run("browserHandoffDraft.busy"), false);
+  assert.deepEqual(cancelled.calls.map((call) => call.pathname), ["/admin/state", "/admin/api-keys/channels"]); assert.equal(cancelled.run("browserHandoffDraft.busy"), false);
 });
 
 test("ambiguous creation refreshes resources and never repeats a write on retry", async () => {

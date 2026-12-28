@@ -56,6 +56,9 @@ func TestBillingRefundMigrationBackfillsHistoricalSalesPostgresIntegration(t *te
 	}
 	billingIntegrationHelperMigration(t, ctx, s, "0079_subscription_covers.sql")
 	billingIntegrationHelperMigration(t, ctx, s, "0080_supplier_combinations.sql")
+	// Current plan writers no longer assign a channel. Keep the historical
+	// refund migration pending while preparing its sales with today's schema.
+	billingIntegrationHelperMigration(t, ctx, s, "0084_api_key_channels.sql")
 
 	billingIntegrationModelScopes(t, ctx, s, "billing-priced-model")
 	now := time.Now().UTC().Truncate(time.Microsecond)

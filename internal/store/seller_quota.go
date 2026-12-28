@@ -75,35 +75,48 @@ func (s *Store) SellerQuotaKey(ctx context.Context, buyer, subscription, account
 	return key, mapDBError("resolve seller quota identity", err)
 }
 
-// SellerQuotaModels lists the Codex models reachable through a buyer's
-// opted-in subscriptions. Discovery uses the subscription's purchased model
-// scope and the seller's current permissions, just as dispatch does.
-func (s *Store) SellerQuotaModels(ctx context.Context, buyer string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT sub.model_ids,access.model
+// SellerQuotaIdentity identifies one internal seller hop. The history
+// identity authorizes a channel lookup without borrowing any live API Key.
+type SellerQuotaIdentity struct {
+	UserID, KeyID string
+}
+
+// SellerQuotaCatalog keeps scopes separate by seller. A model must be
+// available through the same seller whose plan and permissions allow it.
+func (s *Store) SellerQuotaCatalog(ctx context.Context, buyer string, quotaIDs []string) (map[SellerQuotaIdentity][]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT u.id,h.id,e.model_ids,access.model
         FROM billing_subscriptions sub JOIN billing_plans p ON p.id=sub.source_plan_id AND p.use_own_quota
+        JOIN billing_subscription_periods b ON b.id=sub.current_period_id
+        JOIN billing_subscription_entitlements e ON e.subscription_id=sub.id
         JOIN users u ON u.id=p.seller_user_id AND u.status='active'
+        JOIN upstream_accounts a ON a.owner_user_id=u.id AND a.credential_kind='plan_quota'
+            AND a.provider=$2 AND a.id=ANY($3::text[]) AND NOT a.admin_suspended AND a.credential_removed_at IS NULL
         JOIN user_model_access access ON access.user_id=u.id AND access.enabled
         JOIN model_access_defaults catalog ON catalog.model=access.model AND catalog.catalog_active
         JOIN api_key_history h ON h.user_id=u.id AND h.key_prefix='plan-quota'
         WHERE sub.user_id=$1 AND sub.enabled AND sub.charge_enabled AND sub.third_party_acknowledged_at IS NOT NULL
-        AND (sub.expires_at IS NULL OR sub.expires_at>now()) AND `+marketplaceTenantSQL, buyer)
+        AND (sub.expires_at IS NULL OR sub.expires_at>now())
+        AND e.superseded_at IS NULL AND e.starts_at<=now() AND (e.ends_at IS NULL OR e.ends_at>now())
+        AND e.allowance_usd>0 AND (b.ends_at<=now() OR (b.closed_at IS NULL AND b.remaining_usd>0))
+        AND `+marketplaceTenantSQL, buyer, s.upstreamProviderName(), quotaIDs)
 	if err != nil {
 		return nil, mapDBError("list seller quota models", err)
 	}
 	defer rows.Close()
-	var models []string
+	models := make(map[SellerQuotaIdentity][]string)
 	for rows.Next() {
+		var seller SellerQuotaIdentity
 		var scopeJSON []byte
 		var model string
-		if err := rows.Scan(&scopeJSON, &model); err != nil {
+		if err := rows.Scan(&seller.UserID, &seller.KeyID, &scopeJSON, &model); err != nil {
 			return nil, err
 		}
 		var scope []string
 		if err := json.Unmarshal(scopeJSON, &scope); err != nil {
 			return nil, err
 		}
-		if config.ModelFamilyOf(model) == config.ModelFamilyGPT && config.ModelScopeAllows(scope, model) {
-			models = append(models, model)
+		if config.ModelScopeAllows(scope, model) {
+			models[seller] = append(models[seller], model)
 		}
 	}
 	return models, rows.Err()

@@ -2,7 +2,7 @@
 // Every request is intercepted; screenshots and identities contain synthetic data only.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const {dashboardAsset} = require("./dashboard-assets.cjs");
+const {dashboardAsset, keyChannels} = require("./dashboard-assets.cjs");
 const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const assets = path.join(__dirname, "../assets");
@@ -132,6 +132,7 @@ async function main() {
       if (url.pathname === "/static/favicon.svg") return send(fs.readFileSync(path.join(assets, "favicon.svg"), "utf8"), 200, "image/svg+xml");
       if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
       reads.push(url.pathname);
+      if (url.pathname === "/admin/api-keys/channels") return send(keyChannels);
       if (url.pathname === "/admin/state") return send(initial(identity));
       if (url.pathname === "/admin/billing/me") return send(billing(identity));
       if (url.pathname === "/admin/billing/users") return send({users: [owner, member]});

@@ -277,14 +277,6 @@ function renderOfferComparison(host, plans) {
     : element("details", {}, element("summary", {text: "按金额分档"}), element("small", {moneyText: billingAmountTierText(plan)})));
   row("每期时长", ({plan}) => value(`${billingPeriodDays(plan)} 天`));
   row("适用模型", ({plan}) => value(billingPlanModelText(plan)));
-  row("渠道倍率", ({plan}) => {
-    if (!plan.channel) return value("—");
-    const available = billingPlanAvailableModels(plan);
-    const rates = billingChannelFamilyRows(plan.channel).filter(family => family.enabled &&
-      available.some(id => id === `family:${family.id}` || modelFamilyGroup(id) === family.group));
-    return element("div", {}, ...rates.map(family => element("div", {text: `${family.group} ${billingChannelRate(family)}`})),
-      element("small", {text: plan.channel.name}));
-  });
   row("购买条件", ({plan}) => element("div", {},
     value(billingPlanSinglePeriod(plan) ? "每份 1 期" : `${plan.min_period_count || 1} 期起购`),
     element("small", {text: planPurchaseLimitText(plan) || "不限购"})));

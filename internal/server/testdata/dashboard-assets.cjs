@@ -10,4 +10,11 @@ function dashboardAsset(name) {
   };
   return (parts[name] || [name]).map(part => fs.readFileSync(path.join(__dirname, "../assets", part), "utf8")).join("\n");
 }
-module.exports = {dashboardAsset};
+// Both channel selection and account model permissions are checked per Key.
+const keyChannels = {channels: [
+  {id: "light", name: "轻量创作", is_default: false, model_ids: ["gpt-example"], families: {
+    gpt: {enabled: true, multiplier: "0.75"}, gemini: {enabled: false, multiplier: "1"}, claude: {enabled: false, multiplier: "1"}}},
+  {id: "standard", name: "标准渠道", is_default: true, model_ids: ["gpt-example", "claude-opus-5-5", "gemini-example", "gpt-6.2-astra"], families: {
+    gpt: {enabled: true, multiplier: "1"}, gemini: {enabled: true, multiplier: "1.2"}, claude: {enabled: true, multiplier: "1.5"}}},
+]};
+module.exports = {dashboardAsset, keyChannels};

@@ -240,9 +240,11 @@ func TestOfficialDiscountWriteErrorMapping(t *testing.T) {
 func TestPromotionsStateFailsClosed(t *testing.T) {
 	updated := time.Date(2026, 12, 4, 8, 0, 0, 0, time.UTC)
 	discount := &store.OfficialDiscount{Enabled: true, Ratio: "0.85", Revision: 3, UpdatedAt: updated}
-	channel := &store.BillingChannel{ID: planTestChannelID, Name: "默认渠道", IsDefault: true, Revision: 2,
+	channel := &store.BillingChannel{ID: planTestChannelID, Name: "默认渠道", IsDefault: true, Revision: 2, ModelIDs: []string{"gpt-test"},
 		Families: map[string]store.BillingChannelFamily{"gpt": {Enabled: true, Multiplier: "0.800000000000"}}}
-	repo := &officialDiscountTestRepository{promotions: store.BillingPromotions{OfficialDiscount: discount, DefaultChannel: channel}}
+	configured := *channel
+	configured.ProviderMode, configured.AccountIDs = "selected", []string{"private-provider"}
+	repo := &officialDiscountTestRepository{promotions: store.BillingPromotions{OfficialDiscount: discount, DefaultChannel: &configured}}
 	s := &Server{officialDiscountRepo: repo}
 	state := s.promotionsState(context.Background())
 	if !reflect.DeepEqual(state, adminPromotionsState{OfficialDiscount: discount, DefaultChannel: channel}) {
@@ -250,7 +252,7 @@ func TestPromotionsStateFailsClosed(t *testing.T) {
 	}
 	body, err := json.Marshal(state)
 	if err != nil || string(body) != `{"official_discount":{"enabled":true,"ratio":"0.85","revision":3,"updated_at":"2026-12-04T08:00:00Z"},`+
-		`"default_channel":{"id":"`+planTestChannelID+`","name":"默认渠道","is_default":true,"families":{"gpt":{"enabled":true,"multiplier":"0.800000000000"}},"revision":2}}` {
+		`"default_channel":{"model_ids":["gpt-test"],"id":"`+planTestChannelID+`","name":"默认渠道","is_default":true,"families":{"gpt":{"enabled":true,"multiplier":"0.800000000000"}},"revision":2}}` {
 		t.Fatalf("promotions JSON = %s, %v", body, err)
 	}
 

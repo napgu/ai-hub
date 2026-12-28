@@ -199,7 +199,7 @@ cost = (ordinary * input_price
 缓存写入，
 记录 `missing_cache_write_tokens`。`reasoning_tokens` 已包含在 output 中，不能再次
 计费。以上 `cost` 是尚未舍入的基础费用。原价单独舍入到 12 位小数。结算将未舍入的
-`cost × pricing_multiplier` 分摊给资金来源，只有官方套餐承担的份额再乘对应渠道倍率。
+`cost × pricing_multiplier × 渠道倍率` 分摊给资金来源。所有官方额度按本次 Key 绑定的渠道计费，卖家无 Key 的内部请求按当前默认渠道计费。成员套餐渠道倍率固定为 1。
 每个来源实际扣款保留 12 位小数。
 基础费用和各 Token 类别不得提前舍入；v1 三价和 v2 所有服务层、上下文及兜底价格
 遵循同一规则。倍率默认 `1`，最终金额保留 12 位小数。
@@ -718,9 +718,9 @@ Owner 可在“管理中心 → 账务管理”搜索并勾选用户，预览名
 例如，达到 Guga 10.00 后每 Guga 1.00 提供 US$1.50，达到 Guga 20.00 后每 Guga 1.00 提供 US$2.00。
 填写 Guga 20.00 可获得 US$40.00，官方八折后每份每期付 Guga 16.00。买 2 份、各 3 期共付 Guga 96.00。各期额度按期生效。
 此档位只适用于该套餐，钱包直接支付 API 费用时始终按 Guga 1.00 抵扣 US$1.00。
-套餐绑定的计费渠道决定调用模型时的扣费倍率，金额档位决定每个周期发放的额度。
+所有套餐都独立于渠道。金额档位决定每个周期发放的额度。使用官方额度时，实际费用取决于 [API Key 渠道](billing-channels-validation.md) 和模型倍率。
 [套餐卡片](screenshots/multi-subscriptions/plan-catalog-desktop.png)及购买、续费确认框会直接显示“适用模型”。
-点击“查看渠道倍率”可[展开 GPT、Gemini、Claude 的计费倍率或关闭状态](screenshots/multi-subscriptions/plan-channel-rates-mobile.png)。
+创建 API Key 时可查看渠道倍率并设置是否允许使用成员渠道。
 套餐支持哪些模型，以“适用模型”为准。
 
 编辑套餐保留订阅绑定；下架只停止新购买，原绑定仍可续费。逻辑删除套餐立即解除
@@ -731,7 +731,7 @@ Owner 可在“管理中心 → 账务管理”搜索并勾选用户，预览名
 | 接口 | 用途 |
 | --- | --- |
 | `GET /admin/billing/plans` | 查询上架套餐及可读取的 `official_discount`；Owner 可用 `include_inactive=true` 包含下架套餐 |
-| `POST /admin/billing/plans` | Owner 创建套餐，须指定 `channel_id`。固定价提交 `price_usd` 和 `allowance_usd`，自定义金额提交 `amount_tiers`，例如 `[{"threshold_usd":"10","multiplier":"1.5"},{"threshold_usd":"20","multiplier":"2"}]`。可选 `purchase_limit`（0–1000000，0 为不限购） |
+| `POST /admin/billing/plans` | Owner 创建套餐。固定价提交 `price_usd` 和 `allowance_usd`，自定义金额提交 `amount_tiers`，例如 `[{"threshold_usd":"10","multiplier":"1.5"},{"threshold_usd":"20","multiplier":"2"}]`。可选 `purchase_limit`（0–1000000，0 为不限购） |
 | `PUT /admin/billing/plans/{plan_id}` | Owner 编辑／上下架，携带 `version`；省略 `purchase_limit` 时保持原限购 |
 | `POST /admin/billing/plans/{plan_id}/purchases/reset` | Owner 把官方套餐的“已购”重设为 0，请求体 `{}` |
 | `DELETE /admin/billing/plans/{plan_id}` | Owner 逻辑删除并解除绑定，携带 `version` |

@@ -19,7 +19,7 @@ const planTestOperationID = "550e8400-e29b-41d4-a716-446655440000"
 const planTestChannelID = "550e8400-e29b-41d4-a716-446655440002"
 const planTestPurchase = `{"operation_id":"` + planTestOperationID + `","plan_id":"plan-1","plan_version":2,"period_count":3}`
 const planTestRenewal = `{"operation_id":"` + planTestOperationID + `","plan_version":2,"subscription_config_version":7,"period_count":3}`
-const planTestCreate = `{"operation_id":"` + planTestOperationID + `","channel_id":"` + planTestChannelID + `","reason":"Launch offer","name":"Daily","price_usd":"1.234567","tier":"day","allowance_usd":"8.765432","model_ids":["gpt-test"]}`
+const planTestCreate = `{"operation_id":"` + planTestOperationID + `","reason":"Launch offer","name":"Daily","price_usd":"1.234567","tier":"day","allowance_usd":"8.765432","model_ids":["gpt-test"]}`
 
 type billingPlanTestRepository struct {
 	plans           []store.BillingPlan
@@ -135,7 +135,10 @@ func TestBillingPlanWriteRoutesEnforceBrowserSessionRecentVerificationAndOwner(t
 					status, code = http.StatusForbidden, "owner_required"
 				}
 				if strings.HasPrefix(route.path, "/admin/billing/channels") && test.name == "verified owner" {
-					code = "invalid_json"
+					code = "invalid_billing_channel"
+					if route.method == http.MethodDelete {
+						code = "invalid_json"
+					}
 				}
 				w := httptest.NewRecorder()
 				s.mux.ServeHTTP(w, r)
@@ -311,14 +314,13 @@ func TestBillingPlanCreationDefaultsAndDecimalStrings(t *testing.T) {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
 	p := repo.creates[0]
-	if p.MinPeriodCount != 1 || p.Active || p.ActorUserID != "self-1" || p.ActorSessionID != "session-1" || p.PriceUSD != "1.234567" || p.AllowanceUSD != "8.765432" || p.ChannelID != planTestChannelID {
+	if p.MinPeriodCount != 1 || p.Active || p.ActorUserID != "self-1" || p.ActorSessionID != "session-1" || p.PriceUSD != "1.234567" || p.AllowanceUSD != "8.765432" {
 		t.Fatalf("creation defaults/attribution: %+v", p)
 	}
 	for _, bad := range []string{
 		strings.Replace(planTestCreate, `"price_usd":"1.234567"`, `"price_usd":1.234567`, 1),
 		strings.Replace(planTestCreate, `"allowance_usd":"8.765432"`, `"allowance_usd":null`, 1),
-		strings.Replace(planTestCreate, `"channel_id":"`+planTestChannelID+`",`, "", 1),
-		strings.Replace(planTestCreate, planTestChannelID, "missing", 1),
+		strings.TrimSuffix(planTestCreate, "}") + `,"channel_id":"` + planTestChannelID + `"}`,
 		strings.TrimSuffix(planTestCreate, "}") + `,"min_period_count":0}`,
 		strings.TrimSuffix(planTestCreate, "}") + `,"min_period_count":100}`,
 		strings.TrimSuffix(planTestCreate, "}") + `,"active":null}`,
@@ -445,7 +447,7 @@ func TestBillingPlanOwnerSetsCustomAmountTiers(t *testing.T) {
 	s, _ := newBillingSourceTestServer(t, store.UserRoleOwner, &now)
 	repo := &billingPlanTestRepository{}
 	s.billingPlanRepo = repo
-	const base = `{"operation_id":"` + planTestOperationID + `","channel_id":"` + planTestChannelID + `","reason":"Ten day plan","name":"Custom","tier":"custom","period_days":10,"min_period_count":1,"active":true,"model_ids":["gpt-test"],`
+	const base = `{"operation_id":"` + planTestOperationID + `","reason":"Ten day plan","name":"Custom","tier":"custom","period_days":10,"min_period_count":1,"active":true,"model_ids":["gpt-test"],`
 	const tiers = `"amount_tiers":[{"threshold_usd":"10","multiplier":"1.5"},{"threshold_usd":"20","multiplier":"2"}]`
 	want := []store.BillingPlanAmountTier{{ThresholdUSD: "10", Multiplier: "1.5"}, {ThresholdUSD: "20", Multiplier: "2"}}
 	for _, route := range []struct{ method, path, body string }{
@@ -461,10 +463,10 @@ func TestBillingPlanOwnerSetsCustomAmountTiers(t *testing.T) {
 			t.Fatalf("%s: %d %s", route.method, w.Code, w.Body)
 		}
 	}
-	if len(repo.creates) != 1 || repo.creates[0].ChannelID != planTestChannelID || !reflect.DeepEqual(repo.creates[0].AmountTiers, want) || repo.creates[0].PeriodDays != 10 || repo.creates[0].PriceUSD != "" || repo.creates[0].AllowanceUSD != "" {
+	if len(repo.creates) != 1 || !reflect.DeepEqual(repo.creates[0].AmountTiers, want) || repo.creates[0].PeriodDays != 10 || repo.creates[0].PriceUSD != "" || repo.creates[0].AllowanceUSD != "" {
 		t.Fatalf("create parameters: %+v", repo.creates)
 	}
-	if len(repo.updates) != 1 || repo.updates[0].ChannelID != planTestChannelID || !reflect.DeepEqual(repo.updates[0].AmountTiers, want) || repo.updates[0].Version != 1 {
+	if len(repo.updates) != 1 || !reflect.DeepEqual(repo.updates[0].AmountTiers, want) || repo.updates[0].Version != 1 {
 		t.Fatalf("update parameters: %+v", repo.updates)
 	}
 	for _, invalid := range []string{

@@ -1,4 +1,5 @@
 "use strict";
+const {keyChannels} = require("./dashboard-assets.cjs");
 const assert = require("node:assert/strict");
 const {webcrypto} = require("node:crypto");
 const {readFileSync} = require("node:fs");
@@ -41,6 +42,7 @@ function setup(overrides = {}, query = params) {
     request: async (url, options = {}) => {
       calls.push({url, method: options.method || "GET", body: options.body && JSON.parse(options.body)});
       if (url.startsWith("/api/connect/info?")) return {...info, ...overrides};
+      if (url === "/admin/api-keys/channels") return keyChannels;
       if (url === "/admin/state") return {user: {id: "member", username: "alice"}, recent_verification_required: false};
       if (url === "/api/connect/confirm") return {code: "single-use"};
     }});
@@ -62,8 +64,8 @@ test("login returns to an explicit review, defaults to permanent and submits onl
   assert.equal(ui.node("connect-days").disabled, false);
   assert.equal(ui.calls.every((call) => call.method === "GET"), true);
   await Promise.all([ui.submit(), ui.submit()]);
-  assert.equal(ui.calls.length, 3);
-  assert.deepEqual(ui.calls.at(-1).body, {user_id: info.user_id, id: params.id, name: params.name, expires_days: 0, reset_expiry: false, code_challenge: params.code_challenge});
+  assert.equal(ui.calls.length, 4);
+  assert.deepEqual(ui.calls.at(-1).body, {channel_id: "standard", allow_member_channel: true, user_id: info.user_id, id: params.id, name: params.name, expires_days: 0, reset_expiry: false, code_challenge: params.code_challenge});
   assert.deepEqual(ui.navigation, ["https://app.test/done?return=1#code=single-use&state=client-state"]);
 });
 
@@ -76,6 +78,8 @@ test("reusable Key keeps its expiry and shows both names and the official listin
   assert.equal(ui.node("connect-days").disabled, true);
   await ui.submit();
   assert.equal(ui.calls.at(-1).body.expected_key_id, key.id);
+  assert.equal(ui.calls.at(-1).body.channel_id, undefined);
+  assert.equal(ui.calls.at(-1).body.allow_member_channel, undefined);
   assert.equal(ui.calls.at(-1).body.reset_expiry, false);
 });
 

@@ -49,11 +49,8 @@ class Element {
 const channel = {id: "standard", name: "默认渠道", is_default: true, revision: 1, families: {
   gpt: {enabled: true, multiplier: "1"}, gemini: {enabled: true, multiplier: "1"}, claude: {enabled: true, multiplier: "1"},
 }};
-const customChannel = {...channel, id: "custom", name: "文本渠道", is_default: false, families: {
-  ...channel.families, gpt: {enabled: true, multiplier: "0.75"}, gemini: {enabled: false, multiplier: "1"},
-}};
 const plan = {id: "plan-one", name: "日常套餐", tier: "day", price_usd: "0.100000000001", allowance_usd: "20",
-  min_period_count: 2, active: true, version: 4, channel_id: customChannel.id, channel: customChannel,
+  min_period_count: 2, active: true, version: 4, member_plan: false,
   model_ids: ["family:gpt", "gemini-example"]};
 const subscription = {id: "sub-one", name: "日常订阅", tier: "day", period_days: 1, model_ids: ["gpt-a"], enabled: true, quota_usd: "20", remaining_usd: "7.25", period_count: 99,
   current_period_number: 4, config_version: 8, can_renew: true, plan,
@@ -68,7 +65,7 @@ function dashboard(role = "member", sub = subscription) {
   const createForm = (id, names, dialogID) => {
     const form = node(id, "form"); form.elements = {};
     for (const name of names) {
-      const input = new Element(["active", "tier", "channel_id", "pricing_mode"].includes(name) ? "select" : "input");
+      const input = new Element(["active", "tier", "pricing_mode"].includes(name) ? "select" : "input");
       input.name = name; form.elements[name] = input; form.append(input);
     }
     const message = new Element("p"); message.className = "form-message"; form.append(message);
@@ -77,7 +74,7 @@ function dashboard(role = "member", sub = subscription) {
   };
   const purchase = createForm("billing-purchase-form", ["quantity", "period_count", "amount_usd", "confirmed"], "billing-purchase-dialog");
   const refund = createForm("billing-refund-form", ["confirmed"], "billing-refund-dialog");
-  const editor = createForm("billing-plan-form", ["name", "pricing_mode", "price_usd", "tier", "period_days", "allowance_usd", "min_period_count", "purchase_limit", "active", "reason", "channel_id"], "billing-plan-dialog");
+  const editor = createForm("billing-plan-form", ["name", "pricing_mode", "price_usd", "tier", "period_days", "allowance_usd", "min_period_count", "purchase_limit", "active", "reason"], "billing-plan-dialog");
   for (const tier of ["day", "week", "month"]) {
     const form = createForm(`billing-subscription-${tier}`, ["quota_usd", "period_count", "reason"]);
     form.className = "billing-subscription-form";
@@ -96,7 +93,6 @@ function dashboard(role = "member", sub = subscription) {
       if (!options?.method) {
         reads.push(url);
         if (url.endsWith("/refunds") && context.refundQuote) return context.refundQuote();
-        if (url === "/admin/billing/channels") return {channels: [channel, customChannel]};
         // The catalog carries the official discount only when a test sets one.
         const catalog = {plans: [structuredClone(plan)]};
         if (context.catalogDiscount) catalog.official_discount = structuredClone(context.catalogDiscount);
@@ -146,31 +142,16 @@ test("plan catalog filters combine inclusive intervals and model families", () =
   assert.equal(matches({...candidate, model_ids: ["codex-auto-review"]}), false);
 });
 
-test("catalog filters and coverage both respect the current channel, including exact models", () => {
+test("catalog filters use the plan model scope, independent of old channel data", () => {
   const page = dashboard();
   page.node("plan-filter-family-claude").checked = true;
-  const matches = () => page.run("billingPlanMatchesFilters(initialPlan)");
-  const label = () => page.run("billingPlanModelText(initialPlan)");
   const plan = page.context.initialPlan;
-  plan.channel.families.claude.enabled = false;
+  plan.channel = {families: {claude: {enabled: false}}};
   for (const id of ["family:claude", "claude-sonnet"]) {
     plan.model_ids = ["family:gpt", id];
-    assert.equal(label(), "GPT 全系");
-    assert.equal(matches(), false);
-    plan.channel.families.claude.enabled = true;
-    assert.match(label(), /Claude 全系|claude-sonnet/);
-    assert.equal(matches(), true);
-    plan.channel.families.claude.enabled = false;
+    assert.match(page.run("billingPlanModelText(initialPlan)"), /Claude 全系|claude-sonnet/);
+    assert.equal(page.run("billingPlanMatchesFilters(initialPlan)"), true);
   }
-  plan.amount_tiers = [{threshold_usd: "10", multiplier: "2"}];
-  page.node("plan-filter-price-min").value = "100";
-  assert.equal(matches(), false);
-  plan.platform = false;
-  assert.equal(matches(), true);
-  assert.equal(label(), "GPT 全系、claude-sonnet");
-  plan.platform = true;
-  delete plan.channel;
-  assert.equal(matches(), true);
 });
 
 test("custom amount plans remain in numeric price and allowance filters", () => {
@@ -204,42 +185,16 @@ test("owner ordering controls use the merged public plan order and disable at bo
   assert.equal(action("member", "down").disabled, true);
 });
 
-test("catalog, purchase and renewal separate available models from collapsed channel rates", () => {
-  const page = dashboard();
-  const checkRates = (host) => {
-    const coverage = host.querySelector(".billing-plan-coverage");
-    assert.match(coverage.querySelector("p").textContent, /适用模型：GPT 全系$/);
-    const details = coverage.querySelector("details");
-    assert.equal(details.getAttribute("open"), null);
-    assert.ok(!details.open);
-    assert.deepEqual(details.querySelector("summary").querySelectorAll("span").map((label) => label.textContent),
-      ["查看渠道倍率", "渠道倍率 · 文本渠道"]);
-    assert.deepEqual(details.querySelectorAll("dt").map((row) => row.textContent), ["GPT", "Gemini", "Claude"]);
-    assert.deepEqual(details.querySelectorAll("dd").map((row) => row.textContent), ["0.75×", "关闭", "1.0×"]);
-    assert.match(details.querySelector("small").textContent, /仅用于计费/);
-    return details;
-  };
-  page.run("renderBillingPlans()");
-  checkRates(page.node("billing-plans"));
-  for (const kind of ["purchase", "renewal"]) {
-    page.open(kind);
-    const summary = page.node("billing-purchase-summary");
-    const details = checkRates(summary);
-    details.open = true;
-    page.purchase.elements.period_count.value = "3";
-    page.run("updateBillingPurchaseSummary()");
-    assert.equal(summary.querySelector("details").open, true);
-  }
-});
-
-test("member plans and plans without channels omit the channel disclosure", () => {
-  for (const setup of ["initialPlan.platform = false", "initialPlan.channel = null"]) {
+test("catalog, purchase and renewal show the plan scope without channel rates", () => {
+  for (const member of [true, false]) {
     const page = dashboard();
-    page.run(`${setup}; renderBillingPlans()`);
-    page.open();
-    for (const host of [page.node("billing-plans"), page.node("billing-purchase-summary")]) {
-      assert.match(host.textContent, /gemini-example/);
-      assert.equal(host.querySelector(".billing-plan-channel"), null);
+    page.run(`initialPlan.member_plan = ${member}; renderBillingPlans()`);
+    for (const kind of ["purchase", "renewal"]) {
+      page.open(kind);
+      for (const host of [page.node("billing-plans"), page.node("billing-purchase-summary")]) {
+        assert.match(host.textContent, /适用模型：GPT 全系、gemini-example/);
+        assert.doesNotMatch(host.textContent, /渠道倍率/);
+      }
     }
   }
 });
@@ -639,7 +594,7 @@ test("Owner creates inactive plans with default minimum and edits with a version
   assert.equal(page.editor.elements.min_period_count.value, "1");
   assert.equal(page.editor.elements.purchase_limit.value, "0");
   assert.equal(page.editor.elements.active.value, "false");
-  assert.equal(page.editor.elements.channel_id.value, "standard");
+  assert.ok(!page.reads.includes("/admin/billing/channels"));
   Object.assign(page.editor.elements.name, {value: "新套餐"});
   page.editor.elements.price_usd.value = "1.01"; page.editor.elements.allowance_usd.value = "10";
   page.editor.elements.reason.value = "试运行";
@@ -647,17 +602,17 @@ test("Owner creates inactive plans with default minimum and edits with a version
   assert.equal(JSON.parse(page.writes[0].body).active, false);
   assert.equal(JSON.parse(page.writes[0].body).min_period_count, 1);
   assert.equal(JSON.parse(page.writes[0].body).purchase_limit, 0);
-  assert.equal(JSON.parse(page.writes[0].body).channel_id, "standard");
+  assert.equal(JSON.parse(page.writes[0].body).channel_id, undefined);
   assert.equal(page.writes[0].method, "POST");
   await page.run("openBillingPlanEditor(initialPlan)");
-  assert.equal(page.editor.elements.channel_id.value, "custom");
+  assert.ok(!page.reads.includes("/admin/billing/channels"));
   page.editor.elements.active.value = "false"; page.editor.elements.reason.value = "下架";
   await page.run("submitBillingPlan()");
   assert.equal(page.writes[1].method, "PUT");
   assert.equal(JSON.parse(page.writes[1].body).version, 4);
-  assert.equal(JSON.parse(page.writes[1].body).channel_id, "custom");
+  assert.equal(JSON.parse(page.writes[1].body).channel_id, undefined);
   assert.equal(page.confirmations.length, 0);
-  assert.match(page.node("billing-plan-edit-warning").textContent, /保留已有绑定/);
+  assert.match(page.node("billing-plan-edit-warning").textContent, /之后的购买与续费/);
 });
 
 test("plan editors trim decimal padding while preserving exact submitted amounts", async () => {
@@ -689,7 +644,7 @@ test("Owner edits amount tiers and can switch a ten-day plan back to fixed prici
   await page.run("submitBillingPlan()");
   const body = JSON.parse(page.writes[0].body);
   assert.equal(body.period_days, 10);
-  assert.equal(body.channel_id, customChannel.id);
+  assert.equal(body.channel_id, undefined);
   assert.deepEqual(body.amount_tiers, [{threshold_usd: "0", multiplier: "1.25"}, ...tiers]);
   assert.ok(!("allowance_usd" in body || "price_usd" in body));
   await page.run("openBillingPlanEditor(initialPlan)");
@@ -722,14 +677,11 @@ test("Owner cannot submit empty, ambiguous or out-of-range amount tiers", async 
   assert.equal(page.writes.length, 0);
 });
 
-test("plan drafts ignore loaded defaults and reverted fields but include channels, tiers and the raw reason", async () => {
+test("plan drafts ignore loaded defaults and reverted fields but include tiers and the raw reason", async () => {
   const page = dashboard("owner");
   await page.run('bindPlanDraftGuard("billing"); openBillingPlanEditor(initialPlan)');
   const dirty = () => page.run("hasUnsavedPlanEdits()");
   assert.equal(dirty(), false);
-  page.editor.elements.channel_id.value = channel.id;
-  assert.equal(dirty(), true);
-  page.editor.elements.channel_id.value = customChannel.id;
   page.editor.elements.reason.value = "输入中";
   assert.equal(dirty(), true);
   page.editor.elements.reason.value = "";
@@ -750,7 +702,7 @@ test("a rejected edit keeps the draft, reads the same plan and requires explicit
   page.editor.elements.reason.value = "原因不应出现在差异中";
   page.context.response = async () => { throw Object.assign(new Error("changed"), {status: 409, code: "billing_plan_changed"}); };
   page.run(`let readCount = 0; api = async (url, options) => {
-    if (options?.method || url === "/admin/billing/channels") return request(url, options);
+    if (options?.method) return request(url, options);
     if (!readCount++) throw new Error("catalog unavailable");
     return {plans: [{...latest, id: "other", name: "另一套餐"}, latest]};
   }`);
@@ -872,7 +824,7 @@ test("refresh after a completed transaction includes balances, subscriptions, le
 // Official discount. Shared with internal/billing: Go asserts the same vectors.
 const discountView = (ratio, revision, enabled = true) => JSON.stringify({enabled, ratio, revision, updated_at: "2099-01-01T00:00:00Z"});
 const cardFor = (page, id) => page.node("billing-plans").children.find((card) => card.dataset.planID === id);
-const sellerPlan = {...plan, id: "seller-plan", name: "成员套餐", platform: false, channel_id: null, channel: null, seller_name: "Alice", version: 2};
+const sellerPlan = {...plan, id: "seller-plan", name: "成员套餐", platform: false, seller_name: "Alice", version: 2};
 
 test("discounted prices and ratios match the shared server vectors", () => {
   const page = dashboard();
@@ -1061,6 +1013,15 @@ test("state reads and catalog loads bring fresh discount data to the banner and 
   assert.match(banner.textContent, /默认渠道降价/);
 });
 
+test("promotion rates only include enabled families with a published model", () => {
+  const page = dashboard();
+  page.run(`adoptPromotions({default_channel: ${JSON.stringify({...channel, model_ids: ["claude-5"], families: {
+    ...channel.families, gpt: {enabled: true, multiplier: "0.1"}, claude: {enabled: true, multiplier: "0.9"},
+  }})}})`);
+  assert.doesNotMatch(page.node("promotion-banner").textContent, /GPT 0\.1×/);
+  assert.match(page.node("promotion-banner").textContent, /Claude 0\.9×/);
+});
+
 test("the promotion banner shows active offers, stays dismissed for the same content and hides without offers", () => {
   const page = dashboard();
   const banner = page.node("promotion-banner");
@@ -1071,7 +1032,7 @@ test("the promotion banner shows active offers, stays dismissed for the same con
   page.run(`adoptPromotions({official_discount: ${discountView("0.8", 3)}, default_channel: ${reducedChannel(2)}})`);
   assert.equal(banner.classList.contains("hidden"), false);
   assert.match(banner.textContent, /官方 8 折\s+购买或续费官方套餐享 8 折，结算自动生效。\s+查看套餐 →/);
-  assert.match(banner.textContent, /默认渠道降价：\s*GPT 0\.8×（8 折）\s*、\s*Claude 0\.9×（9 折）\s*，绑定默认渠道的官方套餐额度消耗更少。/);
+  assert.match(banner.textContent, /默认渠道降价：\s*GPT 0\.8×（8 折）\s*、\s*Claude 0\.9×（9 折）\s*。API Key 选择「默认渠道」后，对应模型消耗的官方额度更少。/);
   assert.doesNotMatch(banner.textContent, /Gemini/);
   assert.equal(banner.querySelector("a").attributes.href, "/purchase");
   const close = banner.querySelector(".promotion-banner-close");
@@ -1394,7 +1355,8 @@ test("comparison replaces expired selections with current offers and resets acro
   const table = page.node("billing-plans").textContent;
   assert.match(table, /4\.000000000001/);
   assert.match(table, /GPT 全系/);
-  assert.doesNotMatch(table, /gemini-example/);
+  assert.match(table, /gemini-example/);
+  assert.doesNotMatch(table, /渠道倍率/);
   page.run('resetBillingPlans()');
   assert.equal(page.run("comparedOfferIDs"), null);
   assert.equal(page.node("offer-compare-toggle").classList.contains("hidden"), true);

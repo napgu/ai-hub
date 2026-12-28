@@ -303,7 +303,48 @@ func TestLocalSupplierGatewayIntegration(t *testing.T) {
 		if _, err = s.store.AdjustUserBalance(ctx, store.AdjustUserBalanceParams{BillingWriteParams: write(f.owner.ID), UserID: seller.ID, USDAmount: "-1"}); err != nil {
 			t.Fatal(err)
 		}
+		// The buyer cannot route to a platform account. Seller hops have no
+		// API Key: use the current default for official funding, including
+		// groups and cash, without intersecting the buyer's blocked channel.
+		if _, err := s.store.DB().ExecContext(ctx, `WITH blocked AS (
+			INSERT INTO billing_channels(name,gpt_enabled,gpt_multiplier,gemini_enabled,gemini_multiplier,
+				claude_enabled,claude_multiplier,provider_mode)
+			VALUES ('No platform suppliers',false,7,false,1,false,1,'selected') RETURNING id)
+			UPDATE api_keys SET channel_id=(SELECT id FROM blocked) WHERE id=$1`, buyerKeyID); err != nil {
+			t.Fatal(err)
+		}
+		setRate := func(rate string) {
+			t.Helper()
+			if _, err := s.store.DB().ExecContext(ctx, `UPDATE billing_channels SET gpt_multiplier=$1::numeric WHERE is_default`, rate); err != nil {
+				t.Fatal(err)
+			}
+		}
+		setRate("2")
 		before := calls.Load()
+		expectSellerCatalog := func(want bool) {
+			t.Helper()
+			r := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+			r.Header.Set("Authorization", "Bearer "+buyerToken)
+			w := httptest.NewRecorder()
+			s.Handler().ServeHTTP(w, r)
+			if w.Code != 200 || strings.Contains(w.Body.String(), `"`+model+`"`) != want {
+				t.Fatalf("expected seller model availability %v, got %d %s", want, w.Code, w.Body)
+			}
+		}
+		// Even a funded group cannot bypass the default channel's empty
+		// provider list on a Key-less hop. Adding its account restores it.
+		if _, err := s.store.DB().ExecContext(ctx, `UPDATE billing_channels SET provider_mode='selected' WHERE is_default`); err != nil {
+			t.Fatal(err)
+		}
+		expectSellerCatalog(false)
+		if w := sendWith(buyerToken); w.Code < 400 || calls.Load() != before {
+			t.Fatalf("seller group escaped empty default channel: %d, calls %d", w.Code, calls.Load()-before)
+		}
+		if _, err := s.store.DB().ExecContext(ctx, `INSERT INTO billing_channel_accounts(channel_id,account_id)
+			SELECT id,$1 FROM billing_channels WHERE is_default`, officialID); err != nil {
+			t.Fatal(err)
+		}
+		expectSellerCatalog(true)
 		if w := sendWith(buyerToken); w.Code != 200 || calls.Load() != before+1 {
 			t.Fatalf("group fallback: %d %s, calls %d", w.Code, w.Body, calls.Load()-before)
 		}
@@ -313,11 +354,13 @@ func TestLocalSupplierGatewayIntegration(t *testing.T) {
             JOIN billing_charge_allocations buyer_charge ON buyer_charge.request_id=outer_req.request_id
             JOIN billing_charge_allocations seller_charge ON seller_charge.request_id=inner_req.request_id
             WHERE outer_req.api_key_id=$1 AND inner_req.user_id=$2 AND inner_req.key_prefix='plan-quota'
-              AND inner_req.upstream_account_id=$3 AND buyer_charge.source_type='subscription' AND seller_charge.source_type='group'`,
+              AND inner_req.upstream_account_id=$3 AND buyer_charge.source_type='subscription' AND seller_charge.source_type='group'
+              AND seller_charge.amount_usd=2*buyer_charge.amount_usd`,
 			buyerKeyID, seller.ID, officialID).Scan(&matched)
 		if err != nil || matched != 1 {
 			t.Fatalf("linked subscription and group charges=%d: %v", matched, err)
 		}
+		setRate("1")
 		search := func(token, session string) *httptest.ResponseRecorder {
 			t.Helper()
 			r := httptest.NewRequest(http.MethodPost, gatewayproxy.AlphaSearchPath, strings.NewReader(`{"id":"`+session+`","model":"`+model+`","commands":{"search_query":[{"q":"test"}]}}`))
@@ -409,6 +452,7 @@ func TestLocalSupplierGatewayIntegration(t *testing.T) {
 
 		// With reciprocal subscriptions, the two built-in suppliers can
 		// each serve once. On return to the buyer only personal cash remains.
+		setRate("3")
 		reverse := publish(buyer.ID)
 		if _, err = s.store.SetGroupMembers(ctx, store.SetGroupMembersParams{BillingWriteParams: write(f.owner.ID), GroupID: group.ID, Action: "remove", UserIDs: []string{seller.ID}}); err != nil {
 			t.Fatal(err)
@@ -425,13 +469,23 @@ func TestLocalSupplierGatewayIntegration(t *testing.T) {
 		}
 		err = s.store.DB().QueryRowContext(ctx, `SELECT count(*) FROM usage_requests a
             JOIN usage_requests b ON b.request_id=a.upstream_request_id JOIN usage_requests c ON c.request_id=b.upstream_request_id
+            JOIN billing_charge_allocations first_charge ON first_charge.request_id=a.request_id
+            JOIN billing_charge_allocations middle_charge ON middle_charge.request_id=b.request_id
             JOIN billing_charge_allocations last_charge ON last_charge.request_id=c.request_id
             WHERE a.api_key_id=$1 AND b.user_id=$2 AND c.user_id=$3 AND last_charge.source_type='cash'
+              AND first_charge.source_type='subscription' AND middle_charge.source_type='subscription'
+              AND first_charge.amount_usd=middle_charge.amount_usd AND last_charge.amount_usd=3*first_charge.amount_usd
               AND b.key_prefix='plan-quota' AND c.key_prefix='plan-quota' AND c.upstream_account_id=$4`,
 			buyerKeyID, seller.ID, buyer.ID, officialID).Scan(&matched)
 		if err != nil || matched != 1 {
 			t.Fatalf("reciprocal loopbacks ending in cash=%d: %v", matched, err)
 		}
+		// Neither side may advertise the other as a provider indefinitely
+		// when a cycle has no reachable account to serve the request.
+		noOfficial.Store(true)
+		expectSellerCatalog(false)
+		noOfficial.Store(false)
+		expectSellerCatalog(true)
 		// A full selected pool can still use the built-in route when CPA
 		// has no eligible official account in that pool.
 		ids := make([]string, store.MaxUpstreamAllocationCandidates)

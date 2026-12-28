@@ -522,6 +522,30 @@ func TestResponsesWebSocketSupplierConsentPostgresIntegration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// This key has no platform path. The member supplier remains usable
+		// only by the key's opt-in, the purchased scope and the buyer's consent.
+		if _, err := repo.DB().ExecContext(ctx, `UPDATE billing_channels SET provider_mode='selected',gpt_enabled=false WHERE is_default`); err != nil {
+			t.Fatal(err)
+		}
+		catalog := func(want bool) {
+			t.Helper()
+			access, err := repo.CatalogAccessForKey(ctx, f.owner.ID, f.keyID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			allowed := map[string]struct{}{searchTestModel: {}}
+			models := f.s.supplierCatalog(ctx, f.owner.ID, allowed, true, access)
+			if (len(models) > 0) != want {
+				t.Fatalf("member supplier available=%v, want %v", models, want)
+			}
+		}
+		catalog(true)
+		for _, enabled := range []bool{false, true} {
+			if _, err := repo.DB().ExecContext(ctx, `UPDATE api_keys SET allow_member_channel=$1 WHERE id=$2`, enabled, f.keyID); err != nil {
+				t.Fatal(err)
+			}
+			catalog(enabled)
+		}
 		c := f.dial(t, f.token)
 		supplierTurn(t, c, wsFirstTurn, "resp_supplier_1")
 		var paid int
@@ -538,6 +562,7 @@ func TestResponsesWebSocketSupplierConsentPostgresIntegration(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		catalog(false)
 		supplierTurn(t, c, `{"type":"response.append","input":"revoked"}`, "error")
 		if f.frames.Load() != 1 || f.handshakes.Load() != 1 || f.cpa.upgrades.Load() != 0 {
 			t.Fatal("revoked turn reached an upstream")
@@ -743,5 +768,22 @@ func TestSupplierSocketHandshakeLimits(t *testing.T) {
 		if attempts.Load() != 3 {
 			t.Fatalf("unexpected upgrade attempts: %d", attempts.Load())
 		}
+	})
+}
+
+func TestWebSocketTurnRespectsChannelEditPostgresIntegration(t *testing.T) {
+	runSupplierTLSTest(t, func(t *testing.T) {
+		f := newWSSupplierFixture(t)
+		f.addSupplier(t, wsSupplierID, "", feature.Rule{}, true)
+		c := f.dial(t, f.token)
+		supplierTurn(t, c, wsFirstTurn, "resp_supplier_1")
+		if _, err := f.s.store.DB().ExecContext(t.Context(), `UPDATE billing_channels SET provider_mode='selected' WHERE is_default`); err != nil {
+			t.Fatal(err)
+		}
+		supplierTurn(t, c, `{"type":"response.append","input":"denied"}`, "upstream_account_unavailable")
+		if f.frames.Load() != 1 || f.cpa.upgrades.Load() != 0 {
+			t.Fatal("a disallowed turn reached an upstream")
+		}
+		f.assertSettled(t, 1)
 	})
 }

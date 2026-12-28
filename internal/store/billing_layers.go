@@ -22,6 +22,11 @@ const (
 // personal layer's nil UUID, no group or subscription can have it.
 const SelfFundingLayerID = "00000000-0000-4000-8000-000000000002"
 
+// CPA treats the nil UUID as unconditional access to all eligible platform
+// accounts. A channel-scoped personal layer uses a distinct platform pool on
+// the wire so retries, affinity and older CPA versions cannot drop its scope.
+const scopedPersonalLayerID = "00000000-0000-4000-8000-000000000003"
+
 // MaxFundingLayers is the number of layers CPA accepts on one request.
 const MaxFundingLayers = 64
 
@@ -61,6 +66,9 @@ func (l fundingLayer) layerKind() string {
 func (l fundingLayer) layerID() string {
 	switch l.layerKind() {
 	case FundingLayerPersonal:
+		if !l.allAccounts {
+			return scopedPersonalLayerID
+		}
 		return PersonalFundingLayerID
 	case FundingLayerSelf:
 		return SelfFundingLayerID
@@ -117,6 +125,36 @@ type restrictedSubscription struct {
 	thirdParty bool
 }
 
+// Intersect logical account IDs, never the physical members of a combination.
+// A nil filter is unrestricted. An empty, non-nil filter authorizes nothing.
+type channelAccounts map[string]bool
+
+func newChannelAccounts(channel *BillingChannel) channelAccounts {
+	if channel == nil || channel.ProviderMode == "all" {
+		return nil
+	}
+	allowed := make(channelAccounts, len(channel.AccountIDs))
+	if channel.ProviderMode == "selected" {
+		for _, id := range channel.AccountIDs {
+			allowed[id] = true
+		}
+	}
+	return allowed
+}
+
+func (allowed channelAccounts) intersect(ids []string) []string {
+	if allowed == nil {
+		return ids
+	}
+	out := make([]string, 0, min(len(ids), len(allowed)))
+	for _, id := range ids {
+		if allowed[id] {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 // fundingLayersTx orders the layers of one admission: the user's own
 // accounts, the usable groups' pools by membership priority, each restricted
 // subscription by funding priority, then the personal layer when personal
@@ -127,6 +165,10 @@ type restrictedSubscription struct {
 // dropped for an empty pool.
 func fundingLayersTx(ctx context.Context, tx *sql.Tx, params BillingReservationParams, groups []GroupSummary, restricted []restrictedSubscription, selfPool []string, personal bool) ([]fundingLayer, []EmptySubscriptionLayer, error) {
 	provider := upstreamProviderOrDefault(params.UpstreamProvider)
+	allowed := newChannelAccounts(params.Channel)
+	if !params.Channel.AllowsModel(params.Model) {
+		allowed = channelAccounts{}
+	}
 	layers := make([]fundingLayer, 0, len(groups)+len(restricted)+2)
 	var empty []EmptySubscriptionLayer
 	if len(selfPool) > 0 {
@@ -140,7 +182,7 @@ func fundingLayersTx(ctx context.Context, tx *sql.Tx, params BillingReservationP
 		if err != nil {
 			return nil, nil, err
 		}
-		ids, err := userPermittedAccountsTx(ctx, tx, params.UserID, provider, pool.AccountIDs)
+		ids, err := userPermittedAccountsTx(ctx, tx, params.UserID, provider, allowed.intersect(pool.AccountIDs))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -161,7 +203,7 @@ func fundingLayersTx(ctx context.Context, tx *sql.Tx, params BillingReservationP
 		if subscription.sellerUserID == "" {
 			// A platform plan only narrows the platform accounts this user
 			// may already use.
-			if ids, err = userPermittedAccountsTx(ctx, tx, params.UserID, provider, ids); err != nil {
+			if ids, err = userPermittedAccountsTx(ctx, tx, params.UserID, provider, allowed.intersect(ids)); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -198,10 +240,23 @@ func fundingLayersTx(ctx context.Context, tx *sql.Tx, params BillingReservationP
 			subscriptionPeriodID: subscription.source.PeriodID, planID: subscription.planID, thirdParty: subscription.thirdParty,
 			tenant: subscription.sellerUserID != "", accountIDs: ids})
 	}
-	// Personal funds are not narrowed to a pool; CPA's per-user eligibility
-	// callback decides, exactly as for a request without group funding.
+	// Preserve unrestricted personal discovery only when the channel allows
+	// it. A restricted pool is always explicit, even for a zero-price call.
 	if personal || params.BillingMode == BillingModeInternalZero {
-		layers = append(layers, fundingLayer{kind: FundingLayerPersonal, allAccounts: true})
+		if allowed == nil {
+			layers = append(layers, fundingLayer{kind: FundingLayerPersonal, allAccounts: true})
+		} else {
+			ids, err := userPermittedAccountsTx(ctx, tx, params.UserID, provider, allowed.intersect(params.Channel.AccountIDs))
+			if err != nil {
+				return nil, nil, err
+			}
+			if len(ids) > MaxUpstreamAllocationCandidates {
+				return nil, nil, fmt.Errorf("%w: channel account pool exceeds the forwarding limit", ErrInvalid)
+			}
+			if len(ids) > 0 {
+				layers = append(layers, fundingLayer{kind: FundingLayerPersonal, accountIDs: ids})
+			}
+		}
 	}
 	for i := range layers {
 		layers[i].position = i + 1
@@ -281,11 +336,15 @@ func marketplaceEnabledTx(ctx context.Context, tx *sql.Tx) (bool, error) {
 
 // selfUsePoolTx lists the user's own accounts of provider that may serve the
 // user free of charge: self-use is on, and the account is neither suspended
-// by the Owner nor released.
+// by the Owner nor released. Disabled ordinary API suppliers cannot execute
+// and should not occupy a slot in a full self-use pool. Preserve strict and
+// fallback rules even while their supplier is down, as routingCandidates does.
 func selfUsePoolTx(ctx context.Context, tx *sql.Tx, userID, provider string) ([]string, error) {
 	return queryAccountIDsTx(ctx, tx, "read own account pool", `SELECT a.id FROM upstream_accounts a
-		WHERE a.owner_user_id=$1::uuid AND a.provider=$2 AND a.credential_kind<>'plan_quota' AND a.combination_id IS NULL AND NOT a.admin_suspended AND a.credential_removed_at IS NULL
+		WHERE a.owner_user_id=$1::uuid AND ($2='' OR a.provider=$2) AND a.credential_kind<>'plan_quota' AND a.combination_id IS NULL AND NOT a.admin_suspended AND a.credential_removed_at IS NULL
 		  AND COALESCE((SELECT b.self_use_enabled FROM billing_accounts b WHERE b.user_id=$1::uuid), false)
+		  AND (a.credential_kind<>'supplier' OR a.status='available' OR EXISTS(
+			SELECT 1 FROM model_suppliers m WHERE m.account_id=a.id AND m.feature_rule->>'policy' IN ('strict','fallback')))
 		ORDER BY a.id`, userID, provider)
 }
 
@@ -298,7 +357,7 @@ func selfUsePoolTx(ctx context.Context, tx *sql.Tx, userID, provider string) ([]
 func resolvePlanPoolTx(ctx context.Context, tx *sql.Tx, planID, provider string, thirdParty, includeQuota bool) ([]string, error) {
 	return queryAccountIDsTx(ctx, tx, "resolve plan account pool", `SELECT a.id FROM billing_plans p
 		LEFT JOIN billing_plan_provider_scopes sc ON sc.plan_id=p.id
-		JOIN upstream_accounts a ON a.provider=$2 AND a.owner_user_id IS NOT DISTINCT FROM p.seller_user_id
+		JOIN upstream_accounts a ON ($2='' OR a.provider=$2) AND a.owner_user_id IS NOT DISTINCT FROM p.seller_user_id
 		WHERE p.id=$1::uuid AND a.combination_id IS NULL AND NOT a.admin_suspended AND a.credential_removed_at IS NULL
 		  AND (p.seller_user_id IS NULL OR a.credential_kind = 'oauth' OR $3)
 		  AND (p.seller_user_id IS NULL OR EXISTS(SELECT 1 FROM users u WHERE u.id=p.seller_user_id AND u.status='active'))
@@ -434,7 +493,7 @@ func settlementLayerCandidates(layers []fundingLayer, accountID string) (groups 
 		if accountID == "" || !layer.contains(accountID) {
 			continue
 		}
-		if layer.allAccounts {
+		if layer.layerKind() == FundingLayerPersonal {
 			personal = true
 			continue
 		}
@@ -443,7 +502,7 @@ func settlementLayerCandidates(layers []fundingLayer, accountID string) (groups 
 	if len(groups) > 0 || personal {
 		return groups, personal, true
 	}
-	if len(layers) > 0 && !layers[0].allAccounts {
+	if len(layers) > 0 && layers[0].layerKind() != FundingLayerPersonal {
 		return layers[:1], false, false
 	}
 	return nil, len(layers) > 0, false
@@ -477,7 +536,7 @@ func rule5SettlementCandidates(layers []fundingLayer, accountID string, tenant b
 		for _, layer := range layers {
 			kind := layer.layerKind()
 			if kind == FundingLayerPersonal {
-				if !tenant {
+				if !tenant && layer.contains(accountID) {
 					result.personal, attributed = true, true
 				}
 				continue
