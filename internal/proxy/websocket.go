@@ -17,6 +17,10 @@ const MaxSocketTurns = 2048
 
 const wsConnectionHeader = "X-Codex-Gateway-WS-Connection"
 
+// ErrWebSocketUnsupported indicates an explicit refusal of native WS, not
+// an unknown dispatch, a failed management probe or a network error.
+var ErrWebSocketUnsupported = errors.New("proxy: native WebSocket unavailable")
+
 // ResponseSocket is a dedicated link to CPA. The socket itself grants no
 // dispatch rights. A single pending turn is registered only after admission.
 type ResponseSocket struct {
@@ -48,19 +52,28 @@ type SocketDispatch struct {
 	generate                 bool
 }
 
-// WebSocketReady checks the live plugin and credential pool. Do not cache
+// CheckWebSocket checks the live plugin and credential pool. Do not cache
 // across upgrades, credential changes or individual turns.
-func (c *Client) WebSocketReady(ctx context.Context) bool {
-	if c.AccountProvider() != "codex" || c.token == "" || c.ledger == nil {
-		return false
+func (c *Client) CheckWebSocket(ctx context.Context) error {
+	if c == nil || c.AccountProvider() != "codex" || c.token == "" || c.ledger == nil {
+		return ErrUnknownDispatch
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	var cap struct {
 		Protocol string `json:"protocol"`
-		Ready    bool   `json:"ready"`
+		Ready    *bool  `json:"ready"`
 	}
-	return c.accountJSON(ctx, http.MethodGet, "websocket", &cap) == nil && cap.Protocol == "responses_websocket_v1" && cap.Ready
+	if err := c.accountJSON(ctx, http.MethodGet, "websocket", &cap); err != nil {
+		return err
+	}
+	if cap.Protocol != "responses_websocket_v1" || cap.Ready == nil {
+		return ErrUnknownDispatch
+	}
+	if !*cap.Ready {
+		return ErrWebSocketUnsupported
+	}
+	return nil
 }
 
 func (c *Client) DialResponsesWebSocket(ctx context.Context, src http.Header, user, affinity string) (*ResponseSocket, error) {
@@ -109,6 +122,9 @@ func (c *Client) DialResponsesWebSocket(ctx context.Context, src http.Header, us
 	conn, response, err := dialer.DialContext(ctx, target.String(), h)
 	if response != nil {
 		_ = response.Body.Close()
+		if response.StatusCode == http.StatusUpgradeRequired {
+			return nil, ErrWebSocketUnsupported
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -120,8 +136,11 @@ func (c *Client) DialResponsesWebSocket(ctx context.Context, src http.Header, us
 // reported on the account that owns the upstream context, even on a retry.
 func (s *ResponseSocket) Begin(ctx context.Context, options ForwardOptions, model string, generate bool, pinned string) (*SocketDispatch, error) {
 	c := s.client
-	if options.UserID != s.user || options.AffinityScope != s.affinity || model == "" || !c.WebSocketReady(ctx) {
+	if options.UserID != s.user || options.AffinityScope != s.affinity || model == "" {
 		return nil, ErrUnknownDispatch
+	}
+	if err := c.CheckWebSocket(ctx); err != nil {
+		return nil, err
 	}
 	if err := c.prepareAccountScope(ctx, &options); err != nil {
 		return nil, err

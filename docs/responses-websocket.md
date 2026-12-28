@@ -4,6 +4,22 @@
 `426 responses_websocket_unsupported` 后改用 HTTPS/SSE。WS 仅支持已定价的 Codex 文本模型。
 `POST /v1/responses`、`/compact`、独立搜索、Images、Claude 和 Gemini 保留原有传输方式。
 
+## CPA 与 HTTPS 回退
+
+账号开启 `websockets` 后仍可随时接受客户端的 HTTPS/SSE 请求。网关不会代发模型 POST。
+
+| CPA 状态 | 客户端行为 |
+| --- | --- |
+| 凭证未启用 WS，且没有其他符合策略的原生 WS 线路 | 握手收到与关闭 WS 相同的 HTTP 426 和 `responses_websocket_unsupported`。连接建立后失去能力时按下一行处理 |
+| 连接中 CPA 明确拒绝 WS，或以 `1012` 和 `upstream requires HTTP replay` 要求切换 | 收到 `status: 426` 的 WS 错误帧，随后连接以 `1008` 关闭。客户端可携带完整上下文改用 HTTPS/SSE |
+| CPA 仍通过 WS 正常返回事件，包括其内部使用 HTTPS 获取的结果 | 继续使用当前 WS，沿用逐轮鉴权、账号归因和结算 |
+
+部分 Codex 客户端收到错误帧会先重连 WS。网关将同一 Key、同一会话在 30 秒内的下一次握手
+也按关闭 WS 处理，返回一次 HTTP 426。客户端若直接发起 `POST /v1/responses`，该提示随即清除。
+网关只在本进程保存最多 4096 个会话摘要，优先使用 `Session-Id`，缺失时使用 `Thread-Id`，
+也接受下划线拼写。缺少可用标识时，只向当前连接提示，不影响整个 Key。
+普通断线或单独的 `1012` 不触发该提示。遇到执行状态不明的中断，先核对用量和工具执行结果再决定是否重试。
+
 ## 在网关设置中调整
 
 Owner 可在「管理中心 → 系统运维 → 网关设置 → Responses WebSocket」调整开关、模型与 Key 范围、
@@ -53,7 +69,7 @@ Owner 可在「管理中心 → 系统运维 → 网关设置 → Responses WebS
 2. 确认 Cloudflare 允许站点的 WebSocket，Tunnel 仍指向 `http://caddy:80`。
    Caddy 的 `reverse_proxy` 已支持 Upgrade，保留 SSE 的 `flush_interval -1`。
    无需公开 Gateway、CPA 或管理端口。Gateway 通过内网 WS 连接 CPA，
-   CPA 通过账号指定的出口使用 WSS。OAuth、管理及调度回调仍可使用 HTTP。
+   CPA 通过账号指定的出口优先使用 WSS。OAuth、管理及调度回调仍可使用 HTTP。
 3. 逐个核对待启用账号是否支持上游 WebSocket，并验证真实账号出口。账号池内仍有未验证的账号时，
    先在隔离的测试环境验证。保留 CPA 的 `ws-auth: true`、`response-steering: false`
    和 `plugin-only`。不要打开 `http_to_websockets`，否则可能改变普通 POST 的上游传输。
@@ -151,8 +167,8 @@ GATEWAY_RESPONSES_WEBSOCKET_IDLE_TIMEOUT=5m
 
 - 用测试 Key 和允许的模型发起两轮请求。第一轮 `response.create` 成功后，第二轮以
   `previous_response_id` 引用刚结束的同连接响应。确认两轮都收到 `response.completed`。
-  客户端收到 `101` 只能确认入口升级。还要从测试上游确认同一账号经预期出口建立 WSS，
-  WS 生成没有产生模型 POST。另用原有客户端验证普通 JSON 和 SSE。
+  客户端收到 `101` 只能确认入口升级。确认网关没有将 WS 请求重放为模型 POST。
+  在两轮之间用同一 Key 发送独立的 HTTPS/SSE 请求，确认原 WS 连接仍能续接。
 - 用 Gateway 日志中的 `connection_request_id` 关联 `responses websocket turn`，逐个按
   `request_id` 核对用量、账号归因和账务。检查 `generate:false` 预热、工具调用、
   撤销 Key、断线与重连。预热也要经过准入和账号分配。若 `settlement_failed=true`、
@@ -174,6 +190,7 @@ GATEWAY_RESPONSES_WEBSOCKET_IDLE_TIMEOUT=5m
 | 握手返回 426 | 开关、Key 范围、供应商设置、Upgrade 请求头、插件版本及 `ready` |
 | 握手返回 `429 ws_connection_limit` | 全局或单 Key 连接数、是否正在停机 |
 | 握手返回 `502 ws_upstream_unavailable` | Gateway 到 CPA 的网络、内部认证和升级能力 |
+| 升级后报 `responses_websocket_unsupported` | 检查网关设置、Key 范围、凭证的 `websockets` 开关和 CPA 连接状态，按需由客户端改用 HTTPS/SSE |
 | 升级后报 `supplier_egress_unavailable` | 核对供应商出口、TLS 证书和 WSS 支持，失败不会绕过指定出口 |
 | 升级后报 `supplier_rate_limited` | 实际执行成员进入冷却，组合其他成员不受该次限流影响 |
 | 升级后报 `ws_model_unsupported` | 检查路由后的目标是否为已定价的 Codex 文本模型。若配置了模型列表，还需核对精确 ID |
@@ -184,7 +201,7 @@ GATEWAY_RESPONSES_WEBSOCKET_IDLE_TIMEOUT=5m
 
 ## 暂停与回滚
 
-发现 WS 生成意外转成 POST、异常预热、归因或结算偏差时，先在「网关设置」关闭「WebSocket 总开关」
+发现网关重复发送模型请求、异常预热、归因或结算偏差时，先在「网关设置」关闭「WebSocket 总开关」
 并保存。只改 `.env` 无法撤销网页覆盖。不要先停 CPA，以便在途请求完成回调。
 
 如需重建容器，Gateway 收到 SIGTERM 后拒绝新升级和新轮次，关闭空闲连接，等待在途请求 20 秒，

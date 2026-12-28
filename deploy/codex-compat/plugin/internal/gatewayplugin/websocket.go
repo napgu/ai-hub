@@ -3,6 +3,7 @@ package gatewayplugin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -26,6 +27,11 @@ type webSocketTurn struct {
 	groups string
 	picked bool
 }
+
+var (
+	errWebSocketUnsupported = errors.New("responses_websocket_unsupported")
+	errWebSocketProbe       = errors.New("websocket_unavailable")
+)
 
 func webSocketUpgrade(headers http.Header) bool {
 	value, present, ok := singleHeader(headers, "Upgrade")
@@ -83,35 +89,46 @@ func (p *Plugin) claimWebSocket(request pluginapi.RequestInterceptRequest) plugi
 // credential for the model lacks native WebSockets. Check the entire visible
 // Codex pool conservatively at upgrade, each turn's frontend auth and, with
 // an auth ID, once the scheduler holds the selected account's slot.
-func (p *Plugin) webSocketReady(authID string) bool {
+func (p *Plugin) checkWebSocket(authID string, candidates []pluginapi.SchedulerAuthCandidate) error {
 	// Fail closed without waiting for a loopback credential patch. The
 	// scheduler and that patch can both need the host's auth manager.
 	if !p.wsCredentialMu.TryRLock() {
-		return false
+		return errWebSocketProbe
 	}
 	defer p.wsCredentialMu.RUnlock()
 	entries, err := p.host.AuthList()
 	if err != nil {
-		return false
+		return errWebSocketProbe
 	}
-	ready := false
+	found, supported := false, true
 	for _, entry := range entries {
 		if !strings.EqualFold(entry.Provider, ProviderCodex) || entry.Disabled {
 			continue
 		}
 		if entry.ID == "" || entry.AuthIndex == "" || entry.Source != "file" || entry.RuntimeOnly ||
-			entry.AccountType != "oauth" || !entry.Websockets || entry.BaseURL != "" {
-			return false
+			entry.AccountType != "oauth" || entry.BaseURL != "" {
+			return ErrUnavailable
 		}
+		supported = supported && entry.Websockets
 		if authID == "" || authID == entry.ID {
-			ready = true
+			found = true
 		}
 	}
-	return ready
+	if !found {
+		return ErrUnavailable
+	}
+	// CPA executes the candidate snapshot, which can predate a live change.
+	for _, candidate := range candidates {
+		supported = supported && candidate.Attributes["websockets"] == "true"
+	}
+	if !supported {
+		return errWebSocketUnsupported
+	}
+	return nil
 }
 
-// Only the live scheduler attributes determine the executor CPA will use.
-// No filtering to an HTTP-capable alternate or fallback to built-in routing.
+// Validate the route and claim before distinguishing a missing transport
+// capability from any other allocation failure.
 func (p *Plugin) authorizeWebSocketPick(request pluginapi.SchedulerPickRequest, trusted Trusted) bool {
 	headers := http.Header(request.Options.Headers)
 	metadata := request.Options.Metadata
@@ -122,7 +139,8 @@ func (p *Plugin) authorizeWebSocketPick(request pluginapi.SchedulerPickRequest, 
 	}
 	for _, candidate := range request.Candidates {
 		attrs := candidate.Attributes
-		if candidate.Provider != ProviderCodex || attrs["auth_kind"] != "oauth" || attrs["websockets"] != "true" ||
+		if candidate.Provider != ProviderCodex || attrs["auth_kind"] != "oauth" ||
+			attrs["websockets"] != "" && attrs["websockets"] != "true" && attrs["websockets"] != "false" ||
 			attrs["base_url"] != "" || attrs["http_to_websockets"] != "" && attrs["http_to_websockets"] != "false" {
 			return false
 		}

@@ -148,9 +148,16 @@ func (p *Plugin) Pick(ctx context.Context, request pluginapi.SchedulerPickReques
 	}
 	// Close the race with a credential disabled during allocation. From
 	// here through completion the occupied slot blocks any further patch.
-	if trusted.WSConnection != "" && !p.webSocketReady(chosen.authID) {
-		release(SlotKeep)
-		return "", p.reject(ctx, provider, trusted, conversation, ErrUnavailable)
+	if trusted.WSConnection != "" {
+		if err := p.checkWebSocket(chosen.authID, request.Candidates); err != nil {
+			release(SlotKeep)
+			if err == errWebSocketUnsupported {
+				// No upstream attempt was made. An allocation failure report
+				// would overwrite the explicit transport rejection.
+				return "", err
+			}
+			return "", p.reject(ctx, provider, trusted, conversation, ErrUnavailable)
+		}
 	}
 	next := &attempt{
 		provider: provider, account: chosen.account.ID, rootKey: rootSlotKey, bindKey: bindKey, bound: session != "",

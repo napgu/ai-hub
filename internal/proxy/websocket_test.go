@@ -14,6 +14,46 @@ import (
 	"github.com/google/uuid"
 )
 
+func TestWebSocketTransportRefusal(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		status            int
+		body              string
+		dial, unsupported bool
+	}{
+		{"pool declined", 200, `{"protocol":"responses_websocket_v1","ready":false}`, false, true},
+		{"missing readiness", 200, `{"protocol":"responses_websocket_v1"}`, false, false},
+		{"other protocol", 200, `{"protocol":"unknown","ready":false}`, false, false},
+		{"probe failed", 503, `{"error":"unavailable"}`, false, false},
+		{"upgrade declined", 426, "", true, true},
+		{"bad gateway", 502, "", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sidecar := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet {
+					t.Errorf("unexpected %s", r.Method)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer sidecar.Close()
+			base, _ := url.Parse(sidecar.URL)
+			client := withManagement(New(base, "sidecar"))
+			client.UseAllocationLedger(NewAllocationLedger())
+			var err error
+			if tc.dial {
+				_, err = client.DialResponsesWebSocket(t.Context(), nil, ledgerUser, strings.Repeat("A", 43))
+			} else {
+				err = client.CheckWebSocket(t.Context())
+			}
+			if err == nil || errors.Is(err, ErrWebSocketUnsupported) != tc.unsupported {
+				t.Fatalf("unexpected WS refusal classification: %v", err)
+			}
+		})
+	}
+}
+
 func TestWebSocketClaimScopesAndReplays(t *testing.T) {
 	ledger := NewAllocationLedger()
 	sidecar := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

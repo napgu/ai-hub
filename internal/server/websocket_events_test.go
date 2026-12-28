@@ -195,6 +195,14 @@ func TestWSEventsSanitizeErrorsAndRetainObservedUsage(t *testing.T) {
 	if bytes.Contains(wsErrorEvent(errors.New("private")), []byte("private")) {
 		t.Fatal("transport error leaked")
 	}
+	for _, supplier := range []bool{false, true} {
+		turn := wsTurn{generate: true, supplier: supplier}
+		_, _, err := turn.observe([]byte(`{"type":"error","status":426,"error":{"message":"private"}}`), &gatewayproxy.Result{})
+		wantUnsupported := !supplier
+		if err == nil || errors.Is(err, wsUnsupported) != wantUnsupported || bytes.Contains(wsErrorEvent(err), []byte("private")) {
+			t.Fatalf("unexpected transport refusal for supplier=%v: %v", supplier, err)
+		}
+	}
 }
 
 func TestWSEventsPrewarmUsageIsNotAssumedFree(t *testing.T) {
@@ -217,6 +225,25 @@ func TestWSEventsPrewarmUsageIsNotAssumedFree(t *testing.T) {
 		send, done, err := turn.observe(fmt.Appendf(nil, `{"type":"response.done","response":{"id":"resp_warm",%s}}`, tc.fields), &result)
 		if !done || (err != nil) != tc.invalid || result.Usage.Total() != tc.charged || bytes.Contains(send, []byte("private")) || !tc.invalid && wsString(wsObject(send)["type"]) != "response.completed" {
 			t.Errorf("prewarm result send=%s charged=%d err=%v", send, result.Usage.Total(), err)
+		}
+	}
+}
+
+func TestWSEventsCPAReplaySignal(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want bool
+	}{
+		{`{"type":"error","error":{"code":"upstream_http_replay_required","status":426}}`, true},
+		{`{"type":"error","status":426}`, true},
+		{`{"type":"error","status":502,"error":{"message":"upstream requires HTTP replay"}}`, false},
+		{`{"type":"error","status":502,"error":{"code":"upstream_websocket_lost"}}`, false},
+		{`{"type":"response.completed","response":{"id":"resp_ok","metadata":{"upstream_transport":"https"}}}`, false},
+		{`{"type":"error","status":502,"status":426}`, false},
+	} {
+		got := (socketRead{body: []byte(tc.raw)}).cpaRefusal()
+		if (got != nil) != tc.want {
+			t.Errorf("unexpected CPA fallback decision for %s: %v", tc.raw, got)
 		}
 	}
 }

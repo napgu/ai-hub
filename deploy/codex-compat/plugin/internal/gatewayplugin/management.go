@@ -224,7 +224,11 @@ func (p *Plugin) Management(method, path string, query url.Values, body []byte) 
 	case method == http.MethodPost && action == "quota" && provider == ProviderCodex:
 		return p.codexQuota(query, body)
 	case provider == ProviderCodex && method == http.MethodGet && action == "websocket" && len(query) == 0:
-		return managementJSON(http.StatusOK, map[string]any{"protocol": "responses_websocket_v1", "ready": p.webSocketReady("")})
+		err := p.checkWebSocket("", nil)
+		if err == errWebSocketProbe {
+			return managementError(http.StatusServiceUnavailable, errWebSocketProbe.Error())
+		}
+		return managementJSON(http.StatusOK, map[string]any{"protocol": "responses_websocket_v1", "ready": err == nil})
 	case provider == ProviderCodex && method == http.MethodPut && action == "websocket":
 		return p.setWebSocket(query, body)
 	case provider == ProviderCodex && method == http.MethodGet && action == "alpha-search" && len(query) == 0:

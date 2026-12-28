@@ -40,6 +40,7 @@ type wsEventError struct {
 func (e *wsEventError) Error() string { return e.code }
 
 var (
+	wsUnsupported     = &wsEventError{http.StatusUpgradeRequired, "responses_websocket_unsupported", "当前连接不支持原生 Responses WebSocket，请改用 HTTPS/SSE"}
 	wsInvalidRequest  = &wsEventError{400, "invalid_request", "无效的 Responses WebSocket 请求"}
 	wsMissingPrevious = &wsEventError{400, "previous_response_not_found", "当前连接没有可续接的响应，请重新发送完整上下文"}
 	wsInvalidResponse = &wsEventError{502, "invalid_upstream_response", "上游 WebSocket 响应无效"}
@@ -267,7 +268,19 @@ func wsUsage(raw json.RawMessage) (gatewayproxy.Usage, error) {
 	return u, nil
 }
 
+func wsTransportRefused(o wsFields) bool {
+	if wsString(o["type"]) != "error" {
+		return false
+	}
+	// CPA can also represent a replay request as a structured error.
+	// Never infer a transport change from a message or success metadata.
+	return string(o["status"]) == "426" || wsString(wsObject(o["error"])["code"]) == "upstream_http_replay_required"
+}
+
 func (t *wsTurn) upstreamError(o, response wsFields) error {
+	if !t.supplier && wsTransportRefused(o) {
+		return wsUnsupported
+	}
 	failure := wsObject(o["error"])
 	if failure == nil {
 		failure = wsObject(response["error"])

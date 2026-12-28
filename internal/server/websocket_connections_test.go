@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -18,6 +19,55 @@ import (
 	"github.com/wsw/codex-gateway/internal/config"
 	"github.com/wsw/codex-gateway/internal/httpx"
 )
+
+func TestWebSocketHTTPFallbackScope(t *testing.T) {
+	var ws websocketConnections
+	now := time.Now()
+	h := http.Header{"Session-Id": {"a"}, "X-Codex-Parent-Thread-Id": {"root"}}
+	ws.requestHTTPFallback("key", h, now)
+	if ws.takeHTTPFallback("other-key", h, now) ||
+		ws.takeHTTPFallback("key", http.Header{"Session-Id": {"b"}, "X-Codex-Parent-Thread-Id": {"root"}}, now) {
+		t.Fatal("one session forced another to use HTTP")
+	}
+	if !ws.takeHTTPFallback("key", http.Header{"Session_id": {"a"}}, now) || ws.takeHTTPFallback("key", h, now) {
+		t.Fatal("a single refusal must affect exactly one reconnect")
+	}
+	for _, invalid := range []http.Header{
+		nil, {"X-Codex-Parent-Thread-Id": {"root"}}, {"Session-Id": {" "}},
+		{"Session-Id": {"a", "b"}}, {"Session-Id": {strings.Repeat("a", 513)}},
+	} {
+		ws.requestHTTPFallback("key", invalid, now)
+	}
+	if len(ws.httpFallback) != 0 {
+		t.Fatal("saved a fallback without an unambiguous session")
+	}
+	thread := http.Header{"Thread-Id": {"thread"}}
+	ws.requestHTTPFallback("key", thread, now)
+	if !ws.takeHTTPFallback("key", thread, now.Add(time.Second)) {
+		t.Fatal("missing thread fallback")
+	}
+	ws.requestHTTPFallback("key", thread, now)
+	if ws.takeHTTPFallback("key", thread, now.Add(wsFallbackTTL)) {
+		t.Fatal("stale hint affected a new connection")
+	}
+}
+
+func TestWebSocketHTTPFallbackBounded(t *testing.T) {
+	var ws websocketConnections
+	now := time.Now()
+	for i := 0; i <= wsFallbackLimit; i++ {
+		ws.requestHTTPFallback("key", http.Header{"Session-Id": {fmt.Sprint(i)}}, now)
+	}
+	if len(ws.httpFallback) != wsFallbackLimit {
+		t.Fatal("fallback table exceeded its limit")
+	}
+	h := http.Header{"Session-Id": {"new"}}
+	now = now.Add(wsFallbackTTL)
+	ws.requestHTTPFallback("key", h, now)
+	if len(ws.httpFallback) != 1 || !ws.takeHTTPFallback("key", h, now) {
+		t.Fatal("expired hints blocked a new fallback")
+	}
+}
 
 func TestWebSocketConnectionLimits(t *testing.T) {
 	s := &Server{config: config.Config{ResponsesWebSocketMaxConnections: 2, ResponsesWebSocketMaxPerKey: 1}}
