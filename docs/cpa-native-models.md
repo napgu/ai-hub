@@ -9,6 +9,7 @@ Gateway 使用 CLIProxyAPI **v8.1.39**（commit `3fd0027da3ff6dd85e2f8d9e5d07a7c
 ## Antigravity 目录与价格
 
 2026-12-28 核对了 [Gemini Developer API 的 Standard 付费价格](https://ai.google.dev/gemini-api/docs/pricing)。
+3.6 Flash 和 3.8 Flash 提前采用 Google 公布的 2027-01-01 新价，部署后即对新请求生效。
 下表是 Gateway 对文本和客户端函数调用的本地等价计费，Antigravity 订阅按自身条款收费。
 每个 Antigravity ID 都有独立的权限、价格和请求快照。第二列只用于查价，不改变发给 CPA 的模型 ID。
 
@@ -18,8 +19,8 @@ Gateway 使用 CLIProxyAPI **v8.1.39**（commit `3fd0027da3ff6dd85e2f8d9e5d07a7c
 | `gemini-3.1-flash-lite` | [3.1 Flash-Lite](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.1-flash-lite) | 0.25 / 0.025 / 1.50 |
 | `gemini-3.5-flash-lite` | [3.5 Flash-Lite](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.5-flash-lite) | 0.30 / 0.03 / 2.50 |
 | `gemini-3.1-pro-low`、`gemini-pro-agent` | [3.1 Pro Preview](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.1-pro-preview) | 输入 ≤200,000 为 2 / 0.20 / 12，输入 >200,000 为 4 / 0.40 / 18 |
-| `gemini-3.6-flash-high` | [3.6 Flash](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.6-flash) | 0.75 / 0.075 / 3.75 |
-| `gemini-3.7-flash`、`gemini-3.8-flash-high`、`gemini-3.8-flash-tiered` | [3.8 Flash](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.8-flash) | 0.75 / 0.075 / 3.75 |
+| `gemini-3.6-flash-high` | [3.6 Flash](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.6-flash) | 1.50 / 0.15 / 7.50 |
+| `gemini-3.7-flash`、`gemini-3.8-flash-high`、`gemini-3.8-flash-tiered` | [3.8 Flash](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.8-flash) | 1.50 / 0.15 / 7.50 |
 | `gemini-4-argon`、`gemini-4-argon-high`、`gemini-4-carbon-high` | [Carbon](https://ai.google.dev/gemini-api/docs/pricing#gemini-4-carbon) | 4 / 0.20 / 20 |
 | `gemini-4-hydrogen-xhigh` | [Hydrogen](https://ai.google.dev/gemini-api/docs/pricing#gemini-4-hydrogen) | 1.50 / 0.075 / 7.50 |
 | `gemini-4-neon-xhigh` | [Neon](https://ai.google.dev/gemini-api/docs/pricing#gemini-4-neon) | 3 / 0.15 / 15 |
@@ -38,8 +39,6 @@ Google 将 [3.7 Flash](https://aistudio.google.com/docs/models/gemini-3.7-flash)
 - 本次补齐 Flash Tiered、Carbon High、Hydrogen XHigh 和 Neon XHigh。部署时同时重建 Gateway 和
   `codex-compat`，启动时沿用目录同步机制。已有单独设置的路由、受限 Key 白名单、覆盖价与倍率保持不变。
   已准入的请求继续按原快照结算，历史账单不重算。
-- **2027-01-01 调价。** 3.6 Flash 和 3.8 Flash 的上述价格截至 2026-12-31。Google 已公布新价
-  `1.50 / 0.15 / 7.50`，届时应按[官方价格同步流程](operations.md#同步当前官方-api-价格)更新这两行共四个 ID。
 
 ## v8.1.39 目录变更
 

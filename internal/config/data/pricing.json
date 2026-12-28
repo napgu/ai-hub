@@ -376,9 +376,9 @@
       "service_tiers": {
         "standard": {
           "short": {
-            "input_usd_per_million": "0.75",
-            "cached_input_usd_per_million": "0.075",
-            "output_usd_per_million": "3.75"
+            "input_usd_per_million": "1.50",
+            "cached_input_usd_per_million": "0.15",
+            "output_usd_per_million": "7.50"
           }
         }
       }
@@ -633,9 +633,9 @@
       "service_tiers": {
         "standard": {
           "short": {
-            "input_usd_per_million": "0.75",
-            "cached_input_usd_per_million": "0.075",
-            "output_usd_per_million": "3.75"
+            "input_usd_per_million": "1.50",
+            "cached_input_usd_per_million": "0.15",
+            "output_usd_per_million": "7.50"
           }
         }
       }
@@ -647,9 +647,9 @@
       "service_tiers": {
         "standard": {
           "short": {
-            "input_usd_per_million": "0.75",
-            "cached_input_usd_per_million": "0.075",
-            "output_usd_per_million": "3.75"
+            "input_usd_per_million": "1.50",
+            "cached_input_usd_per_million": "0.15",
+            "output_usd_per_million": "7.50"
           }
         }
       }
@@ -708,9 +708,9 @@
       "service_tiers": {
         "standard": {
           "short": {
-            "input_usd_per_million": "0.75",
-            "cached_input_usd_per_million": "0.075",
-            "output_usd_per_million": "3.75"
+            "input_usd_per_million": "1.50",
+            "cached_input_usd_per_million": "0.15",
+            "output_usd_per_million": "7.50"
           }
         }
       }

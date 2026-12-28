@@ -246,11 +246,12 @@ Ultrafast、税费和基础设施成本均不在范围内。Codex 价格及缓�
 - 在“模型倍率”将需按官方单价计费的公开模型设为 `1`，并用实际可用模型提交最小请求，
   核对新 reservation 的价格、档位和倍率快照。
 
-内置目录不会预先应用未来价格，也不会定时自动更新。官方定价需定期复核。
+内置目录按部署版本生效，不会定时自动更新。官方定价需定期复核。
 
 - GPT-5.6 Sol 促销至少持续至 2026-11-21。
-- 2027-01-01，Google 将调整 Gemini 3.6 Flash 和 3.8 Flash 的价格。届时需同步
-  `gemini-3.6-flash-high`、`gemini-3.7-flash`、`gemini-3.8-flash-high` 和 `gemini-3.8-flash-tiered`。
+- `gemini-3.6-flash-high`、`gemini-3.7-flash`、`gemini-3.8-flash-high` 和 `gemini-3.8-flash-tiered`
+  直接采用 Google 公布的 2027-01-01 新价。若提前部署，这四个型号的内置单价为年末优惠价的两倍。
+  1 月 1 日无需再次改价。
 - 2027-01-12，[Gemini 4 缓存写入](https://ai.google.dev/gemini-api/docs/caching#gemini-4-caching-pricing-changes)
   将按基础输入价的 1.25 倍计费。切换前需核对 CPA 返回的缓存写入量和本地覆盖价结构。
 

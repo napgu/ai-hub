@@ -151,10 +151,10 @@ func TestCPANativeGatewayPostgresIntegration(t *testing.T) {
 		input      int64
 		cost       string
 	}{
-		{"/v1beta/models/gemini-3.8-flash-high:generateContent", nativeGeminiText, 100, "0.000200250000"},
-		{"/v1beta/models/gemini-3.8-flash-high:streamGenerateContent?alt=sse", nativeGeminiText, 100, "0.000200250000"},
-		{"/v1/responses", `{"model":"gemini-3.8-flash-high","input":"hello"}`, 100, "0.000200250000"},
-		{"/v1/responses", `{"model":"gemini-3.8-flash-high","input":"hello","service_tier":"auto"}`, 100, "0.000200250000"},
+		{"/v1beta/models/gemini-3.8-flash-high:generateContent", nativeGeminiText, 100, "0.000400500000"},
+		{"/v1beta/models/gemini-3.8-flash-high:streamGenerateContent?alt=sse", nativeGeminiText, 100, "0.000400500000"},
+		{"/v1/responses", `{"model":"gemini-3.8-flash-high","input":"hello"}`, 100, "0.000400500000"},
+		{"/v1/responses", `{"model":"gemini-3.8-flash-high","input":"hello","service_tier":"auto"}`, 100, "0.000400500000"},
 		// 85 uncached inputs (including 5 tool prompts), 20 cache reads, 37 outputs including 7 thoughts.
 		{"/v1beta/models/gemini-4-carbon-high:generateContent", nativeGeminiText, 105, "0.001084000000"},
 		{"/v1beta/models/gemini-4-neon-xhigh:streamGenerateContent?alt=sse", `{"contents":[{"parts":[{"text":"hello"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"XHIGH"}}}`, 105, "0.000813000000"},

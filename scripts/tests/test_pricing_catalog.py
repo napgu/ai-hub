@@ -96,7 +96,7 @@ class PricingCatalogTests(unittest.TestCase):
             (["gemini-3.1-flash-lite"], ("0.25", "0.025", "1.50")),
             (["gemini-3.5-flash-lite"], ("0.30", "0.03", "2.50")),
             (["gemini-3.6-flash-high", "gemini-3.7-flash", "gemini-3.8-flash-high",
-              "gemini-3.8-flash-tiered"], ("0.75", "0.075", "3.75")),
+              "gemini-3.8-flash-tiered"], ("1.50", "0.15", "7.50")),
             (["gemini-3.1-pro-low", "gemini-pro-agent"], ("2", "0.20", "12")),
             (["gemini-4-argon", "gemini-4-argon-high", "gemini-4-carbon-high"], ("4", "0.20", "20")),
             (["gemini-4-hydrogen-xhigh"], ("1.50", "0.075", "7.50")),

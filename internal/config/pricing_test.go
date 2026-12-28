@@ -270,16 +270,16 @@ func TestGeminiFlashPricingV2StandardBoundaries(t *testing.T) {
 				input int64
 				cost  string
 			}{
-				{200_000, "0.181125000000"},
-				{200_001, "0.181125750000"},
-				{1_048_576, "0.817557000000"},
+				{200_000, "0.362250000000"},
+				{200_001, "0.362251500000"},
+				{1_048_576, "1.635114000000"},
 			} {
 				decision, err := snapshot.Select("standard", tc.input)
 				if err != nil {
 					t.Fatal(err)
 				}
 				if decision.ContextClass != ContextClassShort || decision.PricingServiceTier != PricingTierStandard || decision.FallbackReason != "" ||
-					[4]string{decision.InputUSDPerMillion, decision.CachedInputUSDPerMillion, decision.CacheWriteUSDPerMillion, decision.OutputUSDPerMillion} != [4]string{"0.75", "0.075", "0", "3.75"} {
+					[4]string{decision.InputUSDPerMillion, decision.CachedInputUSDPerMillion, decision.CacheWriteUSDPerMillion, decision.OutputUSDPerMillion} != [4]string{"1.50", "0.15", "0", "7.50"} {
 					t.Fatalf("Flash pricing at %d = %+v", tc.input, decision)
 				}
 				for _, writes := range []int64{0, 20_000} {

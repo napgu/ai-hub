@@ -64,13 +64,15 @@ func TestGeminiBillingPostgresIntegration(t *testing.T) {
 		{"carbon-high", "gemini-4-carbon-high", "gemini.generateContent", 200_001, "standard", config.ContextClassShort, "0.964004000000"},
 		{"hydrogen-xhigh", "gemini-4-hydrogen-xhigh", "gemini.streamGenerateContent", 200_000, "standard", config.ContextClassShort, "0.361500000000"},
 		{"neon-xhigh", "gemini-4-neon-xhigh", "responses", 200_000, "standard", config.ContextClassShort, "0.723000000000"},
-		{"flash-38-tiered", "gemini-3.8-flash-tiered", "responses", 200_000, "standard", config.ContextClassShort, "0.181125000000"},
 		{"pro-short", "gemini-3.1-pro-low", "gemini.generateContent", 200_000, "standard", config.ContextClassShort, "0.503200000000"},
 		{"pro-long", "gemini-3.1-pro-low", "gemini.generateContent", 200_001, "standard", config.ContextClassLong, "0.945804000000"},
-		{"flash-38-high", "gemini-3.8-flash-high", "responses", 200_000, "standard", config.ContextClassShort, "0.181125000000"},
-		{"flash-38-long", "gemini-3.8-flash-high", "responses", 200_001, "standard", config.ContextClassShort, "0.181125750000"},
-		{"native-flash-38-high", "gemini-3.8-flash-high", "gemini.generateContent", 200_000, "standard", config.ContextClassShort, "0.181125000000"},
-		{"native-stream-flash-38-max", "gemini-3.8-flash-high", "gemini.streamGenerateContent", 1_048_576, "standard", config.ContextClassShort, "0.817557000000"},
+		{"flash-36-high", "gemini-3.6-flash-high", "responses", 200_000, "standard", config.ContextClassShort, "0.362250000000"},
+		{"flash-37", "gemini-3.7-flash", "responses", 200_000, "standard", config.ContextClassShort, "0.362250000000"},
+		{"flash-38-tiered", "gemini-3.8-flash-tiered", "responses", 200_000, "standard", config.ContextClassShort, "0.362250000000"},
+		{"flash-38-high", "gemini-3.8-flash-high", "responses", 200_000, "standard", config.ContextClassShort, "0.362250000000"},
+		{"flash-38-long", "gemini-3.8-flash-high", "responses", 200_001, "standard", config.ContextClassShort, "0.362251500000"},
+		{"native-flash-38-high", "gemini-3.8-flash-high", "gemini.generateContent", 200_000, "standard", config.ContextClassShort, "0.362250000000"},
+		{"native-stream-flash-38-max", "gemini-3.8-flash-high", "gemini.streamGenerateContent", 1_048_576, "standard", config.ContextClassShort, "1.635114000000"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			model := tc.model
