@@ -31,7 +31,7 @@ func (s *Server) filterOAuthCatalog(ctx context.Context, user string, allowed ma
 		if slices.Contains(suppliers, model) {
 			continue
 		}
-		if err != nil || (access != nil && !access.Channel.AllowsModel(model) && len(access.TenantIDs) == 0) {
+		if config.IsGeminiSupplierOnly(model) || err != nil || (access != nil && !access.Channel.AllowsModel(model) && len(access.TenantIDs) == 0) {
 			delete(allowed, model)
 			continue
 		}
@@ -101,7 +101,7 @@ func (s *Server) catalogOAuthRules(ctx context.Context, provider, user string, a
 }
 
 func oauthOffersModel(provider, model string, rule feature.Rule) bool {
-	if !rule.AllowsModel(model) {
+	if config.IsGeminiSupplierOnly(model) || !rule.AllowsModel(model) {
 		return false
 	}
 	if config.IsImageModel(model) {

@@ -40,6 +40,8 @@ func TestCPAAGYAliasesPreserveAdmissionBoundaries(t *testing.T) {
 		{name: "title uses lite permission", alias: "gemini-3.1-flash-lite-preview", model: "gemini-3.1-flash-lite", allowlist: `["gemini-3.1-flash-lite"]`, status: 403, state: "PERMISSION_DENIED", begins: 1},
 		{name: "title alias cannot grant permission", alias: "gemini-3.1-flash-lite-preview", model: "gemini-3.1-flash-lite", allowlist: `["gemini-3.1-flash-lite-preview"]`, status: 403, state: "PERMISSION_DENIED"},
 		{name: "title cannot use main model permission", alias: "gemini-3.1-flash-lite-preview", model: "gemini-3.1-flash-lite", allowlist: `["gemini-3.8-flash-high"]`, status: 403, state: "PERMISSION_DENIED"},
+		{name: "Neon short name requires XHigh permission", alias: "gemini-4-neon", model: "gemini-4-neon-xhigh", allowlist: `["gemini-4-neon-xhigh"]`, status: 403, state: "PERMISSION_DENIED", begins: 1},
+		{name: "Carbon does not use Carbon High route", alias: "gemini-4-carbon", model: "gemini-4-carbon-high", status: 404, state: "NOT_FOUND"},
 		{name: "canonical route required", alias: "gemini-3.8-flash", model: "gemini-3.8-flash-high", body: nativeFlashHigh, noRoute: true, status: 404, state: "NOT_FOUND"},
 		{name: "canonical price required", alias: "gemini-3.8-flash", model: "gemini-3.8-flash-high", body: nativeFlashHigh, noPrice: true, status: 404, state: "NOT_FOUND"},
 		{name: "medium remains retired", alias: "gemini-3.8-flash", model: "gemini-3.8-flash-high", body: nativeFlashMedium, status: 404, state: "NOT_FOUND"},
@@ -48,7 +50,7 @@ func TestCPAAGYAliasesPreserveAdmissionBoundaries(t *testing.T) {
 		{name: "duplicate budget rejected", alias: "gemini-3.8-flash", model: "gemini-3.8-flash-high", body: strings.Replace(nativeFlashHigh, `"thinkingBudget":-1`, `"thinkingBudget":4000,"thinkingBudget":-1`, 1), status: 400, state: "INVALID_ARGUMENT"},
 		{name: "malformed JSON rejected", alias: "gemini-3.8-flash", model: "gemini-3.8-flash-high", body: `{"contents":`, status: 400, state: "INVALID_ARGUMENT"},
 		{name: "body bound retained", alias: "gemini-3.8-flash", model: "gemini-3.8-flash-high", body: strings.Repeat("x", (1<<20)+1), status: 413, state: "INVALID_ARGUMENT"},
-		{name: "old Pro alias remains retired", alias: "gemini-3.1-pro-preview", model: "gemini-pro-agent", status: 404, state: "NOT_FOUND"},
+		{name: "Pro alias never maps to agent", alias: "gemini-3.1-pro-preview", model: "gemini-pro-agent", status: 404, state: "NOT_FOUND"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newResponsesWebSocketTestHarness(t)

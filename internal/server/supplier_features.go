@@ -115,6 +115,7 @@ type supplierDraft struct {
 }
 
 type simulateSupplierInput struct {
+	GeminiFormat  string          `json:"gemini_format"`
 	WebSocket     bool            `json:"websocket"`
 	CombinationID string          `json:"combination_id"`
 	MemberIDs     []string        `json:"member_ids"`
@@ -134,7 +135,7 @@ type supplierPreview struct {
 }
 
 func (in simulateSupplierInput) facts(provider string) (feature.Facts, bool) {
-	f := feature.Facts{Present: map[string]bool{}, Declared: map[string]bool{}}
+	f := feature.Facts{GeminiFormat: in.GeminiFormat, Present: map[string]bool{}, Declared: map[string]bool{}}
 	if len(in.Features)+len(in.Declared) > 2*feature.MaxRuleIDs {
 		return f, false
 	}
@@ -163,6 +164,9 @@ func (in simulateSupplierInput) facts(provider string) (feature.Facts, bool) {
 			f.Present["messages"] = true
 		}
 	case store.UpstreamProviderAntigravity:
+		if f.GeminiFormat == "" {
+			f.GeminiFormat = feature.GeminiNative
+		}
 		if f.Present["stream_generate_content"] || f.Present["stream"] {
 			f.Present["stream_generate_content"], f.Present["stream"] = true, true
 		} else {
@@ -181,7 +185,7 @@ func (h ruleHandler) simulate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in simulateSupplierInput
-	if !cpaJSON(w, r, &in, 1<<20, "model", "features", "declared", "id", "rule", "rules", "combination_id", "member_ids", "websocket") {
+	if !cpaJSON(w, r, &in, 1<<20, "model", "features", "declared", "id", "rule", "rules", "combination_id", "member_ids", "websocket", "gemini_format") {
 		return
 	}
 	f, ok := in.facts(provider)
@@ -296,7 +300,7 @@ func (in simulateSupplierInput) drafts(provider string, oauth bool, values []sto
 		return nil, store.ErrInvalid
 	}
 	if in.ID == "" && in.Rule != nil {
-		values = append(values, store.ModelSupplier{Models: []string{in.Model}, Enabled: true, Rule: *in.Rule})
+		values = append(values, store.ModelSupplier{Provider: provider, Models: []string{in.Model}, Enabled: true, Rule: *in.Rule})
 	}
 	return values, nil
 }
@@ -311,7 +315,7 @@ func (s *Server) previewSuppliers(model string, f feature.Facts, values []store.
 			order = append(order, id)
 		}
 		accounts[id] = append(accounts[id], v)
-		if !v.Rule.AllowsModel(model) || !slices.Contains(v.Models, model) {
+		if !v.Rule.AllowsModel(model) || !slices.Contains(v.Models, model) || !supplierSupportsModel(v, model, f.GeminiFormat) {
 			continue
 		}
 		if v.OAuth {
@@ -365,8 +369,14 @@ func (p featurePolicy) preview(v store.ModelSupplier, model string, f feature.Fa
 	switch {
 	case !v.Enabled:
 		return false, "账号已停用"
+	case v.OAuth && config.IsGeminiSupplierOnly(model):
+		return false, "此模型仅支持 API Key 供应商"
+	case f.GeminiFormat != "" && !v.Rule.AllowsGeminiFormat(f.GeminiFormat, v.OAuth):
+		return false, "未开启所选 Gemini 请求格式"
 	case !slices.Contains(v.Models, model):
 		return false, "模型不在账号范围内"
+	case !supplierSupportsModel(v, model, f.GeminiFormat):
+		return false, "所选 Gemini 请求格式不支持该模型"
 	case !v.Rule.AllowsModel(model):
 		return false, "模型不符合路由规则"
 	case v.Rule.Excludes(f):

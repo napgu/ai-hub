@@ -31,22 +31,53 @@ type mixedSelection struct {
 	pools [][]mixedChoice
 }
 
+// Gemini's format is known before body parsing, including on the fast path
+// for accounts with no feature rules. The simulator supplies it in Facts.
+func (p preparedAPIRequest) geminiRequestFormat() string {
+	switch {
+	case p.gemini || p.endpoint == "gemini.generateContent" || p.endpoint == "gemini.streamGenerateContent":
+		return feature.GeminiNative
+	case (p.endpoint == "responses" || p.upstreamPath == "/v1/responses") && config.IsAntigravityModel(p.model):
+		return feature.GeminiResponses
+	default:
+		return p.features.GeminiFormat
+	}
+}
+
+// The catalog is a union across formats. Only a credential with a mapping
+// for this exact pair can execute a request or reserve a strict route.
+func supplierSupportsModel(v store.ModelSupplier, model, format string) bool {
+	if v.OAuth {
+		return !config.IsGeminiSupplierOnly(model)
+	}
+	if v.OwnQuota {
+		return format == "" || format == feature.GeminiNative
+	}
+	if format == "" {
+		return slices.Contains(v.Models, model)
+	}
+	_, ok := v.GeminiModel(format, model)
+	return ok
+}
+
 func (p *preparedAPIRequest) readFeatures() *gatewayproxy.Failure {
 	if p.features.Present != nil {
+		p.features.GeminiFormat = p.geminiRequestFormat()
 		return nil
 	}
 	facts, err := feature.Extract(p.endpoint, p.body.replay())
 	if err != nil {
 		return &gatewayproxy.Failure{Status: http.StatusBadRequest, Type: "invalid_request_error", Code: "invalid_feature_request", Message: "无法识别请求功能，请检查 JSON 结构和重复字段"}
 	}
-	// CPA converts Responses to the target protocol after allocation. Map
-	// its endpoint and equivalent controls before applying OAuth rules.
+	// Keep existing feature rules working on the normalized endpoint while
+	// gating the original wire format separately.
 	if facts.Present["responses"] {
 		switch {
 		case p.claude:
 			delete(facts.Present, "responses")
 			facts.Present["messages"] = true
 		case config.IsAntigravityModel(p.model):
+			facts.GeminiFormat = feature.GeminiResponses
 			delete(facts.Present, "responses")
 			if facts.Present["stream"] {
 				facts.Present["stream_generate_content"] = true
@@ -103,18 +134,19 @@ func (p *preparedAPIRequest) mixedSelection(eligible []store.UpstreamLayerEligib
 		}
 		p.routeReason = "unavailable"
 	} else {
-		p.features = feature.Facts{}
+		p.features = feature.Facts{GeminiFormat: p.geminiRequestFormat()}
 	}
+	supplierOnly := config.IsGeminiSupplierOnly(p.model)
 	for i, layer := range eligible {
 		var policy featurePolicy
 		for _, item := range layer.Accounts {
 			for _, value := range members[item.ID] {
-				if !value.Rule.AllowsModel(p.model) {
+				if !value.Rule.AllowsModel(p.model) || !supplierSupportsModel(value, p.model, p.features.GeminiFormat) {
 					continue
 				}
 				if value.OAuth {
 					policy.includeOAuth(value.Rule, p.features)
-				} else if slices.Contains(value.Models, p.model) {
+				} else {
 					policy.include(value.Rule, p.features)
 				}
 			}
@@ -143,6 +175,8 @@ func (p *preparedAPIRequest) mixedSelection(eligible []store.UpstreamLayerEligib
 				if reason != "" {
 					out.executors[item.ID] = value
 				}
+			} else if supplierOnly {
+				continue
 			}
 			if reason == "" {
 				continue
@@ -162,7 +196,7 @@ func (p *preparedAPIRequest) mixedSelection(eligible []store.UpstreamLayerEligib
 			out.pools = append(out.pools, fallback)
 		}
 	}
-	if len(out.limits) == 0 && p.features.Present != nil {
+	if len(out.limits) == 0 && (p.features.Present != nil || supplierOnly) {
 		if p.features.Stateful {
 			p.routeReason = "state_conflict"
 			return out, resourceConflict()
@@ -176,13 +210,13 @@ func (p *preparedAPIRequest) mixedSelection(eligible []store.UpstreamLayerEligib
 // A stale combination must be re-admitted under its new membership.
 func (p *preparedAPIRequest) matchSupplier(values []store.ModelSupplier) (match store.ModelSupplier, ok, conflict bool) {
 	for _, value := range values {
-		if !value.Rule.AllowsModel(p.model) {
+		if !value.Rule.AllowsModel(p.model) || !supplierSupportsModel(value, p.model, p.features.GeminiFormat) {
 			continue
 		}
 		if value.OAuth {
 			return value, value.Enabled && value.Rule.AllowsOAuth(p.features), false
 		}
-		if !value.OwnQuota && !slices.Contains(value.Models, p.model) || !value.Rule.AllowsEndpoint(p.features) {
+		if !value.Rule.AllowsEndpoint(p.features) {
 			continue
 		}
 		if match.ID != "" {

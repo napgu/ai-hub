@@ -57,7 +57,7 @@ func (s *Store) routingAccounts(ctx context.Context, ids []string, mode string) 
    a.status='available' AND NOT a.admin_suspended,COALESCE(m.revision,a.routing_revision), a.credential_kind='plan_quota',
    COALESCE(m.feature_rule,a.oauth_rule),a.credential_kind='oauth',COALESCE(a.combination_id,''),
    COALESCE(c.alias,''),COALESCE(c.routing_revision,0),COALESCE(c.status='available' AND NOT c.admin_suspended,false),
-   COALESCE(m.responses_ws_enabled,false)
+   COALESCE(m.responses_ws_enabled,false),m.gemini_models
    FROM upstream_accounts a LEFT JOIN model_suppliers m ON m.account_id=a.id
    LEFT JOIN upstream_accounts c ON c.id=a.combination_id
    WHERE a.provider=$1 AND a.credential_removed_at IS NULL AND
@@ -71,12 +71,12 @@ func (s *Store) routingAccounts(ctx context.Context, ids []string, mode string) 
 	var result []ModelSupplier
 	for rows.Next() {
 		var v ModelSupplier
-		var models, rule []byte
+		var models, rule, gemini []byte
 		if err := rows.Scan(&v.ID, &v.Provider, &v.BaseURL, &v.Ciphertext, &models, &v.Enabled, &v.Revision, &v.OwnQuota, &rule, &v.OAuth,
-			&v.CombinationID, &v.CombinationName, &v.CombinationRevision, &v.CombinationEnabled, &v.ResponsesWSEnabled); err != nil {
+			&v.CombinationID, &v.CombinationName, &v.CombinationRevision, &v.CombinationEnabled, &v.ResponsesWSEnabled, &gemini); err != nil {
 			return nil, fmt.Errorf("scan routing account: %w", err)
 		}
-		if err := v.decodeConfig(models, rule); err != nil {
+		if err := v.decodeConfig(models, rule, gemini); err != nil {
 			return nil, err
 		}
 		result = append(result, v)

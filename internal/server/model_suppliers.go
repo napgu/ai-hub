@@ -25,11 +25,12 @@ import (
 const supplierResponseHeaderTimeout = 90 * time.Second
 
 type supplierInput struct {
-	Rule         feature.Rule `json:"rule"`
-	URL          string       `json:"url"`
-	APIKey       string       `json:"api_key"`
-	Models       []string     `json:"models"`
-	EgressNodeID *string      `json:"egress_server_id"`
+	Rule         feature.Rule       `json:"rule"`
+	GeminiModels store.GeminiModels `json:"gemini_models"`
+	URL          string             `json:"url"`
+	APIKey       string             `json:"api_key"`
+	Models       []string           `json:"models"`
+	EgressNodeID *string            `json:"egress_server_id"`
 }
 
 func supplierVersion(provider string) string {
@@ -193,6 +194,9 @@ func (s *Server) saveModelSupplier(w http.ResponseWriter, r *http.Request) {
 	}
 	var input supplierInput
 	fields := []string{"url", "api_key", "models", "egress_server_id"}
+	if provider == store.UpstreamProviderAntigravity {
+		fields = append(fields, "gemini_models")
+	}
 	if id == "" {
 		fields = append(fields, "rule")
 	}
@@ -234,7 +238,7 @@ func (s *Server) saveModelSupplier(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	base, ok := egress.SupplierBaseURL(value.BaseURL, supplierVersion(provider))
+	base, ok := supplierBase(value.BaseURL, provider)
 	if !ok {
 		httpx.WriteError(w, r, 400, "invalid_request_error", "invalid_supplier_url", "请输入公网 HTTPS Base URL，不包含凭据、其他端口、查询参数或片段")
 		return
@@ -257,12 +261,7 @@ func (s *Server) saveModelSupplier(w http.ResponseWriter, r *http.Request) {
 		egressError(w, r, err)
 		return
 	}
-	listingProvider := provider
-	if local {
-		// The gateway lists all three protocols through its authenticated v1 catalog.
-		base.Path = "/v1"
-		listingProvider = store.UpstreamProviderCodex
-	} else {
+	if !local {
 		transport, err := s.supplierTransport(value.ID, base.Hostname(), route)
 		if err != nil {
 			egressError(w, r, err)
@@ -272,23 +271,28 @@ func (s *Server) saveModelSupplier(w http.ResponseWriter, r *http.Request) {
 	}
 	defer client.CloseIdleConnections()
 	allowed := s.supplierModels(r.Context(), provider)
-	models, manual, err := discoverSupplierModels(ctx, client, base, listingProvider, input.APIKey, allowed)
+	manual, err := discoverSupplierCatalog(ctx, client, base, &value, local, input.APIKey, allowed)
 	if err != nil {
 		httpx.WriteError(w, r, 502, "upstream_error", "supplier_verification_failed", "无法验证供应商模型列表，请检查 API Key、地址和出口")
 		return
 	}
 	if manual {
 		if len(input.Models) == 0 {
-			writeJSON(w, http.StatusOK, map[string]any{"status": "models_required", "models": allowed})
+			response := map[string]any{"status": "models_required", "models": allowed}
+			if provider == store.UpstreamProviderAntigravity {
+				response["gemini_aliases"] = geminiAliasOptions(allowed)
+				response["gemini_formats"] = supplierGeminiFormats(value.Rule)
+				response["gemini_models"] = value.GeminiModels
+			}
+			writeJSON(w, http.StatusOK, response)
 			return
 		}
-		if !sortAndValidateSupplierModels(input.Models, allowed) {
+		if !sortAndValidateSupplierModels(input.Models, allowed) || !input.GeminiModels.ValidFor(provider, input.Models) {
 			invalidSupplierModels(w, r)
 			return
 		}
-		models = input.Models
+		value.Models, value.GeminiModels = input.Models, input.GeminiModels
 	}
-	value.Models = models
 	value.Ciphertext, err = security.EncryptSupplierKey(s.config.APIKeyEncryptionKey, value.ID, input.APIKey)
 	if err != nil {
 		cpaError(w, r)
@@ -311,7 +315,7 @@ func (s *Server) saveModelSupplier(w http.ResponseWriter, r *http.Request) {
 		s.invalidateSupplierSockets(id)
 	}
 	s.supplierRuntime.clearCooldown(value.ID)
-	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "account_id": value.ID, "models": models})
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "account_id": value.ID, "models": value.Models})
 }
 
 // Both manual paths save a canonical, non-empty subset of the priced catalog.
@@ -339,10 +343,15 @@ func (s *Server) setModelSupplierModels(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var input struct {
-		Revision int64    `json:"revision"`
-		Models   []string `json:"models"`
+		Revision     int64              `json:"revision"`
+		GeminiModels store.GeminiModels `json:"gemini_models"`
+		Models       []string           `json:"models"`
 	}
-	if !cpaJSON(w, r, &input, 64<<10, "revision", "models") {
+	fields := []string{"revision", "models"}
+	if provider == store.UpstreamProviderAntigravity {
+		fields = append(fields, "gemini_models")
+	}
+	if !cpaJSON(w, r, &input, 64<<10, fields...) {
 		return
 	}
 	allowed, err := s.dashboardSupplierModels(r)
@@ -350,13 +359,13 @@ func (s *Server) setModelSupplierModels(w http.ResponseWriter, r *http.Request) 
 		runtimeUnavailable(w, r)
 		return
 	}
-	if input.Revision < 1 || !sortAndValidateSupplierModels(input.Models, allowed) {
+	if input.Revision < 1 || !sortAndValidateSupplierModels(input.Models, allowed) || !input.GeminiModels.ValidFor(provider, input.Models) {
 		invalidSupplierModels(w, r)
 		return
 	}
 	// Ownership and the revision from the editor are checked atomically by
 	// the store. Manual edits need neither an upstream probe nor the key.
-	s.replaceSupplierModels(w, r, store.ModelSupplier{ID: id, Provider: provider, Revision: input.Revision, Models: input.Models})
+	s.replaceSupplierModels(w, r, store.ModelSupplier{ID: id, Provider: provider, Revision: input.Revision, Models: input.Models, GeminiModels: input.GeminiModels})
 }
 
 func (s *Server) refreshModelSupplierModels(w http.ResponseWriter, r *http.Request) {
@@ -379,17 +388,13 @@ func (s *Server) refreshModelSupplierModels(w http.ResponseWriter, r *http.Reque
 		s.storeWriteError(w, r, "locate API Key supplier for model refresh", err)
 		return
 	}
-	base, ok := egress.SupplierBaseURL(value.BaseURL, supplierVersion(provider))
+	base, ok := supplierBase(value.BaseURL, provider)
 	if !ok {
 		httpx.WriteError(w, r, http.StatusBadGateway, "upstream_error", "supplier_model_refresh_failed", "供应商地址无效，原模型范围已保留")
 		return
 	}
 	client, local := s.localSupplierClient(value.ID, base, supplierVersion(provider))
-	listingProvider := provider
-	if local {
-		base.Path = "/v1"
-		listingProvider = store.UpstreamProviderCodex
-	} else {
+	if !local {
 		route, routeErr := s.resolveAccountEgress(ctx, provider, id, "")
 		if routeErr != nil {
 			egressError(w, r, routeErr)
@@ -408,12 +413,11 @@ func (s *Server) refreshModelSupplierModels(w http.ResponseWriter, r *http.Reque
 		cpaError(w, r)
 		return
 	}
-	models, manual, err := discoverSupplierModels(ctx, client, base, listingProvider, key, s.supplierModels(r.Context(), provider))
-	if err != nil || manual || len(models) == 0 {
+	manual, err := discoverSupplierCatalog(ctx, client, base, &value, local, key, s.supplierModels(r.Context(), provider))
+	if err != nil || manual || len(value.Models) == 0 {
 		httpx.WriteError(w, r, http.StatusBadGateway, "upstream_error", "supplier_model_refresh_failed", "无法获取非空的可用模型列表，原模型范围已保留")
 		return
 	}
-	value.Models = models
 	s.replaceSupplierModels(w, r.WithContext(ctx), value)
 }
 

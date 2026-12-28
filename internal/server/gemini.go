@@ -56,12 +56,9 @@ func (s *Server) proxyGemini(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, 404, "invalid_request_error", "unsupported_endpoint", "不支持的 Gemini 接口")
 		return
 	}
-	// The official AGY client rewrites model names on the native endpoint.
-	// Resolve its title model to the same native family before authorization.
-	if model == "gemini-3.1-flash-lite-preview" {
-		model = "gemini-3.1-flash-lite"
-	}
+	requested := model
 	flashAlias := model == "gemini-3.8-flash"
+	model = config.ResolveGeminiModel(model)
 	if !flashAlias && !s.configuredGeminiModel(r.Context(), model) {
 		httpx.WriteError(w, r, 404, "invalid_request_error", "model_not_found", "未配置此 Gemini 模型")
 		return
@@ -125,7 +122,7 @@ func (s *Server) proxyGemini(w http.ResponseWriter, r *http.Request) {
 	r.Body, r.ContentLength = body, int64(len(data))
 	s.executeAPIRequest(w, r, preparedAPIRequest{
 		upstreamPath: prefix + model + ":" + action,
-		endpoint:     "gemini." + action, model: model, body: body, gemini: true,
+		endpoint:     "gemini." + action, model: model, requestedModel: requested, body: body, gemini: true,
 	})
 }
 

@@ -97,7 +97,7 @@ type preparedAPIRequest struct {
 	anthropic   bool
 	claude      bool
 	countTokens bool
-	// requestedModel is the client's model when a user model route replaced
+	// requestedModel is the client's model when an alias or user model route replaced
 	// it with model; empty for unrouted requests.
 	requestedModel string
 }
@@ -155,6 +155,20 @@ func (s *Server) processCodex(w http.ResponseWriter, r *http.Request, prepared p
 		if ok := s.applyModelRoute(w, r, &routing, parsedBody, &prepared); !ok {
 			_ = parsedBody.Close()
 			return
+		}
+		// User routes have precedence. Resolve built-in aliases before provider
+		// selection, protocol validation, permissions and the price snapshot.
+		if prepared.socket == nil && upstreamPath == "/v1/responses" && prepared.requestedModel == "" {
+			if canonical := config.ResolveGeminiModel(routing.Model); canonical != routing.Model {
+				size, err := rewriteTopLevelModel(parsedBody, routing, canonical)
+				if err != nil {
+					_ = parsedBody.Close()
+					internalError(s, w, r, "resolve Gemini alias", err)
+					return
+				}
+				r.ContentLength = size
+				prepared.requestedModel, routing.Model = routing.Model, canonical
+			}
 		}
 		prepared.model, prepared.serviceTier, prepared.body = routing.Model, routing.ServiceTier, parsedBody
 		if prepared.socket != nil && !s.allowSocketModel(w, r, prepared) {
@@ -385,7 +399,9 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 	var billingReservation *store.BillingReservationParams
 	if policyMethod == http.MethodPost && !prepared.countTokens {
 		billingReservation = &store.BillingReservationParams{
-			OmitSellerQuota: prepared.socket != nil || !s.supportsMixedRequest(prepared, provider),
+			// Gemini Responses may use directly configured suppliers, but
+			// must never introduce a new seller-quota loopback.
+			OmitSellerQuota: prepared.socket != nil || !s.supportsMixedRequest(prepared, provider) || (provider == store.UpstreamProviderAntigravity && !prepared.gemini),
 			RequestID:       requestID, UserID: key.UserID, APIKeyID: key.ID, Model: model,
 			InputUSDPerMillion:       modelPricingInput,
 			CachedInputUSDPerMillion: modelPricingCached,
@@ -572,7 +588,9 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 			}
 		}
 	}
-	if !mixed && upstreams.IsAntigravityModel(model) && s.antigravity != nil {
+	if !mixed && config.IsGeminiSupplierOnly(model) {
+		failure = featureUnavailable()
+	} else if !mixed && upstreams.IsAntigravityModel(model) && s.antigravity != nil {
 		if err := s.syncAntigravityAccounts(r.Context()); err != nil {
 			failure = &gatewayproxy.Failure{Status: http.StatusServiceUnavailable, Type: "upstream_error", Code: "upstream_unavailable", Message: "Antigravity 账号暂不可用"}
 		}

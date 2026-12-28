@@ -9,6 +9,7 @@ import (
 // Facts describe the incoming wire request, before any supplier-specific
 // translation. Names and state references must not be exposed in diagnostics.
 type Facts struct {
+	GeminiFormat       string          `json:"-"`
 	Present            map[string]bool `json:"-"`
 	Declared           map[string]bool `json:"-"`
 	Stateful           bool            `json:"-"`
@@ -73,8 +74,10 @@ func Extract(endpoint string, r io.Reader) (Facts, error) {
 		root, id = "claude", "count_tokens"
 	case "gemini.generateContent":
 		root, id = "gemini", "generate_content"
+		x.GeminiFormat = GeminiNative
 	case "gemini.streamGenerateContent":
 		root, id = "gemini", "stream_generate_content"
+		x.GeminiFormat = GeminiNative
 		x.Present["stream"] = true
 	default:
 		return Facts{}, errInvalidRequest

@@ -55,16 +55,28 @@ func (r Rule) offers(provider, endpoint string) bool {
 // need to enumerate subsets of the catalog or guess common request shapes.
 func Overlap(provider string, a, b Rule) (Facts, bool) {
 	var endpoints []string
+	var format string
 	switch provider {
 	case "codex":
 		endpoints = []string{"responses", "responses_compact", "alpha_search", "images_generations", "images_edits"}
 	case "anthropic":
 		endpoints = []string{"messages", "count_tokens"}
 	case "antigravity":
+		// The two formats share the same normalized generation features.
+		// A single common format suffices for a conflict witness.
+		for _, candidate := range []string{GeminiNative, GeminiResponses} {
+			if a.AllowsGeminiFormat(candidate, false) && b.AllowsGeminiFormat(candidate, false) {
+				format = candidate
+				break
+			}
+		}
+		if format == "" {
+			return Facts{}, false
+		}
 		endpoints = []string{"generate_content", "stream_generate_content"}
 	}
 	for _, endpoint := range endpoints {
-		base := Facts{Present: map[string]bool{endpoint: true}, Declared: map[string]bool{}}
+		base := Facts{GeminiFormat: format, Present: map[string]bool{endpoint: true}, Declared: map[string]bool{}}
 		base.Expand(provider)
 		if _, ok := commonModel(a, b, base); !ok || a.Excludes(base) || b.Excludes(base) {
 			continue
@@ -83,7 +95,7 @@ func Overlap(provider string, a, b Rule) (Facts, bool) {
 		right := triggers(provider, base, b, a)
 		for _, l := range left {
 			for _, r := range right {
-				f := Facts{Present: maps.Clone(l.Present), Declared: maps.Clone(l.Declared)}
+				f := Facts{GeminiFormat: format, Present: maps.Clone(l.Present), Declared: maps.Clone(l.Declared)}
 				maps.Copy(f.Present, r.Present)
 				maps.Copy(f.Declared, r.Declared)
 				if !compatibleTriggers(provider, f) {
@@ -141,7 +153,7 @@ func triggers(provider string, base Facts, rule, other Rule) []Facts {
 				continue
 			}
 			for _, implies := range triggerSources(provider, id, declared, base.Present["alpha_search"]) {
-				f := Facts{Present: maps.Clone(base.Present), Declared: map[string]bool{}}
+				f := Facts{GeminiFormat: base.GeminiFormat, Present: maps.Clone(base.Present), Declared: map[string]bool{}}
 				target := f.Present
 				if declared {
 					target = f.Declared

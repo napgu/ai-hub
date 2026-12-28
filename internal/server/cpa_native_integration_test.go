@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/wsw/codex-gateway/internal/config"
+	"github.com/wsw/codex-gateway/internal/feature"
 	"github.com/wsw/codex-gateway/internal/httpx"
 	gatewayproxy "github.com/wsw/codex-gateway/internal/proxy"
 	"github.com/wsw/codex-gateway/internal/store"
@@ -95,7 +96,10 @@ func TestCPANativeGatewayPostgresIntegration(t *testing.T) {
 			writeJSON(w, 200, map[string]any{"accounts": []gatewayproxy.UpstreamAccount{{ID: account, DisplayName: "migrated", MaskedEmail: "a***@example.com", Plan: "unknown", Status: "available", CliproxyStatus: "active", GatewayManualStatus: "enabled", GatewayQuotaStatus: "available", LastSyncedAt: time.Now().UTC()}}})
 			return
 		case pluginPath("antigravity-accounts/capabilities"):
-			writeJSON(w, 200, map[string]string{"protocol": "upstream_account_access_v1"})
+			writeJSON(w, 200, map[string]string{"protocol": gatewayproxy.AccountAccessProtocolV1, "group_upstream_account_scope": gatewayproxy.GroupUpstreamAccountScopeV1})
+			return
+		case pluginPath("antigravity-accounts/funding-layers"):
+			writeJSON(w, 200, map[string]string{"protocol": gatewayproxy.GroupUpstreamAccountLayersV1})
 			return
 		}
 		calls.Add(1)
@@ -143,7 +147,7 @@ func TestCPANativeGatewayPostgresIntegration(t *testing.T) {
 	}
 	for _, path := range []string{"/v1beta/models/gemini-3.1-pro-high:generateContent", "/v1beta/models/gemini-3.1-pro-preview:generateContent"} {
 		if w := send(path, nativeGeminiText); w.Code != 404 {
-			t.Fatalf("retired alias accepted %d", w.Code)
+			t.Fatalf("retired or unconfigured model accepted %d", w.Code)
 		}
 	}
 	cases := []struct {
@@ -154,6 +158,7 @@ func TestCPANativeGatewayPostgresIntegration(t *testing.T) {
 		{"/v1beta/models/gemini-3.8-flash-high:generateContent", nativeGeminiText, 100, "0.000400500000"},
 		{"/v1beta/models/gemini-3.8-flash-high:streamGenerateContent?alt=sse", nativeGeminiText, 100, "0.000400500000"},
 		{"/v1/responses", `{"model":"gemini-3.8-flash-high","input":"hello"}`, 100, "0.000400500000"},
+		{"/v1/responses", `{"model":"gemini-3.8-flash","input":"hello"}`, 100, "0.000400500000"},
 		{"/v1/responses", `{"model":"gemini-3.8-flash-high","input":"hello","service_tier":"auto"}`, 100, "0.000400500000"},
 		// 85 uncached inputs (including 5 tool prompts), 20 cache reads, 37 outputs including 7 thoughts.
 		{"/v1beta/models/gemini-4-carbon-high:generateContent", nativeGeminiText, 105, "0.001084000000"},
@@ -189,5 +194,31 @@ func TestCPANativeGatewayPostgresIntegration(t *testing.T) {
 	}
 	if active != 0 || calls.Load() != int64(len(cases)+1) {
 		t.Fatalf("leases=%d generation calls=%d", active, calls.Load())
+	}
+
+	// OAuth format restrictions also apply with all API Key suppliers disabled.
+	missingUsage.Store(false)
+	h.server.config.SuppliersEnabled = false
+	before := calls.Load()
+	for i, format := range []string{feature.GeminiNative, feature.GeminiResponses} {
+		rule := feature.Rule{GeminiFormats: []string{format}}
+		if err := repo.WithUpstreamProvider(store.UpstreamProviderAntigravity).ReplaceOAuthRule(ctx, account, int64(i+1), rule, store.EgressActor{UserID: user.ID}); err != nil {
+			t.Fatal(err)
+		}
+		for _, req := range []struct{ format, path, body string }{
+			{feature.GeminiNative, "/v1beta/models/gemini-3.8-flash:generateContent", nativeGeminiText},
+			{feature.GeminiResponses, "/v1/responses", `{"model":"gemini-3.8-flash","input":"hello"}`},
+		} {
+			expected := http.StatusServiceUnavailable
+			if req.format == format {
+				expected = http.StatusOK
+			}
+			if w := send(req.path, req.body); w.Code != expected {
+				t.Fatalf("OAuth %s only, %s got %d: %s", format, req.path, w.Code, w.Body)
+			}
+		}
+	}
+	if calls.Load() != before+2 {
+		t.Fatalf("blocked OAuth format reached CPA: %d calls", calls.Load()-before)
 	}
 }

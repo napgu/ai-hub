@@ -78,12 +78,22 @@ func ForwardSupplier(ctx context.Context, w http.ResponseWriter, outgoing *http.
 	}
 	parser := &Client{}
 	var tools map[string]struct{}
+	var stream bool
 	if provider == "antigravity" {
 		data, err := io.ReadAll(io.LimitReader(outgoing.Body, maxInternalResponseBodyBytes+1))
 		if err != nil || len(data) > maxInternalResponseBodyBytes {
 			return Result{}, &Failure{Status: 400, Code: "invalid_gemini_request", Type: "invalid_request_error", Message: "Gemini 请求体无效"}
 		}
-		tools, err = geminiDeclaredTools(data)
+		if path == "/v1/responses" {
+			var actual string
+			actual, tools, stream, err = geminiResponsesMetadata(data)
+			if err == nil && actual != model {
+				return Result{}, unsupportedAdapterRoute()
+			}
+		} else {
+			stream = strings.HasSuffix(path, ":streamGenerateContent")
+			tools, err = geminiDeclaredTools(data)
+		}
 		if err != nil {
 			return Result{}, &Failure{Status: 400, Code: "invalid_gemini_request", Type: "invalid_request_error", Message: "Gemini 请求工具声明无效"}
 		}
@@ -136,9 +146,11 @@ func ForwardSupplier(ctx context.Context, w http.ResponseWriter, outgoing *http.
 		result.Model = model
 		return parser.forwardAnthropicResponse(ctx, w, response, path == "/v1/messages/count_tokens", result)
 	case "antigravity":
-		stream := strings.HasSuffix(path, ":streamGenerateContent")
 		if stream != (media == "text/event-stream") {
 			return result, protocolFailure(errors.New("unexpected Gemini response format"))
+		}
+		if path == "/v1/responses" {
+			return parser.forwardNativeResponses(ctx, w, response, model, tools, result)
 		}
 		return parser.forwardNativeGemini(ctx, w, response, model, tools, stream, result)
 	default:
