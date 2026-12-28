@@ -83,6 +83,15 @@ test("reusable Key keeps its expiry and shows both names and the official listin
   assert.equal(ui.calls.at(-1).body.reset_expiry, false);
 });
 
+test("a reusable key with a revoked channel needs re-selection before authorization", async () => {
+  const ui = setup({key: {...key, channel_revoked: true}});
+  await ui.run("loadConnect()");
+  assert.match(ui.node("connect-summary").textContent, /重新选择渠道/);
+  await ui.submit();
+  assert.equal(ui.node("connect-confirm").disabled, true);
+  assert.equal(ui.calls.length, 2);
+});
+
 test("expired Keys require an explicit reset, disabled Keys cannot be issued", async () => {
   for (const status of ["active", "disabled"]) {
     const ui = setup({key: {...key, status, expires_at: "2000-02-01"}});

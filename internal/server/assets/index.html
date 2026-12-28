@@ -287,6 +287,7 @@
               <div class="nav-links" id="links-workspace">
                 <a href="#overview" data-view="overview"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>概览</a>
                 <a href="#resources" data-view="resources"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>API Keys 与项目</a>
+                <a href="/channels" data-view="channels"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></svg>我的渠道</a>
                 <a href="#guide" data-view="guide"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5Q7 2 3 4v15q5-2 9 1 4-3 9-1V4q-4-2-9 1Zm0 0v15"/></svg>使用指导</a>
               </div>
             </div>
@@ -372,6 +373,7 @@
             <a href="/subscriptions" data-view="subscriptions">我的订阅</a>
             <a href="/balance" data-view="billing">账户余额</a>
             <a href="/keys" data-view="resources">API Keys</a>
+            <a href="/channels" data-view="channels">我的渠道</a>
             <a href="/usage" data-view="usage">使用统计</a>
             <a href="/guide" data-view="guide">使用指导</a>
           </nav>
@@ -526,6 +528,19 @@
                 </div>
               </form>
             </div>
+          </section>
+
+          <section class="view hidden" data-section="channels" aria-labelledby="my-channels-title">
+            <div class="section-head">
+              <div><h2 id="my-channels-title">我的渠道</h2><p>在 API Keys 中为每把密钥选择渠道。使用官方额度时，按目标模型所属家族的倍率扣费。</p></div>
+              <div class="button-group">
+                <button id="my-channels-refresh" type="button" class="secondary">刷新渠道</button>
+                <a href="/keys" class="button">管理 API Keys</a>
+              </div>
+            </div>
+            <p class="channel-rate-help">划线为当前公共倍率，粗体为你的生效倍率。实际可用模型还受账号、Key 和额度来源限制。</p>
+            <div id="my-channels" aria-live="polite" aria-busy="false"></div>
+            <div class="member-channel-note"><strong>成员渠道</strong><span>全模型固定 1×</span><small>仅用于已购成员套餐，可在每把 Key 上单独开启或关闭。</small></div>
           </section>
 
           <section class="view hidden" data-section="guide" aria-labelledby="guide-title">
@@ -1076,7 +1091,19 @@ cli_auth_credentials_store = "file"</code></pre>
               <div><h2 id="billing-channels-title">渠道管理</h2><p>普通渠道决定 API Key 使用官方额度时开放的模型、倍率和上游供应商。</p></div>
               <div class="actions"><button id="billing-channels-refresh" type="button" class="secondary">刷新渠道</button><button id="billing-channel-create" type="button">创建渠道</button></div>
             </div>
-            <p class="callout" role="note">默认渠道用于新建 Key、新增模型和未使用 Key 的官方额度请求。切换默认项会保留已有绑定。修改渠道从下一次请求起生效。</p>
+            <p class="callout" role="note">新 Key 优先使用个人默认渠道。未指定时，沿用全站默认渠道。切换默认项会保留已有绑定。修改渠道从下一次请求起生效。</p>
+            <details id="billing-channel-lookup" class="channel-models hidden">
+              <summary>按成员查看可用渠道与倍率</summary>
+              <div class="user-search">
+                <label for="billing-channel-user">选择成员</label>
+                <div class="user-search-control">
+                  <input id="billing-channel-user" type="search" role="combobox" autocomplete="off" placeholder="搜索用户名或显示名" aria-autocomplete="list" aria-expanded="false" aria-controls="billing-channel-user-results" aria-describedby="billing-channel-user-status" disabled>
+                  <div id="billing-channel-user-results" class="user-search-results hidden" role="listbox" aria-label="成员搜索结果"></div>
+                </div>
+                <small id="billing-channel-user-status" role="status" aria-live="polite"></small>
+              </div>
+              <div id="billing-channel-preview" aria-live="polite"></div>
+            </details>
             <p id="billing-channels-message" class="form-message hidden" role="status" aria-live="polite"></p>
             <div class="member-channel-note"><strong>成员渠道</strong><span>全模型 1.0×</span><small>仅用于已购成员套餐，按套餐范围和权限提供服务。系统固定，无需配置。</small></div>
             <div id="billing-channels-list" class="billing-plan-list" aria-busy="false"><p class="empty">打开页面后加载渠道。</p></div>
@@ -2808,10 +2835,35 @@ cli_auth_credentials_store = "file"</code></pre>
     <form id="billing-channel-form">
       <div class="dialog-heading"><h2 id="billing-channel-dialog-title">创建渠道</h2></div>
       <fieldset id="billing-channel-settings" class="channel-fields">
-        <label>渠道名称<input name="name" required maxlength="100" autocomplete="off"></label>
-        <label class="check-label"><input type="checkbox" name="is_default"><span>设为默认渠道</span></label>
+        <div class="channel-identity">
+          <label>渠道名称<input name="name" required maxlength="100" autocomplete="off"></label>
+          <label>可用范围<select name="visibility" aria-describedby="billing-channel-default-help">
+            <option value="public">公共 · 所有成员</option>
+            <option value="selected">专属 · 指定成员</option>
+          </select></label>
+        </div>
+        <label class="check-label"><input type="checkbox" name="is_default"><span>设为全站默认渠道</span></label>
         <small id="billing-channel-default-help" class="muted"></small>
         <div id="billing-channel-families" class="billing-channel-families"></div>
+        <details class="channel-models collapsible" id="billing-channel-members">
+          <summary><span id="channel-member-title"></span><span class="collapsible-meta" id="channel-member-count"></span></summary>
+          <div class="channel-member-body">
+            <p class="muted" id="channel-member-hint"></p>
+            <input id="channel-member-query" type="search" autocomplete="off" aria-label="搜索渠道成员" placeholder="搜索用户名或显示名" aria-controls="channel-member-list">
+            <div class="channel-member-tools">
+              <label class="check-label"><input type="checkbox" id="channel-member-all">全选搜索结果</label>
+              <small id="channel-member-selection" role="status"></small>
+              <button class="text-button" type="button" id="channel-member-clear">取消选择</button>
+            </div>
+            <div id="channel-member-list" role="group" aria-labelledby="channel-member-title"></div>
+            <small class="muted">「新 Key 默认」只影响该成员新建的 Key。勾选会替换原个人默认项，取消后继承全站默认项。</small>
+            <div id="channel-member-pricing">
+              <strong>批量调整个人倍率</strong>
+              <small class="muted">仅修改勾选的成员。个人倍率直接替换该家族的公共倍率，恢复公共后随公共值变化。</small>
+              <div id="channel-member-rates" class="billing-channel-families"></div>
+            </div>
+          </div>
+        </details>
         <details class="collapsible channel-models" id="billing-channel-model-details">
           <summary>开放模型<span class="collapsible-meta" id="billing-channel-model-count"></span></summary>
           <p class="muted">模型需同时勾选并开放对应厂商。关闭厂商会保留已选模型。以后新增的模型仅自动加入默认渠道。</p>
@@ -2826,8 +2878,13 @@ cli_auth_credentials_store = "file"</code></pre>
         <small id="billing-channel-stale" class="muted hidden"></small>
         <p id="billing-channel-warning" role="status" class="billing-purchase-warning hidden"></p>
       </fieldset>
+      <section id="billing-channel-review" class="hidden" aria-labelledby="channel-review-title">
+        <h3 id="channel-review-title" tabindex="-1">确认成员设置</h3>
+        <div id="channel-review-summary"></div>
+        <ul id="channel-review-changes"></ul>
+      </section>
       <p class="form-message hidden" role="alert"></p>
-      <div class="actions"><button type="button" class="secondary" data-close>关闭</button><button type="submit" id="billing-channel-save">创建渠道</button></div>
+      <div class="actions"><button type="button" class="secondary" data-close>关闭</button><button type="button" id="channel-review-back" class="secondary hidden">返回编辑</button><button type="submit" id="billing-channel-save">创建渠道</button></div>
     </form>
   </dialog>
 

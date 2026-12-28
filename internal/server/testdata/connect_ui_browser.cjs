@@ -70,7 +70,7 @@ async function main() {
     await page.locator("#password-login-form input[name=password]").fill("example");
     await page.locator("#password-login-form button[type=submit]").click();
     await page.locator("#connect-confirm").waitFor();
-    await page.locator("#connect-channel select").selectOption("light");
+    await page.locator("#connect-channel [name=channel_id][value=light]").check();
     await page.locator("#connect-channel [name=allow_member_channel]").uncheck();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await page.locator("#connect-confirm").click();

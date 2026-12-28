@@ -246,6 +246,9 @@ func TestAPIKeyChannelUpgradePostgresIntegration(t *testing.T) {
 	if _, err := s.db.ExecContext(ctx, upgrade.SQL); err != nil {
 		t.Fatal(err)
 	}
+	// Current Key and administrative readers also check membership. The
+	// next migration must preserve the existing bindings and public access.
+	billingIntegrationHelperMigration(t, ctx, s, "0085_billing_channel_members.sql")
 	keys, err := s.ListAPIKeys(ctx, user.ID)
 	if err != nil || len(keys) != 4 {
 		t.Fatalf("migrated key count %d: %v", len(keys), err)

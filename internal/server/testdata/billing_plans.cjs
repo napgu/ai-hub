@@ -1022,6 +1022,21 @@ test("promotion rates only include enabled families with a published model", () 
   assert.match(page.node("promotion-banner").textContent, /Claude 0\.9×/);
 });
 
+test("a personal rate change can re-open a dismissed offer even when the public revision is unchanged", () => {
+  const page = dashboard();
+  const banner = page.node("promotion-banner");
+  const offer = multiplier => page.run(`adoptPromotions({default_channel: ${JSON.stringify({...channel,
+    families: {gpt: {enabled: true, multiplier, public_multiplier: "1.5"}}})}})`);
+  offer("0.8");
+  banner.querySelector(".promotion-banner-close").listeners.click();
+  offer("0.8");
+  assert.equal(banner.classList.contains("hidden"), true);
+  offer("0.7");
+  assert.equal(banner.classList.contains("hidden"), false);
+  assert.match(banner.textContent, /GPT 0\.7×/);
+  assert.doesNotMatch(banner.textContent, /1\.5×/);
+});
+
 test("the promotion banner shows active offers, stays dismissed for the same content and hides without offers", () => {
   const page = dashboard();
   const banner = page.node("promotion-banner");

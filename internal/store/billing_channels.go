@@ -15,6 +15,8 @@ import (
 )
 
 type BillingChannel struct {
+	BillingChannelAccess
+	KeyCounts    map[string]int                  `json:"key_counts,omitzero"`
 	ProviderMode string                          `json:"provider_mode,omitzero"`
 	AccountIDs   []string                        `json:"account_ids,omitzero"`
 	ModelIDs     []string                        `json:"model_ids,omitzero"`
@@ -26,11 +28,14 @@ type BillingChannel struct {
 }
 
 type BillingChannelFamily struct {
-	Enabled    bool   `json:"enabled"`
-	Multiplier string `json:"multiplier"`
+	PublicMultiplier string `json:"public_multiplier,omitempty"`
+	Enabled          bool   `json:"enabled"`
+	Multiplier       string `json:"multiplier"`
 }
 
 type BillingChannelWriteParams struct {
+	Access              *BillingChannelAccess
+	ExpectedRevocations map[string]int
 	BillingWriteParams
 	ProviderMode string
 	AccountIDs   []string
@@ -101,7 +106,7 @@ func scanBillingChannel(row rowScanner) (BillingChannel, error) {
 }
 
 func (s *Store) ListBillingChannels(ctx context.Context) ([]BillingChannel, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+billingChannelDetailsJSON+` FROM billing_channels c ORDER BY c.is_default DESC,c.name,c.id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+adminChannelJSON+` || `+channelKeyCountsJSON+` FROM billing_channels c ORDER BY c.is_default DESC,c.name,c.id`)
 	if err != nil {
 		return nil, mapDBError("list billing channels", err)
 	}
@@ -118,6 +123,16 @@ func (s *Store) ListBillingChannels(ctx context.Context) ([]BillingChannel, erro
 }
 
 func normalizeBillingChannel(params *BillingChannelWriteParams) error {
+	if params.ExpectedRevocations != nil && (params.ChannelID == "" || params.Access == nil || params.Access.Visibility != "selected") {
+		return ErrInvalid
+	}
+	if params.Access != nil {
+		access, err := normalizeChannelAccess(*params.Access)
+		if err != nil {
+			return err
+		}
+		params.Access = &access
+	}
 	params.Name = strings.TrimSpace(params.Name)
 	if !utf8.ValidString(params.Name) || utf8.RuneCountInString(params.Name) < 1 ||
 		utf8.RuneCountInString(params.Name) > 100 || strings.ContainsRune(params.Name, 0) ||
@@ -201,6 +216,13 @@ func (s *Store) writeBillingChannel(ctx context.Context, params BillingChannelWr
 		}
 		fingerprintParts = append(fingerprintParts, string(settings))
 	}
+	if params.Access != nil {
+		access, err := json.Marshal([]any{params.Access, params.ExpectedRevocations})
+		if err != nil {
+			return channel, err
+		}
+		fingerprintParts = append(fingerprintParts, string(access))
+	}
 	fingerprint := billingOperationFingerprint(fingerprintParts...)
 	err := s.withTx(ctx, nil, func(tx *sql.Tx) error {
 		created, replayID, err := claimBillingOperationTx(ctx, tx, params.BillingWriteParams, "channel_write", "", fingerprint)
@@ -227,16 +249,30 @@ func (s *Store) writeBillingChannel(ctx context.Context, params BillingChannelWr
 		}
 		var previous BillingChannel
 		if action != "create" {
-			previous, err = readBillingChannelTx(ctx, tx, params.ChannelID)
+			previous, err = readAdminChannelTx(ctx, tx, params.ChannelID)
 			if err != nil {
 				return err
 			}
 			if previous.Revision != params.Revision {
 				return fmt.Errorf("billing channel changed: %w", ErrConflict)
 			}
+			if params.ExpectedRevocations != nil {
+				if err := checkChannelRevocationsTx(ctx, tx, params.ChannelID, params.Access.MemberIDs, params.ExpectedRevocations); err != nil {
+					return err
+				}
+			}
 			if previous.IsDefault && action == "delete" {
 				return ErrDefaultBillingChannel
 			}
+		}
+		visibility := previous.Visibility
+		if params.Access != nil {
+			visibility = params.Access.Visibility
+		} else if action == "create" {
+			visibility = "public"
+		}
+		if (params.IsDefault || previous.IsDefault) && visibility != "public" {
+			return ErrDefaultBillingChannel
 		}
 		if params.IsDefault && !previous.IsDefault {
 			if _, err = tx.ExecContext(ctx, `UPDATE billing_channels SET is_default=false,revision=revision+1 WHERE is_default`); err != nil {
@@ -254,14 +290,14 @@ func (s *Store) writeBillingChannel(ctx context.Context, params BillingChannelWr
 		switch action {
 		case "create":
 			err = tx.QueryRowContext(ctx, `INSERT INTO billing_channels
-				(name,gpt_enabled,gpt_multiplier,gemini_enabled,gemini_multiplier,claude_enabled,claude_multiplier,provider_mode,is_default)
-				VALUES ($1,$2,$3::numeric,$4,$5::numeric,$6,$7::numeric,$8,$9) RETURNING id`,
-				params.Name, gpt.Enabled, gpt.Multiplier, gemini.Enabled, gemini.Multiplier, claude.Enabled, claude.Multiplier, mode, params.IsDefault).Scan(&params.ChannelID)
+				(name,gpt_enabled,gpt_multiplier,gemini_enabled,gemini_multiplier,claude_enabled,claude_multiplier,provider_mode,is_default,visibility)
+				VALUES ($1,$2,$3::numeric,$4,$5::numeric,$6,$7::numeric,$8,$9,$10) RETURNING id`,
+				params.Name, gpt.Enabled, gpt.Multiplier, gemini.Enabled, gemini.Multiplier, claude.Enabled, claude.Multiplier, mode, params.IsDefault, visibility).Scan(&params.ChannelID)
 		case "update":
 			_, err = tx.ExecContext(ctx, `UPDATE billing_channels SET
 				name=$1,gpt_enabled=$2,gpt_multiplier=$3::numeric,gemini_enabled=$4,gemini_multiplier=$5::numeric,
-				claude_enabled=$6,claude_multiplier=$7::numeric,provider_mode=$8,is_default=$9,revision=revision+1
-				WHERE id=$10`, params.Name, gpt.Enabled, gpt.Multiplier, gemini.Enabled, gemini.Multiplier, claude.Enabled, claude.Multiplier, mode, params.IsDefault || previous.IsDefault, params.ChannelID)
+				claude_enabled=$6,claude_multiplier=$7::numeric,provider_mode=$8,is_default=$9,visibility=$11,revision=revision+1
+				WHERE id=$10`, params.Name, gpt.Enabled, gpt.Multiplier, gemini.Enabled, gemini.Multiplier, claude.Enabled, claude.Multiplier, mode, params.IsDefault || previous.IsDefault, params.ChannelID, visibility)
 		case "delete":
 			var referenced bool
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM api_keys WHERE channel_id=$1)`, params.ChannelID).Scan(&referenced); err != nil {
@@ -285,7 +321,12 @@ func (s *Store) writeBillingChannel(ctx context.Context, params BillingChannelWr
 			if err = saveChannelGrantsTx(ctx, tx, params, action == "create"); err != nil {
 				return err
 			}
-			channel, err = readBillingChannelTx(ctx, tx, params.ChannelID)
+			if params.Access != nil {
+				if err = saveChannelAccessTx(ctx, tx, params.ChannelID, *params.Access); err != nil {
+					return err
+				}
+			}
+			channel, err = readAdminChannelTx(ctx, tx, params.ChannelID)
 			if err != nil {
 				return err
 			}
@@ -295,6 +336,7 @@ func (s *Store) writeBillingChannel(ctx context.Context, params BillingChannelWr
 		}
 		return appendBillingAuditTx(ctx, tx, params.BillingWriteParams, "billing.channel_"+action, "billing_channel", channel.ID,
 			map[string]any{"operation_id": params.OperationID, "reason": params.Reason, "name": channel.Name, "revision": channel.Revision,
+				"visibility": channel.Visibility, "member_count": len(channel.MemberIDs), "default_user_count": len(channel.DefaultUserIDs), "personal_rate_count": len(channel.MemberMultipliers),
 				"is_default": channel.IsDefault, "provider_mode": channel.ProviderMode, "account_count": len(channel.AccountIDs), "model_count": len(channel.ModelIDs),
 				"gpt":    map[string]any{"enabled": channel.Families["gpt"].Enabled, "multiplier": channel.Families["gpt"].Multiplier},
 				"gemini": map[string]any{"enabled": channel.Families["gemini"].Enabled, "multiplier": channel.Families["gemini"].Multiplier},
@@ -316,14 +358,6 @@ func recordChannelWriteTx(ctx context.Context, tx *sql.Tx, params BillingWritePa
 		return mapDBError("record billing channel change", err)
 	}
 	return finishBillingOperationTx(ctx, tx, params.OperationID, ledgerID)
-}
-
-// Admission only needs a consistent statement snapshot. A subsequent edit
-// cannot affect grants or prices copied into a reservation.
-func readBillingChannelTx(ctx context.Context, tx *sql.Tx, id string) (BillingChannel, error) {
-	channel, err := scanBillingChannel(tx.QueryRowContext(ctx, `SELECT `+billingChannelDetailsJSON+`
-		FROM billing_channels c WHERE c.id=COALESCE($1::uuid,default_billing_channel_id())`, valueOrNil(id)))
-	return channel, mapDBError("read billing channel", err)
 }
 
 func lockBillingChannelsTx(ctx context.Context, tx *sql.Tx) error {

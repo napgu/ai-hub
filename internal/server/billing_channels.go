@@ -16,6 +16,8 @@ import (
 
 type billingChannelRepository interface {
 	ListBillingChannels(context.Context) ([]store.BillingChannel, error)
+	ListUserBillingChannels(context.Context, string) ([]store.BillingChannel, error)
+	ListBillingUserDirectory(context.Context) ([]store.BillingUserDirectoryEntry, error)
 	PlanScopeCandidates(context.Context, string) ([]store.PlanProviderScopeAccount, error)
 	BillingChannelModels(context.Context) ([]string, error)
 	SetModelChannels(context.Context, store.ModelChannelWriteParams) error
@@ -60,7 +62,16 @@ func (s *Server) billingChannels(w http.ResponseWriter, r *http.Request) {
 		s.billingChannelError(w, r, "list channel models", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"channels": channels, "accounts": accounts, "models": models})
+	directory, err := s.billingChannelStorage().ListBillingUserDirectory(r.Context())
+	if err != nil {
+		s.billingChannelError(w, r, "list channel users", err)
+		return
+	}
+	users := make([]map[string]string, 0, len(directory))
+	for _, u := range directory {
+		users = append(users, map[string]string{"id": u.UserID, "username": u.Username, "display_name": u.DisplayName})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"channels": channels, "accounts": accounts, "models": models, "users": users})
 }
 
 func decodeBillingChannelFamilies(raw json.RawMessage) (map[string]store.BillingChannelFamily, error) {
@@ -93,25 +104,59 @@ func decodeBillingChannelFamilies(raw json.RawMessage) (map[string]store.Billing
 	return families, nil
 }
 
+// Preserve policies on legacy writes. For new clients, require the whole
+// policy so a missing array cannot accidentally revoke access or reset prices.
+func decodeChannelAccess(visibility *string, members, defaults []string, prices []json.RawMessage) (*store.BillingChannelAccess, error) {
+	if visibility == nil && members == nil && defaults == nil && prices == nil {
+		return nil, nil
+	}
+	if visibility == nil || members == nil || defaults == nil || prices == nil {
+		return nil, store.ErrInvalid
+	}
+	access := &store.BillingChannelAccess{Visibility: *visibility, MemberIDs: members, DefaultUserIDs: defaults,
+		MemberMultipliers: make([]store.BillingChannelMemberMultiplier, 0, len(prices))}
+	for _, raw := range prices {
+		var fields map[string]string
+		if rejectDuplicateJSON(raw) != nil || json.Unmarshal(raw, &fields) != nil {
+			return nil, store.ErrInvalid
+		}
+		for key, value := range fields {
+			if (key != "user_id" && key != "gpt" && key != "gemini" && key != "claude") || value == "" {
+				return nil, store.ErrInvalid
+			}
+		}
+		access.MemberMultipliers = append(access.MemberMultipliers, store.BillingChannelMemberMultiplier{
+			UserID: fields["user_id"], GPT: fields["gpt"], Gemini: fields["gemini"], Claude: fields["claude"],
+		})
+	}
+	return access, nil
+}
+
 func (s *Server) writeBillingChannel(w http.ResponseWriter, r *http.Request) {
 	var rawFamilies json.RawMessage
+	var visibility *string
+	var members, defaults []string
+	var prices []json.RawMessage
+	var expected map[string]int
 	var name, operationID string
 	var revision int64
 	var mode string
 	var accountIDs, modelIDs []string
 	var isDefault bool
 	fields := map[string]any{"name": &name, "families": &rawFamilies, "operation_id": &operationID,
+		"visibility": &visibility, "member_ids": &members, "default_user_ids": &defaults, "member_multipliers": &prices,
 		"is_default": &isDefault, "provider_mode": &mode, "account_ids": &accountIDs, "model_ids": &modelIDs}
 	updating := r.Method == http.MethodPut
 	channelID := r.PathValue("channel_id")
 	if updating {
 		fields["revision"] = &revision
+		fields["expected_revocations"] = &expected
 	}
 	if !strictJSONRequest(r) {
 		s.billingChannelError(w, r, "decode billing channel", store.ErrInvalid)
 		return
 	}
-	if !decodeAllowedJSONFields(w, r, 256<<10, fields) {
+	if !decodeAllowedJSONFields(w, r, 2<<20, fields) {
 		return
 	}
 	if !validBillingResourceID(operationID) || strings.TrimSpace(name) == "" ||
@@ -124,7 +169,13 @@ func (s *Server) writeBillingChannel(w http.ResponseWriter, r *http.Request) {
 		s.billingChannelError(w, r, "decode billing channel", store.ErrInvalid)
 		return
 	}
+	access, err := decodeChannelAccess(visibility, members, defaults, prices)
+	if err != nil {
+		s.billingChannelError(w, r, "decode channel membership", err)
+		return
+	}
 	params := store.BillingChannelWriteParams{
+		Access: access, ExpectedRevocations: expected,
 		BillingWriteParams: s.billingWriteParams(r, operationID, "渠道配置变更"), ChannelID: channelID,
 		Name: name, Families: families, Revision: revision, IsDefault: isDefault, ProviderMode: mode, AccountIDs: accountIDs, ModelIDs: modelIDs,
 	}
@@ -169,8 +220,10 @@ func (s *Server) deleteBillingChannel(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) billingChannelError(w http.ResponseWriter, r *http.Request, operation string, err error) {
 	switch {
+	case errors.Is(err, store.ErrChannelRevocationsChanged):
+		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "channel_revocations_changed", "受影响的 Key 数量已变化，请关闭窗口并刷新渠道，重新确认撤权范围。")
 	case errors.Is(err, store.ErrDefaultBillingChannel):
-		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "default_billing_channel", "请先将其他渠道设为默认，再删除此渠道")
+		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "default_billing_channel", "全站默认渠道须保持公共。请先将其他公共渠道设为默认，再更改可见范围或删除。")
 	case errors.Is(err, store.ErrBillingChannelInUse):
 		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "billing_channel_in_use", "仍有 API Key 或模型使用此渠道，无法删除")
 	case errors.Is(err, store.ErrConflict):
@@ -187,14 +240,14 @@ func (s *Server) billingChannelError(w http.ResponseWriter, r *http.Request, ope
 // A member can see rates and model coverage, but never the underlying
 // upstream account grants, internal labels or ownership details.
 func (s *Server) apiKeyChannels(w http.ResponseWriter, r *http.Request) {
-	channels, err := s.billingChannelStorage().ListBillingChannels(r.Context())
+	channels, err := s.billingChannelStorage().ListUserBillingChannels(r.Context(), userFrom(r.Context()).ID)
 	if err != nil {
 		s.billingChannelError(w, r, "list API key channels", err)
 		return
 	}
 	options := make([]map[string]any, 0, len(channels))
 	for _, c := range channels {
-		options = append(options, map[string]any{"id": c.ID, "name": c.Name, "is_default": c.IsDefault, "families": c.Families, "model_ids": c.ModelIDs})
+		options = append(options, map[string]any{"id": c.ID, "name": c.Name, "visibility": c.Visibility, "is_default": c.IsDefault, "families": c.Families, "model_ids": c.ModelIDs})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"channels": options})
 }
@@ -252,4 +305,14 @@ func (s *Server) setModelChannels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// Dashboard reads redact the name of a channel that is no longer visible.
+// The binding stays in place until the owner explicitly picks a replacement.
+func revokedKeyChannel(key store.APIKey) bool {
+	return key.ChannelID != "" && key.ChannelName == ""
+}
+
+func writeChannelRevoked(w http.ResponseWriter, r *http.Request) {
+	httpx.WriteError(w, r, http.StatusForbidden, "permission_error", "api_key_channel_revoked", "此 API Key 的渠道授权已撤销，请前往「API Keys」重新选择渠道。")
 }

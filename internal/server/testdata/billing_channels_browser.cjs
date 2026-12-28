@@ -29,6 +29,15 @@ const discount = {id: "discount", name: "轻量创作", is_default: false, revis
 const premium = {id: "premium", name: "高级推理", is_default: false, revision: 1, families: {
   gpt: {enabled: true, multiplier: "1.2"}, gemini: {enabled: false, multiplier: "1"}, claude: {enabled: true, multiplier: "1.5"},
 }};
+const userChannels = [
+  {id: "standard", visibility: "public", name: "标准渠道", model_ids: models, families: {
+    gpt: {enabled: true, multiplier: "0.8", public_multiplier: "1.5"},
+    gemini: {enabled: true, multiplier: "1.0", public_multiplier: "1"},
+    claude: {enabled: true, multiplier: "1.2", public_multiplier: "1"},
+  }},
+  {id: "discount", visibility: "selected", name: "轻量创作", is_default: true, model_ids: [models[0], models[3]], families: discount.families},
+  {id: "premium", visibility: "public", name: premium.name, model_ids: models, families: premium.families},
+];
 
 async function main() {
   const browser = await chromium.launch({headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});
@@ -46,7 +55,7 @@ async function main() {
       assert.equal(url.origin, "http://127.0.0.1:8765");
       const send = (value, status = 200, contentType = "application/json") =>
         route.fulfill({status, contentType, body: typeof value === "string" ? value : JSON.stringify(value)});
-      if (["/manage", "/keys"].includes(url.pathname)) return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
+      if (["/manage", "/keys", "/channels"].includes(url.pathname)) return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
       if (url.pathname.startsWith("/static/")) {
         const name = path.basename(url.pathname);
         return send(name === "app.js" ? app : dashboardAsset(name), 200,
@@ -58,12 +67,12 @@ async function main() {
         return send({channels, models, accounts});
       }
       if (url.pathname === "/admin/state") return send(session);
-      if (url.pathname === "/admin/api-keys/channels") return send({channels});
+      if (url.pathname === "/admin/api-keys/channels") return send({channels: userChannels});
       if (url.pathname === "/admin/api-keys/api-old/channel") {
         assert.equal(request.method(), "PUT");
         const body = request.postDataJSON();
         assert.deepEqual(body, {channel_id: "discount", allow_member_channel: false});
-        Object.assign(key, body, {channel_name: "轻量创作"});
+        Object.assign(key, body, {channel_name: "轻量创作", channel_revoked: false});
         return send(key);
       }
       if (url.pathname === "/admin/model-access/models") {
@@ -233,33 +242,97 @@ async function main() {
     assert.equal(await page.evaluate(() => location.pathname + location.hash), "/manage");
     assert.equal(reads, ownerReads);
     session.user = {...owner, role: "member"};
-    await page.goto("http://127.0.0.1:8765/keys");
-    await page.evaluate((value) => { bindUI(); initializeDateFilters(); renderState(value); setConnection("已连接", "ok"); }, session);
+    const initPersonal = () => page.evaluate((value) => { bindUI(); initializeDateFilters(); renderState(value); setConnection("已连接", "ok"); }, session);
+    const catalog = page.locator("#my-channels");
+    const checkRates = async (host) => {
+      const options = host.locator(".channel-option");
+      await options.first().waitFor();
+      assert.equal(await options.count(), 3);
+      assert.match(await options.first().textContent(), /轻量创作专属新 Key 默认/);
+      assert.equal(await host.locator(".channel-default").count(), 1);
+      assert.equal(await options.nth(1).locator(".channel-kind").textContent(), "公共");
+      assert.equal(await options.nth(1).locator("del").count(), 2);
+      assert.equal(await options.nth(1).locator('[data-change="lower"] del').textContent(), "1.5×");
+      assert.equal(await options.nth(1).locator('[data-change="lower"] strong').textContent(), "0.8×");
+      assert.equal(await options.nth(1).locator('[data-change="higher"] strong').textContent(), "1.2×");
+      assert.equal(await options.last().locator("del").count(), 0);
+      assert.ok(await options.evaluateAll((cards) => cards.every((el) => el.scrollWidth <= el.clientWidth)));
+    };
+    await page.goto("http://127.0.0.1:8765/channels");
+    await initPersonal();
+    await checkRates(catalog);
+    await page.reload();
+    await initPersonal();
+    await checkRates(catalog);
+    await page.locator("#navigation-toggle").click();
+    await page.locator('#sidebar [data-view="channels"][aria-current="page"]').waitFor();
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; document.activeElement.blur(); });
+    await page.screenshot({animations: "disabled", path: path.join(screenshots, "my-channels-mobile.png"), fullPage: true});
+    await page.setViewportSize({width: 1440, height: 1000});
+    await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+    await catalog.locator("summary").first().click();
+    assert.match(await catalog.innerText(), /gpt-5.4/);
+    await page.screenshot({animations: "disabled", path: path.join(screenshots, "my-channels-desktop.png"), fullPage: true});
+    await page.locator(".user-navigation [data-view=resources]").click();
+    await page.waitForURL("http://127.0.0.1:8765/keys");
     await page.locator("#new-key").click();
     const create = page.locator("#key-dialog");
-    await create.locator("[name=channel_id]").waitFor();
-    assert.equal(await create.locator("[name=channel_id]").inputValue(), "discount");
+    const selected = (host) => host.locator("[name=channel_id]:checked");
+    await checkRates(create);
+    assert.equal(await selected(create).inputValue(), "discount");
     assert.equal(await create.locator("[name=allow_member_channel]").isChecked(), true);
     assert.match(await create.innerText(), /未开放/);
+    await selected(create).focus();
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await selected(create).inputValue(), "standard");
+    await create.locator("summary").click();
+    assert.match(await create.innerText(), /claude-sonnet-4-6/);
+    await create.locator("[value=discount]").check();
     await create.locator("summary").click();
     assert.match(await create.innerText(), /gpt-5.4/);
     assert.doesNotMatch(await create.innerText(), /claude-sonnet-4-6|gpt-image-2/);
     assert.ok(await create.evaluate((el) => el.scrollWidth <= el.clientWidth));
     await create.locator("summary").click();
-    await page.screenshot({animations: "disabled", path: path.join(screenshots, "key-channels-mobile.png")});
-    await page.setViewportSize({width: 1440, height: 1000});
+    await create.evaluate((el) => { el.scrollTop = 0; document.activeElement.blur(); });
     await page.screenshot({animations: "disabled", path: path.join(screenshots, "key-channels-desktop.png")});
+    await page.setViewportSize({width: 390, height: 1040});
+    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    await checkRates(create);
+    await create.evaluate((el) => { el.scrollTop = 0; });
+    await page.screenshot({animations: "disabled", path: path.join(screenshots, "key-channels-mobile.png")});
+    await page.setViewportSize({width: 320, height: 640});
+    await checkRates(create);
+    assert.ok(await create.evaluate((el) => el.scrollWidth <= el.clientWidth));
     await create.locator("[data-close]").click();
     await page.getByRole("button", {name: "修改渠道"}).first().click();
     const edit = page.locator("#key-channel-dialog");
-    await edit.locator("[name=channel_id]").waitFor();
-    assert.equal(await edit.locator("[name=channel_id]").inputValue(), "standard");
-    await edit.locator("[name=channel_id]").selectOption("discount");
+    await checkRates(edit);
+    assert.equal(await selected(edit).inputValue(), "standard");
+    await edit.locator("[data-close]").click();
+    Object.assign(key, {channel_id: "revoked", channel_name: "", channel_revoked: true});
+    await page.evaluate((value) => renderState(value), session);
+    await page.locator("#keys").getByText(/请重新选择渠道/).waitFor();
+    await page.getByRole("button", {name: "修改渠道"}).first().click();
+    await edit.getByText(/请重新选择渠道/).waitFor();
+    assert.equal(await selected(edit).count(), 0);
+    await edit.locator("[value=discount]").check();
     await edit.locator("[name=allow_member_channel]").uncheck();
     await edit.locator("[type=submit]").click();
     await edit.waitFor({state: "hidden"});
     await page.locator("#keys").getByText(/轻量创作 · 成员渠道已关闭/).waitFor();
     assert.equal(key.allow_member_channel, false);
+    // A role-preserving account switch must forget hidden catalogs and pickers.
+    userChannels.splice(0, userChannels.length, {...userChannels[2], is_default: true});
+    await page.evaluate((value) => renderState(value), {...session, user: {...session.user, id: "other"}, api_keys: []});
+    assert.doesNotMatch(await catalog.textContent(), /轻量创作|标准渠道/);
+    assert.doesNotMatch(await create.textContent(), /轻量创作|标准渠道/);
+    assert.doesNotMatch(await edit.textContent(), /轻量创作|标准渠道/);
+    await page.locator("#new-key").click();
+    await selected(create).waitFor();
+    assert.equal(await selected(create).inputValue(), "premium");
+    assert.equal(await create.locator(".channel-option").count(), 1);
+    assert.equal(await create.locator("del").count(), 0);
     assert.equal(reads, ownerReads);
     assert.deepEqual(errors, []);
     console.log("Billing channels: default switch, provider and model scopes, key creation and edit, reauthentication, retry, deletion and responsive checks passed.");

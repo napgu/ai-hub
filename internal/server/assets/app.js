@@ -6,6 +6,7 @@ const brandName = "百川阁";
 const sectionTitles = {
   overview: "概览",
   resources: "API Keys 与项目",
+  channels: "我的渠道",
   guide: "使用指导",
   billing: "账户余额",
   subscriptions: "我的订阅",
@@ -63,7 +64,7 @@ const memberMarketSections = new Set(["providers", "egress-servers", "my-plans"]
 // role is not a workspace: only /manage may present the Owner's admin tools.
 const userRoutes = {
   overview: "/", plans: "/purchase", subscriptions: "/subscriptions", billing: "/balance",
-  resources: "/keys", usage: "/usage", guide: "/guide", security: "/account",
+  resources: "/keys", channels: "/channels", usage: "/usage", guide: "/guide", security: "/account",
 };
 const userSections = new Map(Object.entries(userRoutes).map(([section, path]) => [path, section]));
 const managementNames = {
@@ -174,6 +175,8 @@ let modelChannelEditor = null;
 let billingChannelSequence = 0;
 let billingChannelsLoading = false;
 let billingChannelEdit = null;
+let billingChannelMemberDraft = null;
+let billingChannelUserSearch = null;
 let billingChannelOperation = null;
 let billingChannelRetry = null;
 // Stage 3 of the aggregation gateway: the Owner's plan provider scopes (null
@@ -2104,6 +2107,7 @@ async function loadConnect() {
       "名称和 ID 不能证明来源，请确认应用来自开发者的官方渠道。授权后，应用将获得 API Key，费用由您承担。";
     byId("connect-user").textContent = `当前账号 · ${state.user.username}`;
     byId("connect-summary").textContent = !key ? "将为此应用创建专属 API Key。" :
+      key.channel_revoked ? "此应用的 Key 已失去渠道权限，请在 API Keys 中重新选择渠道后再授权。" :
       key.status !== "active" ? "此应用的 Key 已停用，请先在授权管理中启用。" :
       keyExpired(key) ? "原 Key 已过期，请重置有效期后继续使用。" : "已授权此应用，将继续使用原 API Key。";
     byId("connect-key").classList.toggle("hidden", !key);
@@ -2133,7 +2137,7 @@ function syncConnectExpiry() {
   byId("connect-days").disabled = Boolean(busy || (key && !reset));
   byId("connect-channel").disabled = Boolean(key || busy);
   byId("connect-reset").disabled = byId("connect-cancel").disabled = Boolean(busy);
-  byId("connect-confirm").disabled = Boolean(busy || (key && (key.status !== "active" || (keyExpired(key) && !reset))));
+  byId("connect-confirm").disabled = Boolean(busy || (key && (key.channel_revoked || key.status !== "active" || (keyExpired(key) && !reset))));
 }
 
 function finishConnect(code) {
@@ -2616,7 +2620,7 @@ function keyExpired(key) {
 
 function usableAPIKeys() {
   return (state?.api_keys || []).filter((key) =>
-    key.status === "active" && !keyExpired(key));
+    key.status === "active" && !keyExpired(key) && !key.channel_revoked);
 }
 
 function onboardingStatus(requests = overviewSnapshots.usage?.requests) {
@@ -3059,7 +3063,7 @@ function renderAPIKeys() {
     channel.addEventListener("click", () => editKeyChannel(key));
     actions.append(channel, status, expiry);
     const main = element("div", {className: "key-main"}, title,
-      element("span", {className: "key-channel-label", text: keyChannelLabel(key)}),
+      element("span", {className: key.channel_revoked ? "channel-alert" : "key-channel-label", text: keyChannelLabel(key)}),
       element("span", {text: `到期：${formatDateTime(key.expires_at, "永久有效")}`}));
     if (expired) main.append(element("small", {text: key.status === "active" ? "修改有效期可恢复此 Key。" : "修改有效期不会启用已停用的 Key。"}));
     if (!key.secret_available) main.append(element("small", {text: "历史 Key 无法查看完整值。"}));
@@ -3988,6 +3992,7 @@ function ordinaryChannelName({name, id, is_default}) {
 }
 
 function keyChannelLabel(key) {
+  if (key.channel_revoked) return "渠道权限已撤销，请重新选择渠道。";
   return `渠道：${ordinaryChannelName({name: key.channel_name, id: key.channel_id})} · 成员渠道${key.allow_member_channel === false ? "已关闭" : "已开启"}`;
 }
 
@@ -3995,24 +4000,88 @@ function channelModels(channel, group) {
   return (channel.model_ids || []).filter((id) => modelFamilyGroup(id) === group);
 }
 
+function channelModelRows(channel) {
+  return billingChannelFamilyRows(channel).map((family) => ({
+    family, models: family.enabled ? channelModels(channel, family.group) : [],
+  }));
+}
+
+function channelFamilyRate({family, models}) {
+  const cell = element("span", {className: "channel-rate", dataset: {family: family.id}},
+    element("span", {className: "channel-family", text: family.group}));
+  if (!models.length) {
+    cell.append(element("span", {text: "未开放"}));
+    return cell;
+  }
+  const actual = decimalUnits(family.multiplier);
+  const base = family.public_multiplier == null ? null : decimalUnits(family.public_multiplier);
+  if (base != null && base !== actual) {
+    cell.dataset.change = actual < base ? "lower" : "higher";
+    cell.append(element("span", {className: "sr-only", text: "公共倍率"}),
+      element("del", {text: billingChannelRate({enabled: true, multiplier: family.public_multiplier})}));
+  }
+  cell.append(element("span", {className: "sr-only", text: "你的倍率"}),
+    element("strong", {text: billingChannelRate(family)}));
+  return cell;
+}
+
+// Use the same effective values in the catalog, Key pickers and Owner preview.
+function memberChannelSummary(channel) {
+  const exclusive = channel.visibility === "selected";
+  return element("span", {className: "channel-summary"},
+    element("span", {className: "channel-heading"},
+      element("strong", {text: ordinaryChannelName(channel)}),
+      element("span", {className: "channel-kind", text: exclusive ? "专属" : "公共"}),
+      channel.is_default && element("span", {className: "channel-default", text: "新 Key 默认"})),
+    element("span", {className: "key-channel-rates"}, ...channelModelRows(channel).map(channelFamilyRate)));
+}
+
 function keyChannelDetails(channel) {
-  const rows = billingChannelFamilyRows(channel).map((family) => {
-    const models = family.enabled ? channelModels(channel, family.group) : [];
-    return {family, models};
-  });
-  const rates = rows.map(({family, models}) => element("span", {dataset: {open: String(Boolean(models.length))}},
-    family.group, element("strong", {text: models.length ? billingChannelRate(family) : "未开放"})));
+  const rows = channelModelRows(channel).filter(({models}) => models.length);
   const count = rows.reduce((sum, row) => sum + row.models.length, 0);
   return element("div", {className: "key-channel-preview"},
-    element("div", {className: "key-channel-rates"}, ...rates),
     count ? element("details", {}, element("summary", {text: `查看开放的 ${count} 个模型`}),
-      ...rows.filter(({models}) => models.length).map(({family, models}) =>
+      ...rows.map(({family, models}) =>
         element("p", {}, element("strong", {text: family.group}), element("span", {text: models.sort(compareModels).join("、")}))))
       : element("small", {className: "channel-alert", text: "该渠道目前未开放任何模型，无法使用官方额度。"}));
 }
 
+async function loadMemberChannels(current) {
+  const {channels} = await api("/admin/api-keys/channels", {}, current);
+  if (!Array.isArray(channels) || !channels.length) throw new Error("暂无可选渠道，请联系管理员。");
+  // Keep server order within each visibility group, including the user's default.
+  return channels.sort((a, b) => Number(b.visibility === "selected") - Number(a.visibility === "selected"));
+}
+
+let myChannelsSequence = 0;
+
+async function loadMyChannels() {
+  const sequence = ++myChannelsSequence;
+  const identity = modelSelectionIdentityCurrent();
+  const current = () => identity() && sequence === myChannelsSequence;
+  const list = byId("my-channels");
+  const refresh = byId("my-channels-refresh");
+  refresh.disabled = true;
+  list.setAttribute("aria-busy", "true");
+  list.replaceChildren(element("p", {className: "muted", text: "正在加载渠道…"}));
+  try {
+    const channels = await loadMemberChannels(current);
+    if (!current()) return;
+    list.replaceChildren(...channels.map((channel) =>
+      element("article", {className: "channel-option", dataset: {visibility: channel.visibility || "public"},
+        attributes: {"aria-label": ordinaryChannelName(channel)}}, memberChannelSummary(channel), keyChannelDetails(channel))));
+  } catch (error) {
+    if (current()) list.replaceChildren(emptyState(friendlyError(error), "重新加载渠道", loadMyChannels));
+  } finally {
+    if (current()) {
+      refresh.disabled = false;
+      list.setAttribute("aria-busy", "false");
+    }
+  }
+}
+
 // A fresh read on every creation prevents a past default or another identity’s
-// choices from pre-filling this Key. Existing keys keep their own binding.
+// choices from pre-filling this Key. A revoked binding always needs a new choice.
 async function loadKeyChannelPicker(id, key = null) {
   const host = byId(id);
   const identity = modelSelectionIdentityCurrent();
@@ -4022,27 +4091,31 @@ async function loadKeyChannelPicker(id, key = null) {
   host.replaceChildren(element("small", {text: "正在加载渠道…", attributes: {role: "status"}}));
   host.setAttribute("aria-busy", "true");
   try {
-    const {channels} = await api("/admin/api-keys/channels", {}, current);
+    const channels = await loadMemberChannels(current);
     if (!current()) return;
-    if (!Array.isArray(channels) || !channels.length) throw new Error("暂无可选渠道，请联系管理员。");
-    const initial = channels.find((channel) => key ? channel.id === key.channel_id : channel.is_default);
-    if (!initial) throw new Error("渠道已变更，请刷新后重新选择。");
-    const select = element("select", {attributes: {name: "channel_id", required: ""}}, ...channels.map((channel) =>
-      option(channel.id, ordinaryChannelName(channel) + (channel.is_default ? "（默认）" : ""))));
-    select.value = initial.id;
+    const initial = channels.find((channel) => key ? !key.channel_revoked && channel.id === key.channel_id : channel.is_default);
+    if (!key && !initial) throw new Error("渠道已变更，请刷新后重新选择。");
     const preview = element("div", {attributes: {"aria-live": "polite"}});
-    const refresh = () => {
-      const channel = channels.find((item) => item.id === select.value);
-      preview.replaceChildren(channel ? keyChannelDetails(channel) : element("small", {text: "请选择渠道。"}));
-    };
-    refresh();
-    select.addEventListener("change", refresh);
+    const radios = [];
+    const options = channels.map((channel) => {
+      const radio = element("input", {type: "radio", attributes: {name: "channel_id", required: ""}});
+      radio.value = channel.id;
+      radio.checked = channel === initial;
+      radio.addEventListener("change", () => preview.replaceChildren(keyChannelDetails(channel)));
+      radios.push(radio);
+      return element("label", {className: "channel-option", dataset: {visibility: channel.visibility || "public"}},
+        radio, memberChannelSummary(channel));
+    });
+    preview.append(initial ? keyChannelDetails(initial) :
+      element("small", {className: "channel-alert", text: "原渠道已不可用，请重新选择渠道。", attributes: {role: "alert"}}));
     const member = element("input", {type: "checkbox", attributes: {name: "allow_member_channel"}});
     member.checked = key?.allow_member_channel !== false;
-    host.replaceChildren(element("label", {}, "普通渠道", select), preview,
+    host.replaceChildren(element("span", {className: "channel-picker-title", text: "普通渠道 · 使用官方额度"}),
+      element("small", {className: "muted", text: "划线为当前公共倍率，粗体为你的生效倍率。"}),
+      element("div", {className: "channel-choices"}, ...options), preview,
       element("label", {className: "check-label"}, member, element("span", {text: "允许使用成员渠道"})),
-      element("small", {className: "muted", text: "普通渠道适用于官方额度。成员渠道仅使用已购成员套餐，全模型固定 1.0×。实际可用模型仍受账号权限、Key 和额度来源限制。"}));
-    Object.assign(picker, {select, member, channels, current});
+      element("small", {className: "muted", text: "成员渠道仅使用已购成员套餐，全模型固定 1.0×。实际可用模型仍受账号权限、Key 和额度来源限制。"}));
+    Object.assign(picker, {radios, member, channels, current});
   } catch (error) {
     if (!current()) return;
     const retry = element("button", {type: "button", className: "secondary", text: "重新加载渠道"});
@@ -4055,10 +4128,11 @@ async function loadKeyChannelPicker(id, key = null) {
 
 function keyChannelPayload(id) {
   const picker = byId(id).keyChannel;
-  if (!picker?.current?.() || !picker.channels.some((item) => item.id === picker.select.value)) {
+  const selected = picker?.current?.() && picker.radios.find((radio) => radio.checked);
+  if (!selected || !picker.channels.some((item) => item.id === selected.value)) {
     throw new Error("请等待渠道加载完成并选择渠道。");
   }
-  return {channel_id: picker.select.value, allow_member_channel: picker.member.checked};
+  return {channel_id: selected.value, allow_member_channel: picker.member.checked};
 }
 
 function editKeyChannel(key) {
@@ -4082,7 +4156,7 @@ async function updateKeyChannel(event) {
   if (result?.channel_id !== payload.channel_id || result.allow_member_channel !== payload.allow_member_channel) {
     throw new Error("服务器返回的渠道设置不一致，请刷新后核对。");
   }
-  Object.assign(key, payload, {channel_name: result.channel_name});
+  Object.assign(key, payload, {channel_name: result.channel_name, channel_revoked: false});
   byId("key-channel-dialog").close();
   renderAPIKeyMutation();
   notice("渠道已更新，从下一次请求起生效。", "ok");
@@ -6730,9 +6804,22 @@ function billingChannelMessage(message = "", kind = "error") {
 }
 
 function resetBillingChannels() {
+  myChannelsSequence++;
+  byId("my-channels")?.replaceChildren?.();
+  byId("my-channels")?.setAttribute("aria-busy", "false");
+  if (byId("my-channels-refresh")) byId("my-channels-refresh").disabled = false;
   billingChannelSequence++;
   billingChannels = [];
   billingChannelCatalog = null;
+  billingChannelMemberDraft = null;
+  billingChannelUserSearch?.reset();
+  for (const id of ["billing-channel-preview", "channel-member-list", "channel-member-rates", "channel-review-summary",
+    "channel-review-changes", "channel-member-count", "channel-member-selection", "billing-channel-dialog-title"]) {
+    byId(id)?.replaceChildren?.();
+  }
+  const lookup = byId("billing-channel-lookup");
+  if (lookup) { lookup.open = false; lookup.classList.add("hidden"); }
+  byId("billing-channel-form")?.reset?.();
   modelChannelEditor = null;
   for (const id of ["model-channel-dialog", "key-channel-dialog", "key-dialog"]) {
     if (byId(id)?.open) byId(id).close();
@@ -6764,6 +6851,7 @@ function syncBillingChannelControls() {
   const form = byId("billing-channel-form");
   byId("billing-channel-settings").disabled = busy;
   form.querySelector("[data-close]").disabled = busy;
+  byId("channel-review-back").disabled = busy;
   byId("billing-channel-save").disabled = busy;
 }
 
@@ -6778,9 +6866,12 @@ function renderBillingChannels() {
       remove.addEventListener("click", () => deleteBillingChannel(channel));
       actions.append(remove);
     }
-    return element("article", {className: "billing-plan-card billing-channel-card", dataset: {channelId: channel.id}},
+    const selected = channel.visibility === "selected";
+    const scope = selected ? `专属 · 授权 ${channel.member_ids?.length || 0} 人` : `公共 · 个人倍率 ${channel.member_multipliers?.length || 0} 人`;
+    return element("article", {className: "billing-plan-card billing-channel-card", dataset: {channelId: channel.id, visibility: channel.visibility || "public"}},
       element("header", {}, element("h3", {text: ordinaryChannelName(channel)}),
-        channel.is_default ? element("span", {className: "status-badge", text: "默认", dataset: {status: "active"}}) : null),
+        channel.is_default ? element("span", {className: "status-badge", text: "全站默认", dataset: {status: "active"}}) : null),
+      element("small", {className: "channel-access-caption", text: `${scope} · 个人默认 ${channel.default_user_ids?.length || 0} 人`}),
       billingChannelRates(channel), billingChannelScopeSummary(channel), actions);
   });
   list.replaceChildren(...(cards.length ? cards : [emptyState("暂无渠道。")]));
@@ -6808,7 +6899,7 @@ async function fetchBillingChannels(current) {
   return result;
 }
 
-async function loadBillingChannels() {
+async function loadBillingChannels(success = "") {
   const identity = billingOwnerCurrent();
   if (!identity() || billingChannelOperation) return;
   const sequence = ++billingChannelSequence;
@@ -6823,11 +6914,25 @@ async function loadBillingChannels() {
     if (!current()) return;
     billingChannelCatalog = catalog;
     billingChannels = catalog.channels;
-    if (adoptDefaultChannel(billingChannels.find((item) => item.is_default))) renderPromotionBanner();
+    const users = catalog.users || [];
+    byId("billing-channel-lookup").classList.toggle("hidden", !users.length);
+    billingChannelUserSearch.setUsers(users);
+    renderBillingChannelPreview();
+    const ownerDefault = billingChannelsForUser(state.user.id).find((item) => item.is_default);
+    if (adoptDefaultChannel(ownerDefault)) renderPromotionBanner();
     renderBillingChannels();
-    billingChannelMessage();
+    billingChannelMessage(success, "ok");
   } catch (error) {
-    if (current()) billingChannelMessage(`渠道加载失败：${friendlyError(error)}`);
+    if (!current()) return;
+    if (success) {
+      // Do not offer edits against stale membership, defaults or revisions.
+      billingChannelCatalog = null;
+      billingChannels = [];
+      byId("billing-channel-preview").replaceChildren();
+      hide("billing-channel-lookup");
+      list.replaceChildren(emptyState("请刷新渠道后继续操作。"));
+    }
+    billingChannelMessage(`${success}渠道加载失败：${friendlyError(error)}`);
   } finally {
     if (current()) {
       billingChannelsLoading = false;
@@ -6835,6 +6940,259 @@ async function loadBillingChannels() {
       syncBillingChannelControls();
     }
   }
+}
+
+// Reconstruct the member view only from the Owner catalog. Do not reuse a
+// member's session or expose provider assignments in the preview.
+function billingChannelsForUser(userID) {
+  const available = billingChannels.filter((c) => c.visibility !== "selected" || c.member_ids?.includes(userID));
+  const preferred = available.find((c) => c.default_user_ids?.includes(userID)) || available.find((c) => c.is_default);
+  return available.map((c) => {
+    const rates = c.member_multipliers?.find((row) => row.user_id === userID);
+    const families = {...c.families};
+    for (const id of Object.keys(families)) {
+      if (rates?.[id]) families[id] = {...families[id], public_multiplier: families[id].multiplier, multiplier: rates[id]};
+    }
+    return {id: c.id, name: c.name, revision: c.revision, model_ids: c.model_ids, visibility: c.visibility,
+      is_default: c === preferred, families};
+  }).sort((a, b) => Number(b.visibility === "selected") - Number(a.visibility === "selected"));
+}
+
+function renderBillingChannelPreview() {
+  const host = byId("billing-channel-preview");
+  const id = billingChannelUserSearch.selectedID();
+  host.replaceChildren();
+  if (!id) return;
+  const channels = billingChannelsForUser(id);
+  host.append(element("small", {className: "muted", text: "划线为当前公共倍率，粗体为该成员的生效倍率。"}),
+    ...channels.map((c) => element("div", {className: "channel-option", dataset: {visibility: c.visibility || "public"}}, memberChannelSummary(c))));
+}
+
+function channelMemberRates(channel) {
+  return new Map((channel?.member_multipliers || []).map((row) => [row.user_id, row]));
+}
+
+function initBillingChannelMembers(form, channel) {
+  const users = billingChannelCatalog.users || [];
+  billingChannelMemberDraft = {
+    preferred: new Map(billingChannels.flatMap((c) => (c.default_user_ids || []).map((id) => [id, c]))),
+    members: new Set(channel?.member_ids), defaults: new Set(channel?.default_user_ids),
+    rates: channelMemberRates(channel), targets: new Set(), visible: [],
+  };
+  form.elements.visibility.value = channel?.visibility || "public";
+  form.elements.visibility.disabled = Boolean(channel?.is_default);
+  byId("channel-member-query").value = "";
+  byId("billing-channel-members").open = form.elements.visibility.value === "selected";
+  byId("billing-channel-members").classList.toggle("hidden", !users.length);
+  byId("channel-member-rates").replaceChildren(...billingChannelFamilyRows().map(({id, group}) => {
+    const mode = element("select", {attributes: {name: `member_${id}_mode`, "aria-label": `${group} 个人倍率操作`}},
+      option("", "保留"), option("set", "设置"), option("reset", "恢复公共"));
+    const value = element("input", {type: "text", className: "hidden", attributes: {
+      name: `member_${id}_rate`, "aria-label": `${group} 个人倍率`, placeholder: "倍率", inputmode: "decimal", maxlength: "31", autocomplete: "off",
+    }});
+    mode.addEventListener("change", () => {
+      value.classList.toggle("hidden", mode.value !== "set");
+      if (mode.value === "set") value.focus();
+    });
+    return element("fieldset", {className: "billing-channel-family"}, element("legend", {text: group}), mode, value);
+  }));
+  syncChannelVisibility();
+}
+
+function syncChannelVisibility() {
+  const form = byId("billing-channel-form");
+  const selected = form.elements.visibility.value === "selected";
+  if (selected) form.elements.is_default.checked = false;
+  form.elements.is_default.disabled = selected || Boolean(billingChannelEdit?.is_default);
+  byId("billing-channel-default-help").textContent = billingChannelEdit?.is_default
+    ? "全站默认渠道须保持公共。要改为专属，请先将其他公共渠道设为默认。"
+    : selected ? "仅授权成员可选。名单为空时无人可用。专属渠道不能设为全站默认。"
+      : "全站默认用于未指定个人默认的新 Key、新增模型和无 Key 的官方额度请求。已有 Key 保留原绑定。";
+  byId("channel-member-title").textContent = selected ? "成员授权与默认项" : "个人倍率与默认项";
+  byId("channel-member-clear").textContent = selected ? "取消全部授权" : "清空选择";
+  byId("channel-member-hint").textContent = selected
+    ? "勾选要授权的成员，再按需设置默认。撤权后，绑定此渠道的 Key 需要重选渠道。"
+    : "勾选要调整倍率的成员，再在列表下方设置。可单独指定新 Key 默认渠道。";
+  byId("channel-member-pricing").classList.toggle("hidden", selected);
+  if (selected) byId("billing-channel-members").open = true;
+  renderChannelMembers();
+}
+
+function renderChannelMembers() {
+  const draft = billingChannelMemberDraft;
+  const selected = byId("billing-channel-form").elements.visibility.value === "selected";
+  // Filtering is purely presentational. Authorizations and bulk targets are
+  // independent sets so toggling visibility can never turn one into the other.
+  draft.checked = selected ? draft.members : draft.targets;
+  draft.visible = matchingUsers(byId("channel-member-query").value, billingChannelCatalog.users || []);
+  const list = byId("channel-member-list");
+  const rows = draft.visible.map((user) => {
+    const name = accessUserLabel(user);
+    const box = element("input", {type: "checkbox", attributes: {value: user.id, "aria-label": `${selected ? "授权" : "选择"} ${name}`}});
+    const preferred = element("input", {type: "checkbox", attributes: {"aria-label": `${name} 新 Key 默认`}});
+    const rates = draft.rates.get(user.id);
+    const notes = [];
+    if (!selected && rates) {
+      for (const {id, group} of billingChannelFamilyRows()) {
+        if (rates[id]) notes.push(`${group} ${displayModelMultiplier(rates[id])}×`);
+      }
+    }
+    const keys = billingChannelEdit?.key_counts?.[user.id];
+    if (keys) notes.push(`${keys} 把 Key`);
+    const current = draft.preferred.get(user.id);
+    if (current && current.id !== billingChannelEdit?.id) notes.push(`个人默认为「${current.name}」`);
+    box.checked = draft.checked.has(user.id);
+    const updateDefault = () => {
+      preferred.disabled = selected && !box.checked;
+      preferred.checked = !preferred.disabled && draft.defaults.has(user.id);
+    };
+    updateDefault();
+    box.addEventListener("change", () => {
+      if (box.checked) draft.checked.add(user.id);
+      else draft.checked.delete(user.id);
+      updateDefault();
+      syncChannelMemberCount();
+    });
+    preferred.addEventListener("change", () => {
+      if (preferred.checked) draft.defaults.add(user.id);
+      else draft.defaults.delete(user.id);
+      syncChannelMemberCount();
+    });
+    return element("div", {className: "channel-member-row"},
+      element("label", {className: "check-label"}, box,
+        element("span", {}, name, notes.length && element("small", {className: "muted", text: notes.join(" · ")}))),
+      element("label", {className: "check-label"}, preferred, "新 Key 默认"));
+  });
+  list.replaceChildren(...(rows.length ? rows : [emptyState("没有匹配的成员。")]));
+  syncChannelMemberCount();
+}
+
+function syncChannelMemberCount() {
+  const {checked, members, defaults, rates, visible} = billingChannelMemberDraft;
+  const selected = checked === members;
+  const shown = visible.filter(({id}) => checked.has(id)).length;
+  const all = byId("channel-member-all");
+  all.disabled = !visible.length;
+  all.checked = visible.length > 0 && shown === visible.length;
+  all.indeterminate = shown > 0 && shown < visible.length;
+  byId("channel-member-clear").disabled = !checked.size;
+  byId("channel-member-selection").textContent = `${selected ? "已授权" : "已选"} ${checked.size} 人` +
+    (shown < checked.size ? `（含隐藏的 ${checked.size - shown} 人）` : "");
+  const count = [...defaults].filter((id) => !selected || members.has(id)).length;
+  const summary = selected ? `授权 ${members.size} 人` : `已设倍率 ${rates.size} 人`;
+  byId("channel-member-count").textContent = `${summary} · 默认 ${count} 人`;
+}
+
+function bindBillingChannelMembers() {
+  billingChannelUserSearch = createUserSearch("billing-channel-user", renderBillingChannelPreview);
+  byId("billing-channel-user")?.addEventListener("input", renderBillingChannelPreview);
+  byId("billing-channel-form")?.elements?.visibility?.addEventListener("change", syncChannelVisibility);
+  const search = byId("channel-member-query");
+  search?.addEventListener("input", renderChannelMembers);
+  search?.addEventListener("keydown", (event) => { if (event.key === "Enter") event.preventDefault(); });
+  byId("channel-member-all")?.addEventListener("change", (event) => {
+    const {visible, checked} = billingChannelMemberDraft;
+    for (const {id} of visible) {
+      if (event.target.checked) checked.add(id);
+      else checked.delete(id);
+    }
+    renderChannelMembers();
+  });
+  byId("channel-member-clear")?.addEventListener("click", () => {
+    billingChannelMemberDraft.checked.clear();
+    renderChannelMembers();
+  });
+  byId("channel-review-back")?.addEventListener("click", () => {
+    showBillingChannelReview(false);
+    byId("billing-channel-members").open = true;
+    byId("billing-channel-members").querySelector("summary").focus();
+  });
+}
+
+function billingChannelMemberPayload(form) {
+  const visibility = form.elements.visibility.value;
+  const selected = visibility === "selected";
+  const {members, defaults, rates, targets} = billingChannelMemberDraft;
+  const updates = new Map(rates);
+  if (!selected) {
+    for (const {id, group} of billingChannelFamilyRows()) {
+      const mode = form.elements[`member_${id}_mode`].value;
+      if (!mode) continue;
+      if (!targets.size) throw new Error("请先勾选要调整个人倍率的成员。");
+      const multiplier = form.elements[`member_${id}_rate`].value.trim();
+      if (mode === "set" && !validBillingMultiplier(multiplier)) {
+        throw new Error(`${group} 个人倍率必须大于 0，最多 18 位整数、12 位小数。`);
+      }
+      for (const userID of targets) {
+        const row = {user_id: userID, ...updates.get(userID)};
+        if (mode === "set") row[id] = multiplier;
+        else delete row[id];
+        if (Object.keys(row).length > 1) updates.set(userID, row);
+        else updates.delete(userID);
+      }
+    }
+  }
+  return {visibility, member_ids: selected ? [...members] : [],
+    default_user_ids: [...defaults].filter((id) => !selected || members.has(id)),
+    member_multipliers: selected ? [] : [...updates.values()]};
+}
+
+function showBillingChannelReview(review) {
+  byId("billing-channel-settings").classList.toggle("hidden", review);
+  byId("billing-channel-review").classList.toggle("hidden", !review);
+  byId("channel-review-back").classList.toggle("hidden", !review);
+  byId("billing-channel-save").textContent = review ? "确认保存" : billingChannelEdit ? "保存渠道" : "创建渠道";
+  setLocalMessage(byId("billing-channel-form"));
+  if (review) byId("channel-review-title").focus();
+}
+
+function reviewBillingChannelMembers(channel, payload) {
+  const wasSelected = channel?.visibility === "selected";
+  const selected = payload.visibility === "selected";
+  const previous = new Set(channel?.member_ids), allowed = new Set(payload.member_ids);
+  const oldDefaults = new Set(channel?.default_user_ids), defaults = new Set(payload.default_user_ids);
+  const oldRates = billingChannelMemberDraft.rates, rates = channelMemberRates(payload);
+  const users = new Map((billingChannelCatalog.users || []).map((user) => [user.id, accessUserLabel(user)]));
+  const keys = channel?.key_counts || {};
+  const ids = new Set([...users.keys(), ...Object.keys(keys), ...previous, ...allowed, ...oldDefaults, ...defaults, ...oldRates.keys(), ...rates.keys()]);
+  let revoked = 0, suspended = 0;
+  const rows = [];
+  for (const id of ids) {
+    const changes = [];
+    const hadAccess = channel && (!wasSelected || previous.has(id));
+    const hasAccess = !selected || allowed.has(id);
+    if (hadAccess && !hasAccess) {
+      revoked++;
+      suspended += keys[id] || 0;
+      changes.push(`撤销授权 · ${keys[id] || 0} 把 Key`);
+    } else if (selected && !hadAccess && hasAccess) changes.push("授权使用");
+    if (defaults.has(id) !== oldDefaults.has(id)) {
+      changes.push(defaults.has(id) ? "设为新 Key 默认" : "清除个人默认");
+    }
+    const before = oldRates.get(id), after = rates.get(id);
+    if (selected && before) changes.push("清除个人倍率");
+    else if (before || after) {
+      for (const {id: family, group} of billingChannelFamilyRows()) {
+        const from = before?.[family], to = after?.[family];
+        if (from === to || (from && to && displayModelMultiplier(from) === displayModelMultiplier(to))) continue;
+        const old = from || (channel || payload).families[family].multiplier;
+        const next = to || payload.families[family].multiplier;
+        changes.push(`${group} ${displayModelMultiplier(old)}× → ${displayModelMultiplier(next)}×（${to ? "个人" : "恢复公共"}）`);
+      }
+    }
+    if (changes.length) rows.push(element("li", {}, element("strong", {text: users.get(id) || id}), element("span", {text: changes.join(" · ")})));
+  }
+  if (!rows.length && wasSelected === selected) return false;
+  const notes = [];
+  if (selected) notes.push(`保存后仅 ${allowed.size} 名授权成员可用。其他人无法选择此渠道。`);
+  else if (wasSelected) notes.push("此渠道将对所有成员开放。");
+  if (revoked) notes.push(`按上次刷新统计，${revoked} 人失去权限，${suspended} 把 Key 将暂停接收新请求。持有人需重选渠道。`);
+  if (selected && oldRates.size) notes.push(`将清除 ${oldRates.size} 人的个人倍率。以后改回公共也不会恢复。`);
+  byId("channel-review-summary").replaceChildren(...notes.map((text) => element("p", {text, className: "billing-purchase-warning"})),
+    element("p", {className: "muted", text: "变更从下一次请求起生效。个人默认仅用于新建 Key。"}));
+  byId("channel-review-changes").replaceChildren(...rows);
+  showBillingChannelReview(true);
+  return true;
 }
 
 function openBillingChannelEditor(channel = null) {
@@ -6856,6 +7214,7 @@ function openBillingChannelEditor(channel = null) {
   form.elements.name.value = channel?.name || "";
   byId("billing-channel-families").replaceChildren(...rows);
   form.elements.is_default.checked = form.elements.is_default.disabled = Boolean(channel?.is_default);
+  initBillingChannelMembers(form, channel);
   form.elements.provider_mode.value = channel?.provider_mode || "all";
   const {models, accounts} = billingChannelCatalog;
   byId("billing-channel-model-details").open = false;
@@ -6868,8 +7227,7 @@ function openBillingChannelEditor(channel = null) {
   byId("billing-channel-stale").textContent = stale.length ? `有 ${stale.length} 个账号已失效，保存时会从范围中移除。` : "";
   syncBillingChannelScope();
   byId("billing-channel-dialog-title").textContent = channel ? `编辑渠道 · ${channel.name}` : "创建渠道";
-  byId("billing-channel-save").textContent = channel ? "保存渠道" : "创建渠道";
-  setLocalMessage(form);
+  showBillingChannelReview(false);
   syncBillingChannelControls();
   byId("billing-channel-dialog").showModal();
 }
@@ -6885,9 +7243,6 @@ function syncBillingChannelScope() {
   byId("billing-channel-accounts").classList.toggle("hidden", !selected);
   const stale = byId("billing-channel-stale");
   stale.classList.toggle("hidden", !selected || !stale.textContent);
-  byId("billing-channel-default-help").textContent = billingChannelEdit?.is_default
-    ? "这是当前默认渠道。如需切换，请编辑其他渠道并设为默认。"
-    : "设为默认后，新 Key、新增模型和无 Key 的官方额度请求将采用此渠道。已有 Key 和模型保留原绑定。";
   const ids = byId("billing-channel-models").modelPicker.values();
   const open = billingChannelFamilyRows().filter(({id}) => form.elements[`${id}_enabled`].checked);
   const count = ids.filter((model) => open.some(({group}) => modelFamilyGroup(model) === group)).length;
@@ -6911,10 +7266,17 @@ function billingChannelPayload(form, channel) {
     if (!validBillingMultiplier(multiplier)) throw new Error(`${group} 倍率必须大于 0，最多 18 位整数、12 位小数。`);
     return [id, {enabled: form.elements[`${id}_enabled`].checked, multiplier}];
   }));
-  const payload = {name, families, is_default: form.elements.is_default.checked,
+  const payload = {name, families, is_default: form.elements.is_default.checked, ...billingChannelMemberPayload(form),
     model_ids: byId("billing-channel-models").modelPicker.values(),
     provider_mode: form.elements.provider_mode.value, account_ids: channelProviderIDs(form)};
-  if (channel) payload.revision = channel.revision;
+  if (channel) {
+    payload.revision = channel.revision;
+    if (payload.visibility === "selected") {
+      const previous = new Set(channel.member_ids), allowed = new Set(payload.member_ids);
+      payload.expected_revocations = Object.fromEntries(Object.entries(channel.key_counts || {}).filter(([id]) =>
+        !allowed.has(id) && (channel.visibility !== "selected" || previous.has(id))));
+    }
+  }
   return payload;
 }
 
@@ -6929,7 +7291,7 @@ async function mutateBillingChannel(channel, method, payload, form = null) {
   }
   const operation = billingChannelRetry;
   billingChannelOperation = operation;
-  let reload = false;
+  let success = "";
   const current = () => identity() && billingChannelOperation === operation;
   billingChannelMessage();
   setLocalMessage(form);
@@ -6940,19 +7302,8 @@ async function mutateBillingChannel(channel, method, payload, form = null) {
     const saved = result?.channel;
     if (method !== "DELETE" && !saved?.id) throw new Error("渠道表单返回不完整，请刷新列表核对。");
     billingChannelRetry = null;
-    billingChannels = billingChannels.filter((item) => item.id !== (channel?.id || saved.id));
-    if (saved?.is_default && !channel?.is_default) {
-      // The old default's revision also changes in this transaction.
-      reload = true;
-      billingChannels = billingChannels.map((item) => ({...item, is_default: false}));
-    }
-    if (saved) billingChannels.push(saved);
-    billingChannels.sort((left, right) => Number(right.is_default) - Number(left.is_default) || left.name.localeCompare(right.name, "zh-CN"));
-    renderBillingChannels();
-    // The banner advertises the default channel's reduced rates.
-    if (saved?.is_default && adoptDefaultChannel(saved)) renderPromotionBanner();
-    if (form) byId("billing-channel-dialog").close();
-    billingChannelMessage(method === "DELETE" ? "渠道已删除。" : "渠道已保存，从下一次请求起生效。", "ok");
+    // Moving either kind of default can change several channels' revisions.
+    success = method === "DELETE" ? "渠道已删除。" : "渠道已保存，从下一次请求起生效。";
   } catch (error) {
     if (!current()) return;
     if (form) setLocalMessage(form, friendlyError(error));
@@ -6961,7 +7312,10 @@ async function mutateBillingChannel(channel, method, payload, form = null) {
     if (current()) {
       billingChannelOperation = null;
       syncBillingChannelControls();
-      if (reload) loadBillingChannels();
+      if (success) {
+        if (form) byId("billing-channel-dialog").close();
+        await loadBillingChannels(success);
+      }
     }
   }
 }
@@ -6974,7 +7328,8 @@ function deleteBillingChannel(channel) {
 }
 
 function bindBillingChannelUI() {
-  byId("billing-channels-refresh")?.addEventListener("click", loadBillingChannels);
+  bindBillingChannelMembers();
+  byId("billing-channels-refresh")?.addEventListener("click", () => loadBillingChannels());
   byId("billing-channel-create")?.addEventListener("click", () => openBillingChannelEditor());
   byId("billing-channel-settings")?.addEventListener("change", syncBillingChannelScope);
   bindModelChannelUI();
@@ -6986,7 +7341,9 @@ function bindBillingChannelUI() {
     const form = event.currentTarget;
     try {
       const channel = billingChannelEdit;
-      await mutateBillingChannel(channel, channel ? "PUT" : "POST", billingChannelPayload(form, channel), form);
+      const payload = billingChannelPayload(form, channel);
+      if (byId("billing-channel-review").classList.contains("hidden") && reviewBillingChannelMembers(channel, payload)) return;
+      await mutateBillingChannel(channel, channel ? "PUT" : "POST", payload, form);
     } catch (error) { setLocalMessage(form, friendlyError(error)); }
   });
 }
@@ -8713,7 +9070,7 @@ function promotionBannerSignature() {
   const reduced = defaultChannelReductions();
   if (!discount && !reduced.length) return "";
   return JSON.stringify([discount ? [discount.enabled, discount.ratio, discount.revision] : null,
-    reduced.length ? [defaultChannelView.id, defaultChannelView.revision] : null]);
+    reduced.length ? [defaultChannelView.id, defaultChannelView.revision, reduced.map(({id, multiplier}) => [id, multiplier])] : null]);
 }
 
 // Rebuilt from the views on every call; hidden while nothing is on offer or
@@ -19390,7 +19747,7 @@ function filterNavigation() {
   const normalize = (value) => value.toLowerCase().replace(/\s+/g, "");
   const term = normalize(byId("nav-search").value);
   const aliases = {
-    resources: "密钥 凭证 令牌", guide: "接入 配置 OpenCode Codex Claude Antigravity",
+    resources: "密钥 凭证 令牌", channels: "倍率 专属 公共", guide: "接入 配置 OpenCode Codex Claude Antigravity",
     billing: "充值 调账 余额", subscriptions: "续费 退款", usage: "用量 记录 费用 CSV", invitations: "注册 审核",
     "site-settings": "站点设置 交流群 充值说明 二维码",
     "gateway-settings": "网关服务 总开关 并发 维护 Connect 官方应用 Gemini WebSocket 运行设置",
@@ -19788,6 +20145,7 @@ function routeFromHash(focusContent = true, {deferPlanLoad = false} = {}) {
     if (!deferPlanLoad) loadBillingPlans().catch((error) => billingPlanMessage(friendlyError(error)));
   }
   if (section === "model-multipliers") loadModelMultipliers();
+  if (section === "channels") loadMyChannels();
   if (section === "billing-channels") loadBillingChannels();
   if (section === "site-settings" && !siteSettingsLoaded) loadSiteSettings().catch(() => {});
   if (section === "gateway-settings") {
@@ -20932,6 +21290,7 @@ function bindUI() {
   bindInvitationUI();
   bindBillingPlanUI();
   bindOfficialDiscountUI();
+  byId("my-channels-refresh").addEventListener("click", loadMyChannels);
   bindBillingChannelUI();
   billingUserSearch = createUserSearch("billing-user-search", selectBillingUser,
     (user) => `咕嘎币余额：${formatGuga(user.cash_balance_usd, formatGuga("0"))}`);

@@ -40,7 +40,7 @@ func (r *officialDiscountTestRepository) OfficialDiscount(context.Context) (stor
 	return r.discount, r.err
 }
 
-func (r *officialDiscountTestRepository) BillingPromotions(context.Context) (store.BillingPromotions, error) {
+func (r *officialDiscountTestRepository) UserBillingPromotions(context.Context, string) (store.BillingPromotions, error) {
 	r.reads++
 	return r.promotions, r.err
 }

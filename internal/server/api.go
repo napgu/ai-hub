@@ -423,6 +423,10 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 		RequireModelAccess: requiresUserModelAccess(policyMethod, model, s.config.UsagePricing),
 	})
 	if err != nil {
+		if errors.Is(err, store.ErrChannelRevoked) {
+			writeChannelRevoked(w, r)
+			return
+		}
 		if errors.Is(err, store.ErrModelNotAllowed) {
 			writeModelNotAllowed(w, r)
 			return

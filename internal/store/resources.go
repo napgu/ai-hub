@@ -139,12 +139,14 @@ type CreateAPIKeyParams struct {
 	RotatedFromID      string
 }
 
+// Key reads alias api_keys as k. A revoked binding retains its ID so the
+// user can replace it, but the private channel's current name is withheld.
 // #nosec G101 -- This constant contains SQL column names and expressions, not API key values.
 const apiKeyCoreColumns = `id, public_id, key_prefix, key_hash, user_id,
 	default_project_id, name, status, to_json(model_allowlist)::text,
 	rpm_limit, concurrent_limit, daily_request_limit, daily_token_limit,
 	created_at, expires_at, last_used_at, secret_ciphertext IS NOT NULL, rotated_from_id, COALESCE(app_id, ''),
-	channel_id, (SELECT c.name FROM billing_channels c WHERE c.id=channel_id), allow_member_channel`
+	channel_id, COALESCE((SELECT c.name FROM billing_channels c WHERE c.id=k.channel_id AND ` + visibleBillingChannelSQL + `), ''), allow_member_channel`
 
 func scanAPIKeyCore(row rowScanner, extra ...any) (APIKey, error) {
 	var key APIKey
@@ -181,7 +183,7 @@ func (s *Store) CreateAPIKey(ctx context.Context, params CreateAPIKeyParams) (AP
 	}
 	var key APIKey
 	err := s.withTx(ctx, nil, func(tx *sql.Tx) error {
-		if err := lockNonPendingUserTx(ctx, tx, params.UserID); err != nil {
+		if err := lockKeyChannelOwnerTx(ctx, tx, params.UserID, false); err != nil {
 			return err
 		}
 		var err error
@@ -222,6 +224,10 @@ func (s *Store) prepareAPIKey(params *CreateAPIKeyParams) error {
 }
 
 func insertAPIKeyTx(ctx context.Context, tx *sql.Tx, params CreateAPIKeyParams, appID string) (APIKey, error) {
+	channelID, err := selectKeyChannelTx(ctx, tx, params.UserID, params.ChannelID)
+	if err != nil {
+		return APIKey{}, err
+	}
 	allowlist, err := marshalStringArray(params.ModelAllowlist)
 	if err != nil {
 		return APIKey{}, err
@@ -234,21 +240,21 @@ func insertAPIKeyTx(ctx context.Context, tx *sql.Tx, params CreateAPIKeyParams, 
 		return APIKey{}, mapDBError("create API key history", err)
 	}
 	key, err := scanAPIKeyCore(tx.QueryRowContext(ctx, `
-		INSERT INTO api_keys
+		INSERT INTO api_keys AS k
 			(id, public_id, key_prefix, key_hash, secret_ciphertext, user_id,
 			 default_project_id, name, model_allowlist, rpm_limit, concurrent_limit,
 			 daily_request_limit, daily_token_limit, created_at, expires_at, rotated_from_id, app_id,
 			 channel_id, allow_member_channel)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
 			ARRAY(SELECT jsonb_array_elements_text($9::jsonb)), $10, $11, $12, $13, $14, $15, $16, $17,
-			COALESCE($18::uuid,default_billing_channel_id()), COALESCE($19::boolean,true))
+			$18, COALESCE($19::boolean,true))
 		RETURNING `+apiKeyCoreColumns,
 		params.ID, params.PublicID, params.KeyPrefix, params.KeyHash,
 		params.SecretCiphertext, params.UserID,
 		valueOrNil(params.DefaultProjectID), params.Name, allowlist,
 		params.RPMLimit, params.ConcurrentLimit, params.DailyRequestLimit,
 		params.DailyTokenLimit, params.CreatedAt, valueOrNilTime(params.ExpiresAt),
-		valueOrNil(params.RotatedFromID), valueOrNil(appID), valueOrNil(params.ChannelID), params.AllowMemberChannel,
+		valueOrNil(params.RotatedFromID), valueOrNil(appID), channelID, params.AllowMemberChannel,
 	))
 	return key, mapAPIKeyWriteError("create API key", err)
 }
@@ -289,7 +295,7 @@ func (s *Store) LookupAPIKey(ctx context.Context, publicID string) (APIKey, erro
 
 func (s *Store) GetAPIKey(ctx context.Context, userID, keyID string) (APIKey, error) {
 	key, err := scanAPIKeyCore(s.db.QueryRowContext(ctx,
-		`SELECT `+apiKeyCoreColumns+` FROM api_keys WHERE id = $1 AND user_id = $2`, keyID, userID,
+		`SELECT `+apiKeyCoreColumns+` FROM api_keys k WHERE id = $1 AND user_id = $2`, keyID, userID,
 	))
 	return key, mapDBError("get API key", err)
 }
@@ -371,7 +377,7 @@ func (s *Store) SetAPIKeyStatus(
 	changed := false
 	err := s.withTx(ctx, nil, func(tx *sql.Tx) error {
 		current, err := scanAPIKeyCore(tx.QueryRowContext(ctx, `
-			SELECT `+apiKeyCoreColumns+` FROM api_keys
+			SELECT `+apiKeyCoreColumns+` FROM api_keys k
 			WHERE id = $1 AND user_id = $2 FOR UPDATE`, keyID, userID,
 		))
 		if err != nil {
@@ -385,7 +391,7 @@ func (s *Store) SetAPIKeyStatus(
 			return fmt.Errorf("enable API key: %w", ErrAPIKeyExpired)
 		}
 		key, err = scanAPIKeyCore(tx.QueryRowContext(ctx, `
-			UPDATE api_keys SET status = $3
+			UPDATE api_keys AS k SET status = $3
 			WHERE id = $1 AND user_id = $2
 			RETURNING `+apiKeyCoreColumns, keyID, userID, status,
 		))
@@ -410,16 +416,22 @@ func (s *Store) SetAPIKeyChannel(ctx context.Context, actor BillingWriteParams, 
 	actor.At = normalizedBillingTime(actor.At, s.now)
 	var key APIKey
 	err := s.withTx(ctx, nil, func(tx *sql.Tx) error {
+		if err := lockKeyChannelOwnerTx(ctx, tx, actor.ActorUserID, false); err != nil {
+			return err
+		}
 		current, err := scanAPIKeyCore(tx.QueryRowContext(ctx, `SELECT `+apiKeyCoreColumns+`
-			FROM api_keys WHERE id=$1 AND user_id=$2 FOR UPDATE`, keyID, actor.ActorUserID))
+			FROM api_keys k WHERE id=$1 AND user_id=$2 FOR UPDATE`, keyID, actor.ActorUserID))
 		if err != nil {
 			return mapDBError("lock API key channel", err)
+		}
+		if _, err := selectKeyChannelTx(ctx, tx, actor.ActorUserID, channelID); err != nil {
+			return err
 		}
 		if current.ChannelID == channelID && current.AllowMemberChannel == allowMember {
 			key = current
 			return nil
 		}
-		key, err = scanAPIKeyCore(tx.QueryRowContext(ctx, `UPDATE api_keys SET channel_id=$3, allow_member_channel=$4
+		key, err = scanAPIKeyCore(tx.QueryRowContext(ctx, `UPDATE api_keys AS k SET channel_id=$3, allow_member_channel=$4
 			WHERE id=$1 AND user_id=$2 RETURNING `+apiKeyCoreColumns, keyID, actor.ActorUserID, channelID, allowMember))
 		if err != nil {
 			return mapAPIKeyWriteError("change API key channel", err)
@@ -455,7 +467,7 @@ func (s *Store) SetAPIKeyExpiry(
 	changed := false
 	err := s.withTx(ctx, nil, func(tx *sql.Tx) error {
 		current, err := scanAPIKeyCore(tx.QueryRowContext(ctx, `
-			SELECT `+apiKeyCoreColumns+` FROM api_keys
+			SELECT `+apiKeyCoreColumns+` FROM api_keys k
 			WHERE id = $1 AND user_id = $2 FOR UPDATE`, keyID, userID,
 		))
 		if err != nil {
@@ -466,7 +478,7 @@ func (s *Store) SetAPIKeyExpiry(
 			return nil
 		}
 		key, err = scanAPIKeyCore(tx.QueryRowContext(ctx, `
-			UPDATE api_keys SET expires_at = $3
+			UPDATE api_keys AS k SET expires_at = $3
 			WHERE id = $1 AND user_id = $2
 			RETURNING `+apiKeyCoreColumns, keyID, userID, valueOrNilTime(expiresAt),
 		))

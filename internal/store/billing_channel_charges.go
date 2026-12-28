@@ -42,7 +42,7 @@ func requestBillingChannelTx(ctx context.Context, tx *sql.Tx, userID, keyID stri
 			return nil, false, mapDBError("resolve API key channel", err)
 		}
 	}
-	c, err := readBillingChannelTx(ctx, tx, channelID)
+	c, err := requestUserChannelTx(ctx, tx, userID, channelID)
 	if err != nil {
 		return nil, false, err
 	}

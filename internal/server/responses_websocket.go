@@ -14,6 +14,7 @@ import (
 	"github.com/wsw/codex-gateway/internal/cpaprotocol"
 	"github.com/wsw/codex-gateway/internal/httpx"
 	gatewayproxy "github.com/wsw/codex-gateway/internal/proxy"
+	"github.com/wsw/codex-gateway/internal/store"
 )
 
 const (
@@ -82,15 +83,16 @@ func (s *Server) responsesWebSocket(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	// Mixed pools cannot select the executor until the first admitted frame.
-	hasSupplier := false
-	if cfg.SuppliersEnabled {
-		access, err := s.store.CatalogAccessForKey(ctx, key.UserID, key.ID)
-		if err != nil {
-			internalError(s, w, r, "read WebSocket channel", err)
-			return
-		}
-		hasSupplier = len(s.supplierCatalog(ctx, key.UserID, allowed, true, access)) > 0
+	access, err := s.store.CatalogAccessForKey(ctx, key.UserID, key.ID)
+	if errors.Is(err, store.ErrChannelRevoked) {
+		writeChannelRevoked(w, r)
+		return
 	}
+	if err != nil {
+		internalError(s, w, r, "read WebSocket channel", err)
+		return
+	}
+	hasSupplier := cfg.SuppliersEnabled && len(s.supplierCatalog(ctx, key.UserID, allowed, true, access)) > 0
 	if !hasSupplier && s.upstream.CheckWebSocket(ctx) != nil {
 		s.responsesWebSocketUnsupported(w, r)
 		return

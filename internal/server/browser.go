@@ -617,6 +617,7 @@ type adminProject struct {
 type adminAPIKey struct {
 	ChannelID            string     `json:"channel_id"`
 	ChannelName          string     `json:"channel_name"`
+	ChannelRevoked       bool       `json:"channel_revoked,omitempty"`
 	AllowMemberChannel   bool       `json:"allow_member_channel"`
 	AppID                string     `json:"app_id,omitempty"`
 	AppOfficial          bool       `json:"app_official,omitempty"`
@@ -671,7 +672,7 @@ func newAdminStateResponse(
 		models := append([]string{}, value.ModelAllowlist...)
 		response.APIKeys = append(response.APIKeys, adminAPIKey{
 			ID: value.ID, Name: value.Name, KeyPrefix: value.KeyPrefix, AppID: value.AppID,
-			ChannelID: value.ChannelID, ChannelName: value.ChannelName, AllowMemberChannel: value.AllowMemberChannel,
+			ChannelID: value.ChannelID, ChannelName: value.ChannelName, ChannelRevoked: revokedKeyChannel(value), AllowMemberChannel: value.AllowMemberChannel,
 			DefaultProjectID: value.DefaultProjectID,
 			Status:           value.Status, SecretAvailable: value.SecretAvailable,
 			ModelAllowlist: models, CreatedAt: value.CreatedAt,
@@ -717,6 +718,10 @@ func (s *Server) authenticationFailure(w http.ResponseWriter, r *http.Request, o
 }
 
 func (s *Server) storeWriteError(w http.ResponseWriter, r *http.Request, operation string, err error) {
+	if errors.Is(err, store.ErrChannelRevoked) {
+		writeChannelRevoked(w, r)
+		return
+	}
 	if errors.Is(err, store.ErrInvalidAPIKeyChannel) {
 		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid_api_key_channel", "所选渠道已失效，请刷新后重新选择。")
 		return

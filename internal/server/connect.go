@@ -47,6 +47,9 @@ func (s *Server) connectInfo(w http.ResponseWriter, r *http.Request) {
 			"expires_at": apiKeyExpiryJSON(key.ExpiresAt),
 			"channel_id": key.ChannelID, "channel_name": key.ChannelName, "allow_member_channel": key.AllowMemberChannel,
 		}
+		if revokedKeyChannel(key) {
+			previous["channel_revoked"] = true
+		}
 	case !errors.Is(err, store.ErrNotFound):
 		internalError(s, w, r, "read app authorization", err)
 		return

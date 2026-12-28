@@ -3,6 +3,8 @@
 package server
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -50,7 +52,7 @@ func TestAPIKeyChannelsHTTP(t *testing.T) {
 	assertJSONKeys(t, options, "channels")
 	for _, item := range options["channels"].([]any) {
 		c := item.(map[string]any)
-		assertJSONKeys(t, c, "id", "name", "is_default", "families", "model_ids")
+		assertJSONKeys(t, c, "id", "name", "is_default", "families", "model_ids", "visibility")
 		if len(c["model_ids"].([]any)) != 1 {
 			t.Fatal("model change did not reach key picker")
 		}
@@ -91,5 +93,102 @@ func TestAPIKeyChannelsHTTP(t *testing.T) {
 	grant := invitationResponse(t, f.send(t, "GET", "/api/connect/info?id=writer&name=explicit", nil, member, 200))["key"].(map[string]any)
 	if grant["channel_id"] != original["id"] || grant["allow_member_channel"] != false {
 		t.Fatal("re-authorization must keep the existing key selection")
+	}
+}
+
+func TestMemberChannelHTTPVisibilityPricesAndRevocation(t *testing.T) {
+	f := newInvitationHTTPFixture(t)
+	f.s.config.KeyPepper = []byte(strings.Repeat("k", 32))
+	f.s.config.APIKeyEncryptionKey = []byte(strings.Repeat("e", 32))
+	f.s.config.ConnectApps = map[string]string{"writer": "写作助手"}
+	a, _, alice := profileHTTPMember(t, f, "alice-channels")
+	b, _, bob := profileHTTPMember(t, f, "bob-channels")
+	const admin = "/admin/billing/channels"
+	const keys = "/admin/api-keys"
+	view := func(path, cookie string) map[string]any {
+		return invitationResponse(t, f.send(t, "GET", path, nil, cookie, 200))
+	}
+	initial := view(admin, f.cookie)
+	if len(initial["users"].([]any)) != 3 {
+		t.Fatal("member directory missing")
+	}
+	base := initial["channels"].([]any)[0].(map[string]any)
+	baseID := base["id"].(string)
+	public := map[string]any{
+		"name": base["name"], "families": base["families"], "revision": base["revision"], "operation_id": uuid.NewString(),
+		"visibility": "public", "member_ids": []string{}, "default_user_ids": []string{},
+		"member_multipliers": []any{map[string]any{"user_id": a.ID, "gpt": "0.8", "claude": "1.3"}},
+	}
+	f.send(t, "PUT", admin+"/"+baseID, public, alice, 403)
+	f.send(t, "PUT", admin+"/"+baseID, public, f.cookie, 200)
+	for _, tc := range []struct{ cookie, price string }{{alice, "0.800000000000"}, {bob, "1.000000000000"}} {
+		options := view(keys+"/channels", tc.cookie)["channels"].([]any)
+		promo := view("/admin/state", tc.cookie)["promotions"].(map[string]any)["default_channel"]
+		for _, item := range []any{options[0], promo} {
+			c := item.(map[string]any)
+			for _, name := range []string{"account_ids", "member_ids", "member_multipliers", "default_user_ids", "key_counts"} {
+				if _, ok := c[name]; ok {
+					t.Fatalf("leaked %s", name)
+				}
+			}
+			rates := c["families"].(map[string]any)
+			gpt := rates["gpt"].(map[string]any)
+			if gpt["multiplier"] != tc.price || (tc.cookie == alice && gpt["public_multiplier"] != "1.000000000000") ||
+				(tc.cookie == bob && gpt["public_multiplier"] != nil) || rates["gemini"].(map[string]any)["public_multiplier"] != nil {
+				t.Fatalf("incorrect personal price: %+v", rates)
+			}
+		}
+	}
+	private := map[string]any{"name": "专属线", "families": base["families"], "model_ids": []string{"gpt-test"}, "operation_id": uuid.NewString(),
+		"visibility": "selected", "member_ids": []string{a.ID}, "default_user_ids": []string{a.ID}, "member_multipliers": []any{}}
+	created := invitationResponse(t, f.send(t, "POST", admin, private, f.cookie, 200))["channel"].(map[string]any)
+	id := created["id"].(string)
+	offers := view(keys+"/channels", alice)["channels"].([]any)
+	if len(offers) != 2 || offers[0].(map[string]any)["visibility"] != "selected" || offers[0].(map[string]any)["is_default"] != true || offers[1].(map[string]any)["is_default"] != false {
+		t.Fatalf("wrong selected channels: %+v", offers)
+	}
+	for _, path := range []string{keys + "/channels", "/admin/state"} {
+		if strings.Contains(f.send(t, "GET", path, nil, bob, 200).Body.String(), id) {
+			t.Fatalf("private channel leaked via %s", path)
+		}
+	}
+	f.send(t, "POST", keys, map[string]any{"name": "unauthorized", "channel_id": id}, bob, 400)
+	bKey := invitationResponse(t, f.send(t, "POST", keys, map[string]any{"name": "bob"}, bob, 201))
+	f.send(t, "PUT", keys+"/"+bKey["id"].(string)+"/channel", map[string]any{"channel_id": id, "allow_member_channel": true}, bob, 400)
+	app := map[string]any{"name": "writer", "id": "writer", "user_id": b.ID, "channel_id": id}
+	f.send(t, "POST", "/api/connect/confirm", app, bob, 400)
+	app["user_id"] = a.ID
+	f.send(t, "POST", "/api/connect/confirm", app, alice, 200)
+	key := invitationResponse(t, f.send(t, "POST", keys, map[string]any{"name": "personal default"}, alice, 201))
+	if key["channel_id"] != id {
+		t.Fatal("legacy Key did not use personal default")
+	}
+	counts := view(admin, f.cookie)["channels"].([]any)[1].(map[string]any)["key_counts"].(map[string]any)
+	if counts[a.ID] != float64(2) {
+		t.Fatalf("incorrect impact preview %+v", counts)
+	}
+	private["member_ids"], private["default_user_ids"] = []string{}, []string{}
+	private["revision"], private["operation_id"] = created["revision"], uuid.NewString()
+	private["expected_revocations"] = map[string]int{a.ID: 1}
+	f.send(t, "PUT", admin+"/"+id, private, f.cookie, 409)
+	private["expected_revocations"] = map[string]int{a.ID: 2}
+	f.send(t, "PUT", admin+"/"+id, private, f.cookie, 200)
+	for _, item := range view("/admin/state", alice)["api_keys"].([]any) {
+		k := item.(map[string]any)
+		if k["channel_revoked"] != true || k["channel_name"] != "" {
+			t.Fatalf("stale Key not flagged: %+v", k)
+		}
+	}
+	f.send(t, "POST", "/api/connect/confirm", app, alice, 403)
+	r := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	r.Header.Set("Authorization", "Bearer "+key["api_key"].(string))
+	w := httptest.NewRecorder()
+	f.s.Handler().ServeHTTP(w, r)
+	if w.Code != 403 || !strings.Contains(w.Body.String(), "api_key_channel_revoked") {
+		t.Fatalf("revoked Key status %d: %s", w.Code, w.Body)
+	}
+	f.send(t, "PUT", keys+"/"+key["id"].(string)+"/channel", map[string]any{"channel_id": baseID, "allow_member_channel": false}, alice, 200)
+	if len(view(keys+"/channels", alice)["channels"].([]any)) != 1 {
+		t.Fatal("revoked channel still listed")
 	}
 }
