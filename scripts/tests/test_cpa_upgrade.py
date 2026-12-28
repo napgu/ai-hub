@@ -162,7 +162,9 @@ class CatalogTests(unittest.TestCase):
         reviewed = sorted(upgrade.reviewed_antigravity(ROOT))
         self.assertIn("gemini-3.8-flash-high", reviewed)
         self.assertIn("gemini-pro-agent", reviewed)
-        catalog = reviewed + ["claude-sonnet-4-6", "GPT-OSS-120B-medium", "gemini-4-neon-xhigh",
+        for model in ("gemini-3.8-flash-tiered", "gemini-4-carbon-high", "gemini-4-hydrogen-xhigh", "gemini-4-neon-xhigh"):
+            self.assertIn(model, reviewed)
+        catalog = reviewed + ["claude-sonnet-4-6", "GPT-OSS-120B-medium", "gemini-4-neon",
                               "gemini-4-neon-xhigh-preview", "gemini-5-flash"]
         # Exact rules hide only the exact model; "claude-*" and "gpt-*" hide
         # whole families, case-insensitively.

@@ -297,10 +297,13 @@ Gemini 入口将这两个请求分别解析为 `gemini-3.8-flash-high` 和
 可以用 `X-Goog-Api-Key` 或 Bearer，不能同时提供两种凭据，也不接受 URL 中的 Key。
 
 先查询 `GET /v1/models`，使用经过价格、用户权限、受限 Key 和可用账号筛选的精确 ID。
-Gateway 的十个已审 Antigravity ID 为 `gemini-3-flash`、`gemini-3.1-flash-lite`、`gemini-3.5-flash-lite`、
-`gemini-3.8-flash-high`、`gemini-4-argon-high`、`gemini-3.1-pro-low`、`gemini-3.6-flash-high`、
+Gateway 的十四个已审 Antigravity ID 为 `gemini-3-flash`、`gemini-3.1-flash-lite`、`gemini-3.5-flash-lite`、
+`gemini-3.8-flash-high`、`gemini-3.8-flash-tiered`、`gemini-4-argon-high`、`gemini-4-carbon-high`、
+`gemini-4-hydrogen-xhigh`、`gemini-4-neon-xhigh`、`gemini-3.1-pro-low`、`gemini-3.6-flash-high`、
 `gemini-3.7-flash`、`gemini-4-argon` 和 `gemini-pro-agent`。
-后五个模型按 CPA 的 Antigravity OAuth 账号发现结果提供。
+后五个模型按 CPA 的 Antigravity OAuth 账号发现结果提供。调用 Carbon、Hydrogen 和 Neon 时请保留
+完整后缀，例如 `gemini-4-neon-xhigh`。Hydrogen 和 Neon 可在原生请求中指定 `thinkingLevel: "XHIGH"`。
+Gemini 的 Responses 请求可省略 `service_tier`，也可用 `auto` 或 `default`，均按 [Standard 费率](cpa-native-models.md#antigravity-目录与价格)结算。
 
 原生请求示例：
 

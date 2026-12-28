@@ -92,6 +92,7 @@ async function main() {
       bindUI();
       renderState({user: {...user, id: "owner", role: "owner"}});
       renderBillingUsers([user]);
+      modelsPendingPricing.push("gemini-future");
       const picker = renderModelPicker(byId("billing-batch-models"), models, {families: true, selected: ["family:gpt"]});
       picker.filter("astra");
       setBillingBatchUserSelected(user.id, true);

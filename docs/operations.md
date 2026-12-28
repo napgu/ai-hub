@@ -73,14 +73,14 @@ chmod 0600 .env
 `scripts/compose.sh`、`scripts/validate-compose.sh` 和 Gateway 都会拒绝运行，避免旧值被
 静默忽略。迁移步骤见[迁移到内置价格目录](#迁移到内置价格目录)。
 
-内置目录于 2026-12-22 新增 Claude Opus 5.6 和 Sonnet 5.6，保留此前各模型的价格。
+内置目录于 2026-12-28 同步 Gemini Standard 价格，补齐四个型号，并将 Argon High 更新为 Carbon 价格。
 对照 [OpenAI API Pricing](https://developers.openai.com/api/docs/pricing/) 的核对记录见
 [v8.1.22 验证记录](cpa-v8.1.22-validation.md#新增定价)。
 
 - GPT-6.3 Astra 支持 Standard 和 Fast，最大输入 922,000 Token。Flex 未开放。
 - GPT-6 Sol/Luna 采用各自报价。
 - GPT-5.6 Sol 使用至少持续至 2026-11-21 的促销价，见 [GPT-6 与 GPT-5.6 服务端配置](gpt-5.6-server-configuration.md)。
-- AGY 使用十个精确 Gemini ID，Standard 价格和分档见 [Antigravity 目录与价格](cpa-native-models.md#v8117-antigravity-目录与价格)。
+- AGY 使用十四个精确 Gemini ID，Standard 价格和分档见 [Antigravity 目录与价格](cpa-native-models.md#antigravity-目录与价格)。
 - Claude 标准价格参照 [Anthropic API Pricing](https://platform.claude.com/docs/en/about-claude/pricing)。
   覆盖的模型是 `claude-fable-5-1`、`claude-fable-5-2`、`claude-opus-5-5`、`claude-opus-5-6`、
   `claude-sonnet-5-5`、`claude-sonnet-5-6`、`claude-haiku-4-5-20251001`
@@ -103,7 +103,7 @@ Owner 可在“模型定价”修改完整基础价格矩阵，操作和升级�
 ```json
 {
   "schema_version": 2,
-  "catalog_as_of": "2026-12-22",
+  "catalog_as_of": "2026-12-28",
   "fx_as_of": "2026-08-20",
   "usd_cny_rate": "7.20",
   "fallback_policy": {
@@ -139,7 +139,7 @@ Owner 可在“模型定价”修改完整基础价格矩阵，操作和升级�
 
 内置目录还覆盖 `gpt-6.2-astra`、`gpt-6.2-sol`、`gpt-6.1-terra`、`gpt-6.1-sol`、`gpt-6-astra`、`gpt-6-sol`、`gpt-6-luna`、`gpt-5.6-sol`、
 `gpt-5.6-terra`、`gpt-5.6-luna`、`gpt-5.4`、`gpt-5.4-mini` 和内部零价
-`codex-auto-review`，以及 [Gemini 价格目录](gemini-pro.md)。GPT-5.2 等不在目录
+`codex-auto-review`，以及 [Gemini 价格目录](cpa-native-models.md#antigravity-目录与价格)。GPT-5.2 等不在目录
 中的模型必须在转发前拒绝，直到加入完整的官方模型、服务层和上下文规则；不得
 用别名、通配符或相近模型价格代替。设备码登录后应把 `/v1/models` 与该集合和
 用户模型权限、API Key 白名单逐一核对。
@@ -160,7 +160,9 @@ reservation。日期使用 `YYYY-MM-DD`；汇率和价格必须是带引号的�
   Fable、Opus、Sonnet 和 Haiku 4.5 使用各自最大上下文内统一的 `standard.short` 五价；
   Haiku 5.5 的总输入 ≤100,000 使用短档，>100,000 使用长档。总输入包含缓存读取和写入，
   超过阈值后整个请求的输入、输出及缓存五价均取长档。
-- 请求或响应 `default`/`standard` 对应 Standard，`flex` 对应 Flex，
+- Gemini 只开放 Standard。Responses 请求的 `service_tier` 可省略或填写 `auto`、`default`。
+  两个 3.1 Pro 型号的总输入超过 200,000 时，整次请求按长档计费，其他 Gemini 型号使用单档价格。
+- GPT 请求或响应 `default`/`standard` 对应 Standard，`flex` 对应 Flex，
   `priority`/`fast` 对应 Fast。显式请求 Ultrafast 或其他未配置层级会在转发前
   返回 `service_tier_not_supported`。
 - GPT 的 `input_tokens <= 272000` 使用 `short`，`input_tokens > 272000` 使用 `long`。
@@ -184,7 +186,7 @@ cost = (ordinary * input_price
       + output_tokens * output_price) / 1,000,000
 ```
 
-GPT-5.4 和 GPT-5.4-mini 使用
+GPT-5.4、GPT-5.4-mini 和 Gemini 使用
 `cache_write_mode=included_in_input`，cache-write Token 仍包含在普通非缓存输入中，
 不额外收费：
 
@@ -221,7 +223,7 @@ v1 读取对应结算预留。缺少预留的导入记录按渠道分摊金额�
 无法区分失败和成功，按零计。新流水直接保存原价，不受该限制。
 群组账号池的用量构成按原价划分。群组支付占比仍为群组实付除以账号账本总成本，二者均含适用倍率。
 上游使用 ChatGPT Plus/Pro OAuth、Antigravity 或 Claude 订阅，等价成本不代表实际订阅账单；
-`codex-auto-review` 零价与保守兜底属于本地策略。订阅费、工具、区域、Batch、
+`codex-auto-review` 零价与保守兜底属于本地策略。订阅费、工具调用附加费、区域、Batch、
 Ultrafast、税费和基础设施成本均不在范围内。Codex 价格及缓存语义见
 [GPT-6 与 GPT-5.6 服务端配置](gpt-5.6-server-configuration.md)，Gemini 使用
 `gemini_api_token_equivalent` 模式，价格与 `0035_cpa_v8_0_30_model_catalog.sql` 协调升级步骤见
@@ -244,8 +246,15 @@ Ultrafast、税费和基础设施成本均不在范围内。Codex 价格及缓�
 - 在“模型倍率”将需按官方单价计费的公开模型设为 `1`，并用实际可用模型提交最小请求，
   核对新 reservation 的价格、档位和倍率快照。
 
-官方定价还需定期复核：GPT-5.6 Sol 促销至少持续至 2026-11-21；Google 已公布 Argon 于
-2026-12-01、Gemini 3.8 Flash 于 2027-01-01 调价。内置目录不会预先应用未来价格，也不会定时自动更新。
+内置目录按部署版本生效，不会定时自动更新。官方定价需定期复核。
+
+- GPT-5.6 Sol 促销至少持续至 2026-11-21。
+- `gemini-3.6-flash-high`、`gemini-3.7-flash`、`gemini-3.8-flash-high` 和 `gemini-3.8-flash-tiered`
+  直接采用 Google 公布的 2027-01-01 新价。若提前部署，这四个型号的内置单价为年末优惠价的两倍。
+  1 月 1 日无需再次改价。
+- 2027-01-12，[Gemini 4 缓存写入](https://ai.google.dev/gemini-api/docs/caching#gemini-4-caching-pricing-changes)
+  将按基础输入价的 1.25 倍计费。切换前需核对 CPA 返回的缓存写入量和本地覆盖价结构。
+
 即使基础价与倍率已对齐，缺少服务层或缓存明细时的保守兜底仍按既有规则执行，并记录原因。
 
 ### 本地价格覆盖

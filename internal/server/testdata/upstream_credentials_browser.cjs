@@ -57,6 +57,13 @@ async function open(browser, viewport, {verified = true} = {}) {
     }
     if (/^\/admin\/(upstream|antigravity|anthropic)-accounts\/concurrency$/.test(url.pathname)) return send({sampled_at: at(), accounts: []});
     if (url.pathname === "/admin/cpa/api/oauth/flow-one/status") return send(world.oauthDone ? {status: "ok", account_id: "0123456789abcdef", already_present: true} : {status: "wait"});
+    if (request.method() === "GET" && url.pathname === "/admin/cpa/api/codex/suppliers/rules") {
+      // The account card is stale and a different supplier comes first.
+      return send({models: ["gpt-5.4", "gpt-5.4-mini", "gpt-6.2-astra"], suppliers: [
+        {id: "0000000000000001", revision: 7, models: ["gpt-5.4"], rule: {}},
+        {id: "fedcba9876543210", revision: 1, models: ["gpt-5.4-mini"], rule: {}},
+      ]});
+    }
     if (request.method() === "GET") return send({error: {message: "不在本测试夹具中", code: "fixture_missing"}}, 404);
     const body = request.postData() ? request.postDataJSON() : null;
     writes.push({path: url.pathname, method: request.method(), body});
@@ -81,6 +88,11 @@ async function open(browser, viewport, {verified = true} = {}) {
     if (url.pathname.endsWith("/suppliers") || /\/suppliers\/[0-9a-f]{16}$/.test(url.pathname)) {
       if (world.modelsRequired && !body.models) return send({status: "models_required", models: ["gpt-5.4", "gpt-5.4-mini"]});
       return send({status: "ok", account_id: "fedcba9876543210"});
+    }
+    if (request.method() === "PUT" && url.pathname === "/admin/cpa/api/codex/suppliers/fedcba9876543210/models") {
+      const supplier = world.accounts.codex.find((item) => item.id === "fedcba9876543210");
+      supplier.supplier_models = body.models;
+      return send({status: "ok", account_id: supplier.id, revision: 2, models: body.models});
     }
     const modelRefresh = url.pathname.match(/^\/admin\/cpa\/api\/(codex|antigravity|anthropic)\/suppliers\/([0-9a-f]{16})\/models\/refresh$/);
     if (modelRefresh && request.method() === "POST") {
@@ -189,6 +201,30 @@ const credentialFile = (name, value) => ({name, mimeType: "application/json", bu
     await settled(page);
     const supplierCard = card(page, "备用 API");
     await supplierCard.locator("summary").click();
+    const manual = supplierCard.getByRole("button", {name: "手动设置可用模型"});
+    const models = page.locator("#supplier-models-dialog");
+    const model = (id) => models.locator(`input[type=checkbox][value="${id}"]`);
+    assert.equal(await card(page, "主力 Plus").getByRole("button", {name: "手动设置可用模型"}).count(), 0);
+    const beforeEdit = writes.length;
+    await manual.click();
+    await model("gpt-5.4-mini").waitFor();
+    assert.equal(await model("gpt-5.4").isChecked(), false);
+    assert.equal(await model("gpt-5.4-mini").isChecked(), true);
+    await model("gpt-6.2-astra").check();
+    await models.getByRole("button", {name: "取消", exact: true}).click();
+    await manual.click();
+    await model("gpt-6.2-astra").waitFor();
+    assert.equal(await model("gpt-6.2-astra").isChecked(), false, "cancel discards the draft");
+    await model("gpt-5.4-mini").uncheck();
+    assert.ok(await models.getByRole("button", {name: "保存", exact: true}).isDisabled(), "cannot save an empty list");
+    await model("gpt-6.2-astra").check();
+    await models.screenshot({path: path.join(screenshots, "upstream-supplier-models-desktop.png"), animations: "disabled"});
+    await models.getByRole("button", {name: "保存", exact: true}).click();
+    await models.waitFor({state: "hidden"});
+    await supplierCard.getByText("gpt-6.2-astra", {exact: false}).waitFor();
+    assert.deepEqual(writes.slice(beforeEdit), [{path: "/admin/cpa/api/codex/suppliers/fedcba9876543210/models",
+      method: "PUT", body: {revision: 1, models: ["gpt-6.2-astra"]}}]);
+
     await supplierCard.getByRole("button", {name: "获取可用模型"}).click();
     await page.locator("#upstream-account-action-message").filter({hasText: "可用模型已更新"}).waitFor();
     await settled(page);

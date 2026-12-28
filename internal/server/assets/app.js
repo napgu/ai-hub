@@ -385,10 +385,9 @@ function billingModelText(ids) {
   return [...families.map((family) => family.label), ...exact, ...unknown].join("、");
 }
 
-// Antigravity serves these, but CPA excludes them until the Gateway reviews
-// their price (oauth-excluded-models in deploy/codex-compat/plugin-entrypoint.sh).
-// Selectors list them as pending and never let them be chosen.
-const modelsPendingPricing = ["gemini-4-neon-xhigh", "gemini-4-hydrogen-xhigh", "gemini-4-carbon-high", "gemini-3.8-flash-tiered"];
+// List a new Antigravity ID here only while CPA excludes it pending price
+// review. Once priced, its visibility comes from the caller's catalog.
+const modelsPendingPricing = [];
 
 // Dated snapshot IDs (claude-haiku-4-5-20251001) stay billable and can still
 // be typed in full; selectors leave them out unless already chosen.
@@ -13485,7 +13484,7 @@ function syncUpstreamAccountControls() {
     if (combinationEdit) combinationEdit.disabled = credentialBlocked || account.can_manage !== true;
     for (const node of account.members ? card.querySelectorAll(".combination-member") : [card]) {
       const target = account.members?.find((item) => item.id === node.dataset.memberId) || account;
-      for (const selector of [".supplier-rule-open", ".supplier-ws-switch", ".upstream-supplier-rotate", ".upstream-supplier-models-refresh"]) {
+      for (const selector of [".supplier-rule-open", ".supplier-ws-switch", ".upstream-supplier-rotate", ".upstream-supplier-models-refresh", ".supplier-models-open"]) {
         const control = node.querySelector(selector);
         if (control) control.disabled = credentialBlocked || target.can_manage !== true;
       }
@@ -15015,6 +15014,7 @@ let cpaErrorView = null;
 let myProvidersSequence = 0;
 let providerOAuth = null;
 let providerSupplierModels = null;
+let supplierModelsView = null;
 let tenantProviders = null;
 let tenantProvidersSequence = 0;
 let ownerTransferTarget = null;
@@ -15122,6 +15122,7 @@ async function loadCPAErrors(view, download = false) {
 }
 
 function resetMyProviders() {
+  if (supplierModelsView?.scope.name === "member") byId("supplier-models-dialog").close();
   if (supplierRuleView?.scope.name === "member") ruleNode("dialog").close();
   if (combinationView?.scope.name === "member") combinationNode("dialog").close();
   if (byId("provider-supplier-dialog")?.open && byId("provider-supplier-form")?.dataset.scope === "member") {
@@ -15267,7 +15268,7 @@ function appendProviderSupplierActions(account, actions) {
   }, "获取中…"));
   actions.append(refreshModels);
   if (myProviders?.member_suppliers) {
-    actions.append(supplierRuleButton("member", account));
+    actions.append(supplierModelsButton("member", account), supplierRuleButton("member", account));
     const rotate = element("button", {type: "button", className: "secondary", text: "更换 API Key"});
     rotate.disabled = !account.can_manage;
     rotate.addEventListener("click", () => {
@@ -15887,6 +15888,85 @@ function supplierWebSocketControl(scopeName, account) {
     button);
 }
 
+function supplierModelsButton(scopeName, account) {
+  const button = element("button", {type: "button", className: "secondary supplier-models-open", text: "手动设置可用模型",
+    attributes: {"aria-haspopup": "dialog"}});
+  button.disabled = !account.can_manage;
+  button.addEventListener("click", () => {
+    if (!button.disabled) return openSupplierModels(scopeName, account);
+  });
+  return button;
+}
+
+async function openSupplierModels(scopeName, account) {
+  const scope = credentialScope(scopeName), identity = scope.identity();
+  const provider = scopeName === "owner" ? upstreamAccountProvider : account.provider;
+  const dialog = byId("supplier-models-dialog"), list = byId("supplier-models-list"), save = byId("supplier-models-save");
+  if (dialog.open || !identity() || !account.can_manage) return;
+  const path = `${scope.base}/${encodeURIComponent(provider)}/suppliers`;
+  const view = {scope, identity, path, id: account.id, controller: new AbortController(), pending: false};
+  const current = () => dialog.open && supplierModelsView === view && identity();
+  supplierModelsView = view;
+  byId("supplier-models-account").textContent = `${providerNames[provider]} · ${upstreamAccountLabel(account)}`;
+  list.textContent = "正在加载可用模型…";
+  list.modelPicker = null;
+  list.disabled = byId("supplier-models-cancel").disabled = false;
+  setBusy(save, false);
+  save.disabled = true;
+  openDialog(dialog.id);
+  try {
+    // Read the priced choices and the supplier's selection and revision together.
+    const data = await api(path + "/rules", {signal: view.controller.signal}, current);
+    if (!current()) return;
+    const selected = data?.suppliers?.find((item) => item.id === account.id);
+    if (!Array.isArray(selected?.models) || !Number.isSafeInteger(selected.revision) || selected.revision < 1) {
+      throw new Error("无法读取供应商配置，请刷新列表后重试。");
+    }
+    if (!Array.isArray(data.models) || !data.models.length) throw new Error("当前协议没有可选模型。");
+    view.revision = selected.revision;
+    const choices = data.models.map((id) => ({id, group: modelFamilyGroupOf(id) || "其他"}));
+    const picker = renderModelPicker(list, choices, {compact: true, includeSnapshots: true, selected: selected.models,
+      onChange(ids) { save.disabled = !ids.length; }});
+    save.disabled = !picker.values().length;
+    list.scrollTop = 0;
+  } catch (error) {
+    if (!current()) return;
+    list.replaceChildren();
+    setLocalMessage(dialog, friendlyError(error));
+  }
+}
+
+async function saveSupplierModels() {
+  const view = supplierModelsView, dialog = byId("supplier-models-dialog");
+  const list = byId("supplier-models-list"), save = byId("supplier-models-save"), cancel = byId("supplier-models-cancel");
+  const current = () => dialog.open && supplierModelsView === view && view.identity();
+  const models = list.modelPicker?.values();
+  if (!view || view.pending || !current() || !models?.length) return;
+  const {id, revision, path} = view;
+  const body = JSON.stringify({revision, models});
+  setLocalMessage(dialog);
+  view.pending = list.disabled = cancel.disabled = true;
+  setBusy(save, true, "保存中…");
+  try {
+    const saved = await sensitiveAction(() => api(`${path}/${encodeURIComponent(id)}/models`, {method: "PUT", body}, current), current);
+    if (!current()) return;
+    if (saved?.status !== "ok" || saved.account_id !== id || saved.revision !== revision + 1) {
+      throw new Error("无法确认保存结果，请重新打开并核对可用模型。");
+    }
+    dialog.close();
+    notice("可用模型已保存。", "ok");
+    try { await view.scope.reload(); }
+    catch (error) { if (view.identity()) notice(`模型已保存，刷新列表失败。${friendlyError(error)}`, "error"); }
+  } catch (error) {
+    if (current()) setLocalMessage(dialog, error.code === "supplier_changed" ? "供应商配置已变化，请关闭后重新打开，核对最新模型。" : friendlyError(error));
+  } finally {
+    if (current()) {
+      view.pending = list.disabled = cancel.disabled = false;
+      setBusy(save, false);
+    }
+  }
+}
+
 function supplierRuleButton(scope, account) {
   const button = element("button", {type: "button", className: "secondary supplier-rule-open", text: "功能路由",
     attributes: {"aria-haspopup": "dialog"}});
@@ -16443,6 +16523,7 @@ function syncUpstreamCredentialForm(result = null) {
 // Ends the Owner's login and closes the credential dialogs opened for the
 // previous provider or identity.
 function resetUpstreamCredentials() {
+  if (supplierModelsView?.scope.name === "owner") byId("supplier-models-dialog").close();
   if (supplierRuleView?.scope.name === "owner") ruleNode("dialog").close();
   if (combinationView?.scope.name === "owner") combinationNode("dialog").close();
   if (providerOAuth?.scope === "owner") stopProviderOAuth();
@@ -16476,7 +16557,7 @@ function upstreamCredentialBlock(account, member = false) {
     });
     const refreshModels = element("button", {type: "button", className: "secondary upstream-supplier-models-refresh", text: "获取可用模型"});
     refreshModels.addEventListener("click", () => refreshUpstreamSupplierModels(account));
-    actions.append(supplierRuleButton("owner", account), rotate, refreshModels);
+    actions.append(supplierRuleButton("owner", account), rotate, refreshModels, supplierModelsButton("owner", account));
   } else {
     const refresh = element("button", {type: "button", className: "secondary upstream-credential-refresh", text: "刷新凭据"});
     refresh.addEventListener("click", () => refreshUpstreamCredential(account));
@@ -20790,6 +20871,18 @@ function bindUI() {
     const form = byId("provider-import-form");
     form.elements.credentials.value = "";
     if (form.elements.file) form.elements.file.value = "";
+  });
+  byId("supplier-models-save").addEventListener("click", saveSupplierModels);
+  byId("supplier-models-dialog").addEventListener("cancel", (event) => {
+    if (supplierModelsView?.pending) event.preventDefault();
+  });
+  byId("supplier-models-dialog").addEventListener("close", () => {
+    if (byId("supplier-models-dialog").open) return;
+    supplierModelsView?.controller.abort();
+    supplierModelsView = null;
+    byId("supplier-models-list").replaceChildren();
+    byId("supplier-models-list").modelPicker = null;
+    byId("supplier-models-account").textContent = "";
   });
   bindSupplierRules();
   bindCombinations();

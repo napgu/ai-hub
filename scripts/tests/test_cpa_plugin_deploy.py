@@ -193,8 +193,8 @@ class CPAPluginDeploymentTests(unittest.TestCase):
         self.assertEqual(config.count("oauth-excluded-models:"), 1)
         rules = re.findall(r'^    - "([^"]+)"$', block.group(1), flags=re.M)
         self.assertEqual(rules, ["claude-*", "gpt-*", "gemini-3.1-flash-image", "gemini-3.1-pro",
-                                 "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.8-flash-tiered",
-                                 "gemini-4-carbon-high", "gemini-4-hydrogen-xhigh", "gemini-4-neon-xhigh"])
+                                 "gemini-3.6-flash", "gemini-3.8-flash",
+                                 "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon"])
 
         def excluded(model):
             # CPA matches case-insensitively and knows no wildcard but "*".
@@ -207,14 +207,18 @@ class CPAPluginDeploymentTests(unittest.TestCase):
         gateway = read(ROOT / "internal" / "config" / "antigravity.go")
         body = gateway[gateway.index("func AntigravityModels() []string {"):gateway.index("// RetiredAntigravityModels")]
         reviewed = re.findall(r'"([a-z0-9.-]+)"', body)
-        self.assertEqual(len(reviewed), 10)
+        self.assertEqual(len(reviewed), 14)
+        # Explicit routing subsets must accept the same IDs as the default catalog.
+        validator = read(ROOT / "scripts" / "validate-compose.sh")
+        routes = validator.split(".services.gateway.environment.ANTIGRAVITY_MODEL_ROUTES_JSON |", 1)[1]
+        routes = routes.split("Antigravity must be served by CPA alone", 1)[0]
+        self.assertEqual(sorted(re.findall(r'"(gemini-[a-z0-9.-]+)"', routes)), sorted(reviewed))
         for model in reviewed:
             self.assertFalse(excluded(model), model)
         for model in ("claude-opus-4-6-thinking", "claude-sonnet-4-6", "claude-opus-5-5-high",
                       "claude-sonnet-5-5-high", "gemini-3.1-flash-image", "gpt-oss-120b-medium",
                       "gemini-3.1-pro", "gemini-3.6-flash", "gemini-3.8-flash",
-                      "gemini-3.8-flash-tiered", "gemini-4-carbon-high", "gemini-4-hydrogen-xhigh",
-                      "gemini-4-neon-xhigh"):
+                      "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon"):
             self.assertTrue(excluded(model), model)
 
         # The end-to-end test starts CPA with exactly this block, lets the

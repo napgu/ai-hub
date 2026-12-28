@@ -75,6 +75,7 @@ func (s *Server) cpaAdminRoutes() {
 	s.mux.Handle("PUT /admin/cpa/api/{provider}/oauth-accounts/{id}/rule", write(oauthRules.save))
 	s.mux.Handle("POST /admin/cpa/api/{provider}/oauth-accounts/simulate", s.browserOrigin(read(oauthRules.simulate)))
 	s.mux.Handle("PUT /admin/cpa/api/{provider}/suppliers/{id}", write(s.saveModelSupplier))
+	s.mux.Handle("PUT /admin/cpa/api/{provider}/suppliers/{id}/models", write(s.setModelSupplierModels))
 	s.mux.Handle("POST /admin/cpa/api/{provider}/suppliers/{id}/models/refresh", write(s.refreshModelSupplierModels))
 	s.mux.Handle("POST /admin/cpa/api/{provider}/accounts/{id}/refresh", write(s.cpaRefresh))
 	s.mux.Handle("POST /admin/cpa/api/{provider}/accounts/{id}/quota", write(s.cpaQuota))

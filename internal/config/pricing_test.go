@@ -47,14 +47,16 @@ func TestOfficialPricingV2TemplateMatrix(t *testing.T) {
 	if pricing.SchemaVersion != PricingSchemaV2 {
 		t.Fatalf("schema version = %d", pricing.SchemaVersion)
 	}
-	if pricing.CatalogAsOf != "2026-12-22" || pricing.FXAsOf != "2026-08-20" || pricing.USDCNYRate != "7.20" {
+	if pricing.CatalogAsOf != "2026-12-28" || pricing.FXAsOf != "2026-08-20" || pricing.USDCNYRate != "7.20" {
 		t.Fatalf("unexpected catalog metadata: %+v", pricing)
 	}
 	wantModels := []string{
 		"claude-fable-5-1", "claude-fable-5-2", "claude-haiku-4-5-20251001", "claude-haiku-5-5",
 		"claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-5", "claude-sonnet-5-6",
 		"codex-auto-review", "gemini-3-flash", "gemini-3.1-flash-lite", "gemini-3.1-pro-low", "gemini-3.5-flash-lite",
-		"gemini-3.6-flash-high", "gemini-3.7-flash", "gemini-3.8-flash-high", "gemini-4-argon", "gemini-4-argon-high", "gemini-pro-agent", "gpt-5.4", "gpt-5.4-mini",
+		"gemini-3.6-flash-high", "gemini-3.7-flash", "gemini-3.8-flash-high", "gemini-3.8-flash-tiered",
+		"gemini-4-argon", "gemini-4-argon-high", "gemini-4-carbon-high", "gemini-4-hydrogen-xhigh", "gemini-4-neon-xhigh",
+		"gemini-pro-agent", "gpt-5.4", "gpt-5.4-mini",
 		"gpt-5.6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-6-astra", "gpt-6-luna", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol",
 		"gpt-6.3-astra",
 	}
@@ -191,9 +193,9 @@ func TestGeminiPricingV2StandardBoundaries(t *testing.T) {
 		prices      [4]string
 		cost        string
 	}{
-		{200_000, ContextClassShort, [4]string{"2", "0.10", "0", "10"}, "0.482000000000"},
-		{200_001, ContextClassShort, [4]string{"2", "0.10", "0", "10"}, "0.482002000000"},
-		{1_048_576, ContextClassShort, [4]string{"2", "0.10", "0", "10"}, "2.179152000000"},
+		{200_000, ContextClassShort, [4]string{"4", "0.20", "0", "20"}, "0.964000000000"},
+		{200_001, ContextClassShort, [4]string{"4", "0.20", "0", "20"}, "0.964004000000"},
+		{1_048_576, ContextClassShort, [4]string{"4", "0.20", "0", "20"}, "4.358304000000"},
 	} {
 		t.Run(fmt.Sprint(tc.inputTokens), func(t *testing.T) {
 			for _, tier := range []string{"default", ""} {
@@ -241,7 +243,7 @@ func TestGeminiFlashPricingV2StandardBoundaries(t *testing.T) {
 	if _, _, ok, err := pricing.ModelSnapshot("gemini-3.1-pro-preview"); err != nil || ok {
 		t.Fatalf("retired Gemini alias remains priced: ok=%t err=%v", ok, err)
 	}
-	for _, model := range []string{"gemini-3.8-flash-high"} {
+	for _, model := range []string{"gemini-3.6-flash-high", "gemini-3.7-flash", "gemini-3.8-flash-high", "gemini-3.8-flash-tiered"} {
 		t.Run(model, func(t *testing.T) {
 			raw, rule, ok, err := pricing.ModelSnapshot(model)
 			if err != nil || !ok {
@@ -268,16 +270,16 @@ func TestGeminiFlashPricingV2StandardBoundaries(t *testing.T) {
 				input int64
 				cost  string
 			}{
-				{200_000, "0.181125000000"},
-				{200_001, "0.181125750000"},
-				{1_048_576, "0.817557000000"},
+				{200_000, "0.362250000000"},
+				{200_001, "0.362251500000"},
+				{1_048_576, "1.635114000000"},
 			} {
 				decision, err := snapshot.Select("standard", tc.input)
 				if err != nil {
 					t.Fatal(err)
 				}
 				if decision.ContextClass != ContextClassShort || decision.PricingServiceTier != PricingTierStandard || decision.FallbackReason != "" ||
-					[4]string{decision.InputUSDPerMillion, decision.CachedInputUSDPerMillion, decision.CacheWriteUSDPerMillion, decision.OutputUSDPerMillion} != [4]string{"0.75", "0.075", "0", "3.75"} {
+					[4]string{decision.InputUSDPerMillion, decision.CachedInputUSDPerMillion, decision.CacheWriteUSDPerMillion, decision.OutputUSDPerMillion} != [4]string{"1.50", "0.15", "0", "7.50"} {
 					t.Fatalf("Flash pricing at %d = %+v", tc.input, decision)
 				}
 				for _, writes := range []int64{0, 20_000} {
@@ -292,7 +294,7 @@ func TestGeminiFlashPricingV2StandardBoundaries(t *testing.T) {
 	}
 }
 
-func TestGeminiArgonPricingV2(t *testing.T) {
+func TestGeminiCarbonPricingV2(t *testing.T) {
 	pricing, err := DefaultUsagePricing()
 	if err != nil {
 		t.Fatal(err)
@@ -301,7 +303,9 @@ func TestGeminiArgonPricingV2(t *testing.T) {
 		model string
 		max   int64
 	}{
+		{"gemini-4-argon", 1_048_576},
 		{"gemini-4-argon-high", 1_048_576},
+		{"gemini-4-carbon-high", 1_048_576},
 	} {
 		raw, rule, ok, err := pricing.ModelSnapshot(tc.model)
 		if err != nil || !ok {
@@ -313,7 +317,7 @@ func TestGeminiArgonPricingV2(t *testing.T) {
 			t.Fatalf("%s pricing rule = %+v", tc.model, rule)
 		}
 		short := rule.ServiceTiers[PricingTierStandard].Short
-		if [3]string{short.InputUSDPerMillion, short.CachedInputUSDPerMillion, short.OutputUSDPerMillion} != [3]string{"2", "0.10", "10"} {
+		if [3]string{short.InputUSDPerMillion, short.CachedInputUSDPerMillion, short.OutputUSDPerMillion} != [3]string{"4", "0.20", "20"} {
 			t.Fatalf("%s prices = %+v", tc.model, short)
 		}
 		snapshot, err := ParsePricingSnapshot(raw)

@@ -222,6 +222,11 @@ func (s *Server) processCodex(w http.ResponseWriter, r *http.Request, prepared p
 				writeCPANativeRequestError(w, r, err)
 				return
 			}
+			// CPA accepts auto on the Responses wire and serves it at the
+			// same Standard tier as an omitted or default Gemini request.
+			if prepared.serviceTier == "auto" {
+				prepared.serviceTier = config.PricingTierStandard
+			}
 			replay := io.NopCloser(bytes.NewReader(data))
 			prepared.body = &countingBody{reader: replay, closer: replay,
 				replay: func() io.Reader { return bytes.NewReader(data) }, replayBytes: int64(len(data))}

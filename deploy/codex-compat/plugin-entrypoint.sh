@@ -124,10 +124,9 @@ oauth-excluded-models:
     - "gemini-3.1-pro"
     - "gemini-3.6-flash"
     - "gemini-3.8-flash"
-    - "gemini-3.8-flash-tiered"
-    - "gemini-4-carbon-high"
-    - "gemini-4-hydrogen-xhigh"
-    - "gemini-4-neon-xhigh"
+    - "gemini-4-carbon"
+    - "gemini-4-hydrogen"
+    - "gemini-4-neon"
 # The Gateway is the only client. Keep its internal SSE uncompressed so usage
 # and first-token timing are parsed from the stream as it is produced.
 response-compression:

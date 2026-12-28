@@ -57,11 +57,12 @@ func TestCPANativeGatewayPostgresIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := newResponsesWebSocketTestHarness(t)
-	key, err := repo.CreateAPIKey(ctx, store.CreateAPIKeyParams{UserID: user.ID, Name: "native", PublicID: h.database.publicID, KeyPrefix: h.database.keyPrefix, KeyHash: h.database.keyHash, SecretCiphertext: h.database.secretCiphertext, ModelAllowlist: []string{"gemini-3.8-flash-high"}, CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(time.Hour)})
+	models := []string{"gemini-3.8-flash-high", "gemini-4-carbon-high", "gemini-4-neon-xhigh"}
+	key, err := repo.CreateAPIKey(ctx, store.CreateAPIKeyParams{UserID: user.ID, Name: "native", PublicID: h.database.publicID, KeyPrefix: h.database.keyPrefix, KeyHash: h.database.keyHash, SecretCiphertext: h.database.secretCiphertext, ModelAllowlist: models, CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.PutSubscription(ctx, store.PutSubscriptionParams{BillingWriteParams: store.BillingWriteParams{OperationID: uuid.NewString(), ActorUserID: user.ID, Reason: "native test"}, UserID: user.ID, Name: "Native test", ModelIDs: []string{"gemini-3.8-flash-high"}, Tier: store.BillingTierDay, AllowanceUSD: "1"}); err != nil {
+	if _, err := repo.PutSubscription(ctx, store.PutSubscriptionParams{BillingWriteParams: store.BillingWriteParams{OperationID: uuid.NewString(), ActorUserID: user.ID, Reason: "native test"}, UserID: user.ID, Name: "Native test", ModelIDs: models, Tier: store.BillingTierDay, AllowanceUSD: "1"}); err != nil {
 		t.Fatal(err)
 	}
 	pricing, err := config.DefaultUsagePricing()
@@ -72,7 +73,10 @@ func TestCPANativeGatewayPostgresIntegration(t *testing.T) {
 	h.server.modelAccessRepo = repo
 	h.server.config.UsagePricing = pricing
 	h.server.config.BodyLimit = 64 << 20
-	h.server.config.AntigravityModelRoutes = map[string]string{"gemini-3.8-flash-high": "gemini-3.8-flash-high"}
+	h.server.config.AntigravityModelRoutes = make(map[string]string)
+	for _, model := range models {
+		h.server.config.AntigravityModelRoutes[model] = model
+	}
 	h.server.config.Limits = config.Limits{KeyRPM: 100, UserRPM: 100, KeyConcurrent: 3, UserConcurrent: 3, GlobalConcurrent: 10, KeyRequestsPerDay: 100}
 	var missingUsage atomic.Bool
 	var calls atomic.Int64
@@ -109,6 +113,9 @@ func TestCPANativeGatewayPostgresIntegration(t *testing.T) {
 			return
 		}
 		usage := `,"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":30,"thoughtsTokenCount":7,"cachedContentTokenCount":20,"totalTokenCount":137}`
+		if strings.HasPrefix(r.URL.Path, "/v1beta/models/gemini-4-") {
+			usage = `,"usageMetadata":{"promptTokenCount":100,"toolUsePromptTokenCount":5,"candidatesTokenCount":30,"thoughtsTokenCount":7,"cachedContentTokenCount":20,"totalTokenCount":142}`
+		}
 		if missingUsage.Load() {
 			usage = ""
 		}
@@ -139,11 +146,20 @@ func TestCPANativeGatewayPostgresIntegration(t *testing.T) {
 			t.Fatalf("retired alias accepted %d", w.Code)
 		}
 	}
-	for _, tc := range []struct{ path, body string }{
-		{"/v1beta/models/gemini-3.8-flash-high:generateContent", nativeGeminiText},
-		{"/v1beta/models/gemini-3.8-flash-high:streamGenerateContent?alt=sse", nativeGeminiText},
-		{"/v1/responses", `{"model":"gemini-3.8-flash-high","input":"hello"}`},
-	} {
+	cases := []struct {
+		path, body string
+		input      int64
+		cost       string
+	}{
+		{"/v1beta/models/gemini-3.8-flash-high:generateContent", nativeGeminiText, 100, "0.000400500000"},
+		{"/v1beta/models/gemini-3.8-flash-high:streamGenerateContent?alt=sse", nativeGeminiText, 100, "0.000400500000"},
+		{"/v1/responses", `{"model":"gemini-3.8-flash-high","input":"hello"}`, 100, "0.000400500000"},
+		{"/v1/responses", `{"model":"gemini-3.8-flash-high","input":"hello","service_tier":"auto"}`, 100, "0.000400500000"},
+		// 85 uncached inputs (including 5 tool prompts), 20 cache reads, 37 outputs including 7 thoughts.
+		{"/v1beta/models/gemini-4-carbon-high:generateContent", nativeGeminiText, 105, "0.001084000000"},
+		{"/v1beta/models/gemini-4-neon-xhigh:streamGenerateContent?alt=sse", `{"contents":[{"parts":[{"text":"hello"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"XHIGH"}}}`, 105, "0.000813000000"},
+	}
+	for _, tc := range cases {
 		w := send(tc.path, tc.body)
 		if w.Code != 200 {
 			t.Fatalf("native status %d %s", w.Code, w.Body)
@@ -154,8 +170,8 @@ func TestCPANativeGatewayPostgresIntegration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if state != "completed" || provider != "antigravity" || input != 100 || cached != 20 || output != 37 || reasoning != 7 || mode != store.BillingModeGeminiAPIEquivalent || cost != "0.000200250000" {
-			t.Fatalf("settlement %s %s %d %d %d %d %s %s", state, provider, input, cached, output, reasoning, mode, cost)
+		if state != "completed" || provider != "antigravity" || input != tc.input || cached != 20 || output != 37 || reasoning != 7 || mode != store.BillingModeGeminiAPIEquivalent || cost != tc.cost {
+			t.Fatalf("%s settlement %s %s %d %d %d %d %s %s", tc.path, state, provider, input, cached, output, reasoning, mode, cost)
 		}
 	}
 	missingUsage.Store(true)
@@ -171,7 +187,7 @@ func TestCPANativeGatewayPostgresIntegration(t *testing.T) {
 	if err := repo.DB().QueryRowContext(ctx, `SELECT count(*) FROM quota_reservations WHERE state='reserved'`).Scan(&active); err != nil {
 		t.Fatal(err)
 	}
-	if active != 0 || calls.Load() != 4 {
+	if active != 0 || calls.Load() != int64(len(cases)+1) {
 		t.Fatalf("leases=%d generation calls=%d", active, calls.Load())
 	}
 }

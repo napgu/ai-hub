@@ -34,7 +34,7 @@ class PricingCatalogTests(unittest.TestCase):
         cls.catalog = json.loads(CATALOG.read_text())
 
     def test_claude_standard_prices_and_context_limits(self):
-        self.assertEqual(self.catalog["catalog_as_of"], "2026-12-22")
+        self.assertEqual(self.catalog["catalog_as_of"], "2026-12-28")
         self.assertEqual(self.catalog["fx_as_of"], "2026-08-20")
         self.assertEqual(self.catalog["usd_cny_rate"], "7.20")
         self.assertEqual(self.catalog["fallback_policy"], {
@@ -89,13 +89,34 @@ class PricingCatalogTests(unittest.TestCase):
         self.assertEqual(rule["long_context_threshold_tokens"], 272000)
         self.assertEqual(set(rule["service_tiers"]), {"standard", "fast"})
 
-    def test_retained_argon_high_price(self):
-        rule = self.catalog["models"]["gemini-4-argon-high"]
-        self.assertEqual(rule["service_tiers"], {"standard": {"short": {
-            "input_usd_per_million": "2",
-            "cached_input_usd_per_million": "0.10",
-            "output_usd_per_million": "10",
-        }}})
+    def test_gemini_standard_text_prices(self):
+        # Gemini Developer API paid Standard, USD per 1M input / cache read / output.
+        groups = [
+            (["gemini-3-flash"], ("0.50", "0.05", "3")),
+            (["gemini-3.1-flash-lite"], ("0.25", "0.025", "1.50")),
+            (["gemini-3.5-flash-lite"], ("0.30", "0.03", "2.50")),
+            (["gemini-3.6-flash-high", "gemini-3.7-flash", "gemini-3.8-flash-high",
+              "gemini-3.8-flash-tiered"], ("1.50", "0.15", "7.50")),
+            (["gemini-3.1-pro-low", "gemini-pro-agent"], ("2", "0.20", "12")),
+            (["gemini-4-argon", "gemini-4-argon-high", "gemini-4-carbon-high"], ("4", "0.20", "20")),
+            (["gemini-4-hydrogen-xhigh"], ("1.50", "0.075", "7.50")),
+            (["gemini-4-neon-xhigh"], ("3", "0.15", "15")),
+        ]
+        fields = ("input_usd_per_million", "cached_input_usd_per_million", "output_usd_per_million")
+        expected = {}
+        for models, short in groups:
+            contexts = {"short": dict(zip(fields, short))}
+            if "gemini-3.1-pro-low" in models:
+                contexts["long"] = dict(zip(fields, ("4", "0.40", "18")))
+            for model in models:
+                expected[model] = {
+                    "cache_write_mode": "included_in_input",
+                    "max_input_tokens": 1048576,
+                    "long_context_threshold_tokens": 200000 if "long" in contexts else 1048576,
+                    "service_tiers": {"standard": contexts},
+                }
+        self.assertEqual({model: rule for model, rule in self.catalog["models"].items()
+                          if model.startswith("gemini-")}, expected)
 
     def test_deployment_carries_no_pricing_copy(self):
         # The catalog is compiled into the Gateway; .env templates and Compose

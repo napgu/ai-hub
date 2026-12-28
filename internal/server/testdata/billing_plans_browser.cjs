@@ -12,7 +12,9 @@ const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const owner = {id: "synthetic-owner", username: "lin", display_name: "林同学", role: "owner", status: "active"};
 const other = {id: "synthetic-other", username: "chen", display_name: "陈同学", role: "member", status: "active"};
 const session = {user: owner, recently_verified: true, login_methods: {password: true}, projects: [], api_keys: [], passkeys: []};
-const models = [{id: "gpt-example", group: "GPT"}, {id: "gpt-extra", group: "GPT"}, {id: "gemini-example", group: "Gemini"}, {id: "claude-example", group: "Claude"}];
+const geminiIDs = ["gemini-4-carbon-high", "gemini-4-hydrogen-xhigh", "gemini-4-neon-xhigh", "gemini-3.8-flash-tiered", "gemini-example"];
+const models = [{id: "gpt-example", group: "GPT"}, {id: "gpt-extra", group: "GPT"},
+  ...geminiIDs.map((id) => ({id, group: "Gemini"})), {id: "claude-example", group: "Claude"}];
 const plans = [{id: "plan-one", name: "创作月卡", tier: "month", period_days: 31, price_usd: "20.000000000001", allowance_usd: "100", model_ids: ["family:claude", "family:gpt", "gemini-example"], min_period_count: 1, active: true, version: 4, sort_order: 1},
   {id: "plan-custom", name: "十日自选金额", tier: "custom", period_days: 10, amount_tiers: [{threshold_usd: "10", multiplier: "1.5"}, {threshold_usd: "20", multiplier: "2"}], model_ids: ["gpt-example"], min_period_count: 1, active: true, version: 1, sort_order: 2}];
 let subscriptions = [{id: "sub-one", name: "已购月卡", tier: "month", period_days: 31, model_ids: ["gpt-example"], priority: 1, charge_enabled: true, enabled: true, quota_usd: "80", remaining_usd: "61.25", period_count: 3, current_period_number: 1, period_started_at: "2099-01-01T00:00:00Z", period_ends_at: "2099-02-01T00:00:00Z", expires_at: "2099-04-04T00:00:00Z", plan: plans[0], can_renew: true, config_version: 8},
@@ -287,6 +289,7 @@ async function main() {
     await page.locator('#billing-plan-form [name="tier"]').selectOption("custom");
     await page.locator('#billing-plan-form [name="period_days"]').fill("10");
     await page.locator('#billing-plan-form [name="reason"]').fill("调整后续售卖配置");
+    await page.locator("#billing-plan-models").evaluate((picker) => picker.scrollIntoView({block: "center", behavior: "instant"}));
     await snapshot("plan-models-desktop");
     await page.locator('#billing-plan-form [name="pricing_mode"]').selectOption("amount");
     const tierRows = page.locator("#billing-plan-amount-tiers .billing-plan-tier-row");
@@ -306,7 +309,7 @@ async function main() {
     await page.getByRole("button", {name: "添加金额档位"}).click();
     await tierRows.last().getByRole("button", {name: "移除此金额档位"}).click();
     await page.locator("#billing-plan-submit").click(); await settled();
-    assert.deepEqual(writes.at(-1).body.model_ids, ["family:claude", "gpt-example", "gemini-example"]); assert.equal(writes.at(-1).body.period_days, 10);
+    assert.deepEqual(writes.at(-1).body.model_ids, ["family:claude", "gpt-example", ...geminiIDs]); assert.equal(writes.at(-1).body.period_days, 10);
     assert.equal(writes.at(-1).body.channel_id, undefined);
     assert.deepEqual(writes.at(-1).body.amount_tiers, [{threshold_usd: "10", multiplier: "1.5"}, {threshold_usd: "20", multiplier: "2"}]);
     assert.ok(!("price_usd" in writes.at(-1).body || "allowance_usd" in writes.at(-1).body));
@@ -387,10 +390,9 @@ async function main() {
     await page.locator('[data-subscription-id="sub-one"]').evaluate((card) => window.scrollTo(0, card.getBoundingClientRect().top + window.scrollY - 85)); await snapshot("subscription-cards-mobile");
     await page.evaluate(() => openBillingPlanEditor(billingPlans[0])); await pickerReady("#billing-plan-models");
     await page.locator('#billing-plan-models input[type="search"]').fill("gemini");
-    assert.equal(await page.locator('#billing-plan-models .model-picker-choice:not(.model-picker-pending):visible').count(), 1);
-    // Unpriced Gemini models are listed but cannot be chosen.
-    assert.equal(await page.locator('#billing-plan-models .model-picker-pending:visible').count(), 4);
-    assert.equal(await page.locator('#billing-plan-models .model-picker-pending input:enabled').count(), 0);
+    assert.deepEqual(await page.locator('#billing-plan-models .model-picker-choice:visible input:enabled').evaluateAll(
+      (inputs) => inputs.map((input) => input.value)), geminiIDs);
+    await page.locator("#billing-plan-models").evaluate((picker) => picker.scrollIntoView({block: "start", behavior: "instant"}));
     await snapshot("model-picker-mobile"); await page.locator('#billing-plan-dialog [data-close]').click();
     await page.evaluate(async (user) => { await selectBillingUser(user); }, other);
     assert.equal(await page.locator('[data-billing-source]:visible').count(), 0);

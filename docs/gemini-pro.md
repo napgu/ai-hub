@@ -11,14 +11,15 @@
 
 ## 当前 CPA 模型目录
 
-Antigravity 默认使用 `gemini-3.8-flash-high`。十个已审 ID 为 `gemini-3-flash`、`gemini-3.1-flash-lite`、`gemini-3.5-flash-lite`、
-`gemini-3.8-flash-high`、`gemini-4-argon-high`、`gemini-3.1-pro-low`、`gemini-3.6-flash-high`、
+Antigravity 默认使用 `gemini-3.8-flash-high`。十四个已审 ID 为 `gemini-3-flash`、`gemini-3.1-flash-lite`、`gemini-3.5-flash-lite`、
+`gemini-3.8-flash-high`、`gemini-3.8-flash-tiered`、`gemini-4-argon-high`、`gemini-4-carbon-high`、
+`gemini-4-hydrogen-xhigh`、`gemini-4-neon-xhigh`、`gemini-3.1-pro-low`、`gemini-3.6-flash-high`、
 `gemini-3.7-flash`、`gemini-4-argon` 和 `gemini-pro-agent`。
 后五个由 CPA 根据 Antigravity OAuth 账号的发现结果注册。`/v1/models` 仅列出已定价、用户和 Key
 获准访问且有可用账号的模型。
 
 Antigravity 路径支持文本、流式输出与客户端函数工具。Gateway 的等价用量价格与 Google 公布的
-API 价格变动日期见 [CPA 原生模型与定价](cpa-native-models.md#v8117-antigravity-目录与价格)。
+API 价格变动日期见 [CPA 原生模型与定价](cpa-native-models.md#antigravity-目录与价格)。
 
 ## 当前请求与升级
 
@@ -81,8 +82,8 @@ Gateway API key 只用于本服务鉴权。
 账单模式为 `gemini_api_token_equivalent`。每个 ID 有独立价格快照，输出包括思考 Token；
 这些是按对应 API 家族价格计算的本地等价费用，不表示 Antigravity 订阅实际收费。
 统计包含 Agent 系统提示和上下文开销，可能明显高于客户端提供的文本 Token 数量。
-六个 Flash 模型的上述价格有效至 **2026-12-31**；运维须提前安排，在 **2027-01-01** 新价格生效时手动将
-价格目录更新为每百万输入 / 缓存读取 / 输出 **$1.50 / $0.15 / $7.50** 并更新目录日期。
+上表保留旧桥接时期的 Flash 优惠价。[当前 CPA 目录](cpa-native-models.md#antigravity-目录与价格)
+已提前采用 **2027-01-01** 的 Flash 新价，每百万输入 / 缓存读取 / 输出为 **$1.50 / $0.15 / $7.50**。
 现有配置不会自动按日切价；改价只作用于新准入请求，已固化快照和历史账单不重算。
 
 迁移 `0023` 将七个模型的默认权限及现有用户权限设为禁用，管理员须重新授权。
@@ -406,7 +407,6 @@ TLS 内容或认证头。验收登录、刷新、模型检查、`/usage` 和生�
    使用新 Key 对实际可用模型完成 Responses 和原生 API 冒烟，核对 Standard 计费、
    Token 与账单；检查原生别名按实际模型扣费、Responses 拒绝别名，取消后无残余进程或租约。
 5. 对照前后历史账单和已固化 reservation，确认没有用新价格重算旧费用。
-   建立 2027-01-01 前的 Flash 手动改价提醒。
 
 迁移是 forward-only。只关闭 Gemini 时可清空路由并停止 Bridge；这不会撤销 `0023`。
 上述 `0023` 是历史迁移，不是 v8.0.30 的回滚步骤。当前部署须保留能够识别 `0035` 的 Gateway，

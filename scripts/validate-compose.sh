@@ -676,8 +676,9 @@ jq -e '
   (.services.gateway.environment.ANTIGRAVITY_MODEL_ROUTES_JSON | if . == "" then {} else fromjson end |
     type == "object" and all(to_entries[];
       .key == .value and (.key | IN(
-        "gemini-3-flash", "gemini-3.8-flash-high",
+        "gemini-3-flash", "gemini-3.8-flash-high", "gemini-3.8-flash-tiered",
         "gemini-3.1-flash-lite", "gemini-3.5-flash-lite",
+        "gemini-4-carbon-high", "gemini-4-hydrogen-xhigh", "gemini-4-neon-xhigh",
         "gemini-4-argon-high", "gemini-3.1-pro-low", "gemini-3.6-flash-high",
         "gemini-3.7-flash", "gemini-4-argon", "gemini-pro-agent"))))
 ' "$tmp" >/dev/null || fail 'Antigravity must be served by CPA alone, on the reviewed model IDs'

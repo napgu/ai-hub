@@ -8,14 +8,17 @@ import (
 
 func TestNativeGeminiToolsSignaturesAndControls(t *testing.T) {
 	valid := `{"contents":[{"role":"model","parts":[{"functionCall":{"id":"a","name":"lookup","args":{"query":"x"}},"thoughtSignature":"opaque-provider-signature"}]},{"role":"user","parts":[{"functionResponse":{"id":"a","name":"lookup","response":{"result":"yes"}}}]}],"tools":[{"functionDeclarations":[{"name":"lookup","parametersJsonSchema":{"type":"object","properties":{"query":{"type":"string"}}}}]}],"generationConfig":{"temperature":0.3,"maxOutputTokens":1234,"thinkingConfig":{"includeThoughts":true,"thinkingLevel":"LOW"}}}`
-	if err := GeminiRequest([]byte(valid)); err != nil {
-		t.Fatal(err)
+	for _, level := range []string{"LOW", "XHIGH"} {
+		if err := GeminiRequest([]byte(strings.Replace(valid, "LOW", level, 1))); err != nil {
+			t.Fatalf("thinkingLevel %s: %v", level, err)
+		}
 	}
 	missing := strings.Replace(valid, `,"thoughtSignature":"opaque-provider-signature"`, "", 1)
 	if err := GeminiRequest([]byte(missing)); !errors.Is(err, ErrNewSession) {
 		t.Fatalf("unsigned history = %v", err)
 	}
 	for _, body := range []string{
+		strings.Replace(valid, "LOW", "UNKNOWN", 1),
 		strings.Replace(valid, `"args":{"query":"x"}`, `"args":{"query":"x","query":"y"}`, 1),
 		strings.Replace(valid, `"functionDeclarations":`, `"googleSearch":{},"functionDeclarations":`, 1),
 		strings.Replace(valid, `"functionResponse":{"id":"a"`, `"functionResponse":{"id":"different"`, 1),

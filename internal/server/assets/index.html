@@ -2511,6 +2511,24 @@ cli_auth_credentials_store = "file"</code></pre>
     </form>
   </dialog>
 
+  <dialog id="supplier-models-dialog" aria-labelledby="supplier-models-title" aria-describedby="supplier-models-account supplier-models-hint">
+    <header class="supplier-rule-header">
+      <div class="dialog-heading">
+        <h2 id="supplier-models-title">手动设置可用模型</h2>
+        <p id="supplier-models-account"></p>
+        <p id="supplier-models-hint">请至少勾选一个供应商支持的模型。保存会替换原列表，不会向上游发起验证。下次成功获取可用模型时将覆盖手动设置。</p>
+      </div>
+    </header>
+    <fieldset id="supplier-models-list" aria-label="可用模型"></fieldset>
+    <footer class="supplier-rule-footer">
+      <p class="form-message hidden" role="alert"></p>
+      <div class="supplier-rule-buttons">
+        <button type="button" class="secondary" id="supplier-models-cancel" data-close>取消</button>
+        <button type="button" id="supplier-models-save" disabled>保存</button>
+      </div>
+    </footer>
+  </dialog>
+
   <dialog id="combination-dialog" aria-labelledby="combination-title" aria-describedby="combination-intro">
     <header class="supplier-rule-header">
       <div class="dialog-heading"><h2 id="combination-title">创建供应商组合</h2><p id="combination-intro"></p></div>
