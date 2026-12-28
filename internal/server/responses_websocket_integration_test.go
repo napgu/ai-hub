@@ -100,6 +100,19 @@ func startWSIntegrationCPA(t *testing.T, f alphaSearchHTTPFixture, model, accoun
 				if msg.Input == "second" && msg.Previous != "resp_1" {
 					t.Error("continuation lost")
 				}
+				switch msg.Input {
+				case "refuse":
+					// The plugin can reject a turn before a dispatch is claimed.
+					_ = c.WriteJSON(map[string]any{"type": "error", "status": 426, "error": map[string]string{"message": "private"}})
+					return
+				case "replay", "restart":
+					reason := "upstream requires HTTP replay"
+					if msg.Input == "restart" {
+						reason = "service restart"
+					}
+					_ = c.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseServiceRestart, reason), time.Now().Add(time.Second))
+					return
+				}
 				generate := msg.Generate == nil || *msg.Generate
 				claim := gatewayproxy.WebSocketClaim{ConnectionID: id, RequestID: uuid.NewString(), Model: model, Generate: &generate, UserID: f.owner.ID, Affinity: upstreamAffinityScope(s.config.KeyPepper, f.keyID)}
 				var grant gatewayproxy.WebSocketGrant
@@ -195,7 +208,7 @@ func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
 		_ = c.SetReadDeadline(time.Now().Add(45 * time.Second))
 		return c
 	}
-	send := func(c *websocket.Conn, body, want string) {
+	send := func(c *websocket.Conn, body, want string) []byte {
 		t.Helper()
 		if err := c.WriteMessage(websocket.TextMessage, []byte(body)); err != nil {
 			t.Fatal(err)
@@ -204,15 +217,41 @@ func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
 		if err != nil || !strings.Contains(string(data), want) {
 			t.Fatalf("want %q got %s, %v", want, data, err)
 		}
+		return data
 	}
-	for _, mode := range []string{"missing", "eof"} {
+	for _, mode := range []string{"missing", "eof", "restart"} {
 		c := dial()
-		send(c, fmt.Sprintf(`{"type":"response.create","model":"alias","input":%q}`, mode), `"type":"error"`)
+		want := "ws_upstream_disconnected"
+		if mode == "missing" {
+			want = "upstream_usage_missing"
+		}
+		send(c, fmt.Sprintf(`{"type":"response.create","model":"alias","input":%q}`, mode), want)
 		_ = c.Close()
+	}
+	unsupported := func(c *websocket.Conn, body string) {
+		t.Helper()
+		data := send(c, body, "responses_websocket_unsupported")
+		var event struct {
+			Type   string
+			Status int
+			Error  struct{ Code, Message string }
+		}
+		if json.Unmarshal(data, &event) != nil || event.Type != "error" || event.Status != 426 ||
+			event.Error.Code != "responses_websocket_unsupported" || !strings.Contains(event.Error.Message, "HTTPS/SSE") || bytes.Contains(data, []byte("private")) {
+			t.Fatalf("unexpected transport error: %s", data)
+		}
+		if _, _, err := c.ReadMessage(); !websocket.IsCloseError(err, websocket.ClosePolicyViolation) {
+			t.Fatalf("expected policy close, got %v", err)
+		}
+	}
+	for _, mode := range []string{"refuse", "replay"} {
+		unsupported(dial(), fmt.Sprintf(`{"type":"response.create","model":"alias","input":%q}`, mode))
 	}
 	c := dial()
 	send(c, `{"type":"response.create","model":"alias","input":"warm","generate":false}`, "response.completed")
-	_ = c.Close()
+	stub.ready.Store(false)
+	unsupported(c, `{"type":"response.create","previous_response_id":"resp_1","input":"lost capability"}`)
+	stub.ready.Store(true)
 	c = dial()
 	send(c, `{"type":"response.create","model":"alias","input":"first"}`, "resp_1")
 	send(c, `{"type":"response.create","previous_response_id":"resp_1","input":"second"}`, "resp_2")
@@ -220,18 +259,19 @@ func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	send(c, `{"type":"response.create","previous_response_id":"resp_2","input":"revoked"}`, "key_disabled")
-	if stub.calls.Load() != 5 || stub.upgrades.Load() != 4 {
+	if stub.calls.Load() != 8 || stub.upgrades.Load() != 7 {
 		t.Fatalf("calls=%d upgrades=%d", stub.calls.Load(), stub.upgrades.Load())
 	}
-	var total, settled, failed, billed, leases int
+	var total, settled, failed, refused, billed, leases int
 	err := repo.DB().QueryRowContext(ctx, `SELECT count(*),
  count(*) FILTER(WHERE u.state='completed' AND b.state='settled' AND u.input_tokens=100 AND u.output_tokens=5 AND u.model=$1 AND u.requested_model='alias' AND u.upstream_account_id=$2),
  count(*) FILTER(WHERE u.state='failed' AND u.error_code IN ('upstream_usage_missing','ws_upstream_disconnected')),
+ count(*) FILTER(WHERE u.state='failed' AND u.error_code='responses_websocket_unsupported' AND b.state='settled'),
  (SELECT count(*) FROM billing_ledger_entries WHERE entry_type='usage_charge' AND amount_usd<>0),
  (SELECT count(*) FROM concurrency_leases)
- FROM usage_requests u JOIN billing_reservations b USING(request_id)`, model, account).Scan(&total, &settled, &failed, &billed, &leases)
-	if err != nil || total != 5 || settled != 2 || failed != 2 || billed != 2 || leases != 0 {
-		t.Fatalf("total=%d settled=%d failed=%d charged=%d leases=%d err=%v", total, settled, failed, billed, leases, err)
+ FROM usage_requests u JOIN billing_reservations b USING(request_id)`, model, account).Scan(&total, &settled, &failed, &refused, &billed, &leases)
+	if err != nil || total != 9 || settled != 2 || failed != 3 || refused != 3 || billed != 2 || leases != 0 {
+		t.Fatalf("total=%d settled=%d failed=%d refused=%d charged=%d leases=%d err=%v", total, settled, failed, refused, billed, leases, err)
 	}
 
 	// Once OAuth rules exist, check the effective model and the normalized
@@ -276,7 +316,7 @@ func TestResponsesWebSocketPostgresIntegration(t *testing.T) {
 		count(*) FILTER (WHERE state='failed' AND error_code IN ('upstream_resource_conflict','upstream_feature_unavailable')),
 		(SELECT count(*) FROM concurrency_leases)
 		FROM usage_requests`, account, other).Scan(&matched, &protected, &blocked, &leases)
-	if err != nil || matched != 2 || protected != 1 || blocked != 3 || leases != 0 || stub.calls.Load() != 8 {
+	if err != nil || matched != 2 || protected != 1 || blocked != 3 || leases != 0 || stub.calls.Load() != 11 {
 		t.Fatalf("routed WS matched=%d protected=%d blocked=%d leases=%d forwarded=%d err=%v", matched, protected, blocked, leases, stub.calls.Load(), err)
 	}
 }

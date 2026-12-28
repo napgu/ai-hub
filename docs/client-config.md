@@ -112,6 +112,11 @@ API Key 隔离；即使不同 Key 使用相同会话 ID，也不会共享绑定�
 握手不产生模型用量。
 
 部署方[开放原生 WebSocket](responses-websocket.md)后，符合条件的握手返回 `101`。
+如果连接建立后 CPA 明确拒绝原生 WS 或要求改用 HTTP，网关会发送 `type: "error"`、
+`status: 426`、`error.code: "responses_websocket_unsupported"` 的消息，然后以 `1008` 关闭连接。
+网关不会代发模型 POST。请先确认本轮执行情况，再由客户端使用完整上下文发起 HTTPS/SSE 请求。
+切换连接时请勿沿用原连接的 `previous_response_id`。
+
 首次请求用 `response.create` 指定已开放的 Codex 文本模型和 `input`。每个连接同时只能生成一轮。
 等 `response.completed` 后，可用本连接刚返回的响应 ID 作为 `previous_response_id`
 提交增量或工具结果。每轮独立检查权限、配额和费用。切换模型或连接断开后需重新连接，

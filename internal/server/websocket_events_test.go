@@ -195,6 +195,14 @@ func TestWSEventsSanitizeErrorsAndRetainObservedUsage(t *testing.T) {
 	if bytes.Contains(wsErrorEvent(errors.New("private")), []byte("private")) {
 		t.Fatal("transport error leaked")
 	}
+	for _, supplier := range []bool{false, true} {
+		turn := wsTurn{generate: true, supplier: supplier}
+		_, _, err := turn.observe([]byte(`{"type":"error","status":426,"error":{"message":"private"}}`), &gatewayproxy.Result{})
+		wantUnsupported := !supplier
+		if err == nil || errors.Is(err, wsUnsupported) != wantUnsupported || bytes.Contains(wsErrorEvent(err), []byte("private")) {
+			t.Fatalf("unexpected transport refusal for supplier=%v: %v", supplier, err)
+		}
+	}
 }
 
 func TestWSEventsPrewarmUsageIsNotAssumedFree(t *testing.T) {

@@ -4,6 +4,15 @@
 `426 responses_websocket_unsupported` 后改用 HTTPS/SSE。WS 仅支持已定价的 Codex 文本模型。
 `POST /v1/responses`、`/compact`、独立搜索、Images、Claude 和 Gemini 保留原有传输方式。
 
+CPA 会分别选择客户端和模型上游的传输方式。原生 WS 请求如果选中未启用 `websockets` 的
+Codex 凭证，CPA 默认就可能向模型发送 HTTP POST。为此，网关和插件会在握手、逐轮鉴权和
+最终选号时检查原生 WS 能力。混合模式仍可选择符合策略的其他原生 WS 线路。
+
+握手前没有原生通道时返回 HTTP 426。升级后若 CPA 明确拒绝原生 WS，或使用 `1012` 和
+`upstream requires HTTP replay` 要求切换传输，网关会发送 `status: 426` 的 WS 错误帧并以
+`1008` 关闭连接。网关不会改用 POST 重放。普通断线或单独的 `1012` 无法证明本轮是否已经执行，
+请先核对用量和工具执行结果，再决定是否用完整上下文发起 HTTPS/SSE 请求。
+
 ## 在网关设置中调整
 
 Owner 可在「管理中心 → 系统运维 → 网关设置 → Responses WebSocket」调整开关、模型与 Key 范围、
@@ -174,6 +183,7 @@ GATEWAY_RESPONSES_WEBSOCKET_IDLE_TIMEOUT=5m
 | 握手返回 426 | 开关、Key 范围、供应商设置、Upgrade 请求头、插件版本及 `ready` |
 | 握手返回 `429 ws_connection_limit` | 全局或单 Key 连接数、是否正在停机 |
 | 握手返回 `502 ws_upstream_unavailable` | Gateway 到 CPA 的网络、内部认证和升级能力 |
+| 升级后报 `responses_websocket_unsupported` | 检查网关设置、Key 范围、凭证的 `websockets` 开关和 CPA 连接状态，按需由客户端改用 HTTPS/SSE |
 | 升级后报 `supplier_egress_unavailable` | 核对供应商出口、TLS 证书和 WSS 支持，失败不会绕过指定出口 |
 | 升级后报 `supplier_rate_limited` | 实际执行成员进入冷却，组合其他成员不受该次限流影响 |
 | 升级后报 `ws_model_unsupported` | 检查路由后的目标是否为已定价的 Codex 文本模型。若配置了模型列表，还需核对精确 ID |

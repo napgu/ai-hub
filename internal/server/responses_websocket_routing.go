@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"time"
@@ -135,8 +136,13 @@ func (x *wsExchange) restrictSocket(ctx context.Context, s *Server, p *preparedA
 				delete(sel.limits, id)
 			}
 		}
-	} else if x.cpa == nil && official && (s.upstream == nil || !s.upstream.WebSocketReady(ctx)) {
-		sel.dropOfficial()
+	} else if x.cpa == nil && official {
+		if err := s.upstream.CheckWebSocket(ctx); err != nil {
+			sel.dropOfficial()
+			if len(sel.limits) == 0 && errors.Is(err, gatewayproxy.ErrWebSocketUnsupported) {
+				return wsUnsupported.failure()
+			}
+		}
 	}
 	if len(sel.limits) == 0 {
 		return featureUnavailable()

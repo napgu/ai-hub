@@ -222,8 +222,13 @@ func (p *Plugin) handleFrontendAuth(raw []byte) []byte {
 		// upgrade headers for every turn, before its local prewarm shortcut.
 		if request.Path != "/v1/responses" ||
 			!(request.Method == http.MethodGet && webSocketUpgrade(request.Headers) ||
-				request.Method == http.MethodPost && request.Headers.Get("Upgrade") == "") ||
-			!p.webSocketReady("") {
+				request.Method == http.MethodPost && request.Headers.Get("Upgrade") == "") {
+			return okEnvelope(pluginapi.FrontendAuthResponse{DenyStatusCode: http.StatusServiceUnavailable, DenyMessage: "websocket_unavailable"})
+		}
+		if err := p.checkWebSocket("", nil); err != nil {
+			if err == errWebSocketUnsupported {
+				return okEnvelope(pluginapi.FrontendAuthResponse{DenyStatusCode: http.StatusUpgradeRequired, DenyMessage: errWebSocketUnsupported.Error()})
+			}
 			return okEnvelope(pluginapi.FrontendAuthResponse{DenyStatusCode: http.StatusServiceUnavailable, DenyMessage: "websocket_unavailable"})
 		}
 	} else if webSocketUpgrade(request.Headers) || request.Method == http.MethodGet && strings.HasSuffix(request.Path, "/responses") {
@@ -268,6 +273,14 @@ func (p *Plugin) handlePick(raw []byte) []byte {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*p.cfg.CallbackTimeout)
 	defer cancel()
 	authID, err := p.Pick(ctx, request)
+	if err == errWebSocketUnsupported {
+		// CPA exposes explicit scheduler rejections on the socket. A generic
+		// plugin RPC error can instead close it without a terminal event.
+		return okEnvelope(pluginapi.SchedulerPickResponse{
+			Handled: true, Reject: true, RejectHTTPStatus: http.StatusUpgradeRequired,
+			RejectCode: errWebSocketUnsupported.Error(), RejectReason: errWebSocketUnsupported.Error(),
+		})
+	}
 	if err != nil {
 		return allocationEnvelope(err)
 	}

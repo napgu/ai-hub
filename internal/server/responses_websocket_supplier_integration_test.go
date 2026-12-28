@@ -447,6 +447,13 @@ func TestResponsesWebSocketSupplierPolicyPostgresIntegration(t *testing.T) {
 		if err := repo.ReplaceModelSupplierRule(ctx, wsSupplierID, 1, rule, actor); err != nil {
 			t.Fatal(err)
 		}
+		// The only native route can disappear between the mixed-pool
+		// handshake and the first turn. Never dispatch to the HTTP supplier.
+		c := f.dial(t, f.token)
+		f.cpa.ready.Store(false)
+		supplierTurn(t, c, wsFirstTurn, "responses_websocket_unsupported")
+		_ = c.Close()
+		f.cpa.ready.Store(true)
 		turn(wsFirstTurn, "resp_1")
 		if err := repo.UpdateSupplierWebSocket(ctx, wsSupplierID, 2, true, actor); err != nil {
 			t.Fatal(err)

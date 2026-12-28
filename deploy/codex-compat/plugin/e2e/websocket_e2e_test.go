@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -107,7 +108,7 @@ func (h *harness) dialResponses(allow bool) *websocket.Conn {
 	dialer := websocket.Dialer{HandshakeTimeout: 5 * time.Second}
 	c, resp, err := dialer.Dial(strings.Replace(h.base, "http://", "ws://", 1)+"/v1/responses", headers)
 	if err != nil {
-		if allow || resp == nil || resp.StatusCode < 400 {
+		if allow || resp == nil || resp.StatusCode != http.StatusUpgradeRequired {
 			h.t.Fatalf("unexpected handshake error %v, response %v", err, resp)
 		}
 		return nil
@@ -119,7 +120,7 @@ func (h *harness) dialResponses(allow bool) *websocket.Conn {
 	return c
 }
 
-func responseTurn(t *testing.T, c *websocket.Conn, prev string, generate, success bool) string {
+func writeResponseTurn(t *testing.T, c *websocket.Conn, prev string, generate bool) {
 	t.Helper()
 	frame := map[string]any{"type": "response.create", "model": model, "input": []any{map[string]string{"role": "user", "content": "hello"}}, "store": false, "stream": true}
 	if !generate {
@@ -132,6 +133,23 @@ func responseTurn(t *testing.T, c *websocket.Conn, prev string, generate, succes
 		t.Fatal(err)
 	}
 	_ = c.SetReadDeadline(time.Now().Add(8 * time.Second))
+}
+
+func expectWebSocketUnsupported(t *testing.T, c *websocket.Conn, prev string) {
+	t.Helper()
+	writeResponseTurn(t, c, prev, true)
+	var event struct {
+		Type   string
+		Status int
+	}
+	if err := c.ReadJSON(&event); err != nil || event.Type != "error" || event.Status != http.StatusUpgradeRequired {
+		t.Fatalf("expected an explicit 426 error frame, got %+v (%v)", event, err)
+	}
+}
+
+func responseTurn(t *testing.T, c *websocket.Conn, prev string, generate, success bool) string {
+	t.Helper()
+	writeResponseTurn(t, c, prev, generate)
 	for {
 		var event struct {
 			Type     string
@@ -274,11 +292,35 @@ func TestResponsesWebSocket(t *testing.T) {
 			t.Fatal("expected HTTP POST and WSS upgrade on the opted-in account")
 		}
 		setEnabled(false)
-		responseTurn(t, c, prev, true, false)
+		expectWebSocketUnsupported(t, c, prev)
 		h.provider.mu.Lock()
 		defer h.provider.mu.Unlock()
 		if len(h.provider.wsFrames) != 1 || len(h.provider.calls) != 2 {
 			t.Fatal("disabled credential still accepted a turn")
+		}
+	})
+	t.Run("capability_changed_during_pick", func(t *testing.T) {
+		h := newHarness(t)
+		h.addAccount("a", map[string]any{"websockets": true, "proxy_url": h.proxy})
+		// Change the live credential after frontend auth and before the
+		// scheduler's final readiness check. Only a scheduler rejection can
+		// produce the required frame at this point.
+		gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/internal/upstream-accounts/select" {
+				status, _ := h.management(http.MethodPatch, "/v0/management/auth-files/fields", managementKey, `{"name":"codex-a.json","websockets":false}`)
+				if status != http.StatusOK {
+					t.Errorf("updating capability during selection returned %d", status)
+				}
+			}
+			h.gateway.serve(w, r)
+		}))
+		t.Cleanup(gateway.Close)
+		h.gatewayURL = gateway.URL
+		h.start()
+		expectWebSocketUnsupported(t, h.dialResponses(true), "")
+		h.checkWebSocketReady(false)
+		if len(h.provider.seen()) != 0 || len(h.gateway.reportsFor(scope(201))) != 0 {
+			t.Fatal("transport rejection issued an upstream request or allocation report")
 		}
 	})
 	for _, mode := range []string{"denyws", "denyclaim", "deadroute"} {
