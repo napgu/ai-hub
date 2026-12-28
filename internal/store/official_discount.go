@@ -140,6 +140,18 @@ func (s *Store) OfficialDiscount(ctx context.Context) (OfficialDiscount, error) 
 // one snapshot. A read-only transaction cannot take FOR SHARE locks, and none
 // are needed for display.
 func (s *Store) BillingPromotions(ctx context.Context) (BillingPromotions, error) {
+	return s.billingPromotions(ctx, "")
+}
+
+// UserBillingPromotions advertises the same default and rates as the Key picker.
+func (s *Store) UserBillingPromotions(ctx context.Context, userID string) (BillingPromotions, error) {
+	if !validUUIDText(userID) {
+		return BillingPromotions{}, ErrInvalid
+	}
+	return s.billingPromotions(ctx, userID)
+}
+
+func (s *Store) billingPromotions(ctx context.Context, userID string) (BillingPromotions, error) {
 	var value BillingPromotions
 	err := s.withTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}, func(tx *sql.Tx) error {
 		discount, present, err := readOfficialDiscountTx(ctx, tx, false)
@@ -148,6 +160,14 @@ func (s *Store) BillingPromotions(ctx context.Context) (BillingPromotions, error
 		}
 		if present {
 			value.OfficialDiscount = &discount
+		}
+		if userID != "" {
+			channel, err := newKeyPromotionChannelTx(ctx, tx, userID)
+			if err != nil {
+				return mapDBError("read default user channel", err)
+			}
+			value.DefaultChannel = &channel
+			return nil
 		}
 		var channels, keyChannels bool
 		if err := tx.QueryRowContext(ctx, `SELECT `+billingChannelSchemaSQL+`, `+billingKeyChannelSchemaSQL).Scan(&channels, &keyChannels); err != nil {

@@ -83,7 +83,7 @@ test("refreshing resources preserves an explicit channel and member opt-out", as
   const ui = setup(initial({api_keys: []}));
   await ui.run("openBrowserHandoff()");
   const picker = ui.node("browser-handoff-channel").keyChannel;
-  picker.select.value = "light";
+  for (const radio of picker.radios) radio.checked = radio.value === "light";
   picker.member.checked = false;
   await ui.run("refreshBrowserHandoff()");
   await ui.submit();

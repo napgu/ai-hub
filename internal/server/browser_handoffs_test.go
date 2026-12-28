@@ -151,6 +151,7 @@ func TestBrowserHandoffRejectsInvalidReferencesAtIssueAndExchange(t *testing.T) 
 		"key expired":        func(r *browserHandoffTestRepository) { r.key.ExpiresAt = time.Now().Add(-time.Second) },
 		"key ownership":      func(r *browserHandoffTestRepository) { r.key.UserID = "other" },
 		"key missing":        func(r *browserHandoffTestRepository) { r.key.ID = "other" },
+		"channel revoked":    func(r *browserHandoffTestRepository) { r.key.ChannelID = "revoked"; r.key.ChannelName = "" },
 		"secret unavailable": func(r *browserHandoffTestRepository) { r.key.SecretAvailable = false },
 		"secret ownership":   func(r *browserHandoffTestRepository) { r.secret.UserID = "other" },
 		"secret ID":          func(r *browserHandoffTestRepository) { r.secret.ID = "other" },

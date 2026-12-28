@@ -801,3 +801,34 @@ func TestWebSocketTurnRespectsChannelEditPostgresIntegration(t *testing.T) {
 		f.assertSettled(t, 1)
 	})
 }
+
+func TestWebSocketTurnRejectsRevokedChannel(t *testing.T) {
+	runSupplierTLSTest(t, func(t *testing.T) {
+		f := newWSSupplierFixture(t)
+		f.addSupplier(t, wsSupplierID, "", feature.Rule{}, true)
+		c := f.dial(t, f.token)
+		supplierTurn(t, c, wsFirstTurn, "resp_supplier_1")
+		if _, err := f.s.store.DB().ExecContext(t.Context(), `
+            INSERT INTO billing_channels(name,gpt_enabled,gpt_multiplier,gemini_enabled,gemini_multiplier,claude_enabled,claude_multiplier)
+            VALUES('replacement',true,1,true,1,true,1);
+            UPDATE billing_channels SET is_default=false,visibility='selected' WHERE is_default;
+            UPDATE billing_channels SET is_default=true WHERE name='replacement'`); err != nil {
+			t.Fatal(err)
+		}
+		supplierTurn(t, c, `{"type":"response.append","input":"denied"}`, "api_key_channel_revoked")
+		if f.frames.Load() != 1 || f.cpa.upgrades.Load() != 0 {
+			t.Fatal("revoked turn reached upstream")
+		}
+		f.assertSettled(t, 1)
+		next, resp, err := websocket.DefaultDialer.Dial(f.addr, wsSupplierHeaders(f.token))
+		if next != nil {
+			_ = next.Close()
+		}
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("revoked socket handshake: %v %v", resp, err)
+		}
+	})
+}

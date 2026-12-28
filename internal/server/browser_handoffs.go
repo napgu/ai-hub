@@ -155,7 +155,7 @@ func (s *Server) browserHandoffKey(ctx context.Context, entry browserHandoff, no
 	}
 	key, err := repo.GetAPIKey(ctx, entry.UserID, entry.APIKeyID)
 	if err != nil || key.ID != entry.APIKeyID || key.UserID != entry.UserID || key.Status != store.StatusActive ||
-		(!key.ExpiresAt.IsZero() && !key.ExpiresAt.After(now)) || !key.SecretAvailable {
+		(!key.ExpiresAt.IsZero() && !key.ExpiresAt.After(now)) || !key.SecretAvailable || revokedKeyChannel(key) {
 		return "", errBrowserHandoffInvalid
 	}
 	secret, err := repo.GetAPIKeySecret(ctx, entry.UserID, entry.APIKeyID)

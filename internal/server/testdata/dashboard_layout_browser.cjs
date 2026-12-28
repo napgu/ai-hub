@@ -63,7 +63,8 @@ async function checkDrawer(page, manage) {
     const result = await page.evaluate(drawerSnapshot);
     measured[width] = result.views.length;
     assert.ok(result.views.length >= (manage ? minimum : 7), `${width}×${height} fully visible: ${result.views}`);
-    assert.equal(await page.locator("#nav-sections a[data-view]:visible").count(), manage ? 22 : 7);
+    assert.equal(await page.locator("#nav-sections a[data-view]:visible").count(), manage ? 22 : 8);
+    assert.equal(result.views.includes("channels"), !manage);
     assert.deepEqual(await page.locator('#links-operations a:is([data-view="site-settings"],[data-view="gateway-settings"]):visible').allTextContents(),
       manage ? ["界面设置", "网关设置"] : []);
     assert.deepEqual(result.switches, [manage ? "/" : "/manage"]);
@@ -125,7 +126,7 @@ async function main() {
       assert.equal(url.origin, origin);
       const send = (body, status = 200, contentType = "application/json") => route.fulfill({status, contentType, body: typeof body === "string" ? body : JSON.stringify(body)});
       if (url.pathname === "/admin/egress-servers") return send({servers: [], version: 1, runtime: {ready: true, applied_version: 1}});
-      if (["/", "/manage", "/keys", "/balance", "/subscriptions", "/usage", "/guide", "/account"].includes(url.pathname)) return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
+      if (["/", "/manage", "/keys", "/channels", "/balance", "/subscriptions", "/usage", "/guide", "/account"].includes(url.pathname)) return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
       if (url.pathname === "/static/app.js") return send(app, 200, "application/javascript");
       if (url.pathname === "/static/style.css") return send(dashboardAsset("style.css"), 200, "text/css");
       if (url.pathname === "/static/theme.js") return send(fs.readFileSync(path.join(assets, "theme.js"), "utf8"), 200, "application/javascript");
@@ -171,6 +172,10 @@ async function main() {
     assert.equal(await page.locator(".overview-management").isVisible(), false);
     assert.equal(await page.locator("#sidebar").isVisible(), false);
     assert.deepEqual(reads.sort(), ["/admin/billing/me", "/admin/usage"]);
+    await page.click(".user-navigation [data-view=channels]");
+    await page.waitForURL(origin + "/channels");
+    await page.locator("#my-channels").getByText("标准渠道").waitFor();
+    assert.equal(await page.locator(".user-navigation [data-view=channels]").getAttribute("aria-current"), "page");
     const balanceTab = page.locator(".user-navigation").getByRole("link", {name: "账户余额"});
     await balanceTab.click();
     await page.waitForURL(origin + "/balance");

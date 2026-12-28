@@ -15,7 +15,7 @@ const officialDiscountRequestBytes = 1 << 10
 type officialDiscountRepository interface {
 	SetOfficialDiscount(context.Context, store.OfficialDiscountWriteParams) (store.OfficialDiscount, error)
 	OfficialDiscount(context.Context) (store.OfficialDiscount, error)
-	BillingPromotions(context.Context) (store.BillingPromotions, error)
+	UserBillingPromotions(context.Context, string) (store.BillingPromotions, error)
 }
 
 func (s *Server) officialDiscountStorage() officialDiscountRepository {
@@ -108,13 +108,12 @@ func (s *Server) promotionsState(ctx context.Context) adminPromotionsState {
 	if repository == nil {
 		return adminPromotionsState{}
 	}
-	promotions, err := repository.BillingPromotions(ctx)
+	promotions, err := repository.UserBillingPromotions(ctx, userFrom(ctx).ID)
 	if err != nil {
 		return adminPromotionsState{}
 	}
 	state := adminPromotionsState{OfficialDiscount: promotions.OfficialDiscount}
-	// Promotions are visible to every signed-in user. Only expose pricing,
-	// never the administrator's provider assignments.
+	// The personal banner must not expose providers, grants or other users’ rates.
 	if c := promotions.DefaultChannel; c != nil {
 		state.DefaultChannel = &store.BillingChannel{
 			ID: c.ID, Name: c.Name, IsDefault: c.IsDefault, Families: c.Families, ModelIDs: c.ModelIDs, Revision: c.Revision,

@@ -24,7 +24,7 @@ func TestEmbeddedMigrationsCoverRequiredSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EmbeddedMigrations: %v", err)
 	}
-	const wantMigrations = 85
+	const wantMigrations = 86
 	if len(migrations) != wantMigrations {
 		t.Fatalf("migration count = %d, want %d", len(migrations), wantMigrations)
 	}
@@ -50,6 +50,7 @@ func TestEmbeddedMigrationsCoverRequiredSchema(t *testing.T) {
 		"group_memberships", "group_upstream_account_policies", "group_upstream_accounts",
 		"egress_state", "egress_servers", "upstream_account_egress", "egress_registrations", "egress_allowed_domains",
 		"site_settings", "site_images", "user_model_routes", "protocol_conversion_settings", "gateway_settings", "gateway_runtime_settings",
+		"billing_channel_members", "billing_channel_user_defaults", "billing_channel_user_multipliers",
 		"marketplace_settings", "billing_channels", "billing_channel_models", "billing_channel_accounts", "official_discount_settings", "alpha_search_price_settings", "images_price_settings", "billing_plan_purchase_limits", "billing_subscription_refunds",
 	} {
 		needle := "CREATE TABLE " + table

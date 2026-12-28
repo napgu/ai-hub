@@ -233,20 +233,64 @@ test("API Key channel defaults, explicit member opt-out and existing bindings ar
   await loadKeyChannel(ui);
   assert.deepEqual(payload(), {channel_id: "standard", allow_member_channel: true});
   const picker = ui.node("key-channel").keyChannel;
-  picker.select.value = "light";
-  picker.select.listeners.change();
+  for (const radio of picker.radios) radio.checked = radio.value === "light";
+  picker.radios.find((radio) => radio.checked).listeners.change();
   picker.member.checked = false;
   assert.deepEqual(payload(), {channel_id: "light", allow_member_channel: false});
   assert.match(ui.node("key-channel").textContent, /0\.75×/);
   assert.doesNotMatch(ui.node("key-channel").textContent, /claude-opus/);
   await loadKeyChannel(ui, payload());
   assert.deepEqual(payload(), {channel_id: "light", allow_member_channel: false});
-  ui.node("key-channel").keyChannel.select.value = "unknown";
+  ui.node("key-channel").keyChannel.radios.find((radio) => radio.checked).value = "unknown";
   assert.throws(payload, /选择渠道/);
   await loadKeyChannel(ui);
   assert.deepEqual(payload(), {channel_id: "standard", allow_member_channel: true});
   ui.run('identityGeneration++; state.user.id = "replacement"');
   assert.throws(payload, /选择渠道/);
+});
+
+test("a revoked or missing channel requires an explicit new choice and preserves the member switch", async () => {
+  for (const key of [{channel_id: "private"}, {channel_id: "standard", channel_revoked: true}]) {
+    const ui = dashboard();
+    await loadKeyChannel(ui, {...key, allow_member_channel: false});
+    const host = ui.node("key-channel");
+    assert.match(host.textContent, /请重新选择渠道/);
+    assert.throws(() => ui.run('keyChannelPayload("key-channel")'), /选择渠道/);
+    change(host.keyChannel.radios[0], true);
+    assert.doesNotMatch(host.textContent, /请重新选择渠道/);
+    assert.deepEqual(JSON.parse(ui.run('JSON.stringify(keyChannelPayload("key-channel"))')),
+      {channel_id: "light", allow_member_channel: false});
+  }
+});
+
+test("personal rates compare exact decimals and never reopen a family", () => {
+  const ui = dashboard();
+  const rate = (actual, base, opened = true) => {
+    ui.context.row = {family: {id: "gpt", group: "GPT", enabled: true, multiplier: actual, public_multiplier: base}, models: opened ? ["gpt-example"] : []};
+    return ui.run("channelFamilyRate(row)");
+  };
+  const down = rate("0.8", "1.5");
+  assert.equal(down.dataset.change, "lower");
+  assert.match(down.textContent, /公共倍率 1\.5× 你的倍率 0\.8×/);
+  assert.equal(down.children.find((child) => child.tagName === "del").textContent, "1.5×");
+  assert.equal(rate("100000000000000001.000000000001", "100000000000000001").dataset.change, "higher");
+  for (const value of [rate("1.00", "1"), rate("1")]) {
+    assert.doesNotMatch(value.textContent, /公共倍率/);
+    assert.equal(value.dataset.change, undefined);
+  }
+  assert.match(rate("0.8", "1", false).textContent, /未开放/);
+  assert.doesNotMatch(rate("0.8", "1", false).textContent, /×/);
+});
+
+test("a late channel catalog cannot restore the previous user's personal rates", async () => {
+  const ui = dashboard();
+  ui.run('let finishChannels; api = () => new Promise(resolve => {finishChannels = resolve})');
+  const previous = ui.run("loadMyChannels()");
+  await ui.run('identityGeneration++; state.user.id = "replacement"; api = async () => ({channels: [{name:"公共列表", id:"x"}]}); loadMyChannels()');
+  ui.run('finishChannels({channels: [{name:"原身份专线", id:"y", visibility:"selected"}]})');
+  await previous;
+  assert.match(ui.node("my-channels").textContent, /公共列表/);
+  assert.doesNotMatch(ui.node("my-channels").textContent, /原身份专线/);
 });
 
 test("a failed channel read never falls back to a hidden default or an old choice", async () => {
