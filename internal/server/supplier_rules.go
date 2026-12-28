@@ -23,18 +23,18 @@ func (h ruleHandler) available(r *http.Request) bool {
 		h.config.SuppliersEnabled && (requestTenant(r) == "" || marketplaceFrom(r.Context()).AllowMemberSuppliers))
 }
 
-// The editor and both credential pools in a simulation must use the same
-// model catalog, even if the Owner updates the gateway between queries.
-func (h ruleHandler) ruleModels(r *http.Request) ([]string, error) {
+// Manual model selection, rule editing and both pools in a simulation
+// use the same protocol catalog, including live Gemini restrictions.
+func (s *Server) dashboardSupplierModels(r *http.Request) ([]string, error) {
 	ctx, provider := r.Context(), r.PathValue("provider")
 	if provider == store.UpstreamProviderAntigravity {
-		cfg, err := h.dashboardRuntime(ctx, "gemini")
+		cfg, err := s.dashboardRuntime(ctx, "gemini")
 		if err != nil {
 			return nil, err
 		}
 		ctx = context.WithValue(ctx, runtimeConfigKey{}, cfg)
 	}
-	return h.supplierModels(ctx, provider), nil
+	return s.supplierModels(ctx, provider), nil
 }
 
 func (h ruleHandler) accounts(r *http.Request, models []string) ([]store.ModelSupplier, error) {
@@ -80,7 +80,7 @@ func (h ruleHandler) list(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	models, err := h.ruleModels(r)
+	models, err := h.dashboardSupplierModels(r)
 	if err != nil {
 		runtimeUnavailable(w, r)
 		return

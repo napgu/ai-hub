@@ -190,7 +190,7 @@ func (h ruleHandler) simulate(w http.ResponseWriter, r *http.Request) {
 		invalidSupplierRule(w, r)
 		return
 	}
-	models, err := h.ruleModels(r)
+	models, err := h.dashboardSupplierModels(r)
 	if err != nil {
 		runtimeUnavailable(w, r)
 		return

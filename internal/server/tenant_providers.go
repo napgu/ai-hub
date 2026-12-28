@@ -181,6 +181,7 @@ func (s *Server) tenantProviderRoutes() {
 	s.mux.Handle("PUT /admin/me/providers/{provider}/oauth-accounts/{id}/rule", write(s.limitTenant("oauth-rule", 10, time.Minute, provider(oauthRules.save))))
 	s.mux.Handle("POST /admin/me/providers/{provider}/oauth-accounts/simulate", s.browserOrigin(read(s.limitTenant("oauth-simulate", 60, time.Minute, provider(oauthRules.simulate)))))
 	s.mux.Handle("PUT /admin/me/providers/{provider}/suppliers/{id}", suppliers(s.saveModelSupplier))
+	s.mux.Handle("PUT /admin/me/providers/{provider}/suppliers/{id}/models", suppliers(s.setModelSupplierModels))
 	s.mux.Handle("POST /admin/me/providers/{provider}/suppliers/{id}/models/refresh", suppliers(s.refreshModelSupplierModels))
 	s.mux.Handle("PUT /admin/me/providers/{provider}/accounts/{id}/status", manage(provider(s.setUpstreamAccountStatus)))
 	s.mux.Handle("PUT /admin/me/providers/{provider}/accounts/{id}/alias", manage(provider(s.setUpstreamAccountAlias)))

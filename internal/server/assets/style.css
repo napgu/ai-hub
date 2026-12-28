@@ -6451,11 +6451,11 @@ details.collapsible[open] > summary::before,
   display: flex; align-items: center; gap: .65rem; min-width: 0;
 }
 .supplier-draft, .supplier-rule-buttons { flex-wrap: wrap; }
-#supplier-rule-dialog, #combination-dialog {
+#supplier-rule-dialog, #supplier-models-dialog, #combination-dialog {
   width: min(49rem, calc(100vw - 2rem)); max-height: min(92vh, calc(100dvh - 2rem));
   padding: 0; overflow: hidden;
 }
-#supplier-rule-dialog[open], #combination-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+#supplier-rule-dialog[open], #supplier-models-dialog[open], #combination-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
 .supplier-rule-header, .supplier-rule-footer { padding: 1rem 1.4rem; }
 .supplier-rule-header { justify-content: space-between; border-bottom: 1px solid var(--line); }
 .supplier-rule-header .dialog-heading { min-width: 0; margin: 0; }
@@ -6466,7 +6466,7 @@ details.collapsible[open] > summary::before,
 .supplier-rule-footer .form-message { margin: 0 0 .7rem; }
 .supplier-rule-buttons { justify-content: flex-end; }
 #supplier-rule-summary { margin-right: auto; color: var(--accent-text); font-size: .9rem; }
-#supplier-rule-fields, #combination-fields {
+#supplier-rule-fields, #supplier-models-list, #combination-fields {
   min-inline-size: 0; min-height: 0; margin: 0; border: 0;
   padding: 1.1rem 1.4rem; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
 }
@@ -6477,7 +6477,7 @@ details.collapsible[open] > summary::before,
 .supplier-rule-models { display: grid; grid-template-columns: minmax(12rem, 1fr) minmax(0, 2fr); gap: .75rem; align-items: end; margin-bottom: .75rem; }
 .supplier-rule-models > small { padding-block: .25rem; }
 #supplier-rule-model-list { grid-column: 1 / -1; }
-#supplier-rule-account, .supplier-rule-result { overflow-wrap: anywhere; }
+#supplier-rule-account, #supplier-models-account, .supplier-rule-result { overflow-wrap: anywhere; }
 .supplier-rule-inline { flex-wrap: wrap; }
 .supplier-rule-inline select, .supplier-rule-inline input, .supplier-rule-search input { flex: 1 1 0; min-width: 0; margin: 0; }
 .supplier-rule-search { padding: .6rem 0; background: var(--surface); position: sticky; top: -1.1rem; z-index: 1; }
@@ -6548,11 +6548,11 @@ details.collapsible[open] > summary::before,
 .usage-route-details code { display: block; max-width: 18rem; white-space: normal; overflow-wrap: anywhere; }
 
 @media (max-width: 600px) {
-  #supplier-rule-dialog, #combination-dialog { width: calc(100vw - 1rem); max-width: none; max-height: calc(100dvh - 1rem); }
+  #supplier-rule-dialog, #supplier-models-dialog, #combination-dialog { width: calc(100vw - 1rem); max-width: none; max-height: calc(100dvh - 1rem); }
   .supplier-ws { gap: .25rem .5rem; }
   .supplier-ws > div { display: contents; }
   .supplier-ws small { grid-area: 2 / 1 / 3 / -1; }
-  .supplier-rule-header, .supplier-rule-footer, #supplier-rule-fields, #combination-fields { padding: .8rem; }
+  .supplier-rule-header, .supplier-rule-footer, #supplier-rule-fields, #supplier-models-list, #combination-fields { padding: .8rem; }
   .combination-option { grid-template-columns: minmax(0, 1fr); padding: .65rem; }
   .combination-option > button { justify-self: end; }
   .combination-member { padding: .65rem; }

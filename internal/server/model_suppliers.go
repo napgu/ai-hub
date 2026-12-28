@@ -282,14 +282,11 @@ func (s *Server) saveModelSupplier(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, map[string]any{"status": "models_required", "models": allowed})
 			return
 		}
-		for _, model := range input.Models {
-			if !slices.Contains(allowed, model) || slices.Contains(models, model) {
-				httpx.WriteError(w, r, 400, "invalid_request_error", "invalid_supplier_models", "只能选择该协议已定价的模型")
-				return
-			}
-			models = append(models, model)
+		if !sortAndValidateSupplierModels(input.Models, allowed) {
+			invalidSupplierModels(w, r)
+			return
 		}
-		slices.Sort(models)
+		models = input.Models
 	}
 	value.Models = models
 	value.Ciphertext, err = security.EncryptSupplierKey(s.config.APIKeyEncryptionKey, value.ID, input.APIKey)
@@ -315,6 +312,51 @@ func (s *Server) saveModelSupplier(w http.ResponseWriter, r *http.Request) {
 	}
 	s.supplierRuntime.clearCooldown(value.ID)
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "account_id": value.ID, "models": models})
+}
+
+// Both manual paths save a canonical, non-empty subset of the priced catalog.
+func sortAndValidateSupplierModels(models, allowed []string) bool {
+	if len(models) == 0 || len(models) > len(allowed) {
+		return false
+	}
+	slices.Sort(models)
+	for i, model := range models {
+		if (i > 0 && models[i-1] == model) || !slices.Contains(allowed, model) {
+			return false
+		}
+	}
+	return true
+}
+
+func invalidSupplierModels(w http.ResponseWriter, r *http.Request) {
+	httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid_supplier_models", "请至少选择一个该协议已定价的可用模型，不能重复选择")
+}
+
+func (s *Server) setModelSupplierModels(w http.ResponseWriter, r *http.Request) {
+	provider, id := r.PathValue("provider"), r.PathValue("id")
+	if !s.config.SuppliersEnabled || s.store == nil || !cpaProvider(provider) || !validUpstreamAccountID(id) {
+		http.NotFound(w, r)
+		return
+	}
+	var input struct {
+		Revision int64    `json:"revision"`
+		Models   []string `json:"models"`
+	}
+	if !cpaJSON(w, r, &input, 64<<10, "revision", "models") {
+		return
+	}
+	allowed, err := s.dashboardSupplierModels(r)
+	if err != nil {
+		runtimeUnavailable(w, r)
+		return
+	}
+	if input.Revision < 1 || !sortAndValidateSupplierModels(input.Models, allowed) {
+		invalidSupplierModels(w, r)
+		return
+	}
+	// Ownership and the revision from the editor are checked atomically by
+	// the store. Manual edits need neither an upstream probe nor the key.
+	s.replaceSupplierModels(w, r, store.ModelSupplier{ID: id, Provider: provider, Revision: input.Revision, Models: input.Models})
 }
 
 func (s *Server) refreshModelSupplierModels(w http.ResponseWriter, r *http.Request) {
@@ -372,7 +414,14 @@ func (s *Server) refreshModelSupplierModels(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	value.Models = models
-	err = s.store.WithUpstreamProvider(provider).WithUpstreamOwner(requestTenant(r)).ReplaceModelSupplierModels(ctx, value)
+	s.replaceSupplierModels(w, r.WithContext(ctx), value)
+}
+
+func (s *Server) replaceSupplierModels(w http.ResponseWriter, r *http.Request, value store.ModelSupplier) {
+	err := s.store.WithUpstreamProvider(value.Provider).WithUpstreamOwner(requestTenant(r)).ReplaceModelSupplierModels(r.Context(), value)
+	if writeSupplierOverlap(w, r, err) {
+		return
+	}
 	if errors.Is(err, store.ErrConflict) {
 		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "supplier_changed", "供应商配置已变化，请刷新页面后重试")
 		return
@@ -381,8 +430,8 @@ func (s *Server) refreshModelSupplierModels(w http.ResponseWriter, r *http.Reque
 		s.storeWriteError(w, r, "replace API Key supplier model catalog", err)
 		return
 	}
-	s.invalidateSupplierSockets(id)
-	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "account_id": value.ID, "models": models})
+	s.invalidateSupplierSockets(value.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "account_id": value.ID, "revision": value.Revision + 1, "models": value.Models})
 }
 
 func (s *Server) findModelSupplier(ctx context.Context, provider, id string) (store.ModelSupplier, error) {

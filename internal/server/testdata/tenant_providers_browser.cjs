@@ -64,15 +64,25 @@ async function dashboard(browser, viewport, user, hash, handler) {
 
 function memberAPI(writes) {
   let logReads = 0;
+  const memberAccounts = structuredClone(accounts);
+  const supplier = memberAccounts[2];
   return (request, url) => {
     if (request.method() !== "GET") writes.push({path: url.pathname, method: request.method(), body: request.postData() ? request.postDataJSON() : null});
     if (url.pathname === "/admin/me/providers/codex/suppliers/a000000000000003/models/refresh") {
-      accounts[2].supplier_models = ["gpt-5.4", "gpt-5.4-mini", "gpt-4.1"];
-      return {status: "ok", account_id: "a000000000000003", models: accounts[2].supplier_models};
+      supplier.supplier_models = ["gpt-5.4", "gpt-5.4-mini", "gpt-4.1"];
+      return {status: "ok", account_id: supplier.id, models: supplier.supplier_models};
+    }
+    if (request.method() === "GET" && url.pathname === "/admin/me/providers/codex/suppliers/rules") {
+      return {models: [...supplier.supplier_models, "gpt-6.2-sol"],
+        suppliers: [{id: supplier.id, revision: 1, models: supplier.supplier_models, rule: {}}]};
+    }
+    if (request.method() === "PUT" && url.pathname === "/admin/me/providers/codex/suppliers/a000000000000003/models") {
+      supplier.supplier_models = request.postDataJSON().models;
+      return {status: "ok", account_id: supplier.id, revision: 2, models: supplier.supplier_models};
     }
     if (url.pathname === "/admin/me/egress-servers") return {servers: [node], version: 3, runtime: {ready: true, applied_version: 3, node_revisions: {[node.id]: 3}}};
     if (url.pathname === "/admin/me/providers") return {...marketplace, member_suppliers: true, account_count: accounts.length, providers: ["codex", "anthropic", "antigravity"],
-      until: "2026-11-24T10:00:00Z", all: false, accounts};
+      until: "2026-11-24T10:00:00Z", all: false, accounts: memberAccounts};
     if (url.pathname === "/admin/me/providers/codex/oauth") return {id: "flow", url: "https://auth.openai.com/oauth/authorize?client_id=app&state=synthetic-state-0123", expires_in: 300};
     if (url.pathname === "/admin/me/providers/oauth/flow/status") return {status: "wait"};
     if (url.pathname === `/admin/me/providers/${accounts[0].id}/cpa-errors`) {
@@ -132,6 +142,22 @@ function memberAPI(writes) {
       assert.equal(await page.locator(".provider-card", {hasText: "主力 Plus"}).locator('input[name="concurrent_limit"]').inputValue(), "3");
       assert.equal(await supplierCard.locator('input[name="concurrent_limit"]').inputValue(), "10000");
       await page.screenshot({path: path.join(output, `tenant-providers-member-${name}.png`), fullPage: true});
+      await supplierCard.getByRole("button", {name: "手动设置可用模型"}).click();
+      const models = page.locator("#supplier-models-dialog");
+      const model = (id) => models.locator(`input[type=checkbox][value="${id}"]`);
+      await model("gpt-6.2-sol").waitFor();
+      assert.equal(await model("gpt-6.2-sol").isChecked(), false);
+      assert.ok(await models.evaluate((dialog) => dialog.scrollWidth <= dialog.clientWidth));
+      for (const id of ["gpt-5.4", "gpt-5.4-mini", "gpt-4.1"]) {
+        assert.ok(await model(id).isChecked(), id);
+        await model(id).uncheck();
+      }
+      await model("gpt-6.2-sol").check();
+      await models.getByRole("button", {name: "保存", exact: true}).click();
+      await models.waitFor({state: "hidden"});
+      await supplierCard.getByText("gpt-6.2-sol", {exact: false}).waitFor();
+      assert.deepEqual(writes.at(-1), {path: "/admin/me/providers/codex/suppliers/a000000000000003/models",
+        method: "PUT", body: {revision: 1, models: ["gpt-6.2-sol"]}});
       await page.getByRole("button", {name: "授权登录", exact: true}).click();
       await page.locator("#provider-oauth").waitFor({state: "visible"});
       assert.deepEqual(writes.find(write => write.path === "/admin/me/providers/codex/oauth"), {path: "/admin/me/providers/codex/oauth", method: "POST", body: {}});
