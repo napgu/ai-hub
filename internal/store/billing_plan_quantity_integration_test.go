@@ -226,7 +226,7 @@ func TestBillingPlanQuantityReceiptRetentionPostgresIntegration(t *testing.T) {
 		}
 		var eligible bool
 		err = f.s.withTx(f.ctx, nil, func(tx *sql.Tx) error {
-			if err := prepareInformationCandidates(f.ctx, tx, f.now.AddDate(0, 0, 1), 500); err != nil {
+			if err := prepareInformationCandidates(f.ctx, tx, f.now.AddDate(0, 0, 1), 500, InformationFinance); err != nil {
 				return err
 			}
 			return tx.QueryRowContext(f.ctx, `SELECT EXISTS (SELECT 1 FROM info_ledger WHERE id=$1)`, sale.Ledger.ID).Scan(&eligible)

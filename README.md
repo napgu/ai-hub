@@ -28,6 +28,7 @@
 | 🔑 **身份与密钥** | Passkey、密码或 [SSO](docs/oidc.md) 登录，每个 API Key 可单独设置模型范围、限额和有效期 |
 | 💰 **额度与计费** | 余额、[订阅套餐](docs/subscription-center.md)和群组额度混合支付，逐笔入账 |
 | 📊 **用量统计** | 按用户、Key、模型查看费用、Token、延迟和错误率，可导出 CSV |
+| 🗓️ **[数据维护](docs/operations.md#数据维护)** | Owner 可按类别设置全站保留期限、预览清理范围、暂停或恢复任务。删除用户需单独核对名单 |
 | 🏪 **套餐商城** | 成员可接入[自己的供应商](docs/tenant-providers.md)并[发布套餐](docs/marketplace.md)，默认关闭 |
 
 > [!NOTE]
@@ -116,7 +117,9 @@ cp deploy/env.example .env && chmod 0600 .env
 `3fd0027da3ff6dd85e2f8d9e5d07a7c0e0908789`），详见[升级验证记录](docs/cpa-v8.1.39-validation.md)。不想在服务器上构建，可以[拉取 CI 构建的镜像](docs/ci-image-deployment.md)。
 
 > [!IMPORTANT]
-> 正式使用前，请按[部署与运维手册](docs/operations.md)完成上线验收。升级前先备份数据库：迁移不可逆，不能只换回旧镜像。
+> 正式使用前，请按[部署与运维手册](docs/operations.md)完成上线验收。升级前先备份数据库并导出对账所需的历史记录。迁移不可逆，不能只换回旧镜像。
+>
+> 从迁移 `0087` 起，**四类全站自动清理默认全部启用**。首次计划时间为迁移后的下一个北京时间 04:00。运行数据保留 30 天，消费明细 60 天，用量与消费汇总、资金与交易各 180 天。需要更长留存期时，请在首次执行前由 Owner 到「数据维护」调整[清理策略](docs/operations.md#数据维护)。账号不会自动删除。
 
 > [!CAUTION]
 > 不要执行 `./scripts/compose.sh down -v`，它会删除生产数据库。

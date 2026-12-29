@@ -22,7 +22,7 @@ type fakeInformationRepository struct {
 	blocked  []store.BlockedInformationUser
 }
 
-func (f *fakeInformationRepository) PreviewInformationCleanup(_ context.Context, cutoff time.Time) (store.InformationCleanupReport, error) {
+func (f *fakeInformationRepository) PreviewInformationCategory(_ context.Context, cutoff time.Time, category string) (store.InformationCleanupReport, error) {
 	f.calls++
 	f.cutoff = cutoff
 	return store.InformationCleanupReport{Cutoff: cutoff}, f.err
@@ -36,15 +36,37 @@ func (f *fakeInformationRepository) GetInformationCleanupJob(context.Context, st
 	f.calls++
 	return f.job, f.err
 }
-func (f *fakeInformationRepository) LatestInformationCleanupJob(context.Context) (store.InformationCleanupJob, error) {
+func (f *fakeInformationRepository) InformationCleanupHistory(context.Context) ([]store.InformationCleanupJob, error) {
 	f.calls++
-	return f.job, f.err
+	return []store.InformationCleanupJob{{Status: "queued"}, f.job}, f.err
+}
+func (f *fakeInformationRepository) GetInformationSettings(context.Context) (store.InformationSettings, error) {
+	f.calls++
+	return store.InformationSettings{Revision: 1, RunTime: "04:00"}, f.err
+}
+func (f *fakeInformationRepository) UpdateInformationSettings(_ context.Context, actor store.BillingWriteParams, settings store.InformationSettings) (store.InformationSettings, error) {
+	f.calls++
+	settings.Revision++
+	return settings, f.err
+}
+func (f *fakeInformationRepository) ControlInformationJob(_ context.Context, actor store.BillingWriteParams, id, action string) (store.InformationCleanupJob, error) {
+	f.calls++
+	status := "paused"
+	if action == "resume" {
+		status = "pending"
+	}
+	return store.InformationCleanupJob{ID: id, Status: status}, f.err
+}
+func (f *fakeInformationRepository) InformationStorageOverview(_ context.Context, _ store.InformationSettings, estimate bool) ([]store.InformationStorage, error) {
+	f.calls++
+	n := int64(10)
+	return []store.InformationStorage{{Category: "runtime", EstimatedDeleteCount: &n}}, f.err
 }
 func (f *fakeInformationRepository) InformationCleanedBefore(context.Context) (*time.Time, error) {
 	f.calls++
 	return nil, f.err
 }
-func (f *fakeInformationRepository) ListDeletableInformationUsers(context.Context, string, int, int) ([]store.DeletableUser, error) {
+func (f *fakeInformationRepository) ListInformationCandidates(context.Context, string, int, int, bool) ([]store.DeletableUser, error) {
 	f.calls++
 	return []store.DeletableUser{}, f.err
 }
@@ -63,6 +85,9 @@ func (f *fakeInformationRepository) DeleteInformationUsers(_ context.Context, p 
 
 func TestInformationRoutesRequireOwnerAndWriteVerification(t *testing.T) {
 	endpoints := []groupHandlerEndpoint{
+		{name: "settings", method: "PUT", path: "/admin/information/settings", body: map[string]any{}},
+		{name: "pause", method: "POST", path: "/admin/information/jobs/" + groupHandlerOperationID + "/pause", body: map[string]any{}},
+		{name: "resume", method: "POST", path: "/admin/information/jobs/" + groupHandlerOperationID + "/resume", body: map[string]any{}},
 		{name: "overview", method: "GET", path: "/admin/information"},
 		{name: "preview", method: "POST", path: "/admin/information/preview", body: map[string]any{"retention_days": 90}},
 		{name: "create", method: "POST", path: "/admin/information/jobs", body: map[string]any{"retention_days": 90, "operation_id": groupHandlerOperationID, "cutoff": "2020-01-01T00:00:00Z"}},
@@ -112,7 +137,7 @@ func TestInformationRoutesRequireOwnerAndWriteVerification(t *testing.T) {
 	}
 }
 
-func TestInformationPreviewDefaultsAndConfirmedCutoff(t *testing.T) {
+func TestInformationCategoryAndConfirmedCutoff(t *testing.T) {
 	verified := time.Now()
 	s, _ := newBillingSourceTestServer(t, store.UserRoleOwner, &verified)
 	repo := &fakeInformationRepository{}
@@ -126,23 +151,23 @@ func TestInformationPreviewDefaultsAndConfirmedCutoff(t *testing.T) {
 		s.Handler().ServeHTTP(w, r)
 		return w
 	}
-	w := request("/admin/information/preview", `{}`)
+	w := request("/admin/information/preview", `{"category":"runtime","retention_days":90}`)
 	want, _ := store.InformationCutoff(time.Now(), 90)
 	if w.Code != 200 || !repo.cutoff.Equal(want) || !strings.Contains(w.Body.String(), `"retention_days":90`) {
 		t.Fatalf("default preview: %d %s", w.Code, w.Body.String())
 	}
-	for _, body := range []string{`{"retention_days":0}`, `{"retention_days":-1}`, `{"retention_days":1.5}`, `{"retention_days":"90"}`} {
+	for _, body := range []string{`{}`, `{"category":"all","retention_days":30}`, `{"category":"other","retention_days":10}`, `{"category":"finance","retention_days":36501}`, `{"category":"consumption","retention_days":0}`, `{"retention_days":-1}`, `{"retention_days":1.5}`, `{"retention_days":"90"}`} {
 		w = request("/admin/information/preview", body)
 		if w.Code != 400 {
 			t.Fatalf("invalid preview %s: %d", body, w.Code)
 		}
 	}
 	confirmed := want.AddDate(0, 0, -1).Format(time.RFC3339)
-	w = request("/admin/information/jobs", `{"retention_days":90,"cutoff":"`+confirmed+`","operation_id":"`+groupHandlerOperationID+`"}`)
-	if w.Code != 202 || repo.create.Cutoff.Format(time.RFC3339) != confirmed || repo.create.ActorUserID == "" || repo.create.ActorSessionID == "" {
+	w = request("/admin/information/jobs", `{"category":"runtime","retention_days":90,"cutoff":"`+confirmed+`","operation_id":"`+groupHandlerOperationID+`"}`)
+	if w.Code != 202 || repo.create.Cutoff.Format(time.RFC3339) != confirmed || repo.create.Category != "runtime" || repo.create.ActorUserID == "" || repo.create.ActorSessionID == "" {
 		t.Fatalf("confirmed preview: %d %s %+v", w.Code, w.Body.String(), repo.create)
 	}
-	w = request("/admin/information/jobs", `{"retention_days":90,"cutoff":"`+time.Now().Add(24*time.Hour).Format(time.RFC3339)+`","operation_id":"`+groupHandlerOperationID+`"}`)
+	w = request("/admin/information/jobs", `{"category":"runtime","retention_days":90,"cutoff":"`+time.Now().Add(24*time.Hour).Format(time.RFC3339)+`","operation_id":"`+groupHandlerOperationID+`"}`)
 	if w.Code != 400 {
 		t.Fatalf("future cutoff: %d", w.Code)
 	}
@@ -210,5 +235,40 @@ func TestInformationCandidateSearchExplainsBlockedUsers(t *testing.T) {
 	// Explanations stop at the bound.
 	if many := get("?q=user")["blocked"].([]any); len(many) != maxBlockedInformationUsers {
 		t.Fatalf("bounded explanations = %d", len(many))
+	}
+}
+
+func TestInformationManagementAPI(t *testing.T) {
+	now := time.Now()
+	s, _ := newBillingSourceTestServer(t, store.UserRoleOwner, &now)
+	repo := &fakeInformationRepository{job: store.InformationCleanupJob{ID: groupHandlerOperationID, Status: "running"}}
+	s.informationRepo = repo
+	call := func(method, path, body string, want int, contains string) {
+		t.Helper()
+		r := httptest.NewRequest(method, "/admin/information"+path, strings.NewReader(body))
+		r.Header.Set("Origin", "https://gateway.example")
+		r.Header.Set("Content-Type", "application/json")
+		addBillingSourceTestSession(t, r)
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if w.Code != want || !strings.Contains(w.Body.String(), contains) {
+			t.Fatalf("%s %s: %d %s", method, path, w.Code, w.Body.String())
+		}
+	}
+	call("GET", "?estimate=true", "", 200, `"estimated_delete_count":10`)
+	before := repo.calls
+	call("GET", "?history_only=true", "", 200, `"active_job":{`)
+	if repo.calls != before+1 {
+		t.Fatal("polling must not recalculate storage")
+	}
+	call("PUT", "/settings", `{"run_time":"04:00","revision":1,"policies":[{"category":"runtime","retention_days":30,"enabled":true},{"category":"consumption","retention_days":60,"enabled":true},{"category":"summaries","retention_days":180,"enabled":true},{"category":"finance","retention_days":180,"enabled":true}]}`, 200, `"revision":2`)
+	call("PUT", "/settings", `{}`, 400, "invalid_information_request")
+	call("POST", "/jobs/"+groupHandlerOperationID+"/pause", "{}", 200, `"status":"paused"`)
+	call("POST", "/jobs/"+groupHandlerOperationID+"/resume", "{}", 200, `"status":"pending"`)
+	call("POST", "/jobs/"+groupHandlerOperationID+"/drop", "{}", 400, "invalid_information_request")
+	call("GET", "/deletable-users?limit=-1&q=x", "", 400, "invalid_information_request")
+	call("POST", "/users/delete", `{"operation_id":"`+groupHandlerOperationID+`","user_ids":["`+groupHandlerMemberID+`"]}`, 200, `"deleted_count":1`)
+	if !repo.deletion.DisabledOnly {
+		t.Fatal("missing safety default")
 	}
 }

@@ -49,6 +49,7 @@ type SellerSubscription struct {
 	ExpiresAt           *time.Time                `json:"expires_at"`
 	DisabledAt          *time.Time                `json:"disabled_at,omitempty"`
 	CreatedAt           time.Time                 `json:"created_at"`
+	DataComplete        bool                      `json:"data_complete"`
 	ConsumedUSD         string                    `json:"consumed_usd"`
 	Requests            int64                     `json:"requests"`
 	Models              []SellerSubscriptionUsage `json:"models"`
@@ -114,7 +115,8 @@ func (s *Store) SellerSubscriptions(ctx context.Context, sellerUserID string) (S
 			COALESCE(NULLIF(u.display_name,''), u.username),
 			s.enabled, s.period_days, s.model_ids, COALESCE(s.period_count,0), COALESCE(s.current_period_number,0),
 			COALESCE(cp.allowance_usd, s.allowance_usd)::text, COALESCE(cp.remaining_usd, 0)::numeric(30,12)::text,
-			cp.starts_at, cp.ends_at, s.expires_at, s.disabled_at, s.created_at, COALESCE(cp.close_reason,'')
+			cp.starts_at, cp.ends_at, s.expires_at, s.disabled_at, s.created_at, COALESCE(cp.close_reason,''),
+			COALESCE(s.created_at >= (`+informationSummaryBoundarySQL+`),true)
 		FROM billing_subscriptions s
 		JOIN billing_plans p ON p.id = s.source_plan_id
 		JOIN users u ON u.id = s.user_id
@@ -133,7 +135,7 @@ func (s *Store) SellerSubscriptions(ctx context.Context, sellerUserID string) (S
 		var starts, ends, expires, disabled sql.NullTime
 		if err := rows.Scan(&item.ID, &item.PlanID, &item.PlanName, &item.Name, &item.BuyerNumber, &buyerName,
 			&item.Enabled, &item.PeriodDays, &models, &item.PeriodCount, &item.CurrentPeriodNumber,
-			&item.AllowanceUSD, &item.RemainingUSD, &starts, &ends, &expires, &disabled, &item.CreatedAt, &item.PeriodCloseReason); err != nil {
+			&item.AllowanceUSD, &item.RemainingUSD, &starts, &ends, &expires, &disabled, &item.CreatedAt, &item.PeriodCloseReason, &item.DataComplete); err != nil {
 			_ = rows.Close()
 			return result, fmt.Errorf("scan seller subscription: %w", err)
 		}
@@ -188,11 +190,17 @@ func (s *Store) SellerSubscriptions(ctx context.Context, sellerUserID string) (S
 				FROM billing_charge_allocations a
 				JOIN billing_subscription_periods sp ON sp.id = a.subscription_period_id
 				WHERE a.source_type = 'subscription' AND sp.subscription_id = ANY($1::uuid[])
-				GROUP BY 1, 2)
-			SELECT c.subscription_id::text, `+group.key+`, `+group.label+`, `+group.provider+`, count(*),
-				COALESCE(sum(l.input_tokens),0), COALESCE(sum(l.output_tokens),0), sum(c.amount)::numeric(30,12)::text
-			FROM charged c
-			JOIN billing_ledger_entries l ON l.request_id = c.request_id AND l.entry_type = 'usage_charge'
+				GROUP BY 1, 2
+			), consumption AS (
+				SELECT c.subscription_id,l.model,l.upstream_account_id,1::bigint request_count,l.input_tokens,l.output_tokens,c.amount
+				FROM charged c JOIN billing_ledger_entries l ON l.request_id=c.request_id AND l.entry_type='usage_charge'
+				UNION ALL
+				SELECT subscription_id,model,upstream_account_id,request_count,input_tokens,output_tokens,charged_usd
+				FROM retention_seller_usage_daily WHERE seller_user_id=$2 AND subscription_id=ANY($1::uuid[])
+			)
+			SELECT l.subscription_id::text, `+group.key+`, `+group.label+`, `+group.provider+`, sum(l.request_count)::bigint,
+				COALESCE(sum(l.input_tokens),0), COALESCE(sum(l.output_tokens),0), sum(l.amount)::numeric(30,12)::text
+			FROM consumption l
 			LEFT JOIN upstream_accounts ua ON ua.id = l.upstream_account_id
 				AND ua.owner_user_id = $2 AND ua.credential_removed_at IS NULL
 			GROUP BY 1, 2, 3, 4 ORDER BY 1, 8 DESC, 2`, ids, sellerUserID)

@@ -36,6 +36,7 @@ func (e *UserDeletionBlockedError) Error() string {
 func (e *UserDeletionBlockedError) Unwrap() error { return ErrConflict }
 
 type DeleteInformationUsersParams struct {
+	DisabledOnly bool
 	BillingWriteParams
 	UserIDs []string
 }
@@ -64,11 +65,15 @@ const informationUserBlockers = `array_remove(ARRAY[
 	CASE WHEN EXISTS(SELECT 1 FROM usage_requests r WHERE r.user_id=u.id) THEN 'requests' END,
 	CASE WHEN EXISTS(SELECT 1 FROM usage_daily d WHERE d.user_id=u.id)
 		OR EXISTS(SELECT 1 FROM usage_monthly m WHERE m.user_id=u.id) THEN 'usage_summaries' END,
+    CASE WHEN EXISTS(SELECT 1 FROM retention_account_usage_daily WHERE user_id=u.id)
+        OR EXISTS(SELECT 1 FROM retention_seller_usage_daily WHERE user_id=u.id OR seller_user_id=u.id) THEN 'archived_usage' END,
 	CASE WHEN EXISTS(SELECT 1 FROM billing_ledger_entries l WHERE l.user_id=u.id OR l.actor_user_id=u.id) THEN 'ledger' END,
 	CASE WHEN EXISTS(SELECT 1 FROM billing_operations o WHERE o.target_user_id=u.id OR o.actor_user_id=u.id) THEN 'billing_operations' END,
 	CASE WHEN EXISTS(SELECT 1 FROM billing_cash_credit_lots c WHERE c.user_id=u.id) THEN 'cash_lots' END,
-	CASE WHEN EXISTS(SELECT 1 FROM billing_reservations b WHERE b.user_id=u.id)
-		OR EXISTS(SELECT 1 FROM quota_reservations q WHERE q.user_id=u.id) THEN 'reservations' END,
+	CASE WHEN EXISTS(SELECT 1 FROM billing_reservations b WHERE b.user_id=u.id AND b.state='reserved')
+        OR EXISTS(SELECT 1 FROM quota_reservations q WHERE q.user_id=u.id AND q.state='reserved') THEN 'reservations' END,
+    CASE WHEN EXISTS(SELECT 1 FROM billing_reservations b WHERE b.user_id=u.id AND b.state<>'reserved')
+        OR EXISTS(SELECT 1 FROM quota_reservations q WHERE q.user_id=u.id AND q.state<>'reserved') THEN 'reservation_history' END,
 	CASE WHEN EXISTS(SELECT 1 FROM concurrency_leases c WHERE c.user_id=u.id) THEN 'running_requests' END,
 	CASE WHEN EXISTS(SELECT 1 FROM group_operations g WHERE g.actor_user_id=u.id)
 		OR EXISTS(SELECT 1 FROM billing_settings b WHERE b.updated_by_user_id=u.id)
@@ -86,14 +91,18 @@ const informationUserBlockers = `array_remove(ARRAY[
 ]::text[],NULL)`
 
 func (s *Store) ListDeletableInformationUsers(ctx context.Context, search string, limit, offset int) ([]DeletableUser, error) {
+	return s.ListInformationCandidates(ctx, search, limit, offset, false)
+}
+
+func (s *Store) ListInformationCandidates(ctx context.Context, search string, limit, offset int, disabledOnly bool) ([]DeletableUser, error) {
 	search = strings.TrimSpace(search)
 	if len([]rune(search)) > 200 || limit < 1 || limit > 100 || offset < 0 {
 		return nil, fmt.Errorf("%w: invalid user candidate filter", ErrInvalid)
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT u.id,u.username,u.display_name,u.status,u.created_at
-		FROM users u WHERE cardinality(`+informationUserBlockers+`)=0
+		FROM users u WHERE (NOT $4 OR u.status='disabled') AND cardinality(`+informationUserBlockers+`)=0
 		AND ($1='' OR strpos(lower(u.username),lower($1))>0 OR strpos(lower(u.display_name),lower($1))>0
-		OR u.id::text=$1) ORDER BY u.username,u.id LIMIT $2 OFFSET $3`, search, limit, offset)
+		OR u.id::text=$1) ORDER BY u.username,u.id LIMIT $2 OFFSET $3`, search, limit, offset, disabledOnly)
 	if err != nil {
 		return nil, mapDBError("list deletable users", err)
 	}
@@ -174,7 +183,11 @@ func (s *Store) DeleteInformationUsers(ctx context.Context, params DeleteInforma
 	}
 	params.At = normalizedBillingTime(params.At, s.now)
 	encoded, _ := json.Marshal(ids)
-	fingerprint := billingOperationFingerprint("information.users.delete", params.ActorUserID, string(encoded))
+	action := "information.users.delete"
+	if params.DisabledOnly {
+		action += ".disabled"
+	}
+	fingerprint := billingOperationFingerprint(action, params.ActorUserID, string(encoded))
 	result := DeleteInformationUsersResult{DeletedCount: len(ids), UserIDs: ids}
 	err = s.withTx(ctx, nil, func(tx *sql.Tx) error {
 		if err := lockInformationMaintenanceTx(ctx, tx); err != nil {
@@ -251,7 +264,8 @@ func (s *Store) DeleteInformationUsers(ctx context.Context, params DeleteInforma
 		blockers := make([]UserDeletionBlocker, 0)
 		for _, id := range ids {
 			var reasonsJSON []byte
-			err := tx.QueryRowContext(ctx, `SELECT to_json(`+informationUserBlockers+`) FROM users u WHERE u.id=$1`, id).Scan(&reasonsJSON)
+			var status string
+			err := tx.QueryRowContext(ctx, `SELECT to_json(`+informationUserBlockers+`),u.status FROM users u WHERE u.id=$1`, id).Scan(&reasonsJSON, &status)
 			if err == sql.ErrNoRows {
 				blockers = append(blockers, UserDeletionBlocker{UserID: id, Reasons: []string{"not_found"}})
 				continue
@@ -262,6 +276,9 @@ func (s *Store) DeleteInformationUsers(ctx context.Context, params DeleteInforma
 			var reasons []string
 			if err := json.Unmarshal(reasonsJSON, &reasons); err != nil {
 				return err
+			}
+			if params.DisabledOnly && status != "disabled" {
+				reasons = append(reasons, "active")
 			}
 			if len(reasons) > 0 {
 				blockers = append(blockers, UserDeletionBlocker{UserID: id, Reasons: reasons})

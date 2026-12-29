@@ -15,6 +15,7 @@ func (s *Store) ListUsageModels(ctx context.Context, userID string) ([]string, e
   UNION SELECT DISTINCT model FROM usage_monthly WHERE ($1 = '' OR user_id::text = $1)
   UNION SELECT DISTINCT COALESCE(actual_model, model, '') AS model
   FROM billing_ledger_entries WHERE entry_type = 'usage_charge' AND ($1 = '' OR user_id::text = $1)
+  UNION SELECT DISTINCT model FROM retention_account_usage_daily WHERE ($1 = '' OR user_id::text = $1)
  ) candidates WHERE model <> '' ORDER BY model`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list historical usage models: %w", err)

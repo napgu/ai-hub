@@ -24,7 +24,7 @@ func TestEmbeddedMigrationsCoverRequiredSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EmbeddedMigrations: %v", err)
 	}
-	const wantMigrations = 87
+	const wantMigrations = 89
 	if len(migrations) != wantMigrations {
 		t.Fatalf("migration count = %d, want %d", len(migrations), wantMigrations)
 	}
@@ -46,7 +46,7 @@ func TestEmbeddedMigrationsCoverRequiredSchema(t *testing.T) {
 		"password_credentials",
 		"model_access_defaults", "user_model_access",
 		"upstream_account_users", "user_upstream_access", "user_upstream_access_accounts", "user_groups", "group_usage_periods", "group_member_usage", "group_operations",
-		"information_cleanup_jobs", "billing_operation_tombstones", "information_cleanup_authorizations", "information_user_deletions",
+		"information_retention_settings", "information_retention_policies", "retention_account_usage_daily", "retention_seller_usage_daily", "information_cleanup_jobs", "billing_operation_tombstones", "information_cleanup_authorizations", "information_user_deletions",
 		"group_memberships", "group_upstream_account_policies", "group_upstream_accounts",
 		"egress_state", "egress_servers", "upstream_account_egress", "egress_registrations", "egress_allowed_domains",
 		"site_settings", "site_images", "user_model_routes", "protocol_conversion_settings", "gateway_settings", "gateway_runtime_settings",

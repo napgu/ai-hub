@@ -676,6 +676,8 @@ func TestModelMultiplierMigrationPostgresIntegration(t *testing.T) {
 	billingIntegrationHelperMigration(t, ctx, s, "0072_usage_feature_routing.sql")
 	billingIntegrationHelperMigration(t, ctx, s, "0074_original_cost.sql")
 	billingIntegrationHelperMigration(t, ctx, s, "0080_supplier_combinations.sql")
+	billingIntegrationHelperMigration(t, ctx, s, "0087_retention_policies.sql")
+	billingIntegrationHelperMigration(t, ctx, s, "0088_retention_usage.sql")
 	requestID := "multiplier-legacy-settled-request"
 	billingIntegrationComplete(t, ctx, s, user, key, requestID, now, 1_000_000, "billing-priced-model")
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO billing_reservations

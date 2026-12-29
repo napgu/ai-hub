@@ -14,12 +14,16 @@ import (
 )
 
 type informationRepository interface {
-	PreviewInformationCleanup(context.Context, time.Time) (store.InformationCleanupReport, error)
+	PreviewInformationCategory(context.Context, time.Time, string) (store.InformationCleanupReport, error)
 	CreateInformationCleanupJob(context.Context, store.InformationCleanupParams) (store.InformationCleanupJob, error)
 	GetInformationCleanupJob(context.Context, string) (store.InformationCleanupJob, error)
-	LatestInformationCleanupJob(context.Context) (store.InformationCleanupJob, error)
+	InformationCleanupHistory(context.Context) ([]store.InformationCleanupJob, error)
+	GetInformationSettings(context.Context) (store.InformationSettings, error)
+	UpdateInformationSettings(context.Context, store.BillingWriteParams, store.InformationSettings) (store.InformationSettings, error)
+	ControlInformationJob(context.Context, store.BillingWriteParams, string, string) (store.InformationCleanupJob, error)
+	InformationStorageOverview(context.Context, store.InformationSettings, bool) ([]store.InformationStorage, error)
 	InformationCleanedBefore(context.Context) (*time.Time, error)
-	ListDeletableInformationUsers(context.Context, string, int, int) ([]store.DeletableUser, error)
+	ListInformationCandidates(context.Context, string, int, int, bool) ([]store.DeletableUser, error)
 	ListBlockedInformationUsers(context.Context, int, int) ([]store.BlockedInformationUser, error)
 	DeleteInformationUsers(context.Context, store.DeleteInformationUsersParams) (store.DeleteInformationUsersResult, error)
 }
@@ -33,37 +37,98 @@ func (s *Server) informationStorage() informationRepository {
 
 func (s *Server) informationJSON(w http.ResponseWriter, r *http.Request) {
 	repository := s.informationStorage()
-	job, err := repository.LatestInformationCleanupJob(r.Context())
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
+	history, err := repository.InformationCleanupHistory(r.Context())
+	if err != nil {
 		s.informationStoreError(w, r, err)
 		return
 	}
 	var latest, active *store.InformationCleanupJob
-	if err == nil {
-		latest = &job
-		if job.Status == "queued" || job.Status == "running" || job.Status == "pending" {
-			active = &job
+	for i := range history {
+		job := &history[i]
+		if job.Status != "queued" && (latest == nil || latest.UpdatedAt.Before(job.UpdatedAt)) {
+			latest = job
 		}
+		if job.Status == "pending" || job.Status == "running" {
+			active = job
+		}
+	}
+	if r.URL.Query().Get("history_only") == "true" {
+		writeJSON(w, http.StatusOK, map[string]any{"history": history, "latest_job": latest, "active_job": active})
+		return
+	}
+	settings, err := repository.GetInformationSettings(r.Context())
+	if err != nil {
+		s.informationStoreError(w, r, err)
+		return
+	}
+	storage, err := repository.InformationStorageOverview(r.Context(), settings, r.URL.Query().Get("estimate") == "true")
+	if err != nil {
+		s.informationStoreError(w, r, err)
+		return
 	}
 	cleaned, err := repository.InformationCleanedBefore(r.Context())
 	if err != nil {
 		s.informationStoreError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"latest_job": latest, "active_job": active, "cleaned_before": cleaned})
+	writeJSON(w, http.StatusOK, map[string]any{"settings": settings, "history": history, "storage": storage, "latest_job": latest, "active_job": active, "cleaned_before": cleaned})
+}
+
+func (s *Server) updateInformationSettings(w http.ResponseWriter, r *http.Request) {
+	var input store.InformationSettings
+	if err := decodeJSON(w, r, &input, 4096); err != nil {
+		badJSON(w, r, err)
+		return
+	}
+	if err := store.ValidateInformationSettings(input); err != nil {
+		s.informationStoreError(w, r, err)
+		return
+	}
+	settings, err := s.informationStorage().UpdateInformationSettings(r.Context(), s.billingWriteParams(r, "", "更新数据保留策略"), input)
+	if errors.Is(err, store.ErrConflict) {
+		httpx.WriteError(w, r, http.StatusConflict, "conflict_error", "information_settings_changed", "保留策略已变更，请刷新后重试")
+		return
+	}
+	if err != nil {
+		s.informationStoreError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, settings)
+}
+
+func (s *Server) controlInformationJob(w http.ResponseWriter, r *http.Request) {
+	var input struct{}
+	if err := decodeJSON(w, r, &input, 4096); err != nil {
+		badJSON(w, r, err)
+		return
+	}
+	action := r.PathValue("action")
+	if (action != "pause" && action != "resume") || !validInformationOperationID(r.PathValue("id")) {
+		s.informationStoreError(w, r, store.ErrInvalid)
+		return
+	}
+	job, err := s.informationStorage().ControlInformationJob(r.Context(), s.billingWriteParams(r, "", "控制清理任务"), r.PathValue("id"), action)
+	if err != nil {
+		s.informationStoreError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, job)
 }
 
 type informationCleanupInput struct {
+	Category      string    `json:"category"`
 	RetentionDays *int      `json:"retention_days"`
 	Cutoff        time.Time `json:"cutoff"`
 	OperationID   string    `json:"operation_id"`
 }
 
-func informationRetentionDays(input informationCleanupInput) int {
-	if input.RetentionDays == nil {
-		return 90
+// Never let a missing or misspelled category broaden a new request to
+// every table. Only pre-upgrade jobs may retain that scope.
+func (input informationCleanupInput) validate() (int, error) {
+	if !store.ValidInformationCategory(input.Category) || input.RetentionDays == nil {
+		return 0, store.ErrInvalid
 	}
-	return *input.RetentionDays
+	return *input.RetentionDays, nil
 }
 
 func (s *Server) previewInformationCleanup(w http.ResponseWriter, r *http.Request) {
@@ -72,21 +137,26 @@ func (s *Server) previewInformationCleanup(w http.ResponseWriter, r *http.Reques
 		badJSON(w, r, err)
 		return
 	}
-	days := informationRetentionDays(input)
+	days, err := input.validate()
+	if err != nil {
+		s.informationStoreError(w, r, err)
+		return
+	}
 	cutoff, err := store.InformationCutoff(time.Now().UTC(), days)
 	if err != nil {
 		s.informationStoreError(w, r, err)
 		return
 	}
-	report, err := s.informationStorage().PreviewInformationCleanup(r.Context(), cutoff)
+	report, err := s.informationStorage().PreviewInformationCategory(r.Context(), cutoff, input.Category)
 	if err != nil {
 		s.informationStoreError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, struct {
 		store.InformationCleanupReport
-		RetentionDays int `json:"retention_days"`
-	}{report, days})
+		Category      string `json:"category"`
+		RetentionDays int    `json:"retention_days"`
+	}{report, input.Category, days})
 }
 
 func (s *Server) createInformationCleanupJob(w http.ResponseWriter, r *http.Request) {
@@ -95,7 +165,11 @@ func (s *Server) createInformationCleanupJob(w http.ResponseWriter, r *http.Requ
 		badJSON(w, r, err)
 		return
 	}
-	days := informationRetentionDays(input)
+	days, err := input.validate()
+	if err != nil {
+		s.informationStoreError(w, r, err)
+		return
+	}
 	latest, err := store.InformationCutoff(time.Now().UTC(), days)
 	if err != nil {
 		s.informationStoreError(w, r, err)
@@ -109,7 +183,7 @@ func (s *Server) createInformationCleanupJob(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	job, err := s.informationStorage().CreateInformationCleanupJob(r.Context(), store.InformationCleanupParams{
-		OperationID: input.OperationID, ActorUserID: userFrom(r.Context()).ID,
+		Category: input.Category, OperationID: input.OperationID, ActorUserID: userFrom(r.Context()).ID,
 		ActorSessionID: sessionFrom(r.Context()).ID, SourceIP: safeIP(r.Context()), RequestID: httpx.RequestID(r.Context()),
 		RetentionDays: days, Cutoff: input.Cutoff.UTC(),
 	})
@@ -156,12 +230,20 @@ func (s *Server) deletableInformationUsersJSON(w http.ResponseWriter, r *http.Re
 			return
 		}
 	}
+	disabledOnly := true
+	if query.Has("disabled_only") {
+		disabledOnly, err = strconv.ParseBool(query.Get("disabled_only"))
+	}
+	if err != nil || limit < 1 || limit > 100 || offset < 0 {
+		s.informationStoreError(w, r, store.ErrInvalid)
+		return
+	}
 	search := query.Get("search")
 	if search == "" {
 		search = query.Get("q")
 	}
 	repository := s.informationStorage()
-	users, err := listSearchableDeletableUsers(r.Context(), repository, search, limit, offset)
+	users, err := listSearchableDeletableUsers(r.Context(), repository, search, limit, offset, disabledOnly)
 	if err != nil {
 		s.informationStoreError(w, r, err)
 		return
@@ -227,13 +309,13 @@ func listSearchableBlockedUsers(ctx context.Context, repository informationRepos
 	}
 }
 
-func listSearchableDeletableUsers(ctx context.Context, repository informationRepository, search string, limit, offset int) ([]store.DeletableUser, error) {
+func listSearchableDeletableUsers(ctx context.Context, repository informationRepository, search string, limit, offset int, disabledOnly bool) ([]store.DeletableUser, error) {
 	search = strings.TrimSpace(search)
 	if len([]rune(search)) > 200 {
 		return nil, store.ErrInvalid
 	}
 	if search == "" {
-		return repository.ListDeletableInformationUsers(ctx, "", limit, offset)
+		return repository.ListInformationCandidates(ctx, "", limit, offset, disabledOnly)
 	}
 
 	// PostgreSQL intentionally stores no pinyin columns. Scan the eligible-user
@@ -243,7 +325,7 @@ func listSearchableDeletableUsers(ctx context.Context, repository informationRep
 	result := make([]store.DeletableUser, 0, limit)
 	matched := 0
 	for sourceOffset := 0; ; sourceOffset += pageSize {
-		page, err := repository.ListDeletableInformationUsers(ctx, "", pageSize, sourceOffset)
+		page, err := repository.ListInformationCandidates(ctx, "", pageSize, sourceOffset, disabledOnly)
 		if err != nil {
 			return nil, err
 		}
@@ -272,8 +354,9 @@ func listSearchableDeletableUsers(ctx context.Context, repository informationRep
 
 func (s *Server) deleteInformationUsers(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		OperationID string   `json:"operation_id"`
-		UserIDs     []string `json:"user_ids"`
+		OperationID  string   `json:"operation_id"`
+		UserIDs      []string `json:"user_ids"`
+		DisabledOnly *bool    `json:"disabled_only"`
 	}
 	if err := decodeJSON(w, r, &input, 16<<10); err != nil {
 		badJSON(w, r, err)
@@ -284,7 +367,9 @@ func (s *Server) deleteInformationUsers(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	result, err := s.informationStorage().DeleteInformationUsers(r.Context(), store.DeleteInformationUsersParams{
-		BillingWriteParams: s.billingWriteParams(r, input.OperationID, "Owner 删除无账务用户"), UserIDs: input.UserIDs,
+		DisabledOnly:       input.DisabledOnly == nil || *input.DisabledOnly,
+		BillingWriteParams: s.billingWriteParams(r, input.OperationID, "Owner 删除无账务用户"),
+		UserIDs:            input.UserIDs,
 	})
 	if err != nil {
 		s.informationStoreError(w, r, err)
@@ -299,9 +384,9 @@ func (s *Server) informationStoreError(w http.ResponseWriter, r *http.Request, e
 	case errors.As(err, &blocked):
 		writeJSON(w, http.StatusConflict, map[string]any{"error": map[string]string{"type": "conflict_error", "code": "users_not_deletable", "message": "部分用户已不满足删除条件，整批操作未执行"}, "blockers": blocked.Blockers})
 	case errors.Is(err, store.ErrInvalid):
-		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid_information_request", "请检查保留天数、截止时间、操作 ID 和所选用户")
+		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid_information_request", "请检查数据类别、保留天数、执行时间、截止时间和操作参数")
 	case errors.Is(err, store.ErrConflict):
-		httpx.WriteError(w, r, http.StatusConflict, "conflict_error", "information_conflict", "已有清理任务运行，或操作 ID 已用于其他请求；请刷新后重试")
+		httpx.WriteError(w, r, http.StatusConflict, "conflict_error", "information_conflict", "已有任务运行、同类任务未完成或操作发生冲突，请刷新后重试")
 	case errors.Is(err, store.ErrNotFound):
 		httpx.WriteError(w, r, http.StatusNotFound, "not_found_error", "information_not_found", "任务或用户不存在")
 	default:

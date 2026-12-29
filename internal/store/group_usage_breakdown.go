@@ -139,7 +139,7 @@ func (s *Store) GroupUsageBreakdown(ctx context.Context, groupID, periodID strin
 	}
 
 	var incomplete bool
-	if err := s.db.QueryRowContext(ctx, `SELECT p.used_usd>0 AND NOT EXISTS (SELECT 1 FROM billing_ledger_entries l WHERE l.group_period_id=p.id)
+	if err := s.db.QueryRowContext(ctx, `SELECT `+groupUsageIncomplete+`
 		FROM group_usage_periods p WHERE p.id=$1`, result.Period.ID).Scan(&incomplete); err != nil {
 		return result, mapDBError("check group usage completeness", err)
 	}
@@ -173,15 +173,16 @@ func (s *Store) groupUsageAccounts(ctx context.Context, result *GroupUsageBreakd
 				(a.combination_id=ga.upstream_account_id OR (a.combination_id IS NULL AND a.id=ga.upstream_account_id))
 			WHERE gp.group_id=$1 AND gp.strategy='selected'
 				AND a.owner_user_id IS NULL AND a.credential_kind<>'combination'),
-		paid AS (SELECT DISTINCT l.upstream_account_id id FROM billing_ledger_entries l
-			WHERE l.group_period_id=$2 AND l.entry_type='usage_charge' AND l.upstream_account_id IS NOT NULL),
+		charges AS NOT MATERIALIZED (`+retainedGroupUsage+`),
+		paid AS (SELECT DISTINCT l.upstream_account_id id FROM charges l
+			WHERE l.group_period_id=$2 AND l.upstream_account_id IS NOT NULL),
 		accounts AS (SELECT id FROM pool UNION SELECT id FROM paid),
 		costs AS (SELECT l.upstream_account_id account_id,l.user_id,
-				COALESCE(sum(billing_original_cost_usd(l)),0) cost,
+				COALESCE(sum(l.original_cost_usd),0) cost,
 				COALESCE(sum(l.group_charged_usd) FILTER (WHERE l.group_period_id=$2),0) charged
-			FROM billing_ledger_entries l
-			WHERE l.entry_type='usage_charge' AND l.upstream_account_id IN (SELECT id FROM accounts)
-				AND COALESCE(l.usage_requested_at,l.created_at)>=$3 AND COALESCE(l.usage_requested_at,l.created_at)<$4
+			FROM charges l
+			WHERE l.upstream_account_id IN (SELECT id FROM accounts)
+				AND l.usage_at>=$3 AND l.usage_at<$4 AND l.usage_until<=$4
 			GROUP BY l.upstream_account_id,l.user_id)
 		SELECT a.id,a.provider,a.display_name,a.alias,a.masked_email,a.id IN (SELECT id FROM pool),
 			c.user_id,round(COALESCE(c.cost,0),12)::text,COALESCE(c.charged,0)::numeric(30,12)::text

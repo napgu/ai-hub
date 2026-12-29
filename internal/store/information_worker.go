@@ -17,6 +17,7 @@ func (s *Store) RunInformationCleanupBatch(ctx context.Context, limit int) (*Inf
 		limit = 500
 	}
 	var job *InformationCleanupJob
+	var before InformationCleanupJob
 	err := s.withTx(ctx, nil, func(tx *sql.Tx) error {
 		if err := lockInformationMaintenanceTx(ctx, tx); err != nil {
 			return err
@@ -30,56 +31,31 @@ func (s *Store) RunInformationCleanupBatch(ctx context.Context, limit int) (*Inf
 			return err
 		}
 		job = &value
+		before = value
 		if _, err := tx.ExecContext(ctx, `UPDATE information_cleanup_jobs SET status='running',updated_at=now(),last_error='' WHERE id=$1`, job.ID); err != nil {
 			return err
 		}
 		job.Status = "running"
-		// Admission/settlement take the global quota lock before account locks.
-		// Holding that same first lock prevents a terminal request from racing its
-		// quota settlement while we check the complete dependency graph.
-		if _, err := tx.ExecContext(ctx, `INSERT INTO quota_locks(scope_type,scope_id) VALUES ('global','global') ON CONFLICT DO NOTHING`); err != nil {
+		finished, err := runInformationBatchTx(ctx, tx, job, limit)
+		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `SELECT 1 FROM quota_locks WHERE scope_type='global' AND scope_id='global' FOR UPDATE`); err != nil {
-			return err
-		}
-		// All monetary writers lock accounts before sources. The batch only
-		// removes historical sources and never recomputes current balances.
-		if _, err := tx.ExecContext(ctx, `SELECT user_id FROM billing_accounts ORDER BY user_id FOR UPDATE`); err != nil {
-			return err
-		}
-		if err := prepareInformationCandidates(ctx, tx, job.Cutoff, limit); err != nil {
-			return err
-		}
-		var candidateCount int64
-		if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM info_requests)+(SELECT count(*) FROM info_lots)+
-			(SELECT count(*) FROM info_ledger)+(SELECT count(*) FROM info_periods)+(SELECT count(*) FROM info_subscriptions)+
-			(SELECT count(*) FROM info_sales)+(SELECT count(*) FROM info_refunds)`).Scan(&candidateCount); err != nil {
-			return err
-		}
-		if candidateCount > 0 {
-			if err := deleteInformationCandidates(ctx, tx, job); err != nil {
+		job.BatchCount++
+		job.FailureCount = 0
+		job.RetryAt = nil
+		if finished {
+			retained := newInformationReport(job.Cutoff)
+			if err := informationReportTx(ctx, tx, job.Cutoff, &retained, job.Category, false); err != nil {
 				return err
 			}
-		} else {
-			finished, err := finishInformationSummaries(ctx, tx, job, limit)
-			if err != nil {
-				return err
-			}
-			if finished {
-				retained := newInformationReport(job.Cutoff)
-				if err := informationReportTx(ctx, tx, job.Cutoff, &retained); err != nil {
-					return err
-				}
-				job.Report.RetainedCounts = retained.RetainedCounts
-				job.Report.RetainedReasons = retained.RetainedReasons
-				job.Status = "completed"
-				at := s.now().UTC()
-				job.CompletedAt = &at
-				if _, err := tx.ExecContext(ctx, `INSERT INTO audit_events(event_type,subject_type,subject_id,metadata)
-				VALUES ('information.cleanup_completed','information_cleanup',$1,jsonb_build_object('cutoff',$2::timestamptz))`, job.ID, job.Cutoff); err != nil {
-					return mapDBError("audit completed information cleanup", err)
-				}
+			job.Report.RetainedCounts = retained.RetainedCounts
+			job.Report.RetainedReasons = retained.RetainedReasons
+			job.Status = "completed"
+			at := s.now().UTC()
+			job.CompletedAt = &at
+			if _, err := tx.ExecContext(ctx, `INSERT INTO audit_events(event_type,subject_type,subject_id,metadata)
+				VALUES ('information.cleanup_completed','information_cleanup',$1,jsonb_build_object('cutoff',$2::timestamptz,'category',$3::text,'automatic',$4::boolean,'deleted',$5::jsonb))`, job.ID, job.Cutoff, job.Category, job.Automatic, job.Report.DeleteCounts); err != nil {
+				return mapDBError("audit completed information cleanup", err)
 			}
 		}
 		report, err := json.Marshal(job.Report)
@@ -88,18 +64,101 @@ func (s *Store) RunInformationCleanupBatch(ctx context.Context, limit int) (*Inf
 		}
 		job.Error = ""
 		job.UpdatedAt = s.now().UTC()
-		_, err = tx.ExecContext(ctx, `UPDATE information_cleanup_jobs SET status=$2,report=$3,updated_at=$4,completed_at=$5,last_error='' WHERE id=$1`,
+		_, err = tx.ExecContext(ctx, `UPDATE information_cleanup_jobs SET status=$2,report=$3,updated_at=$4,completed_at=$5,last_error='',batch_count=batch_count+1,failure_count=0,retry_at=NULL WHERE id=$1`,
 			job.ID, job.Status, report, job.UpdatedAt, job.CompletedAt)
 		return mapDBError("save information cleanup progress", err)
 	})
-	if err != nil && job != nil {
+	if err != nil && job != nil && ctx.Err() == nil {
 		// Never persist raw SQL error strings, credentials, or parameter values
 		// in an administrator-visible status response.
 		errorCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()
-		_, _ = s.db.ExecContext(errorCtx, `UPDATE information_cleanup_jobs SET last_error='cleanup batch failed; the task will retry',updated_at=now() WHERE id=$1 AND status<>'completed'`, job.ID)
+		err = errors.Join(err, s.RecordInformationFailure(errorCtx, before))
 	}
-	return job, err
+	if err != nil {
+		return nil, err
+	}
+	return job, nil
+}
+
+// Terminal reservations cannot become reserved again. They are selected with
+// their usage and lease state in a single snapshot. Unlike admission, pruning
+// them does not change a live quota or balance. Finance locks just the owners
+// of the selected sources, in the same order as money transfers.
+func runInformationBatchTx(ctx context.Context, tx *sql.Tx, job *InformationCleanupJob, limit int) (bool, error) {
+	if err := prepareInformationCandidates(ctx, tx, job.Cutoff, limit, job.Category); err != nil {
+		return false, err
+	}
+	if job.Category == InformationSummaries {
+		return finishInformationSummaries(ctx, tx, job, limit)
+	}
+	var requests bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM info_requests)`).Scan(&requests); err != nil {
+		return false, err
+	}
+	finance := includesCategory(job.Category, InformationFinance)
+	var sources bool
+	if finance {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM info_lots) OR EXISTS(SELECT FROM info_ledger)
+            OR EXISTS(SELECT FROM info_periods) OR EXISTS(SELECT FROM info_subscriptions)
+            OR EXISTS(SELECT FROM info_sales) OR EXISTS(SELECT FROM info_refunds)`).Scan(&sources); err != nil {
+			return false, err
+		}
+		if sources {
+			if _, err := tx.ExecContext(ctx, `SELECT user_id FROM billing_accounts WHERE user_id IN (
+                SELECT user_id FROM billing_cash_credit_lots JOIN info_lots USING(id)
+                UNION SELECT user_id FROM billing_subscription_periods JOIN info_periods USING(id)
+                UNION SELECT user_id FROM billing_subscriptions JOIN info_subscriptions USING(id)
+                UNION SELECT user_id FROM billing_ledger_entries JOIN info_ledger USING(id)
+                UNION SELECT buyer_user_id FROM marketplace_sales JOIN info_sales USING(id)
+                UNION SELECT seller_user_id FROM marketplace_sales JOIN info_sales USING(id)
+            ) ORDER BY user_id FOR UPDATE`); err != nil {
+				return false, mapDBError("lock billing history owners", err)
+			}
+			// Selection can precede a concurrent refund commit. Once both
+			// parties are locked, recheck the live links before removing a
+			// sale (purchase_sale_id intentionally has no foreign key).
+			if _, err := tx.ExecContext(ctx, `DELETE FROM info_sales i
+                WHERE EXISTS (SELECT 1 FROM billing_subscription_refunds r WHERE r.purchase_sale_id=i.id AND r.created_at>=$1)
+                OR EXISTS(SELECT 1 FROM billing_subscription_entitlements e JOIN billing_subscriptions s ON s.id=e.subscription_id
+                    WHERE e.purchase_sale_id=i.id AND s.enabled AND e.superseded_at IS NULL AND (e.ends_at IS NULL OR e.ends_at>now()))`, job.Cutoff); err != nil {
+				return false, err
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM info_refunds i USING billing_subscription_refunds r
+                WHERE i.entitlement_id=r.entitlement_id AND i.operation_id=r.operation_id AND r.purchase_sale_id IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM info_sales s WHERE s.id=r.purchase_sale_id)`); err != nil {
+				return false, err
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM info_subscriptions i USING billing_subscriptions s
+                WHERE s.id=i.id AND (s.enabled OR s.disabled_at IS NULL OR s.disabled_at >= $1)`, job.Cutoff); err != nil {
+				return false, err
+			}
+		}
+	}
+	if requests || sources {
+		if err := deleteInformationCandidates(ctx, tx, job); err != nil {
+			return false, err
+		}
+		return false, nil
+	}
+	if includesCategory(job.Category, InformationRuntime) {
+		previous := job.Report.DeleteCounts["quota_counters"] + job.Report.DeleteCounts["quota_rate_windows"]
+		if err := informationDelete(ctx, tx, &job.Report, "quota_counters", `DELETE FROM quota_counters WHERE ctid IN
+            (SELECT ctid FROM quota_counters c WHERE `+expiredQuotaCounters+` ORDER BY quota_day LIMIT $2)`, job.Cutoff, limit); err != nil {
+			return false, err
+		}
+		if err := informationDelete(ctx, tx, &job.Report, "quota_rate_windows", `DELETE FROM quota_rate_windows WHERE ctid IN
+            (SELECT ctid FROM quota_rate_windows WHERE window_start<$1 ORDER BY window_start LIMIT $2)`, job.Cutoff, limit); err != nil {
+			return false, err
+		}
+		if job.Report.DeleteCounts["quota_counters"]+job.Report.DeleteCounts["quota_rate_windows"] > previous {
+			return false, nil
+		}
+	}
+	if job.Category == InformationAll {
+		return finishInformationSummaries(ctx, tx, job, limit)
+	}
+	return true, nil
 }
 
 func informationDelete(ctx context.Context, tx *sql.Tx, report *InformationCleanupReport, table, query string, args ...any) error {
@@ -116,6 +175,83 @@ func informationDelete(ctx context.Context, tx *sql.Tx, report *InformationClean
 }
 
 func deleteInformationCandidates(ctx context.Context, tx *sql.Tx, job *InformationCleanupJob) error {
+	runtime := includesCategory(job.Category, InformationRuntime)
+	finance := includesCategory(job.Category, InformationFinance)
+	consumption := includesCategory(job.Category, InformationConsumption)
+	if job.Category == InformationRuntime {
+		if err := preserveRequestSummariesTx(ctx, tx); err != nil {
+			return err
+		}
+	}
+	if job.Category == InformationConsumption {
+		if err := archiveInformationUsageTx(ctx, tx); err != nil {
+			return err
+		}
+	}
+	if finance || consumption {
+		if err := authorizeInformationLedgerTx(ctx, tx, job); err != nil {
+			return err
+		}
+	}
+	if finance {
+		if err := informationDelete(ctx, tx, &job.Report, "audit_events", `DELETE FROM audit_events a WHERE `+expiredBillingAudit, job.Cutoff); err != nil {
+			return err
+		}
+		if err := informationDelete(ctx, tx, &job.Report, "billing_subscription_refunds", `DELETE FROM billing_subscription_refunds
+            WHERE (operation_id,entitlement_id) IN (SELECT operation_id,entitlement_id FROM info_refunds)`); err != nil {
+			return err
+		}
+		if err := informationDelete(ctx, tx, &job.Report, "marketplace_sales", `DELETE FROM marketplace_sales WHERE id IN (SELECT id FROM info_sales)`); err != nil {
+			return err
+		}
+	}
+	for _, statement := range []struct {
+		apply        bool
+		table, query string
+	}{
+		{consumption, "billing_charge_allocations", `DELETE FROM billing_charge_allocations WHERE request_id IN (SELECT request_id FROM info_requests)`},
+		{runtime || consumption, "billing_reservation_sources", `DELETE FROM billing_reservation_sources WHERE request_id IN (SELECT request_id FROM info_requests WHERE remove_billing)`},
+		{runtime || consumption, "billing_reservation_layers", `DELETE FROM billing_reservation_layers WHERE request_id IN (SELECT request_id FROM info_requests WHERE remove_billing)`},
+		{runtime || consumption, "billing_reservations", `DELETE FROM billing_reservations WHERE request_id IN (SELECT request_id FROM info_requests WHERE remove_billing)`},
+		{runtime, "quota_reservations", `DELETE FROM quota_reservations WHERE request_id IN (SELECT request_id FROM info_requests)`},
+		{runtime, "concurrency_leases", `DELETE FROM concurrency_leases WHERE request_id IN (SELECT request_id FROM info_requests)`},
+		{finance, "billing_cash_credit_lots", `DELETE FROM billing_cash_credit_lots WHERE id IN (SELECT id FROM info_lots)`},
+		{finance, "billing_subscription_operation_snapshots", `DELETE FROM billing_subscription_operation_snapshots WHERE ledger_entry_id IN (SELECT id FROM info_ledger)`},
+		{finance, "billing_operations", `DELETE FROM billing_operations WHERE result_ledger_entry_id IN (SELECT id FROM info_ledger)`},
+		{finance || consumption, "billing_ledger_entries", `DELETE FROM billing_ledger_entries WHERE id IN (SELECT id FROM info_ledger)`},
+		{runtime, "usage_requests", `DELETE FROM usage_requests WHERE request_id IN (SELECT request_id FROM info_requests)`},
+	} {
+		if !statement.apply {
+			continue
+		}
+		if err := informationDelete(ctx, tx, &job.Report, statement.table, statement.query); err != nil {
+			return err
+		}
+	}
+	if finance {
+		if _, err := tx.ExecContext(ctx, `UPDATE billing_subscriptions SET current_period_id=NULL
+		WHERE NOT enabled AND current_period_id IN (SELECT id FROM info_periods)`); err != nil {
+			return mapDBError("detach ended subscription history", err)
+		}
+		if err := informationDelete(ctx, tx, &job.Report, "billing_subscription_periods", `DELETE FROM billing_subscription_periods WHERE id IN (SELECT id FROM info_periods)`); err != nil {
+			return err
+		}
+		if err := informationDelete(ctx, tx, &job.Report, "billing_subscription_entitlements", `DELETE FROM billing_subscription_entitlements WHERE subscription_id IN (SELECT id FROM info_subscriptions)`); err != nil {
+			return err
+		}
+		if err := informationDelete(ctx, tx, &job.Report, "billing_subscriptions", `DELETE FROM billing_subscriptions WHERE id IN (SELECT id FROM info_subscriptions)`); err != nil {
+			return err
+		}
+
+	}
+	if !finance && !consumption {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM information_cleanup_authorizations WHERE transaction_id=txid_current()`)
+	return mapDBError("close information deletion authorization", err)
+}
+
+func authorizeInformationLedgerTx(ctx context.Context, tx *sql.Tx, job *InformationCleanupJob) error {
 	// Billing operation IDs are serialized independently of the mutable
 	// operation row, so deleting that row cannot permit an in-flight replay.
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('billing.operation.'||operation_id::text,0))
@@ -135,63 +271,15 @@ func deleteInformationCandidates(ctx context.Context, tx *sql.Tx, job *Informati
 		SELECT operation_id FROM billing_operations WHERE result_ledger_entry_id IN (SELECT id FROM info_ledger) ON CONFLICT DO NOTHING`); err != nil {
 		return mapDBError("retain cleaned operation IDs", err)
 	}
-	if err := informationDelete(ctx, tx, &job.Report, "audit_events", `DELETE FROM audit_events a
-		WHERE a.occurred_at < $1 AND a.severity='info' AND a.success
-		AND a.event_type IN `+informationBillingAuditKinds+`
-		AND EXISTS (SELECT 1 FROM billing_operations o JOIN info_ledger l ON l.id=o.result_ledger_entry_id WHERE a.metadata->>'operation_id'=o.operation_id::text)`, job.Cutoff); err != nil {
-		return err
-	}
-	// Sales go before their ledger entries, whose removal would otherwise
-	// only clear the sales' references.
-	marketplace, err := marketplaceSchemaTx(ctx, tx)
-	if err != nil {
-		return err
-	}
-	if marketplace {
-		var refunds bool
-		if err := tx.QueryRowContext(ctx, `SELECT to_regclass('billing_subscription_refunds') IS NOT NULL`).Scan(&refunds); err != nil {
-			return mapDBError("detect refund history", err)
-		}
-		if refunds {
-			if err := informationDelete(ctx, tx, &job.Report, "billing_subscription_refunds", `DELETE FROM billing_subscription_refunds
-				WHERE (operation_id,entitlement_id) IN (SELECT operation_id,entitlement_id FROM info_refunds)`); err != nil {
-				return err
-			}
-		}
-		if err := informationDelete(ctx, tx, &job.Report, "marketplace_sales", `DELETE FROM marketplace_sales WHERE id IN (SELECT id FROM info_sales)`); err != nil {
-			return err
-		}
-	}
-	for _, statement := range []struct{ table, query string }{
-		{"billing_charge_allocations", `DELETE FROM billing_charge_allocations WHERE request_id IN (SELECT request_id FROM info_requests)`},
-		{"billing_reservations", `DELETE FROM billing_reservations WHERE request_id IN (SELECT request_id FROM info_requests)`},
-		{"quota_reservations", `DELETE FROM quota_reservations WHERE request_id IN (SELECT request_id FROM info_requests)`},
-		{"concurrency_leases", `DELETE FROM concurrency_leases WHERE request_id IN (SELECT request_id FROM info_requests)`},
-		{"billing_cash_credit_lots", `DELETE FROM billing_cash_credit_lots WHERE id IN (SELECT id FROM info_lots)`},
-		{"billing_subscription_operation_snapshots", `DELETE FROM billing_subscription_operation_snapshots WHERE ledger_entry_id IN (SELECT id FROM info_ledger)`},
-		{"billing_operations", `DELETE FROM billing_operations WHERE result_ledger_entry_id IN (SELECT id FROM info_ledger)`},
-		{"billing_ledger_entries", `DELETE FROM billing_ledger_entries WHERE id IN (SELECT id FROM info_ledger)`},
-		{"usage_requests", `DELETE FROM usage_requests WHERE request_id IN (SELECT request_id FROM info_requests)`},
-	} {
-		if err := informationDelete(ctx, tx, &job.Report, statement.table, statement.query); err != nil {
-			return err
-		}
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE billing_subscriptions SET current_period_id=NULL
-		WHERE NOT enabled AND current_period_id IN (SELECT id FROM info_periods)`); err != nil {
-		return mapDBError("detach ended subscription history", err)
-	}
-	if err := informationDelete(ctx, tx, &job.Report, "billing_subscription_periods", `DELETE FROM billing_subscription_periods WHERE id IN (SELECT id FROM info_periods)`); err != nil {
-		return err
-	}
-	if err := informationDelete(ctx, tx, &job.Report, "billing_subscriptions", `DELETE FROM billing_subscriptions WHERE id IN (SELECT id FROM info_subscriptions)`); err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `DELETE FROM information_cleanup_authorizations WHERE transaction_id=txid_current()`)
-	return mapDBError("close information deletion authorization", err)
+	return nil
 }
 
 func finishInformationSummaries(ctx context.Context, tx *sql.Tx, job *InformationCleanupJob, limit int) (bool, error) {
+	archived, err := deleteArchivedUsageTx(ctx, tx, job.Cutoff, limit)
+	if err != nil {
+		return false, err
+	}
+	job.Report.DeleteCounts["archived_usage"] += archived
 	previous := job.Report.DeleteCounts["usage_daily"] + job.Report.DeleteCounts["usage_monthly"]
 	if err := informationDelete(ctx, tx, &job.Report, "usage_daily", `DELETE FROM usage_daily WHERE id IN
 		(SELECT id FROM usage_daily WHERE usage_day < $1::date ORDER BY usage_day,id LIMIT $2)`, job.Cutoff, limit); err != nil {
@@ -201,8 +289,14 @@ func finishInformationSummaries(ctx context.Context, tx *sql.Tx, job *Informatio
 		(SELECT ctid FROM usage_monthly WHERE usage_month < date_trunc('month',$1::timestamptz AT TIME ZONE 'UTC')::date ORDER BY usage_month LIMIT $2)`, job.Cutoff, limit); err != nil {
 		return false, err
 	}
-	if job.Report.DeleteCounts["usage_daily"]+job.Report.DeleteCounts["usage_monthly"] > previous {
+	if archived > 0 || job.Report.DeleteCounts["usage_daily"]+job.Report.DeleteCounts["usage_monthly"] > previous {
 		return false, nil
+	}
+	// Extending retention cannot bring back a month retired by a
+	// previous policy, even if its raw requests have not expired yet.
+	var retired bool
+	if err := tx.QueryRowContext(ctx, `SELECT ($1::timestamptz < (`+informationSummaryBoundarySQL+`))`, job.Cutoff).Scan(&retired); err != nil || retired {
+		return true, err
 	}
 	return true, rebuildInformationMonthTx(ctx, tx, job.Cutoff, "UTC")
 }

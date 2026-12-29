@@ -72,6 +72,7 @@ type globalUsagePeriod struct {
 }
 
 type globalUsageResponse struct {
+	DailyBefore   *time.Time             `json:"daily_before,omitempty"`
 	CleanedBefore *time.Time             `json:"cleaned_before"`
 	Period        globalUsagePeriod      `json:"period"`
 	Summary       globalUsageSummary     `json:"summary"`
@@ -156,7 +157,7 @@ func (s *Server) globalUsageJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response.Breakdown = formatGlobalPricingBreakdown(breakdownRows)
-	response.CleanedBefore, err = s.store.InformationCleanedBefore(r.Context())
+	response.CleanedBefore, response.DailyBefore, err = s.store.InformationUsageBoundaries(r.Context())
 	if err != nil {
 		internalError(s, w, r, "global usage retention boundary", err)
 		return

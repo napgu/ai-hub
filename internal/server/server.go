@@ -283,6 +283,8 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /admin/versions", s.requireSession(s.ownerOnly(http.HandlerFunc(s.versionsJSON))))
 	s.browserPOST("/admin/versions/jobs", s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.createVersionJob))))
 	s.mux.Handle("GET /admin/information", s.requireSession(s.ownerOnly(http.HandlerFunc(s.informationJSON))))
+	s.mux.Handle("PUT /admin/information/settings", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.updateInformationSettings)))))
+	s.mux.Handle("POST /admin/information/jobs/{id}/{action}", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.controlInformationJob)))))
 	s.mux.Handle("POST /admin/information/preview", s.browserOrigin(s.requireSession(s.ownerOnly(http.HandlerFunc(s.previewInformationCleanup)))))
 	s.mux.Handle("POST /admin/information/jobs", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.createInformationCleanupJob)))))
 	s.mux.Handle("GET /admin/information/jobs/{id}", s.requireSession(s.ownerOnly(http.HandlerFunc(s.informationCleanupJobJSON))))

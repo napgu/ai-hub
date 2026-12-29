@@ -18,7 +18,7 @@ type Runner struct {
 	Now      func() time.Time
 }
 
-func (r Runner) Run(ctx context.Context) {
+func (r Runner) withDefaults() Runner {
 	if r.Logger == nil {
 		r.Logger = slog.Default()
 	}
@@ -28,6 +28,11 @@ func (r Runner) Run(ctx context.Context) {
 	if r.Timezone == "" {
 		r.Timezone = "UTC"
 	}
+	return r
+}
+
+func (r Runner) Run(ctx context.Context) {
+	r = r.withDefaults()
 	r.runOnce(ctx)
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
@@ -44,19 +49,23 @@ func (r Runner) Run(ctx context.Context) {
 		case <-diagnosticTicker.C:
 			r.cleanModelIdentifications(ctx)
 		case <-cleanupTicker.C:
-			if _, err := r.Store.RunInformationCleanupBatch(ctx, 500); err != nil {
-				r.Logger.Warn("information cleanup batch failed; task remains resumable")
-			}
+			r.runInformationBatch(ctx)
 		}
 	}
 }
 
-func (r Runner) RunOnce(ctx context.Context) { r.runOnce(ctx) }
+func (r Runner) RunOnce(ctx context.Context) { r.withDefaults().runOnce(ctx) }
+
+func (r Runner) runInformationBatch(ctx context.Context) {
+	if err := r.Store.ScheduleInformationCleanup(ctx); err != nil {
+		r.Logger.Warn("information cleanup scheduling failed")
+	}
+	if _, err := r.Store.RunInformationCleanupBatch(ctx, 500); err != nil {
+		r.Logger.Warn("information cleanup batch failed; check maintenance job status")
+	}
+}
 
 func (r Runner) runOnce(ctx context.Context) {
-	if _, err := r.Store.RunInformationCleanupBatch(ctx, 500); err != nil {
-		r.Logger.Warn("information cleanup recovery failed")
-	}
 	if _, err := r.Store.PurgeExpiredOneTimeCodes(ctx); err != nil {
 		r.Logger.Warn("one-time code cleanup failed")
 	}
@@ -89,14 +98,11 @@ func (r Runner) runOnce(ctx context.Context) {
 	if _, err := r.Store.ReleaseStaleQuotaReservations(ctx, now.Add(-35*time.Minute), 1000); err != nil {
 		r.Logger.Warn("stale quota cleanup failed")
 	}
-	if _, err := r.Store.DeleteUsageRequestsBefore(ctx, now.Add(-90*24*time.Hour), 10_000); err != nil {
-		r.Logger.Warn("usage retention cleanup failed")
-	}
+	// Request detail and quota history follow the same runtime policy. A
+	// disabled policy must not be bypassed by an independent hourly purge.
+	r.runInformationBatch(ctx)
 	if _, err := r.Store.DeleteAuditEventsBefore(ctx, now.Add(-store.AuditRetention), 10_000); err != nil {
 		r.Logger.Warn("audit retention cleanup failed")
-	}
-	if err := r.Store.DeleteQuotaStateBefore(ctx, now.Add(-92*24*time.Hour)); err != nil {
-		r.Logger.Warn("quota retention cleanup failed")
 	}
 	// Expired browser identity artifacts contain hashes and metadata only. Keep
 	// a short grace period for incident review, then remove them in bounded SQL.
