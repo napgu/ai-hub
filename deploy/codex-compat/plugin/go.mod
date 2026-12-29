@@ -4,7 +4,7 @@ go 1.26.10
 
 require (
 	github.com/gorilla/websocket v1.5.3
-	github.com/router-for-me/CLIProxyAPI/v8 v8.1.39
+	github.com/router-for-me/CLIProxyAPI/v8 v8.1.40
 )
 
 require github.com/MoeForge/moego v0.1.0-alpha.6 // indirect
