@@ -15,8 +15,8 @@ const (
 	AntigravityCLIModel    = AntigravityPublicModel
 )
 
-// AntigravityModels returns the reviewed native CPA catalog. Returning a fresh
-// slice prevents callers from modifying the allowlist used at other boundaries.
+// AntigravityModels returns the reviewed Gemini IDs for this gateway. The
+// actual availability of each ID depends on its supplier or CPA account.
 func AntigravityModels() []string {
 	return []string{
 		"gemini-3-flash", "gemini-3.8-flash-high",
@@ -24,12 +24,12 @@ func AntigravityModels() []string {
 		"gemini-4-argon-high",
 		"gemini-3.1-pro-low", "gemini-3.6-flash-high", "gemini-3.7-flash",
 		"gemini-4-argon", "gemini-pro-agent",
-		"gemini-3.8-flash-tiered", "gemini-4-carbon-high", "gemini-4-hydrogen-xhigh", "gemini-4-neon-xhigh",
+		"gemini-3.8-flash-tiered", "gemini-4-carbon", "gemini-4-carbon-high", "gemini-4-hydrogen-xhigh", "gemini-4-neon-xhigh",
 	}
 }
 
-// RetiredAntigravityModels retains names only for configuration migration and
-// history. Restricted API key allowlists must not be rewritten to these names.
+// RetiredAntigravityModels lists retired catalog IDs. Some names remain valid
+// request aliases, but must not grant access in restricted API key allowlists.
 func RetiredAntigravityModels() []string {
 	return []string{
 		"gemini-3.1-pro-high", "gemini-3.6-flash-medium",
@@ -38,6 +38,13 @@ func RetiredAntigravityModels() []string {
 		"gemini-3.1-pro-preview", "gemini-3.1-pro-preview-customtools", "gemini-3.1-flash-lite-preview",
 		"gemini-3.6-flash", "gemini-3.8-flash",
 	}
+}
+
+// IsGeminiSupplierOnly reports IDs served exclusively by API key suppliers.
+// CPA may synthesize the bare Carbon name from Carbon High, so its OAuth
+// configuration excludes that name even when Carbon High is available.
+func IsGeminiSupplierOnly(model string) bool {
+	return model == "gemini-4-carbon"
 }
 
 // AntigravityPricingModel identifies the Google API family used for local
@@ -54,7 +61,7 @@ func AntigravityPricingModel(model string) (string, bool) {
 		return "gemini-3.1-pro-preview", true
 	case "gemini-3.6-flash-high":
 		return "gemini-3.6-flash", true
-	case "gemini-4-argon", "gemini-4-argon-high", "gemini-4-carbon-high":
+	case "gemini-4-argon", "gemini-4-argon-high", "gemini-4-carbon", "gemini-4-carbon-high":
 		// Google redirected the Argon API to Carbon on 2026-12-15.
 		return "gemini-4-carbon", true
 	case "gemini-4-hydrogen-xhigh":
@@ -150,12 +157,12 @@ func (c Config) validateAntigravity() error {
 	}
 	for model := range c.UsagePricing.Models {
 		if strings.HasPrefix(model, "gemini-") && !IsAntigravityModel(model) {
-			return fmt.Errorf("ANTIGRAVITY pricing catalog contains unsupported model %q; use the reviewed AGY model IDs", model)
+			return fmt.Errorf("ANTIGRAVITY pricing catalog contains unsupported model %q; use the reviewed Gemini model IDs", model)
 		}
 	}
 	for public, native := range c.AntigravityModelRoutes {
 		if !IsAntigravityModel(public) || public != native {
-			return errors.New("ANTIGRAVITY_MODEL_ROUTES_JSON requires reviewed CPA native IDs mapped to themselves")
+			return errors.New("ANTIGRAVITY_MODEL_ROUTES_JSON requires reviewed Gemini IDs mapped to themselves")
 		}
 	}
 	return nil

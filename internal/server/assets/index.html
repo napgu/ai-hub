@@ -2532,7 +2532,7 @@ cli_auth_credentials_store = "file"</code></pre>
         <button type="button" class="secondary" id="provider-supplier-rule" aria-haspopup="dialog">功能路由</button>
         <small class="muted" id="provider-supplier-rule-summary">不限制</small>
       </div>
-      <fieldset id="provider-supplier-models" class="hidden"><legend>供应商未提供模型列表，请选择它支持的模型</legend><div class="user-check-list" id="provider-supplier-model-list"></div></fieldset>
+      <fieldset id="provider-supplier-models" class="hidden"><legend>请选择供应商支持的模型</legend><div class="user-check-list" id="provider-supplier-model-list"></div></fieldset>
       <p class="form-message hidden" role="alert"></p>
       <div class="actions"><button type="submit">验证并保存</button><button type="button" class="secondary" data-close>取消</button></div>
     </form>
@@ -2543,7 +2543,7 @@ cli_auth_credentials_store = "file"</code></pre>
       <div class="dialog-heading">
         <h2 id="supplier-models-title">手动设置可用模型</h2>
         <p id="supplier-models-account"></p>
-        <p id="supplier-models-hint">请至少勾选一个供应商支持的模型。保存会替换原列表，不会向上游发起验证。下次成功获取可用模型时将覆盖手动设置。</p>
+        <p id="supplier-models-hint">请至少选择一个供应商支持的模型。保存会替换原列表，不会向上游发起验证。下次成功获取可用模型时将覆盖手动设置。</p>
       </div>
     </header>
     <fieldset id="supplier-models-list" aria-label="可用模型"></fieldset>
@@ -2597,6 +2597,19 @@ cli_auth_credentials_store = "file"</code></pre>
     </header>
     <fieldset id="supplier-rule-fields" class="hidden" aria-label="功能选择">
       <div id="supplier-rule-editor">
+        <div class="hidden" id="supplier-rule-gemini" role="group" aria-label="接收的 Gemini 请求格式">
+          <div class="supplier-rule-options">
+            <label class="switch-control">
+              <input type="checkbox" id="supplier-rule-native">
+              <span><strong>Gemini 原生</strong><small>generateContent 和 streamGenerateContent</small></span>
+            </label>
+            <label class="switch-control">
+              <input type="checkbox" id="supplier-rule-responses">
+              <span><strong>OpenAI 兼容格式（Responses）</strong><small>POST /v1/responses</small></span>
+            </label>
+          </div>
+          <p class="muted" id="supplier-rule-format-note"></p>
+        </div>
         <p>勾选「仅接受」后，请求须命中其中至少一项。命中任一「排除」项时，跳过此账号。<span id="supplier-rule-endpoints">Codex API Key 供应商要接收 Images 文生图、图片编辑或上下文压缩请求，须在「仅接受」中分别勾选对应接口。</span></p>
         <div class="supplier-rule-models">
           <label>模型范围<select id="supplier-rule-model-mode">
@@ -2619,13 +2632,17 @@ cli_auth_credentials_store = "file"</code></pre>
             <button type="button" class="secondary" id="supplier-rule-clone">复制</button>
             <button type="button" class="secondary" id="supplier-rule-invert">反向复制</button>
           </div>
-          <small class="muted">复制会替换当前草稿。反向复制会同时交换功能的仅接受与排除、模型的允许与禁止，调度策略恢复为共同调度。</small>
+          <small class="muted">复制会替换当前草稿。反向复制会同时交换功能的仅接受与排除、模型的允许与禁止，调度策略恢复为共同调度。<span class="hidden" id="supplier-rule-copy-format">反向复制保留当前账号的请求格式。</span></small>
         </details>
       </div>
       <div id="supplier-rule-simulator" class="hidden">
         <p>根据当前草稿和其他账号已保存的规则预览筛选结果，不调用上游，不产生费用。每次可选一个接口，留空时自动推断。新供应商按支持所选模型预估。模拟 Images 时，请选择 GPT Image 模型和对应的图片接口。</p>
         <div class="supplier-rule-options">
           <label>目标模型<select id="supplier-rule-model"></select></label>
+          <label id="supplier-rule-format-option" class="hidden">请求格式<select id="supplier-rule-format">
+            <option value="native">Gemini 原生</option>
+            <option value="responses">OpenAI 兼容格式（Responses）</option>
+          </select></label>
           <label class="switch-control hidden" id="supplier-rule-ws-option">
             <input type="checkbox" id="supplier-rule-websocket">
             <span><strong>模拟 WebSocket 请求</strong><small>仅限 Codex 文本模型，自动选中 Responses 对话和流式响应。</small></span>

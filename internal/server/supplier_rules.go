@@ -46,6 +46,13 @@ func (h ruleHandler) accounts(r *http.Request, models []string) ([]store.ModelSu
 			// Discovery may predate a gateway restriction. Filter this view
 			// without rewriting stored capabilities or widening saved rules.
 			for i := range values {
+				for _, names := range values[i].GeminiModels {
+					for id := range names {
+						if !slices.Contains(models, id) {
+							delete(names, id)
+						}
+					}
+				}
 				values[i].Models = slices.DeleteFunc(values[i].Models, func(model string) bool {
 					return !slices.Contains(models, model)
 				})
@@ -66,12 +73,13 @@ func (h ruleHandler) accounts(r *http.Request, models []string) ([]store.ModelSu
 // its base URL and encrypted key, neither of which belongs in the rule editor.
 type supplierRuleDTO struct {
 	supplierWebSocketDTO
-	ID            string       `json:"id"`
-	Models        []string     `json:"models"`
-	Enabled       bool         `json:"enabled"`
-	Revision      int64        `json:"revision"`
-	Rule          feature.Rule `json:"rule"`
-	CombinationID string       `json:"combination_id,omitempty"`
+	ID            string             `json:"id"`
+	Models        []string           `json:"models"`
+	GeminiModels  store.GeminiModels `json:"gemini_models,omitempty"`
+	Enabled       bool               `json:"enabled"`
+	Revision      int64              `json:"revision"`
+	Rule          feature.Rule       `json:"rule"`
+	CombinationID string             `json:"combination_id,omitempty"`
 }
 
 func (h ruleHandler) list(w http.ResponseWriter, r *http.Request) {
@@ -94,10 +102,14 @@ func (h ruleHandler) list(w http.ResponseWriter, r *http.Request) {
 	for _, v := range values {
 		suppliers = append(suppliers, supplierRuleDTO{
 			supplierWebSocketDTO: h.supplierWebSocketView(v),
-			ID:                   v.ID, Models: v.Models, Enabled: v.Enabled, Revision: v.Revision, Rule: v.Rule, CombinationID: v.CombinationID,
+			ID:                   v.ID, Models: v.Models, GeminiModels: v.GeminiModels, Enabled: v.Enabled, Revision: v.Revision, Rule: v.Rule, CombinationID: v.CombinationID,
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"catalog": feature.Catalog(provider), "models": models, "suppliers": suppliers})
+	result := map[string]any{"catalog": feature.Catalog(provider), "models": models, "suppliers": suppliers}
+	if provider == store.UpstreamProviderAntigravity && !h.oauth {
+		result["gemini_aliases"] = geminiAliasOptions(models)
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 func invalidSupplierRule(w http.ResponseWriter, r *http.Request) {

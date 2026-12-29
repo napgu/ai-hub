@@ -205,3 +205,4 @@ Current migrations:
 Run migrations through `store.Migrate`; do not execute copied, out-of-band SQL.
 The runner verifies the SHA-256 checksum of every migration that has already
 been applied.
+- `internal/store/migrations/0086_gemini_supplier_models.sql` stores Gemini upstream model names by supplier and request format. Existing suppliers retain their exact model names and format defaults.

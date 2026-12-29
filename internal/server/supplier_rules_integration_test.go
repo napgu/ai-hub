@@ -288,6 +288,32 @@ func TestSupplierRulesGeminiRuntimePostgresIntegration(t *testing.T) {
 	}
 	// A new unsaved supplier must not introduce a disabled model into the preview.
 	f.send(t, "POST", base+"suppliers/simulate", map[string]any{"model": remove, "rule": feature.Rule{}}, f.cookie, 400)
+	f.send(t, "POST", base+"suppliers/simulate", map[string]any{"model": keep, "gemini_format": "invalid"}, f.cookie, 400)
+	previewFormat := func(path, format, want string) {
+		t.Helper()
+		w := f.send(t, "POST", base+path+"/simulate", map[string]any{"model": keep, "gemini_format": format}, f.cookie, 200)
+		var sim struct{ Results []supplierPreview }
+		if err := json.Unmarshal(w.Body.Bytes(), &sim); err != nil || len(sim.Results) != 2 {
+			t.Fatalf("bad format preview: %s", w.Body)
+		}
+		for _, result := range sim.Results {
+			if result.Eligible != (result.ID == want) {
+				t.Fatalf("unexpected %s route: %s", format, w.Body)
+			}
+		}
+	}
+	previewFormat("suppliers", feature.GeminiResponses, oauth)
+	for _, tc := range []struct{ path, id, format string }{
+		{"suppliers", supplier, feature.GeminiResponses}, {"oauth-accounts", oauth, feature.GeminiNative},
+	} {
+		endpoint := base + tc.path + "/" + tc.id + "/rule"
+		f.send(t, "PUT", endpoint, map[string]any{"revision": 1, "rule": map[string]any{"gemini_formats": []string{}}}, f.cookie, 400)
+		body := map[string]any{"revision": 1, "rule": feature.Rule{GeminiFormats: []string{tc.format}}}
+		f.send(t, "PUT", endpoint, body, f.cookie, 200)
+		f.send(t, "PUT", endpoint, body, f.cookie, 409)
+	}
+	previewFormat("suppliers", feature.GeminiNative, oauth)
+	previewFormat("oauth-accounts", feature.GeminiResponses, supplier)
 	save(2, nil)
 	checkCatalog("suppliers", []string{keep, remove})
 }

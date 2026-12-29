@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/wsw/codex-gateway/internal/config"
-	"github.com/wsw/codex-gateway/internal/egress"
 	"github.com/wsw/codex-gateway/internal/feature"
 	"github.com/wsw/codex-gateway/internal/httpx"
 	gatewayproxy "github.com/wsw/codex-gateway/internal/proxy"
@@ -149,6 +148,7 @@ func (runtime *supplierRuntime) bind(key, id string, now time.Time) {
 }
 
 func (p preparedAPIRequest) acceptsSupplier(value store.ModelSupplier) bool {
+	p.features.GeminiFormat = p.geminiRequestFormat()
 	if !value.Enabled || value.OAuth || (value.CombinationID != "" && !value.CombinationEnabled) ||
 		!value.Rule.AllowsModel(p.model) || !value.Rule.AllowsEndpoint(p.features) {
 		return false
@@ -172,7 +172,7 @@ func (p preparedAPIRequest) acceptsSupplier(value store.ModelSupplier) bool {
 	if p.upstreamPath == gatewayproxy.AlphaSearchPath && (value.OwnQuota || value.Provider != store.UpstreamProviderCodex) {
 		return false
 	}
-	return value.OwnQuota || slices.Contains(value.Models, p.model)
+	return supplierSupportsModel(value, p.model, p.features.GeminiFormat)
 }
 
 func (s *Server) acquireSupplier(ctx context.Context, repo *store.Store, snapshot store.ModelSupplier, prepared preparedAPIRequest, root, userID string, layer gatewayproxy.AllocationGroup) (store.ModelSupplier, bool, error) {
@@ -422,7 +422,7 @@ func (s *Server) supplierCatalog(ctx context.Context, user string, allowed map[s
 // or another member plan. Visit each seller/model pair once so reciprocal
 // plans terminate, and fetch CPA's inventory at most once for the walk.
 func (s *Server) providerSupplierCatalog(ctx context.Context, user, provider string, allowed map[string]struct{}, socket bool, access *store.ModelCatalogAccess) []string {
-	models, ids := s.directSupplierCatalog(ctx, user, provider, allowed, socket, access)
+	models, ids := s.directSupplierCatalog(ctx, user, provider, allowed, socket, access, "")
 	if len(ids) == 0 {
 		return models
 	}
@@ -435,6 +435,11 @@ func (s *Server) providerSupplierCatalog(ctx context.Context, user, provider str
 	seen := make(map[visit]bool)
 	repo := s.store.WithUpstreamProvider(provider)
 	official := sync.OnceValue(func() []string { return s.officialCandidates(ctx, provider) })
+	// A seller-quota loopback only forwards native Gemini requests.
+	var hopFormat string
+	if provider == store.UpstreamProviderAntigravity {
+		hopFormat = feature.GeminiNative
+	}
 	queue := []hop{{user, ids, allowed}}
 	for len(queue) > 0 && ctx.Err() == nil {
 		current := queue[0]
@@ -461,13 +466,16 @@ func (s *Server) providerSupplierCatalog(ctx context.Context, user, provider str
 			if err != nil {
 				continue
 			}
-			direct, nested := s.directSupplierCatalog(ctx, seller.UserID, provider, wanted, socket, next)
+			direct, nested := s.directSupplierCatalog(ctx, seller.UserID, provider, wanted, socket, next, hopFormat)
 			models = append(models, direct...)
 			for _, model := range direct {
 				delete(wanted, model)
 			}
 			if len(wanted) > 0 {
 				for id, rule := range s.catalogOAuthRules(ctx, provider, seller.UserID, next, official()) {
+					if hopFormat != "" && !rule.AllowsGeminiFormat(hopFormat, true) {
+						continue
+					}
 					for model := range wanted {
 						if next.Allows(id, model) && oauthOffersModel(provider, model, rule) {
 							models = append(models, model)
@@ -484,7 +492,7 @@ func (s *Server) providerSupplierCatalog(ctx context.Context, user, provider str
 	return models
 }
 
-func (s *Server) directSupplierCatalog(ctx context.Context, user, provider string, allowed map[string]struct{}, socket bool, access *store.ModelCatalogAccess) ([]string, []string) {
+func (s *Server) directSupplierCatalog(ctx context.Context, user, provider string, allowed map[string]struct{}, socket bool, access *store.ModelCatalogAccess, geminiFormat string) ([]string, []string) {
 	repo := s.store.WithUpstreamProvider(provider)
 	// Members' suppliers count only when one of the user's member layers
 	// (self-use or a seller plan) reaches them now; any failure hides them.
@@ -526,7 +534,7 @@ func (s *Server) directSupplierCatalog(ctx context.Context, user, provider strin
 				if !images {
 					continue
 				}
-			} else if !responses {
+			} else if !responses || provider == store.UpstreamProviderAntigravity && !offersGeminiModel(value, model, geminiFormat) {
 				continue
 			}
 			byID[id] = append(byID[id], model)
@@ -562,6 +570,17 @@ func (s *Server) directSupplierCatalog(ctx context.Context, user, provider strin
 	return models, quotaIDs
 }
 
+// The shared model directory includes both Gemini interfaces. An alias
+// found only on a disabled interface cannot make its canonical ID available.
+func offersGeminiModel(value store.ModelSupplier, model, requiredFormat string) bool {
+	for _, format := range supplierGeminiFormats(value.Rule) {
+		if (requiredFormat == "" || requiredFormat == format) && supplierSupportsModel(value, model, format) {
+			return true
+		}
+	}
+	return false
+}
+
 func mixedUnavailable() *gatewayproxy.Failure {
 	return &gatewayproxy.Failure{Status: 503, Code: "upstream_allocation_unavailable", Type: "server_error", Message: "暂无可用的上游账号"}
 }
@@ -573,15 +592,17 @@ func (s *Server) supportsMixedRequest(prepared preparedAPIRequest, provider stri
 	if prepared.upstreamPath == gatewayproxy.AlphaSearchPath || gatewayproxy.IsImagesPath(prepared.upstreamPath) {
 		return provider == store.UpstreamProviderCodex
 	}
-	return prepared.anthropic || prepared.gemini || provider == store.UpstreamProviderCodex &&
+	if provider == store.UpstreamProviderAntigravity {
+		return prepared.gemini || prepared.socket == nil && prepared.upstreamPath == "/v1/responses"
+	}
+	return prepared.anthropic || provider == store.UpstreamProviderCodex &&
 		(prepared.upstreamPath == "/v1/responses" || prepared.upstreamPath == "/v1/responses/compact")
 }
 
 // Keep every authorized policy in the candidate set until protection has
 // been computed. Transport support is checked only on matching executors.
 func (prepared *preparedAPIRequest) routingCandidates(ctx context.Context, repo *store.Store, options gatewayproxy.ForwardOptions, includeSuppliers bool) (map[string]store.ModelSupplier, []string, error) {
-	// OAuth routing is independent of the API key feature switch. A
-	// translated Responses request can use only the target CPA provider.
+	// OAuth routing is independent of the API key feature switch.
 	load := repo.RoutableOAuthRules
 	if includeSuppliers {
 		load = repo.RoutableModelSuppliers
@@ -592,19 +613,32 @@ func (prepared *preparedAPIRequest) routingCandidates(ctx context.Context, repo 
 	}
 	suppliers := make(map[string]store.ModelSupplier)
 	var candidates []string
+	format := prepared.geminiRequestFormat()
 	for _, value := range values {
-		// Authorization must precede policy evaluation. A disabled supplier
-		// can still reserve a feature, but can never acquire a slot.
-		if value.OwnQuota {
-			if prepared.socket != nil || prepared.upstreamPath == gatewayproxy.AlphaSearchPath || gatewayproxy.IsImagesPath(prepared.upstreamPath) || prepared.upstreamPath == "/v1/responses/compact" {
+		switch {
+		case value.OAuth:
+			// Keep excluded OAuth rules represented, or CPA discovery would
+			// add the account back as unrestricted. Supplier-only models
+			// suppress official discovery altogether.
+			if config.IsGeminiSupplierOnly(prepared.model) {
 				continue
 			}
-		} else if !value.OAuth && (!slices.Contains(value.Models, prepared.model) ||
-			(!value.Enabled && value.CombinationID == "" && value.Rule.Policy != "strict" && value.Rule.Policy != "fallback")) {
-			continue
+		case value.OwnQuota:
+			if format == feature.GeminiResponses || prepared.socket != nil || prepared.upstreamPath == gatewayproxy.AlphaSearchPath || gatewayproxy.IsImagesPath(prepared.upstreamPath) || prepared.upstreamPath == "/v1/responses/compact" {
+				continue
+			}
+		default:
+			// Legacy keys never entered the Responses pool. Keep explicit
+			// format restrictions for the authorized layer to evaluate, so a
+			// coverage gap fails there instead of falling through to CPA.
+			if format == feature.GeminiResponses && value.Rule.GeminiFormats == nil {
+				continue
+			}
+			if !slices.Contains(value.Models, prepared.model) ||
+				(!value.Enabled && value.CombinationID == "" && value.Rule.Policy != "strict" && value.Rule.Policy != "fallback") {
+				continue
+			}
 		}
-		// A model-denied OAuth rule must remain represented here: otherwise
-		// CPA discovery would add it back as an unrestricted official account.
 		suppliers[value.ID] = value
 		if id := supplierAllocationID(value); !slices.Contains(candidates, id) {
 			candidates = append(candidates, id)
@@ -616,7 +650,10 @@ func (prepared *preparedAPIRequest) routingCandidates(ctx context.Context, repo 
 // Both HTTP and native WebSocket turns use exactly the same funding order,
 // permissions, feature protection and combination resolution.
 func (s *Server) resolveMixedSelection(ctx context.Context, repo *store.Store, provider string, prepared *preparedAPIRequest, options *gatewayproxy.ForwardOptions, suppliers map[string]store.ModelSupplier, candidates []string) (mixedSelection, *gatewayproxy.Failure) {
-	officialIDs := s.officialCandidates(ctx, provider)
+	var officialIDs []string
+	if !config.IsGeminiSupplierOnly(prepared.model) {
+		officialIDs = s.officialCandidates(ctx, provider)
+	}
 	for id, value := range suppliers {
 		if value.OAuth {
 			value.Enabled = slices.Contains(officialIDs, id)
@@ -666,6 +703,10 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared *
 	}
 	ctx := r.Context()
 	includeSuppliers := s.supportsMixedRequest(*prepared, provider)
+	supplierOnly := config.IsGeminiSupplierOnly(prepared.model)
+	if supplierOnly && !includeSuppliers {
+		return gatewayproxy.Result{}, featureUnavailable(), true
+	}
 	checkResources := s.supplierRuntime.resources.active(provider, options.AffinityScope, time.Now())
 	if !includeSuppliers && !prepared.oauthRouting && !checkResources && !prepared.pinFundingAccount {
 		return gatewayproxy.Result{}, nil, false
@@ -694,6 +735,9 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared *
 		}
 	}
 	if len(candidates) == 0 && !prepared.features.Stateful && !prepared.pinFundingAccount {
+		if supplierOnly {
+			return gatewayproxy.Result{}, featureUnavailable(), true
+		}
 		if !images {
 			prepared.features = feature.Facts{}
 		}
@@ -903,7 +947,7 @@ func (s *Server) dispatchSupplier(w http.ResponseWriter, incoming *http.Request,
 		client = supplierHTTP(localSupplierTransport{handler: s.Handler(), account: value.ID, quotaHop: &hop})
 	} else {
 		var valid bool
-		base, valid = egress.SupplierBaseURL(value.BaseURL, supplierVersion(value.Provider))
+		base, valid = supplierBase(value.BaseURL, value.Provider)
 		if !valid {
 			return gatewayproxy.Result{}, failure
 		}
@@ -927,7 +971,20 @@ func (s *Server) dispatchSupplier(w http.ResponseWriter, incoming *http.Request,
 		}
 	}
 	defer client.CloseIdleConnections()
-	base.Path += strings.TrimPrefix(prepared.upstreamPath, "/"+supplierVersion(value.Provider))
+	wireModel := prepared.model
+	authProvider := value.Provider
+	if value.Provider == store.UpstreamProviderAntigravity && !value.OwnQuota {
+		var ok bool
+		wireModel, ok = prepareGeminiSupplier(base, incoming, prepared, value)
+		if !ok {
+			return gatewayproxy.Result{}, featureUnavailable()
+		}
+		if prepared.geminiRequestFormat() == feature.GeminiResponses {
+			authProvider = store.UpstreamProviderCodex
+		}
+	} else {
+		base.Path += strings.TrimPrefix(prepared.upstreamPath, "/"+supplierVersion(value.Provider))
+	}
 	if prepared.anthropic {
 		base.RawQuery = incoming.URL.RawQuery
 	} else if prepared.gemini && strings.HasSuffix(prepared.upstreamPath, ":streamGenerateContent") {
@@ -953,9 +1010,15 @@ func (s *Server) dispatchSupplier(w http.ResponseWriter, incoming *http.Request,
 		}
 	}
 	if !value.OwnQuota {
-		supplierHeaders(request.Header, value.Provider, key)
+		supplierHeaders(request.Header, authProvider, key)
 	}
 	s.rememberActiveAccount(httpx.RequestID(ctx), supplierAllocationID(value), value.CombinationName)
 	s.rememberActiveConversation(httpx.RequestID(ctx), conversation)
-	return gatewayproxy.ForwardSupplier(ctx, w, request, client, value.Provider, prepared.upstreamPath, prepared.model, value.ID, conversation)
+	result, rejected := gatewayproxy.ForwardSupplier(ctx, w, request, client, value.Provider, prepared.upstreamPath, wireModel, value.ID, conversation)
+	// Only normalize this executor's selected name. Other upstream IDs
+	// must still surface as mismatches.
+	if result.Model == wireModel {
+		result.Model = prepared.model
+	}
+	return result, rejected
 }

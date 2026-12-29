@@ -18,6 +18,9 @@ func writeSupplierOverlap(w http.ResponseWriter, r *http.Request, err error) boo
 		return false
 	}
 	details := slices.Sorted(maps.Keys(clash.Facts.Present))
+	if clash.Facts.GeminiFormat != "" {
+		details = append(details, "Gemini 格式 "+clash.Facts.GeminiFormat)
+	}
 	if len(clash.Facts.Declared) > 0 {
 		details = append(details, "声明 "+strings.Join(slices.Sorted(maps.Keys(clash.Facts.Declared)), "、"))
 	}

@@ -57,6 +57,9 @@ func newPerRequestHTTPFixture(t *testing.T, model string) alphaSearchHTTPFixture
 		t.Fatal(err)
 	}
 	s.config.UsagePricing = pricing
+	if config.IsAntigravityModel(model) {
+		s.config.AntigravityModelRoutes = map[string]string{model: model}
+	}
 	if err := repo.SyncModelAccessCatalog(ctx, pricing.ManageableModelNames()); err != nil {
 		t.Fatal(err)
 	}

@@ -83,7 +83,7 @@ func TestValidateAntigravityModelRoutes(t *testing.T) {
 	}
 }
 
-func TestAntigravityCatalogUsesExactCPAIDs(t *testing.T) {
+func TestAntigravityCatalogUsesExactModelIDs(t *testing.T) {
 	models := AntigravityModels()
 	if AntigravityPublicModel != "gemini-3.8-flash-high" || AntigravityCLIModel != AntigravityPublicModel {
 		t.Fatalf("default Antigravity model = %q/%q", AntigravityPublicModel, AntigravityCLIModel)
@@ -92,7 +92,7 @@ func TestAntigravityCatalogUsesExactCPAIDs(t *testing.T) {
 		"gemini-3-flash", "gemini-3.8-flash-high", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite",
 		"gemini-4-argon-high", "gemini-3.1-pro-low", "gemini-3.6-flash-high", "gemini-3.7-flash",
 		"gemini-4-argon", "gemini-pro-agent",
-		"gemini-3.8-flash-tiered", "gemini-4-carbon-high", "gemini-4-hydrogen-xhigh", "gemini-4-neon-xhigh",
+		"gemini-3.8-flash-tiered", "gemini-4-carbon", "gemini-4-carbon-high", "gemini-4-hydrogen-xhigh", "gemini-4-neon-xhigh",
 	}
 	if !reflect.DeepEqual(models, want) {
 		t.Fatalf("catalog = %#v, want %#v", models, want)
@@ -104,6 +104,9 @@ func TestAntigravityCatalogUsesExactCPAIDs(t *testing.T) {
 		family, ok := AntigravityPricingModel(model)
 		if seen[model] || !ok || !IsAntigravityModel(model) || family == "" {
 			t.Fatalf("invalid catalog entry %q -> %q", model, family)
+		}
+		if IsGeminiSupplierOnly(model) != (model == "gemini-4-carbon") {
+			t.Fatalf("unexpected supplier-only status for %q", model)
 		}
 		seen[model] = true
 		cfg.AntigravityModelRoutes[model] = model
@@ -130,7 +133,7 @@ func TestAntigravityPricingFamilies(t *testing.T) {
 		"gemini-3.1-pro-preview": {"gemini-3.1-pro-low", "gemini-pro-agent"},
 		"gemini-3.6-flash":       {"gemini-3.6-flash-high"},
 		"gemini-3.8-flash":       {"gemini-3.7-flash", "gemini-3.8-flash-high", "gemini-3.8-flash-tiered"},
-		"gemini-4-carbon":        {"gemini-4-argon", "gemini-4-argon-high", "gemini-4-carbon-high"},
+		"gemini-4-carbon":        {"gemini-4-argon", "gemini-4-argon-high", "gemini-4-carbon", "gemini-4-carbon-high"},
 		"gemini-4-hydrogen":      {"gemini-4-hydrogen-xhigh"},
 		"gemini-4-neon":          {"gemini-4-neon-xhigh"},
 	}
@@ -148,7 +151,7 @@ func TestAntigravityPricingFamilies(t *testing.T) {
 			}
 		}
 	}
-	for _, model := range []string{"gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-3.1-flash-image"} {
+	for _, model := range []string{"gemini-4-neon", "gemini-4-hydrogen", "gemini-3.1-flash-image"} {
 		if IsAntigravityModel(model) {
 			t.Errorf("accepted unsupported ID %q", model)
 		}

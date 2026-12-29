@@ -131,3 +131,42 @@ func TestSupplierResponsesRejectInvalidStream(t *testing.T) {
 		}
 	}
 }
+
+func TestGeminiResponsesSupplierValidation(t *testing.T) {
+	const usage = `"usage":{"input_tokens":3,"output_tokens":2,"output_tokens_details":{"reasoning_tokens":1}}`
+	const response = `{"model":"gemini-4-neon-xhigh","status":"completed",` + usage + `}`
+	for _, tc := range []struct {
+		name, model, body, media string
+		streaming, success       bool
+	}{
+		{"canonical echo", "gemini-4-neon", response, "application/json", false, true},
+		{"wire echo", "gemini-4-neon", strings.Replace(response, "neon-xhigh", "neon", 1), "application/json", false, true},
+		{"different model", "gemini-4-carbon", strings.Replace(response, "neon-xhigh", "carbon-high", 1), "application/json", false, false},
+		{"missing usage", "gemini-4-neon", `{"status":"completed"}`, "application/json", false, false},
+		{"undeclared tool", "gemini-4-neon", `{"status":"completed","output":[{"type":"function_call","name":"other"}],` + usage + `}`, "application/json", false, false},
+		{"unexpected JSON", "gemini-4-neon", response, "application/json", true, false},
+		{"unexpected SSE", "gemini-4-neon", "data: {\"type\":\"response.completed\",\"response\":" + response + "}\n\n", "text/event-stream", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", tc.media)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer upstream.Close()
+			stream := ""
+			if tc.streaming {
+				stream = `,"stream":true`
+			}
+			body := `{"model":"` + tc.model + `","input":"hello"` + stream + `}`
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, upstream.URL+"/v1/responses", strings.NewReader(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := httptest.NewRecorder()
+			result, rejected := ForwardSupplier(t.Context(), w, req, upstream.Client(), "antigravity", "/v1/responses", tc.model, "abcdef0123456789", "")
+			if (rejected == nil) != tc.success || !tc.success && w.Body.Len() > 0 || tc.success && (result.Usage.ReasoningTokens != 1 || result.Usage.OutputTokens != 2 || w.Body.String() != tc.body) {
+				t.Fatalf("result=%+v failure=%v body=%s", result, rejected, w.Body)
+			}
+		})
+	}
+}

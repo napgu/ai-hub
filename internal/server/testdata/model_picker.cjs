@@ -377,7 +377,7 @@ test("display names use x.x versions and the catalog sorts newest first by tier"
     "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.4", "gpt-5.4-mini"]);
   assert.deepEqual(byGroup("Claude"), ["claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
     "claude-fable-5-2", "claude-fable-5-1", "claude-haiku-4-5-20251001"]);
-  assert.deepEqual(byGroup("Gemini"), ["gemini-4-argon", "gemini-4-argon-high", "gemini-4-carbon-high", "gemini-4-hydrogen-xhigh", "gemini-4-neon-xhigh",
+  assert.deepEqual(byGroup("Gemini"), ["gemini-4-argon", "gemini-4-argon-high", "gemini-4-carbon", "gemini-4-carbon-high", "gemini-4-hydrogen-xhigh", "gemini-4-neon-xhigh",
     "gemini-3.8-flash-high", "gemini-3.8-flash-tiered", "gemini-3.7-flash", "gemini-3.6-flash-high",
     "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.1-pro-low", "gemini-3-flash", "gemini-pro-agent"]);
 });
@@ -390,7 +390,7 @@ test("pickers hide unchosen snapshots and allow only priced Gemini models in the
   const host = ui.node("picker");
   const choice = (id) => descendants(host).find((node) => node.dataset?.model === id);
   assert.equal(choice("claude-haiku-4-5-20251001"), undefined, "dated snapshot hidden");
-  for (const id of ["gemini-4-carbon-high", "gemini-4-hydrogen-xhigh", "gemini-4-neon-xhigh", "gemini-3.8-flash-tiered"]) {
+  for (const id of ["gemini-4-carbon", "gemini-4-carbon-high", "gemini-4-hydrogen-xhigh", "gemini-4-neon-xhigh", "gemini-3.8-flash-tiered"]) {
     assert.equal(choice(id).children[0].disabled, false, id);
     assert.doesNotMatch(choice(id).textContent, /待定价/);
     change(choice(id).children[0], true);

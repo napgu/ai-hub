@@ -77,6 +77,7 @@
   - 界面入口：租户供应商页的“转移归属”，以及上游账号卡片“账号详情与设置”中的“转给成员…”。
 - Owner 的上游账号页、出口服务器页只管理平台账号和平台节点，对成员账号的修改返回“不存在”。平台供应商通过 `POST /admin/cpa/api/{provider}/suppliers/{id}/models/refresh` 获取模型，通过 `PUT /admin/cpa/api/{provider}/suppliers/{id}/models` 保存手动选择。
 - 手动保存时提交同一归属和协议下 `GET …/suppliers/rules` 返回的供应商版本 `revision` 和已选模型列表 `models`。若期间 Key、功能路由或模型配置已变化，服务器返回 `409 supplier_changed`，保留最新设置。
+- Gemini 的 `GET …/suppliers/rules` 还返回 `gemini_aliases` 和各账号的 `gemini_models`。手动保存时，按启用的格式提交正式 ID 与实际名称的对应表，例如 `{"revision":2,"models":["gemini-4-neon-xhigh"],"gemini_models":{"native":{"gemini-4-neon-xhigh":"gemini-4-neon-xhigh"},"responses":{"gemini-4-neon-xhigh":"gemini-4-neon"}}}`。`models` 是两种格式下正式 ID 的并集。已有分格式映射时，仅提交 `models` 会返回 409，避免旧页面覆盖配置。
 - **套餐供应商范围**（阶段 3）：套餐页每张卡片有“供应商范围”，可设为“不限制”（全部平台账号，默认）或“指定”（只用所选平台账号）。指定范围的订阅单独成为一个扣费层，只为所选账号付费，额度不足的部分再由同样包含该账号的后续层（个人余额）支付。修改从下一次请求起生效，不提升套餐版本，不影响续费。接口：`GET /admin/billing/plan-provider-scopes`、`PUT /admin/billing/plans/{id}/provider-scope`（`{"mode": "all"|"selected", "account_ids": [...], "revision": n}`）。
 
 ## 归属规则

@@ -88,6 +88,7 @@ func TestCPAV8ReviewedPricingBoundaries(t *testing.T) {
 		{"gemini-3.7-flash", "standard", 1_048_576, [4]string{"1.50", "0.15", "0", "7.50"}},
 		{"gemini-4-argon", "standard", 1_048_576, [4]string{"4", "0.20", "0", "20"}},
 		{"gemini-4-argon-high", "standard", 1, [4]string{"4", "0.20", "0", "20"}},
+		{"gemini-4-carbon", "standard", 1_048_576, [4]string{"4", "0.20", "0", "20"}},
 		{"gemini-4-carbon-high", "standard", 1_048_576, [4]string{"4", "0.20", "0", "20"}},
 		{"gemini-4-hydrogen-xhigh", "standard", 1_048_576, [4]string{"1.50", "0.075", "0", "7.50"}},
 		{"gemini-4-neon-xhigh", "standard", 1_048_576, [4]string{"3", "0.15", "0", "15"}},

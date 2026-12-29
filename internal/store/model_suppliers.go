@@ -24,6 +24,7 @@ type ModelSupplier struct {
 	BaseURL             string       `json:"-"`
 	Ciphertext          []byte       `json:"-"`
 	Models              []string     `json:"models"`
+	GeminiModels        GeminiModels `json:"gemini_models,omitempty"`
 	Enabled             bool         `json:"enabled"`
 	ResponsesWSEnabled  bool         `json:"responses_ws_enabled"`
 	Revision            int64        `json:"-"`
@@ -32,12 +33,15 @@ type ModelSupplier struct {
 
 // Keep management and live routing on the same validation path. A malformed
 // saved rule must never silently degrade into unrestricted dispatch.
-func (v *ModelSupplier) decodeConfig(models, rule []byte) error {
+func (v *ModelSupplier) decodeConfig(models, rule, gemini []byte) error {
 	if v.OwnQuota {
 		return nil
 	}
 	if !v.OAuth && json.Unmarshal(models, &v.Models) != nil {
 		return fmt.Errorf("invalid stored supplier catalog")
+	}
+	if !v.OAuth && string(gemini) != "{}" && (json.Unmarshal(gemini, &v.GeminiModels) != nil || !v.GeminiModels.ValidFor(v.Provider, v.Models)) {
+		return fmt.Errorf("invalid stored Gemini supplier models")
 	}
 	if json.Unmarshal(rule, &v.Rule) != nil || v.Rule.Validate(v.Provider) != nil {
 		return fmt.Errorf("invalid stored supplier feature rule")
@@ -52,6 +56,10 @@ func (s *Store) CreateModelSupplier(ctx context.Context, value ModelSupplier, no
 		return ErrInvalid
 	}
 	rule, err := json.Marshal(value.Rule)
+	if err != nil {
+		return err
+	}
+	gemini, err := value.GeminiModels.encode(s.upstreamProviderName(), value.Models)
 	if err != nil {
 		return err
 	}
@@ -77,8 +85,8 @@ func (s *Store) CreateModelSupplier(ctx context.Context, value ModelSupplier, no
 			VALUES($1,$2,$3,'','unknown','available',now(),now(),now(),'supplier',$4::uuid,$5)`, value.ID, s.upstreamProviderName(), "supplier-"+value.ID, s.upstreamOwnerArg(), modelSupplierDefaultConcurrentLimit); err != nil {
 			return mapDBError("create model supplier account", err)
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO model_suppliers(account_id, base_url, key_ciphertext, models, feature_rule)
-			VALUES($1,$2,$3,$4::jsonb,$5::jsonb)`, value.ID, value.BaseURL, value.Ciphertext, string(models), string(rule)); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO model_suppliers(account_id, base_url, key_ciphertext, models, feature_rule, gemini_models)
+			VALUES($1,$2,$3,$4::jsonb,$5::jsonb,$6::jsonb)`, value.ID, value.BaseURL, value.Ciphertext, string(models), string(rule), gemini); err != nil {
 			return mapDBError("store model supplier", err)
 		}
 		if value.Rule.Configured() {
@@ -195,6 +203,10 @@ func (s *Store) updateSupplierCatalog(ctx context.Context, value ModelSupplier, 
 	if value.Revision < 1 || len(value.Models) == 0 {
 		return ErrInvalid
 	}
+	gemini, err := value.GeminiModels.encode(s.upstreamProviderName(), value.Models)
+	if err != nil {
+		return err
+	}
 	models, err := json.Marshal(value.Models)
 	if err != nil {
 		return err
@@ -204,13 +216,17 @@ func (s *Store) updateSupplierCatalog(ctx context.Context, value ModelSupplier, 
 		if err != nil {
 			return err
 		}
+		// An older dashboard only submits the union of model IDs. Overwriting
+		// a per-format catalog with that union would grant new capabilities
+		// and lose aliases. Require a format-aware edit once mappings exist.
 		// #nosec G202 -- scoped to the account owner at write time.
-		result, err := tx.ExecContext(ctx, `UPDATE model_suppliers m SET models=$1::jsonb, revision=revision+1,
+		result, err := tx.ExecContext(ctx, `UPDATE model_suppliers m SET models=$1::jsonb, gemini_models=$8::jsonb, revision=revision+1,
     key_ciphertext=CASE WHEN $6 THEN $7 ELSE m.key_ciphertext END FROM upstream_accounts a
-    WHERE m.account_id=a.id AND a.id=$2 AND a.provider=$3 AND m.revision=$4 AND `+accountScopeSQL("a", "$5"),
-			string(models), value.ID, s.upstreamProviderName(), value.Revision, s.upstreamOwnerArg(), replaceKey, value.Ciphertext)
+    WHERE m.account_id=a.id AND a.id=$2 AND a.provider=$3 AND m.revision=$4
+      AND (m.gemini_models='{}'::jsonb OR $8::jsonb<>'{}'::jsonb) AND `+accountScopeSQL("a", "$5"),
+			string(models), value.ID, s.upstreamProviderName(), value.Revision, s.upstreamOwnerArg(), replaceKey, value.Ciphertext, gemini)
 		if err := supplierWriteResult(result, err); err != nil {
-			if !replaceKey && errors.Is(err, ErrNotFound) {
+			if (!replaceKey || s.upstreamProviderName() == UpstreamProviderAntigravity) && errors.Is(err, ErrNotFound) {
 				return ErrConflict
 			}
 			return err

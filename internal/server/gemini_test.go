@@ -114,8 +114,8 @@ func TestGeminiRejectionsNeverReserveQuotaOrBill(t *testing.T) {
 			wantStatus: http.StatusNotFound, wantCode: "model_not_found",
 		},
 		{
-			name: "native preview alias excluded from responses", path: "/v1/responses",
-			body:       `{"model":"gemini-3.1-pro-preview","input":[]}`,
+			name: "Pro alias target is not configured", path: "/v1/responses",
+			body:       `{"model":"gemini-3.1-pro-preview","input":"hello"}`,
 			wantStatus: http.StatusNotFound, wantCode: "model_not_found",
 		},
 		{
@@ -124,14 +124,19 @@ func TestGeminiRejectionsNeverReserveQuotaOrBill(t *testing.T) {
 			wantStatus: http.StatusNotFound, wantCode: "model_not_found",
 		},
 		{
-			name: "native title alias excluded from responses", path: "/v1/responses",
-			body:       `{"model":"gemini-3.1-flash-lite-preview","input":[]}`,
+			name: "Lite alias target is not configured", path: "/v1/responses",
+			body:       `{"model":"gemini-3.1-flash-lite-preview","input":"hello"}`,
 			wantStatus: http.StatusNotFound, wantCode: "model_not_found",
 		},
 		{
-			name: "native Flash alias excluded from responses", path: "/v1/responses",
-			body:       `{"model":"gemini-3.8-flash","input":[]}`,
-			wantStatus: http.StatusNotFound, wantCode: "model_not_found",
+			name: "Flash alias checks the canonical model permission", path: "/v1/responses",
+			body:       `{"model":"gemini-3.8-flash","input":"hello"}`,
+			wantStatus: http.StatusForbidden, wantCode: "model_not_allowed", wantAccessReads: 1, wantBegins: 1,
+		},
+		{
+			name: "Alias cannot grant access to the canonical ID", path: "/v1/responses",
+			body: `{"model":"gemini-3.8-flash","input":"hello"}`, keyAllowlist: `["gemini-3.8-flash"]`,
+			wantStatus: http.StatusForbidden, wantCode: "model_not_allowed",
 		},
 		{
 			name: "reviewed model without a price", path: "/v1/responses",

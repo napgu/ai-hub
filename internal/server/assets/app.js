@@ -15578,7 +15578,7 @@ function providerAccountCard(account) {
       combinationMembers("member", account));
     return card;
   }
-  if (account.supplier_rule) card.append(supplierRuleCaption(account));
+  if (account.supplier_rule || account.provider === "antigravity") card.append(supplierRuleCaption(account));
   if (supplier) {
     const ws = supplierWebSocketControl("member", account);
     if (ws) card.append(ws);
@@ -16035,9 +16035,11 @@ function filterCombinationCandidates(view) {
   empty.classList.toggle("hidden", count > 0 && view.candidates.length >= 2);
 }
 
-function combinationRuleText(rule) {
+function combinationRuleText(rule, provider) {
   const rows = [["only_models", "仅限模型"], ["exclude_models", "禁止模型"], ["only", "仅接受"], ["exclude", "排除"]];
-  return rows.filter(([key]) => rule?.[key]?.length).map(([key, label]) => `${label} ${rule[key].join("、")}`).join(" · ") || "不限制";
+  const labels = rows.filter(([key]) => rule?.[key]?.length).map(([key, label]) => `${label} ${rule[key].join("、")}`);
+  if (provider === "antigravity") labels.unshift(geminiFormatSummary(rule));
+  return labels.join(" · ") || "不限制";
 }
 
 function renderCombinationSelection(view) {
@@ -16051,7 +16053,7 @@ function renderCombinationSelection(view) {
     const chosen = selected.has(item.id);
     row.querySelector("button").disabled = !chosen;
     const rule = drafts.get(item.id) || item.supplier_rule;
-    row.querySelector(".combination-coverage").textContent = (chosen && drafts.has(item.id) ? "草稿 · " : "") + combinationRuleText(rule);
+    row.querySelector(".combination-coverage").textContent = (chosen && drafts.has(item.id) ? "草稿 · " : "") + combinationRuleText(rule, view.provider);
     const label = item.alias || item.display_name || item.id;
     if (original.has(item.id) && (!chosen || removing)) changes.push(`移出 ${label}`);
     if (chosen && !removing && !original.has(item.id)) {
@@ -16180,10 +16182,22 @@ function bindCombinations() {
 let supplierRuleView = null;
 let newSupplierRule = null;
 
-function supplierRuleDraft(rule = {}, invert = false) {
+const geminiFormatNames = {native: "Gemini 原生", responses: "OpenAI 兼容格式（Responses）"};
+
+function geminiFormats(rule, oauth = false) {
+  return rule?.gemini_formats ?? (oauth ? ["native", "responses"] : ["native"]);
+}
+
+function geminiFormatSummary(rule, oauth) {
+  return geminiFormats(rule, oauth).map((key) => geminiFormatNames[key]).join("、") || "未选择请求格式";
+}
+
+function supplierRuleDraft(rule = {}, invert = false, target = {}) {
   const onlyModels = invert ? rule.exclude_models : rule.only_models;
   const excludeModels = invert ? rule.only_models : rule.exclude_models;
+  const formats = (invert ? target : rule).gemini_formats;
   return {
+    ...(formats ? {gemini_formats: [...formats]} : {}),
     only: [...(invert ? rule.exclude || [] : rule.only || [])],
     exclude: [...(invert ? rule.only || [] : rule.exclude || [])],
     ...(onlyModels?.length ? {only_models: [...onlyModels]} : {}),
@@ -16193,16 +16207,18 @@ function supplierRuleDraft(rule = {}, invert = false) {
   };
 }
 
-function supplierRuleSummary(rule) {
-  if (!rule) return "不限制";
-  return [rule.only_models?.length ? `仅允许 ${rule.only_models.length} 个模型` : "",
+function supplierRuleSummary(rule, provider, oauth = false) {
+  rule ||= {};
+  return [provider === "antigravity" ? geminiFormatSummary(rule, oauth) : "",
+    rule.only_models?.length ? `仅允许 ${rule.only_models.length} 个模型` : "",
     rule.exclude_models?.length ? `禁止 ${rule.exclude_models.length} 个模型` : "",
     rule.only?.length ? `仅接受 ${rule.only.length} 项` : "", rule.exclude?.length ? `排除 ${rule.exclude.length} 项` : "",
     rule.policy === "strict" ? "严格分流" : rule.policy === "fallback" ? "官方兜底" : ""].filter(Boolean).join(" · ") || "不限制";
 }
 
 function supplierRuleCaption(account) {
-  return element("small", {className: "supplier-rule-caption", text: `功能路由 · ${supplierRuleSummary(account.supplier_rule)}`});
+  const summary = supplierRuleSummary(account.supplier_rule, account.provider || upstreamAccountProvider, account.credential_kind === "oauth");
+  return element("small", {className: "supplier-rule-caption", text: `功能路由 · ${summary}`});
 }
 
 // The transport belongs to the actual credential. Copying rules, editing a
@@ -16255,6 +16271,38 @@ function supplierModelsButton(scopeName, account) {
   return button;
 }
 
+// Each format has its own upstream inventory. Never infer a Responses
+// mapping from a model that was discovered on the native endpoint.
+function renderGeminiModelPicker(host, catalog, formats, selected = {}, onChange = () => {}) {
+  const saved = selected.gemini_models;
+  const controls = [];
+  const rows = [...catalog.models].sort(compareModels).map((id) => {
+    const names = new Set([id, ...(catalog.gemini_aliases?.[id] || [])]);
+    const choices = formats.map((format) => {
+      const label = geminiFormatNames[format];
+      const select = element("select", {attributes: {"aria-label": `${id} · ${label} 上游模型名`}},
+        element("option", {text: "不支持", attributes: {value: ""}}),
+        ...Array.from(names, (name) => element("option", {text: name, attributes: {value: name}})));
+      select.value = saved ? saved[format]?.[id] || "" : selected.models?.includes(id) ? id : "";
+      controls.push({format, id, select});
+      select.addEventListener("change", () => onChange(host.modelPicker.values()));
+      return element("label", {}, label, select);
+    });
+    return element("div", {className: "gemini-model-row"}, element("strong", {text: id}),
+      element("div", {className: "supplier-rule-options"}, ...choices));
+  });
+  host.replaceChildren(element("p", {className: "muted", text: "按请求格式选择供应商实际使用的模型名。选择「不支持」可停用该格式下的模型。"}), ...rows);
+  const mappings = () => {
+    const result = {};
+    for (const {format, id, select} of controls) {
+      if (select.value) (result[format] ||= {})[id] = select.value;
+    }
+    return result;
+  };
+  const values = () => [...new Set(controls.filter(({select}) => select.value).map(({id}) => id))];
+  host.modelPicker = {values, mappings};
+}
+
 async function openSupplierModels(scopeName, account) {
   const scope = credentialScope(scopeName), identity = scope.identity();
   const provider = scopeName === "owner" ? upstreamAccountProvider : account.provider;
@@ -16281,10 +16329,14 @@ async function openSupplierModels(scopeName, account) {
     }
     if (!Array.isArray(data.models) || !data.models.length) throw new Error("当前协议没有可选模型。");
     view.revision = selected.revision;
-    const choices = data.models.map((id) => ({id, group: modelFamilyGroupOf(id) || "其他"}));
-    const picker = renderModelPicker(list, choices, {compact: true, includeSnapshots: true, selected: selected.models,
-      onChange(ids) { save.disabled = !ids.length; }});
-    save.disabled = !picker.values().length;
+    const onChange = (ids) => { save.disabled = !ids.length; };
+    if (provider === "antigravity") {
+      renderGeminiModelPicker(list, data, geminiFormats(selected.rule), selected, onChange);
+    } else {
+      const choices = data.models.map((id) => ({id, group: modelFamilyGroupOf(id) || "其他"}));
+      renderModelPicker(list, choices, {compact: true, includeSnapshots: true, selected: selected.models, onChange});
+    }
+    onChange(list.modelPicker.values());
     list.scrollTop = 0;
   } catch (error) {
     if (!current()) return;
@@ -16300,7 +16352,7 @@ async function saveSupplierModels() {
   const models = list.modelPicker?.values();
   if (!view || view.pending || !current() || !models?.length) return;
   const {id, revision, path} = view;
-  const body = JSON.stringify({revision, models});
+  const body = JSON.stringify({revision, models, gemini_models: list.modelPicker.mappings?.()});
   setLocalMessage(dialog);
   view.pending = list.disabled = cancel.disabled = true;
   setBusy(save, true, "保存中…");
@@ -16381,6 +16433,12 @@ async function openSupplierRules(scopeName, provider, id = "", {oauth = false, c
   view.title = oauth ? "OAuth 账号功能路由" : "供应商功能路由";
   ruleNode("title").textContent = view.title;
   ruleNode("endpoints").classList.toggle("hidden", oauth || provider !== "codex");
+  for (const name of ["gemini", "format-option", "copy-format"]) ruleNode(name).classList.toggle("hidden", provider !== "antigravity");
+  if (provider === "antigravity") {
+    ruleNode("format-note").textContent = "至少开启一种请求格式。关闭的格式不会参与调度或兜底。" + (oauth ?
+      "官方账号通过 CPA 转换 Responses 请求。" : "请确认供应商支持所选接口。" +
+      (id ? "新增格式后，请获取可用模型或手动设置对应的上游模型名。" : ""));
+  }
   for (const name of ["preview", "reset", "apply"]) hide(ruleNode(name));
   openDialog("supplier-rule-dialog");
   try {
@@ -16404,7 +16462,7 @@ async function openSupplierRules(scopeName, provider, id = "", {oauth = false, c
     ruleNode("copy").open = ruleNode("custom").open = false;
     ruleNode("source").replaceChildren(...view.sources.map((item) =>
       element("option", {text: supplierRuleLabel(view, item.id), attributes: {value: item.id}})));
-    const models = new Set([...(selected?.models || (!id && providerSupplierModels) || []), ...(data.models || []), ...view.sources.flatMap((item) => item.models || [])]);
+    const models = new Set([...(selected?.models || (!id && providerSupplierModels?.models) || []), ...(data.models || []), ...view.sources.flatMap((item) => item.models || [])]);
     view.models = [...models];
     ruleNode("model").replaceChildren(...Array.from(models, (model) => element("option", {text: model})));
     const kinds = {function: "函数名"};
@@ -16433,6 +16491,14 @@ function renderSupplierRuleMode(view) {
   ruleNode("simulator").classList.toggle("hidden", !preview);
   ruleNode("reset").textContent = preview ? "清空选择" : "恢复默认";
   ruleNode("apply").textContent = preview ? "模拟请求" : view.combination ? "应用到组合草稿" : view.id ? "保存规则" : "使用此规则";
+  if (view.provider === "antigravity") {
+    const formats = geminiFormats(view.rule, view.oauth);
+    for (const key of Object.keys(geminiFormatNames)) ruleNode(key).checked = formats.includes(key);
+    if (preview) {
+      view.request.gemini_format ||= formats[0];
+      ruleNode("format").value = view.request.gemini_format;
+    }
+  }
   if (!preview) renderSupplierRuleModels(view);
   ruleNode("match").value = view.rule.match;
   ruleNode("query").value = "";
@@ -16603,7 +16669,7 @@ function syncSupplierRuleChoices(view) {
     strict: "同一账号池中，供应商须在「仅接受」中列出请求命中的全部指定功能。停用后仍限制分流，官方账号不参与。",
     fallback: "同一账号池中，优先选择明确接受全部指定功能的供应商，无法匹配时再尝试获授权的官方账号。停用后仍限制分流。",
   }[rule.policy];
-  ruleNode("summary").textContent = view.simulating ? `已选 ${draft.features.length + draft.declared.length} 项` : supplierRuleSummary(rule);
+  ruleNode("summary").textContent = view.simulating ? `已选 ${draft.features.length + draft.declared.length} 项` : supplierRuleSummary(rule, view.provider, view.oauth);
   for (const {rows, badge} of view.groups) {
     let count = 0;
     for (const {id, row, inputs} of rows) {
@@ -16654,7 +16720,11 @@ async function applySupplierRules(view) {
   }
   if (!view.id && !view.simulating) {
     newSupplierRule = view.rule;
-    byId("provider-supplier-rule-summary").textContent = supplierRuleSummary(view.rule);
+    byId("provider-supplier-rule-summary").textContent = supplierRuleSummary(view.rule, view.provider);
+    if (view.provider === "antigravity" && providerSupplierModels) {
+      const list = byId("provider-supplier-model-list");
+      renderGeminiModelPicker(list, providerSupplierModels, geminiFormats(view.rule), {gemini_models: list.modelPicker.mappings()});
+    }
     ruleNode("dialog").close();
     return;
   }
@@ -16708,6 +16778,10 @@ async function applySupplierRules(view) {
 }
 
 function validateSupplierRuleModels(rule) {
+  if (rule.gemini_formats?.length === 0) {
+    setLocalMessage(ruleNode("dialog"), "请至少开启一种 Gemini 请求格式。");
+    return false;
+  }
   const selected = rule.only_models || rule.exclude_models;
   if (!selected || (selected.length && selected.length <= 128)) return true;
   setLocalMessage(ruleNode("dialog"), selected.length ? "模型规则不能超过 128 项。" : "请至少勾选一个模型，或将模型范围改为「不限制」。");
@@ -16726,6 +16800,16 @@ function bindSupplierRules() {
   ruleNode("query").addEventListener("input", () => filterSupplierRules(supplierRuleView));
   ruleNode("selected").addEventListener("change", () => filterSupplierRules(supplierRuleView));
   ruleNode("model").addEventListener("change", () => syncSupplierRuleChoices(supplierRuleView));
+  for (const key of Object.keys(geminiFormatNames)) ruleNode(key).addEventListener("change", () => {
+    const view = supplierRuleView;
+    view.rule.gemini_formats = Object.keys(geminiFormatNames).filter((name) => ruleNode(name).checked);
+    delete view.request.gemini_format;
+    syncSupplierRuleChoices(view);
+  });
+  ruleNode("format").addEventListener("change", (event) => {
+    supplierRuleView.request.gemini_format = event.target.value;
+    syncSupplierRuleChoices(supplierRuleView);
+  });
   ruleNode("websocket").addEventListener("change", (event) => {
     if (event.target.checked) supplierRuleView.request.websocket = true;
     else delete supplierRuleView.request.websocket;
@@ -16749,7 +16833,8 @@ function bindSupplierRules() {
     const view = supplierRuleView;
     const source = view.sources.find((item) => item.id === ruleNode("source").value);
     if (!source) return;
-    view.rule = supplierRuleDraft(source.rule, key === "invert");
+    view.rule = supplierRuleDraft(source.rule, key === "invert", view.rule);
+    delete view.request.gemini_format;
     renderSupplierRuleMode(view);
   });
   ruleNode("add").addEventListener("click", () => addSupplierRuleFeature(supplierRuleView));
@@ -16761,7 +16846,10 @@ function bindSupplierRules() {
   ruleNode("reset").addEventListener("click", () => {
     const view = supplierRuleView;
     if (view.simulating) view.request = {features: [], declared: []};
-    else view.rule = supplierRuleDraft();
+    else {
+      view.rule = supplierRuleDraft();
+      delete view.request.gemini_format;
+    }
     renderSupplierRuleMode(view);
   });
   ruleNode("apply").addEventListener("click", () => applySupplierRules(supplierRuleView));
@@ -16779,19 +16867,22 @@ function openProviderSupplier(scopeName = "member", target = null) {
   form.dataset.accountId = target?.id || "";
   newSupplierRule = null;
   byId("provider-supplier-draft").classList.toggle("hidden", Boolean(target));
-  byId("provider-supplier-rule-summary").textContent = supplierRuleSummary(null);
+  byId("provider-supplier-rule-summary").textContent = supplierRuleSummary(null, provider);
   providerSupplierModels = null;
   hide("provider-supplier-models");
   byId("provider-supplier-model-list").replaceChildren();
+  byId("provider-supplier-model-list").modelPicker = null;
   const url = form.elements?.url;
   if (url) {
     url.required = !target;
     url.disabled = Boolean(target);
+    url.placeholder = provider === "antigravity" ? "https://api.example.com" : "https://api.example.com/v1";
   }
   byId("provider-supplier-url")?.classList.toggle("hidden", Boolean(target));
   byId("provider-supplier-title").textContent = target ? `更换 API Key：${target.label}` : `添加 ${providerNames[provider]} API Key 供应商`;
   const intro = byId("provider-supplier-intro");
   if (intro) intro.textContent = target ? "新 Key 验证通过后替换旧 Key，地址与出口不变。Key 加密保存，不会回显。" :
+    provider === "antigravity" ? "填写 HTTPS Base URL 和 API Key。默认使用 Gemini 原生接口。供应商支持 /v1/responses 时，可在「功能路由」中开启 OpenAI 兼容格式。Key 加密保存，不会回显。" :
     "填写兼容所选协议的 HTTPS Base URL 与 API Key。Key 加密保存，不会回显。";
   openDialog("provider-supplier-dialog");
 }
@@ -16807,7 +16898,13 @@ async function submitProviderSupplier(event) {
     if (newSupplierRule) payload.rule = newSupplierRule;
   }
   if (providerSupplierModels) {
-    payload.models = all("input:checked", byId("provider-supplier-model-list")).map((input) => input.value);
+    const list = byId("provider-supplier-model-list");
+    if (provider === "antigravity") {
+      payload.models = list.modelPicker.values();
+      payload.gemini_models = list.modelPicker.mappings();
+    } else {
+      payload.models = all("input:checked", list).map((input) => input.value);
+    }
     if (!payload.models.length) throw new Error("请至少选择一个模型。");
   }
   const current = scope.identity();
@@ -16820,11 +16917,16 @@ async function submitProviderSupplier(event) {
   }
   if (!current()) return;
   if (result?.status === "models_required" && Array.isArray(result.models)) {
-    providerSupplierModels = result.models;
-    byId("provider-supplier-model-list").replaceChildren(...result.models.map((model) => element("label", {className: "user-check-row"},
-      element("input", {type: "checkbox", attributes: {value: model}}), element("span", {text: model}))));
+    const list = byId("provider-supplier-model-list");
+    providerSupplierModels = result;
+    if (provider === "antigravity") {
+      renderGeminiModelPicker(list, result, result.gemini_formats || geminiFormats(newSupplierRule), {gemini_models: result.gemini_models});
+    } else {
+      list.replaceChildren(...result.models.map((model) => element("label", {className: "user-check-row"},
+        element("input", {type: "checkbox", attributes: {value: model}}), element("span", {text: model}))));
+    }
     show("provider-supplier-models");
-    setLocalMessage(form, "供应商没有提供模型列表，请勾选它支持的模型后再保存。", "ok");
+    setLocalMessage(form, "未获取到完整模型列表，请核对供应商支持的模型后再保存。", "ok");
     return;
   }
   form.reset();
@@ -16946,7 +17048,7 @@ function upstreamCredentialBlock(account, member = false) {
   cancel.addEventListener("click", resetConfirm);
   actions.append(remove, cancel);
   return element("div", {className: "upstream-credentials-row"},
-    account.supplier_rule ? supplierRuleCaption(account) : null,
+    account.supplier_rule || upstreamAccountProvider === "antigravity" ? supplierRuleCaption(account) : null,
     supplierWebSocketControl("owner", account),
     actions, confirm);
 }
@@ -21247,6 +21349,9 @@ function bindUI() {
   byId("provider-supplier-dialog").addEventListener("close", () => {
     byId("provider-supplier-form").elements.api_key.value = "";
     newSupplierRule = null;
+    providerSupplierModels = null;
+    byId("provider-supplier-model-list").replaceChildren();
+    byId("provider-supplier-model-list").modelPicker = null;
     if (supplierRuleView && !supplierRuleView.id) ruleNode("dialog").close();
   });
   byId("cpa-errors-dialog").addEventListener("close", () => {

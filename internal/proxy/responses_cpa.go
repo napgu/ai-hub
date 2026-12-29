@@ -14,8 +14,32 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wsw/codex-gateway/internal/config"
 	"github.com/wsw/codex-gateway/internal/cpaprotocol"
 )
+
+// Both CPA and compatible suppliers must honor the same client tool
+// declarations and Responses protocol constraints.
+func geminiResponsesMetadata(data []byte) (string, map[string]struct{}, bool, error) {
+	if err := cpaprotocol.ResponsesRequest(data); err != nil {
+		return "", nil, false, err
+	}
+	var req struct {
+		Model  string `json:"model"`
+		Stream bool   `json:"stream"`
+		Tools  []struct {
+			Name string `json:"name"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(data, &req); err != nil {
+		return "", nil, false, err
+	}
+	tools := make(map[string]struct{}, len(req.Tools))
+	for _, tool := range req.Tools {
+		tools[tool.Name] = struct{}{}
+	}
+	return req.Model, tools, req.Stream, nil
+}
 
 func nativeResponsesUsage(data []byte) (Usage, error) {
 	if err := nativeUsageCounts(data, "input_tokens", "output_tokens", "total_tokens"); err != nil {
@@ -58,7 +82,11 @@ func validateNativeResponse(data []byte, model string, tools map[string]struct{}
 		Tier   string            `json:"service_tier"`
 		Output []json.RawMessage `json:"output"`
 	}
-	if json.Unmarshal(data, &r) != nil || r.Status != "completed" || r.Model != "" && r.Model != model || r.Tier != "" && r.Tier != "default" && r.Tier != "auto" {
+	// A supplier can echo the exact name we sent or its canonical ID.
+	// CPA receives only canonical IDs, so its exact-match check is unchanged.
+	if json.Unmarshal(data, &r) != nil || r.Status != "completed" ||
+		(r.Model != "" && r.Model != model && r.Model != config.ResolveGeminiModel(model)) ||
+		r.Tier != "" && r.Tier != "default" && r.Tier != "auto" {
 		return Usage{}, errors.New("invalid CPA Responses completion")
 	}
 	if raw := o["error"]; raw != nil && !bytes.Equal(raw, []byte("null")) {

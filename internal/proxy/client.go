@@ -22,8 +22,6 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/wsw/codex-gateway/internal/cpaprotocol"
 )
 
 const (
@@ -557,22 +555,15 @@ func (c *Client) ForwardWithOptions(ctx context.Context, w http.ResponseWriter, 
 	}
 	requestBody := incoming.Body
 	var nativeModel string
-	nativeTools := map[string]struct{}{}
+	var nativeTools map[string]struct{}
 	if c.antigravity {
 		data, err := io.ReadAll(io.LimitReader(incoming.Body, maxInternalResponseBodyBytes+1))
-		if err != nil || len(data) > maxInternalResponseBodyBytes || cpaprotocol.ResponsesRequest(data) != nil {
+		if err != nil || len(data) > maxInternalResponseBodyBytes {
 			return Result{}, &Failure{Status: http.StatusBadRequest, Type: "invalid_request_error", Code: "antigravity_request_unsupported", Message: "Antigravity 请求格式无效"}
 		}
-		var req struct {
-			Model string `json:"model"`
-			Tools []struct {
-				Name string `json:"name"`
-			} `json:"tools"`
-		}
-		_ = json.Unmarshal(data, &req)
-		nativeModel = req.Model
-		for _, tool := range req.Tools {
-			nativeTools[tool.Name] = struct{}{}
+		nativeModel, nativeTools, _, err = geminiResponsesMetadata(data)
+		if err != nil {
+			return Result{}, &Failure{Status: 400, Type: "invalid_request_error", Code: "antigravity_request_unsupported", Message: "Antigravity 请求格式无效"}
 		}
 		requestBody = io.NopCloser(bytes.NewReader(data))
 	}

@@ -11,13 +11,18 @@ import (
 	"github.com/wsw/codex-gateway/internal/cpaprotocol"
 )
 
-const MaxRuleIDs = 128
+const (
+	MaxRuleIDs      = 128
+	GeminiNative    = "native"
+	GeminiResponses = "responses"
+)
 
 var modelID = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 
 // Rule's zero value preserves the supplier's existing eligibility. Policy
 // affects selection between eligible accounts and is applied by the scheduler.
 type Rule struct {
+	GeminiFormats []string `json:"gemini_formats,omitempty"`
 	Only          []string `json:"only,omitempty"`
 	Exclude       []string `json:"exclude,omitempty"`
 	OnlyModels    []string `json:"only_models,omitempty"`
@@ -29,7 +34,24 @@ type Rule struct {
 // Configured reports whether the rule narrows the default route. Merely
 // saving the default matching mode or policy must not change request parsing.
 func (r Rule) Configured() bool {
-	return len(r.Only)+len(r.Exclude)+len(r.OnlyModels)+len(r.ExcludeModels) != 0
+	return r.GeminiFormats != nil || len(r.Only)+len(r.Exclude)+len(r.OnlyModels)+len(r.ExcludeModels) != 0
+}
+
+func validGeminiFormat(format string) bool {
+	return format == GeminiNative || format == GeminiResponses
+}
+
+// AllowsGeminiFormat gates the original client format independently of
+// feature matches. Legacy keys serve only native requests. CPA already
+// accepted both formats for OAuth accounts before this rule existed.
+func (r Rule) AllowsGeminiFormat(format string, oauth bool) bool {
+	if !validGeminiFormat(format) {
+		return false
+	}
+	if r.GeminiFormats == nil {
+		return oauth || format == GeminiNative
+	}
+	return slices.Contains(r.GeminiFormats, format)
 }
 
 // AllowsModel filters the resolved target model. Catalog membership and
@@ -54,7 +76,7 @@ func (r *Rule) UnmarshalJSON(data []byte) error {
 	}
 	for name, raw := range fields {
 		switch name {
-		case "only", "exclude", "only_models", "exclude_models", "match", "policy":
+		case "only", "exclude", "only_models", "exclude_models", "match", "policy", "gemini_formats":
 			if string(raw) == "null" {
 				return errors.New("null supplier routing field")
 			}
@@ -78,6 +100,16 @@ func (r *Rule) UnmarshalJSON(data []byte) error {
 func (r Rule) Validate(provider string) error {
 	if definitions[provider] == nil {
 		return errors.New("不支持该供应商协议")
+	}
+	if r.GeminiFormats != nil {
+		if provider != "antigravity" || len(r.GeminiFormats) < 1 || len(r.GeminiFormats) > 2 {
+			return errors.New("请选择有效的 Gemini 请求格式")
+		}
+		for i, format := range r.GeminiFormats {
+			if !validGeminiFormat(format) || slices.Contains(r.GeminiFormats[:i], format) {
+				return errors.New("Gemini 请求格式无效或重复")
+			}
+		}
 	}
 	switch r.Match {
 	case "", "declared", "used":
@@ -222,6 +254,9 @@ func (f Facts) Validate(provider string) error {
 	if definitions[provider] == nil {
 		return errors.New("不支持该供应商协议")
 	}
+	if f.GeminiFormat != "" && (provider != "antigravity" || !validGeminiFormat(f.GeminiFormat)) {
+		return errors.New("无效的 Gemini 请求格式")
+	}
 	var endpoint string
 	var searchCommand bool
 	for id, present := range f.Present {
@@ -274,11 +309,13 @@ func (f Facts) ImagesEndpoint() string {
 	return ""
 }
 
-// Existing suppliers must opt into each Images endpoint independently. A
-// shared feature like stream or input_image cannot confer this capability.
-func (r Rule) acceptsEndpoint(f Facts) bool {
+// A shared feature such as stream cannot confer a transport capability.
+func (r Rule) acceptsEndpoint(f Facts, oauth bool) bool {
+	if f.GeminiFormat != "" && !r.AllowsGeminiFormat(f.GeminiFormat, oauth) {
+		return false
+	}
 	id := f.ImagesEndpoint()
-	return id == "" || slices.Contains(r.Only, id)
+	return oauth || id == "" || slices.Contains(r.Only, id)
 }
 
 func (r Rule) matches(f Facts, id string) bool {
@@ -301,14 +338,18 @@ func (r Rule) AllowsEndpoint(f Facts) bool {
 	return (!f.Present["responses_compact"] || slices.Contains(r.Only, "responses_compact")) && r.Allows(f)
 }
 
-// Allows applies Images opt-in, exclusions, and finally any only-list.
+// Allows applies API key opt-ins, exclusions, and finally any only-list.
 func (r Rule) Allows(f Facts) bool {
-	return r.acceptsEndpoint(f) && r.AllowsOAuth(f)
+	return r.acceptsEndpoint(f, false) && r.allowsFeatures(f)
 }
 
 // AllowsOAuth retains the capabilities advertised by CPA for official
 // accounts. Only API Key suppliers require explicit Compact and Images opt-in.
 func (r Rule) AllowsOAuth(f Facts) bool {
+	return r.acceptsEndpoint(f, true) && r.allowsFeatures(f)
+}
+
+func (r Rule) allowsFeatures(f Facts) bool {
 	if r.Excludes(f) {
 		return false
 	}
@@ -323,14 +364,18 @@ func (r Rule) AllowsOAuth(f Facts) bool {
 // Hits reports the features covered by a supplier's only-list, in rule order.
 // A strict policy may still cover a request that this supplier must exclude.
 func (r Rule) Hits(f Facts) []string {
-	if !r.acceptsEndpoint(f) {
-		return nil
-	}
-	return r.OAuthHits(f)
+	return r.hits(f, false)
 }
 
 // OAuthHits reports protected features without API Key endpoint gating.
 func (r Rule) OAuthHits(f Facts) []string {
+	return r.hits(f, true)
+}
+
+func (r Rule) hits(f Facts, oauth bool) []string {
+	if !r.acceptsEndpoint(f, oauth) {
+		return nil
+	}
 	var result []string
 	for _, id := range r.Only {
 		if r.matches(f, id) {

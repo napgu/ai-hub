@@ -16,7 +16,8 @@ Antigravity 默认使用 `gemini-3.8-flash-high`。十四个已审 ID 为 `gemin
 `gemini-4-hydrogen-xhigh`、`gemini-4-neon-xhigh`、`gemini-3.1-pro-low`、`gemini-3.6-flash-high`、
 `gemini-3.7-flash`、`gemini-4-argon` 和 `gemini-pro-agent`。
 后五个由 CPA 根据 Antigravity OAuth 账号的发现结果注册。`/v1/models` 仅列出已定价、用户和 Key
-获准访问且有可用账号的模型。
+获准访问且有可用账号的模型。此外，Gateway 还允许 API Key 供应商单独提供 `gemini-4-carbon`，
+与 OAuth 目录中的 `gemini-4-carbon-high` 分别授权。详见 [Gemini API 与别名](client-config.md#gemini-api)。
 
 Antigravity 路径支持文本、流式输出与客户端函数工具。Gateway 的等价用量价格与 Google 公布的
 API 价格变动日期见 [CPA 原生模型与定价](cpa-native-models.md#antigravity-目录与价格)。

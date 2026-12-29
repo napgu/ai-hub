@@ -6604,6 +6604,14 @@ details.collapsible[open] > summary::before,
 #supplier-rule-ws-option { margin: 0; padding: .55rem .75rem; font-size: .9rem; }
 #supplier-rule-ws-option:has(:checked) { background: var(--selected); border-color: var(--accent-text); }
 #supplier-rule-ws-option:has(:disabled) { color: var(--muted); cursor: default; }
+#supplier-rule-gemini { margin-bottom: .75rem; }
+#supplier-rule-gemini .switch-control { margin: 0; font-size: .9rem; overflow-wrap: anywhere; }
+#supplier-rule-gemini .switch-control:has(:checked) { background: var(--selected); border-color: var(--accent-text); }
+.gemini-model-row { border-top: 1px solid var(--line); padding: .7rem 0; display: grid; gap: .35rem; }
+.gemini-model-row strong, .gemini-model-row label { font-size: .85rem; overflow-wrap: anywhere; margin: 0; }
+.gemini-model-row select { width: 100%; min-width: 0; font-size: .9rem; margin: .2rem 0 0; }
+.gemini-model-row .supplier-rule-options:has(label:only-child) { grid-template-columns: minmax(0, 1fr); }
+#provider-supplier-model-list:has(.gemini-model-row) { padding: .6rem; }
 .supplier-rule-item label:has(:disabled) { color: var(--muted); cursor: default; }
 .supplier-draft, .supplier-rule-header, .supplier-rule-search, .supplier-rule-inline, .supplier-rule-buttons, .supplier-rule-batch {
   display: flex; align-items: center; gap: .65rem; min-width: 0;

@@ -32,6 +32,19 @@ API Key 和 OAuth 账号均可在「功能路由」选择模型范围。默认�
 
 OAuth 账号默认保留 CPA 已支持的接口和模型能力。设置规则后，即使账号池只有 OAuth、关闭了 API Key 供应商开关，或请求进入官方兜底流程，也会检查规则。CPA 继续校验实时模型可用性。API Key 供应商在 Compact 和 Images 接口上仍须显式开启对应功能。
 
+## 按 Gemini 请求格式分流
+
+在「上游账号」或「我的供应商」打开 Gemini 账号的「功能路由」，勾选至少一种格式。API Key 供应商默认仅启用原生，OAuth 账号默认两种都启用。恢复默认后也沿用这两个默认值。OAuth 账号的规则在关闭 API Key 供应商时仍然生效。
+
+| 格式 | 客户端入口 | API Key 供应商 | OAuth 账号 |
+| --- | --- | --- | --- |
+| Gemini 原生 | `generateContent`、`streamGenerateContent` | 直接转发原生格式 | CPA 原生入口 |
+| OpenAI 兼容格式（Responses） | `POST /v1/responses` | 直接转发 Responses 格式 | CPA 转换 |
+
+格式和模型范围必须同时满足，才会判断「仅接受」「排除」及调度策略。原来的「生成内容」「流式生成内容」仍对两种格式生效。选中「流式响应」或「函数调用」不会让已关闭的格式重新参与调度。反向复制保留目标账号的格式。卖家「使用自己的额度」仍只接受原生 Gemini 请求。
+
+例如，A 只提供原生格式，B 只提供 Responses。给 A 设置 `{"gemini_formats":["native"]}`，给 B 设置 `{"gemini_formats":["responses"]}`。两者可加入同一组合并提供相同模型。在路由模拟器选择相同的目标模型，切换请求格式，检查命中的成员。若提示所选格式不支持该模型，请按[供应商设置](model-suppliers.md#gemini-请求格式与上游模型名)更新模型列表。
+
 ## 用 A 和 B 分流
 
 假设 A 和 B 是同一账号池中仅有的两个账号，都已接入同一个 Codex 模型。A 便宜，但不能处理视频、音频和独立搜索。B 能处理这三项。
@@ -89,7 +102,7 @@ OAuth 账号默认保留 CPA 已支持的接口和模型能力。设置规则后
 | Codex `POST /v1/images/generations` | 文生图 `images_generations`，流式请求还匹配 `stream` |
 | Codex `POST /v1/images/edits` | 图片编辑 `images_edits`，JSON 和上传文件都匹配 `input_image`，流式请求还匹配 `stream` |
 | Claude `POST /v1/messages`、`/v1/messages/count_tokens` | 文本、图片、文档、工具、思考、缓存和结构化输出 |
-| Gemini `POST /v1beta/models/{model}:generateContent`、`:streamGenerateContent` | 文本、函数、工具选择、思考、流式与结构化输出 |
+| Gemini 原生 `POST /v1beta/models/{model}:generateContent`、`:streamGenerateContent` 和兼容格式 `POST /v1/responses` | 文本、函数、工具选择、思考、流式与结构化输出 |
 
 完整清单见[功能目录](../internal/feature/catalog.go)。识别以客户端请求为准，不能预知模型输出时会调用什么工具。「忽略仅声明的工具」仍匹配指定工具选择、历史调用和相关输入。网页搜索工具和 Alpha Search 是不同功能。选择 `responses` 会让供应商接收普通 Responses 请求。选择其他普通 Responses 功能时，包含这些功能的请求也按现有「仅接受」命中规则参与。Compact 必须单独选择 `responses_compact`。仅接独立搜索或上下文压缩的供应商不会给 `/v1/models` 增补模型。
 
@@ -141,6 +154,8 @@ Owner 使用前缀 `/admin/cpa/api/{provider}`，成员使用 `/admin/me/provide
 | `POST /simulate` | 提交 `model`、`features` 和 `declared`。可附带 `id` 和 `rule` 预览编辑。API Key 可单独附带 `rule` 预览新增，也可用 `member_ids`、`combination_id` 和 `rules` 数组预览组合草稿。结果中 `matched_id` 表示命中的成员 |
 
 迁移 `0082` 为每个 API Key 供应商增加默认关闭的 `responses_ws_enabled`。在 Codex 管理前缀后使用 `PUT /suppliers/{id}/websocket`，提交 `{"revision":1,"enabled":true}`。该操作与规则保存、换 Key 和刷新模型共用版本号。列表中的 `responses_ws_available` 表示该账号可以配置，`responses_ws_enabled` 表示已勾选。模拟请求加 `"websocket":true` 可预览 WS 结果。
+
+迁移 `0086` 为 API Key 供应商保存按请求格式区分的 Gemini 模型名称。原有供应商仍使用正式 ID，升级不会自动打开新接口。Gemini 的规则字段 `gemini_formats` 可选，指定时为非空数组，允许 `native` 和 `responses`，不可重复。模拟时用单值 `gemini_format` 指定格式，省略时模拟原生请求。
 
 在管理前缀后追加 `/supplier-combinations` 即可管理组合。创建时 `POST` 提交组合名称、成员和每个成员的当前版本。可一并提交规则草稿，例如：
 

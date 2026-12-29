@@ -78,7 +78,7 @@ Gateway 仍是账号出口的唯一来源，插件只负责让 CPA 照着执行�
 
 ### Antigravity 模型限制
 
-Gateway 为十四个 Antigravity ID 提供已审价格和路由。
+Gateway 的十五个 Gemini 正式 ID 中，十四个可通过 Antigravity OAuth 账号提供。
 
 - CPA 内置九个已审模型，包括 `gemini-3-flash`、`gemini-3.1-flash-lite`、`gemini-3.5-flash-lite`、
   `gemini-3.8-flash-high`、`gemini-3.8-flash-tiered`、`gemini-4-argon-high`、`gemini-4-carbon-high`、
@@ -87,7 +87,7 @@ Gateway 为十四个 Antigravity ID 提供已审价格和路由。
   `gemini-3.7-flash`、`gemini-4-argon` 和 `gemini-pro-agent`。
 
 Gateway 公开模型还要通过配置路由、用户权限、API Key 白名单和可用账号筛选。
-入口脚本使用下列 `oauth-excluded-models` 规则，排除 Claude、GPT、图像模型和未审核的 Gemini ID。
+入口脚本使用下列 `oauth-excluded-models` 规则，排除 Claude、GPT、图像模型和未开放给 OAuth 的 Gemini ID。
 
 ```yaml
 oauth-excluded-models:
@@ -105,15 +105,16 @@ oauth-excluded-models:
 
 CPA 会从账号发现的带档位型号生成不带档位的 ID。排除规则按完整 ID 匹配，例如排除
 `gemini-4-neon` 时仍保留 `gemini-4-neon-xhigh`。已审核的 `gemini-4-argon` 和
-`gemini-4-argon-high` 均保留。
+`gemini-4-argon-high` 均保留。`gemini-4-carbon` 仅开放给 API Key 供应商，避免 CPA 从
+`gemini-4-carbon-high` 派生的名称被误判为该账号具备独立 Carbon 模型。
 
 构建与部署使用三项检查核对排除规则与模型目录。
 
 - 端到端测试 `TestAntigravityModelCatalog` 在镜像构建中运行。它使用正在测试的 CPA 二进制的
   内置目录和模拟账号发现结果核对模型注册，验证已审 ID 和既有排除规则。上游内置目录新增的模型
   需要完成价格审核或列入排除规则。
-- 部署静态校验核对入口脚本与端到端测试使用同一段配置，规则不遮住任何已审模型，并且已审
-  列表与 `internal/config/antigravity.go` 一致。
+- 部署静态校验核对入口脚本与端到端测试使用同一段配置，并确认 OAuth 账号可注册的模型与
+  `internal/config/antigravity.go` 中开放给 OAuth 的目录一致。
 - 镜像探针通过 CPA 的管理 API 确认运行中的二进制解析到了这条规则，且没有针对其他 Provider
   的规则。
 
