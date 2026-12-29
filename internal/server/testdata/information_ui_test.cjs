@@ -25,20 +25,23 @@ class Element {
   matches(selector) { return selector.startsWith(".") ? this.classList.contains(selector.slice(1)) : this.tagName === selector; }
   querySelectorAll(selector) { return this.children.flatMap((child) => [...(child.matches(selector) ? [child] : []), ...child.querySelectorAll(selector)]); }
   querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
-  closest() { return this; }
+  closest(selector) { return selector === "details" ? null : this; }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
   reset() {}
 }
 
 function deferred() { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return {promise, resolve, reject}; }
-const report = {retention_days: 90, cutoff: "2026-06-24T00:00:00Z", delete_counts: {usage_requests: 12}, retained_counts: {usage_requests: 2}, retained_reasons: {unsettled_request: 2}};
-const job = {id: "job-1", status: "running", retention_days: 90, cutoff: report.cutoff, report};
+const report = {category: "runtime", affected_users: 4, retention_days: 30, cutoff: "2026-06-24T00:00:00Z", delete_counts: {usage_requests: 12}, retained_counts: {usage_requests: 2}, retained_reasons: {unsettled_request: 2}};
+const job = {id: "job-1", status: "running", category: "runtime", retention_days: 30, cutoff: report.cutoff, report};
 
 function dashboard() {
   const nodes = new Map(), root = new Element(), timers = new Map(), confirms = [];
   let timerID = 0, operationID = 0;
   const node = (id) => { if (!nodes.has(id)) { const value = new Element(); nodes.set(id, value); root.append(value); } return nodes.get(id); };
   const form = node("information-preview-form");
-  form.elements = {retention_days: new Element("input")}; form.elements.retention_days.value = "90";
+  form.elements = {retention_days: new Element("input"), category: new Element("select")};
+  form.elements.retention_days.value = "30"; form.elements.category.value = "runtime";
   const context = vm.createContext({
     document: {getElementById: node, createElement: (tag) => new Element(tag), querySelectorAll: (selector) => root.querySelectorAll(selector)},
     location: {pathname: "/manage", hash: "#information"}, URLSearchParams, DOMException, AbortController,
@@ -57,15 +60,16 @@ function dashboard() {
 
 test("preview accepts positive whole days and preserves the server UTC cutoff for confirmation", async () => {
   const ui = dashboard(); let calls = 0;
-  ui.api(async (_, options) => { calls++; assert.deepEqual(JSON.parse(options.body), {retention_days: 90}); return report; });
-  for (const value of ["0", "-1", "1.5", "1e2", "", "9007199254740993"]) {
+  ui.api(async (_, options) => { calls++; assert.deepEqual(JSON.parse(options.body), {category: "runtime", retention_days: 30}); return report; });
+  for (const value of ["0", "-1", "36501", "1.5", "1e2", "", "9007199254740993"]) {
     ui.form.elements.retention_days.value = value;
     await assert.rejects(ui.preview(), /正整数/);
   }
   assert.equal(calls, 0);
-  ui.form.elements.retention_days.value = "90";
+  ui.form.elements.retention_days.value = "30";
   await ui.preview();
   assert.match(ui.node("information-preview-cutoff").textContent, /2026-06-24 00:00:00 UTC/);
+  assert.match(ui.node("information-preview-cutoff").textContent, /涉及 4 位用户/);
   assert.match(ui.node("information-preview-report").textContent, /请求尚未结算：2/);
   assert.equal(ui.node("information-create-job").disabled, false);
 });
@@ -94,6 +98,7 @@ test("cleanup retries reuse an operation ID and verification precedes the write"
   assert.equal(writes.length, 2);
   assert.equal(writes[0].operation_id, writes[1].operation_id);
   assert.equal(writes[1].cutoff, report.cutoff);
+  assert.equal(writes[1].category, "runtime");
   assert.match(ui.confirms[0], /2026-06-24 00:00:00 UTC/);
   assert.equal(ui.node("information-preview-button").disabled, true);
   assert.equal([...ui.timers.values()].some((timer) => timer.delay === 5000), true);
@@ -111,13 +116,14 @@ test("identity invalidation during recent verification prevents cleanup writes",
 
 test("batch conflicts report blockers and discard a selection that no longer qualifies", async () => {
   const ui = dashboard(), writes = [];
-  ui.run('informationUsers = [{id: "one", username: "甲"}, {id: "two", username: "乙"}]; informationUsersReady = true; informationSelectedUsers = new Set(["one", "two"]);');
+  ui.run('informationUsers = [{id: "one", username: "甲"}, {id: "two", username: "乙"}]; informationUsersReady = true; informationSelectedUsers = new Set(["one", "two"]); for(const user of informationUsers) informationSelectedDetails.set(user.id, {...user,status:"disabled"}); reviewInformationUsers();');
   ui.api(async (_, options) => {
     if (options?.method === "POST") { writes.push(JSON.parse(options.body)); throw Object.assign(new Error("状态已变化"), {status: 409, blockers: [{user_id: "one", reasons: ["nonzero_balance"]}]}); }
     return {users: [{id: "two", username: "乙"}]};
   });
   await assert.rejects(ui.run("deleteInformationUsers()"), /状态已变化/);
   assert.deepEqual(writes[0].user_ids, ["one", "two"]);
+  assert.equal(writes[0].disabled_only, true);
   assert.match(ui.node("information-message").textContent, /整批删除未完成.*甲：余额不为零/);
   assert.equal(ui.run("informationSelectedUsers.size"), 0);
   assert.equal(ui.node("information-delete-users").disabled, true);
@@ -144,7 +150,7 @@ test("member and oversized batch submissions never call the delete API", async (
 
 test("a candidate refresh failure never changes a confirmed deletion into a failed deletion", async () => {
   const ui = dashboard();
-  ui.run('informationUsers = [{id:"one",username:"甲"}]; informationUsersReady = true; informationSelectedUsers = new Set(["one"]);');
+  ui.run('informationUsers = [{id:"one",username:"甲"}]; informationUsersReady = true; informationSelectedUsers = new Set(["one"]); informationSelectedDetails.set("one", {id:"one",username:"甲",status:"disabled"}); reviewInformationUsers();');
   ui.api(async (_, options) => { if (options?.method === "POST") return {deleted_count: 1}; throw new Error("候选服务暂不可用"); });
   await ui.run("deleteInformationUsers()");
   assert.match(ui.node("information-message").textContent, /已永久删除 1 位用户，但候选列表刷新失败/);
@@ -224,4 +230,194 @@ test("a search explains matching users that cannot be deleted", async () => {
   assert.equal(host.classList.contains("hidden"), false);
   ui.run("resetInformation()");
   assert.equal(host.classList.contains("hidden"), true);
+});
+
+const settings = {
+  policies: ["runtime", "consumption", "summaries", "finance"].map((category, i) => ({
+    category, retention_days: [30, 60, 180, 180][i], enabled: true,
+  })),
+  run_time: "04:00", next_run_at: "2026-12-24T20:00:00Z", revision: 1,
+};
+
+test("storage estimates are opt-in, policies preserve draft revisions and show Beijing time", async () => {
+  const ui = dashboard(), calls = [];
+  ui.api(async (path) => {
+    calls.push(path);
+    return {settings: {...settings, revision: calls.length}, storage: [
+      {category: "runtime", row_count: 2400, bytes: 1048576, estimated_delete_count: path.includes("estimate=true") ? 1222 : null},
+    ]};
+  });
+  await ui.run("loadInformationOverview()");
+  assert.deepEqual(calls, ["/admin/information"]);
+  assert.match(ui.node("information-next-run").textContent, /04:00（北京时间）/);
+  assert.match(ui.node("information-policies").textContent, /2,400.*1 MiB/);
+  assert.doesNotMatch(ui.node("information-policies").textContent, /1,222/);
+  await ui.run("loadInformationOverview(true)");
+  assert.match(ui.node("information-policies").textContent, /1,222/);
+  ui.run("informationSettingsDirty = true;");
+  await ui.run("loadInformationOverview()");
+  assert.equal(ui.run("informationSettings.revision"), 2);
+  assert.equal(ui.node("information-estimate").disabled, true);
+});
+
+test("saving a policy sends only editable fields and confirms every enabled category", async () => {
+  const ui = dashboard(), form = ui.node("information-settings-form"), writes = [];
+  ui.context.settings = settings;
+  form.elements = {run_time: {value: "23:08"}};
+  for (const item of settings.policies) {
+    form.elements[item.category + "_days"] = {value: String(item.retention_days)};
+    form.elements[item.category + "_enabled"] = {checked: item.category !== "finance"};
+  }
+  ui.run("informationSettings = settings; informationSettingsDirty = true");
+  ui.api(async (path, options) => {
+    const body = JSON.parse(options.body);
+    writes.push({path, method: options.method, body});
+    return {...body, revision: 2};
+  });
+  const save = () => ui.run('saveInformationSettings({currentTarget:byId("information-settings-form")})');
+  form.elements.consumption_days.value = "36501";
+  await assert.rejects(save(), /36500/);
+  assert.equal(writes.length, 0);
+  form.elements.consumption_days.value = "73";
+  await save();
+  assert.equal(writes[0].method, "PUT");
+  assert.equal(writes[0].path, "/admin/information/settings");
+  assert.deepEqual(Object.keys(writes[0].body).sort(), ["policies", "revision", "run_time"]);
+  assert.equal(writes[0].body.revision, 1);
+  assert.equal(writes[0].body.policies[1].retention_days, 73);
+  assert.equal(writes[0].body.policies[3].enabled, false);
+  assert.match(ui.confirms[0], /北京时间 23:08.*\n.*消费明细保留 73 天/);
+  assert.equal(ui.run("informationSettingsDirty"), false);
+});
+
+test("a preview for a different category cannot authorize a cleanup", async () => {
+  const ui = dashboard();
+  ui.api(async () => ({...report, category: "finance"}));
+  await assert.rejects(ui.preview(), /响应格式异常/);
+  assert.equal(ui.node("information-create-job").disabled, true);
+  ui.api(async () => report);
+  await ui.preview();
+  ui.run("bindInformation()");
+  ui.form.elements.category.value = "finance";
+  ui.form.elements.category.listeners.change();
+  assert.equal(ui.run("informationPreview"), null);
+});
+
+test("paused job retries preserve the job ID and running reports distinguish pending retention from zero", async () => {
+  const ui = dashboard(), calls = [];
+  ui.api(async (path, options) => {
+    calls.push([path, JSON.parse(options.body)]);
+    return {...job, status: path.endsWith("pause") ? "paused" : "running"};
+  });
+  ui.run("updateInformationJob({...job, report:{delete_counts: {usage_requests: 12}}})");
+  assert.match(ui.node("information-job-report").textContent, /待统计/);
+  await ui.run("changeInformationJob(informationJob)");
+  assert.equal(ui.run("informationJobRunning()"), false);
+  assert.equal(ui.node("information-job-action").textContent, "恢复任务");
+  ui.run('updateInformationJob({...job, status:"paused", failure_count:2, retry_at:"2026-12-24T20:00:00Z"})');
+  assert.match(ui.node("information-job-error").textContent, /失败 2 次.*04:00/);
+  assert.equal(ui.node("information-job-action").textContent, "立即重试");
+  assert.equal([...ui.timers.values()].some((timer) => timer.delay === 15000), true);
+  await ui.run("changeInformationJob(informationJob)");
+  assert.deepEqual(calls, [["/admin/information/jobs/job-1/pause", {}], ["/admin/information/jobs/job-1/resume", {}]]);
+  assert.equal(ui.node("information-history-count").textContent, "1");
+});
+
+test("the review dialog includes every selected account, requires explicit consent for enabled accounts and supports clearing", async () => {
+  const ui = dashboard(), writes = [];
+  ui.api(async (path, options) => {
+    if (options?.method) {
+      writes.push(JSON.parse(options.body));
+      return {deleted_count: 9};
+    }
+    return {users: []};
+  });
+  ui.node("information-include-active").checked = true;
+  ui.run(`bindInformation();
+    informationUsersReady = true;
+    for(let i=0;i<9;i++) {
+      const user = {id:String(i),username:"member-"+i,display_name:"同名用户",status:i===8?"active":"disabled"};
+      informationSelectedUsers.add(user.id);
+      informationSelectedDetails.set(user.id,user);
+      if(i!==8) informationUsers.push(user);
+    }
+    reviewInformationUsers();`);
+  assert.equal(ui.node("information-delete-list").children.length, 9);
+  assert.match(ui.node("information-delete-list").textContent, /member-8/);
+  assert.match(ui.node("information-delete-summary").textContent, /1 人不在当前页/);
+  await ui.run("deleteInformationUsers()");
+  assert.equal(writes.length, 0);
+  ui.node("information-confirm-active").checked = true;
+  await ui.run("deleteInformationUsers()");
+  assert.equal(writes[0].disabled_only, false);
+  assert.equal(writes[0].user_ids.length, 9);
+  ui.run('informationSelectedUsers.add("one"); informationSelectedDetails.set("one", {});');
+  ui.node("information-clear-users").listeners.click();
+  assert.equal(ui.run("informationSelectedUsers.size + informationSelectedDetails.size"), 0);
+});
+
+test("a queued job only blocks its category and polls lightweight history until it starts", async () => {
+  const ui = dashboard(), calls = [];
+  ui.run('receiveInformationHistory({history:[{...job,status:"queued",automatic:true}]})');
+  assert.equal(ui.node("information-preview-button").disabled, true);
+  ui.form.elements.category.value = "finance";
+  ui.run("syncInformationControls()");
+  assert.equal(ui.node("information-preview-button").disabled, false);
+  ui.api(async (path) => {
+    calls.push(path);
+    return {active_job: job, history: [job]};
+  });
+  await [...ui.timers.values()][0].fn();
+  assert.deepEqual(calls, ["/admin/information?history_only=true"]);
+  assert.equal(ui.node("information-preview-button").disabled, true);
+  assert.equal(ui.run("informationJob.status"), "running");
+});
+
+test("superseded auto jobs show their committed progress, can never resume and unblock the category", async () => {
+  const ui = dashboard();
+  ui.run('updateInformationJob({...job, status:"superseded", automatic:true, batch_count:3, report: {delete_counts:{usage_requests:11}}})');
+  assert.match(ui.node("information-job-state").textContent, /策略已变更，任务已终止/);
+  assert.match(ui.node("information-job-updated").textContent, /已提交 3 批.*终止于/);
+  assert.match(ui.node("information-job-report").textContent, /请求明细11/);
+  assert.doesNotMatch(ui.node("information-job-report").textContent, /待统计/);
+  assert.equal(ui.node("information-job-action").classList.contains("hidden"), true);
+  assert.equal(ui.node("information-preview-button").disabled, false);
+  assert.equal(ui.timers.size, 0);
+});
+
+test("the disabled-only filter is explicit, and changing it discards the existing selection", async () => {
+  const ui = dashboard(), queries = [];
+  ui.api(async (path) => { queries.push(path); return {users: []}; });
+  await ui.run("loadInformationUsers(0)");
+  assert.match(queries[0], /disabled_only=true/);
+  ui.run('bindInformation(); informationSelectedUsers.add("one");');
+  ui.node("information-include-active").checked = true;
+  await ui.node("information-include-active").listeners.change({});
+  assert.equal(ui.run("informationSelectedUsers.size"), 0);
+  assert.match(queries[1], /disabled_only=false/);
+});
+
+test("seller usage and subscription totals disclose incomplete history only when marked by the server", async () => {
+  const ui = dashboard();
+  ui.run('state = {user:{id:"seller",role:"member"},marketplace:{enabled:true}}');
+  for (const complete of [true, false]) {
+    ui.api(async () => ({data_complete: complete, consumed_usd: "3", subscribers: 1, accounts: []}));
+    await ui.run('showMySellerPlanUsage({id:"plan-id",name:"套餐"})');
+    ui.context.complete = complete;
+    ui.run('mySoldSubscriptions = {subscriptions:[{id:"sub",status:"active",consumed_usd:"3",data_complete:complete}]}; renderMySoldSubscriptions()');
+    for (const id of ["my-plan-usage-summary", "my-sold-summary", "my-sold-list"]) {
+      assert.equal(ui.node(id).textContent.includes("不完整"), !complete);
+    }
+  }
+});
+
+test("reporting separates retired history from whole-day aggregates and clears stale warnings", () => {
+  const ui = dashboard(), hint = ui.node("usage-cleaned-history");
+  ui.run('renderCleanedHistory("2026-01-01T00:00:00Z", "2026-06-01T00:00:00Z")');
+  assert.match(hint.textContent, /2026-01-01.*2026-06-01.*完整的 UTC 日期/);
+  ui.run('renderCleanedHistory(null, "2026-06-01T00:00:00Z")');
+  assert.doesNotMatch(hint.textContent, /2026-01-01/);
+  assert.match(hint.textContent, /按小时筛选/);
+  ui.run("renderCleanedHistory(null)");
+  assert.equal(hint.classList.contains("hidden"), true);
 });

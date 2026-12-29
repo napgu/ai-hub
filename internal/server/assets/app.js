@@ -321,6 +321,10 @@ let informationSequence = 0;
 let informationOverviewSequence = 0;
 let informationUsersSequence = 0;
 let informationPreview = null;
+let informationHistory = [];
+let informationSettings = null;
+let informationStorage = [];
+let informationSettingsDirty = false;
 let informationJob = null;
 let informationOperation = false;
 let informationJobTimer = 0;
@@ -11435,13 +11439,20 @@ function requestUpstreamCell(request) {
   );
 }
 
-function renderCleanedHistory(cutoff) {
+function renderCleanedHistory(cutoff, dailyBefore) {
   const node = byId("usage-cleaned-history");
-  if (!node || !cutoff) return;
-  const date = new Date(cutoff);
-  if (!Number.isFinite(date.getTime())) return;
-  node.textContent = `历史清理范围：${date.toISOString().replace("T", " ").replace(".000Z", " UTC")} 之前的旧账务已清理。仍被当前资金或未结算请求引用的记录会保留；统计仅包含保留记录，无法重建的 p95 显示为“—”。`;
-  show(node);
+  if (!node) return;
+  const retired = Date.parse(cutoff);
+  const daily = Date.parse(dailyBefore);
+  const format = (value) => new Date(value).toISOString().replace("T", " ").replace(".000Z", " UTC");
+  const hints = [];
+  if (Number.isFinite(retired)) hints.push(`历史清理范围：${format(retired)} 之前的数据可能不完整，无法重建的 p95 显示为“—”。`);
+  if (Number.isFinite(daily) && (!Number.isFinite(retired) || daily > retired)) {
+    hints.push(`${format(daily)} 之前的明细可能已清理。历史汇总只计入完整的 UTC 日期，按小时筛选可能漏计。`);
+  }
+  node.textContent = hints.join(" ");
+  if (hints.length) show(node);
+  else hide(node);
 }
 
 function renderUsageFunding(funding) {
@@ -12150,7 +12161,7 @@ function clearGlobalUsageSummary() {
 }
 
 function renderGlobalUsage(result) {
-  renderCleanedHistory(result.cleaned_before);
+  renderCleanedHistory(result.cleaned_before, result.daily_before);
   const summary = result.summary || {};
   const usage = summary.usage || {};
   byId("global-original-usd").replaceChildren(moneySummary(usage.original_cost_usd));
@@ -18599,6 +18610,8 @@ async function loadUpstreamAccounts(query, {afterOperation = false} = {}) {
 }
 
 const informationCountLabels = {
+  archived_usage: "历史消费汇总", billing_reservation_sources: "资金预留来源", billing_reservation_layers: "预留扣费顺序",
+  quota_counters: "额度计数", quota_rate_windows: "限流窗口",
   usage_requests: "请求明细", billing_reservations: "资金预留", quota_reservations: "额度预留",
   billing_charge_allocations: "消费分摊", billing_ledger_entries: "账务流水", billing_operations: "账务操作快照",
   billing_cash_credit_lots: "资金批次", billing_subscription_entitlements: "订阅权益", billing_subscription_periods: "订阅周期", billing_subscriptions: "订阅历史",
@@ -18606,6 +18619,7 @@ const informationCountLabels = {
   billing_subscription_operation_snapshots: "订阅操作快照", marketplace_sales: "商城成交", billing_subscription_refunds: "订阅退款",
 };
 const informationReasonLabels = {
+  pending_approval: "等待审批", active: "账号仍在启用", reservation_history: "仍有历史预留", archived_usage: "仍有历史消费汇总",
   current_balance: "支撑当前余额", active_subscription: "有效订阅", active_subscriptions: "有效订阅",
   active_request: "请求仍在运行", in_progress: "请求仍在运行", unsettled_request: "请求尚未结算",
   pending_reservation: "待结算预留", referenced: "被保留记录引用", required_dependency: "必要关联记录",
@@ -18622,24 +18636,27 @@ const informationReasonLabels = {
 
 // What the Owner does about each reason a user cannot be deleted.
 const informationReasonRemedies = {
+  active: "请先停用用户，或勾选“也显示启用中的用户”后核对。",
+  reservation_history: "请求已结束，达到保留期限后清理相关运行数据和消费明细。",
+  archived_usage: "达到保留期限后清理用量与消费汇总。",
   owner: "管理员账号不能删除。",
   pending_approval: "注册申请尚待审批，先在“邀请管理”中处理。",
   balance: "先在“账务管理”中把余额调整为零。",
-  subscriptions: "订阅停用后，由旧账务清理删除早于截止时间的订阅记录。",
-  subscription_entitlements: "订阅停用后，由旧账务清理删除早于截止时间的订阅记录。",
-  requests: "用上方的旧账务清理删除早于截止时间的历史。",
-  usage_summaries: "用上方的旧账务清理删除早于截止时间的历史。",
-  ledger: "用上方的旧账务清理删除早于截止时间的历史。",
-  billing_operations: "用上方的旧账务清理删除早于截止时间的历史。",
-  cash_lots: "余额为零后，旧账务清理会删除早于截止时间的资金批次。",
+  subscriptions: "订阅停用后，由资金与交易清理删除早于截止时间的订阅记录。",
+  subscription_entitlements: "订阅停用后，由资金与交易清理删除早于截止时间的订阅记录。",
+  requests: "达到保留期限后清理运行数据。",
+  usage_summaries: "达到保留期限后清理用量与消费汇总。",
+  ledger: "达到保留期限后清理相关消费明细或资金与交易记录。",
+  billing_operations: "达到保留期限后清理相关消费明细或资金与交易记录。",
+  cash_lots: "余额为零后，资金与交易清理会删除早于截止时间的资金批次。",
   reservations: "等待请求结算后再试。",
   running_requests: "等待请求结束后再试。",
   management_history: "该用户执行过需要长期保留的管理操作，不能删除。",
   providers: "成员在“我的供应商”中删除；成员已停用时，在“租户供应商”中转给平台后删除。",
   egress_servers: "成员在“我的出口”中删除，或由 Owner 在“租户供应商”中删除。",
   seller_plans: "成员在“我的套餐”中删除（成员已停用时需先恢复启用）。",
-  plan_subscriptions: "买家的订阅到期停用后，由旧账务清理删除。",
-  marketplace_sales: "清理旧账务时，已无可用权益、近期退款及流水关联的成交记录随之删除。",
+  plan_subscriptions: "买家的订阅到期停用后，由资金与交易清理删除。",
+  marketplace_sales: "清理资金与交易时，已无可用权益、近期退款及流水关联的成交记录随之删除。",
   not_found: "用户已不存在。",
 };
 let informationBlockedUsers = [];
@@ -18671,12 +18688,59 @@ function informationMessage(message = "", error = false) {
 }
 
 function informationJobRunning() {
-  return Boolean(informationJob && ["pending", "queued", "running"].includes(informationJob.status));
+  return Boolean(informationJob && ["pending", "running"].includes(informationJob.status));
+}
+
+function informationJobFinished(job) {
+  return job.status === "completed" || job.status === "superseded";
+}
+
+function informationJobConflict() {
+  if (informationJobRunning()) return "已有清理任务执行中。请等待完成或先暂停任务。";
+  const category = byId("information-preview-form").elements?.category?.value;
+  const pending = informationHistory.find((job) => !informationJobFinished(job) && (job.category === category || job.category === "all"));
+  if (!pending) return "";
+  return pending.status === "queued" ? "该类别已排队。请等待任务完成。" : "该类别有未完成的任务，请在清理历史中恢复或重试。";
 }
 
 function informationCutoffText(value) {
   const date = new Date(value);
   return Number.isFinite(date.getTime()) ? date.toISOString().replace("T", " ").replace(".000Z", " UTC") : "—";
+}
+
+const informationCategories = {
+  runtime: {name: "运行数据", detail: "请求明细、过期预留等", impact: "清理后无法查看这些请求明细。"},
+  consumption: {name: "消费明细", detail: "已结算消费、历史分摊", impact: "清理后无法逐笔核对这些消费和分摊。累计消费按汇总策略另行保留。"},
+  summaries: {name: "用量与消费汇总", detail: "日月用量、累计消费统计", impact: "历史统计可能不完整。跨月汇总按保留记录重建，无法还原的 p95 显示为“—”。"},
+  finance: {name: "资金与交易", detail: "充值、调整、购买、退款、商城成交", impact: "清理后无法逐笔核对这些交易。建议先保存对账所需的数据。"},
+};
+const informationBeijingTime = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false,
+});
+
+function informationCategoryName(category) {
+  return informationCategories[category]?.name || "旧版综合清理";
+}
+
+function informationTime(value) {
+  return value && Number.isFinite(Date.parse(value)) ? informationBeijingTime.format(new Date(value)) : "—";
+}
+
+function informationSize(value) {
+  if (value == null || !Number.isFinite(value) || value < 0) return "—";
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let index = 0;
+  while (value >= 1024 && index < units.length - 1) { value /= 1024; index++; }
+  return `${Number(value.toFixed(1))} ${units[index]}`;
+}
+
+function informationDays(raw) {
+  if (!/^[1-9]\d*$/.test(raw.trim()) || Number(raw) > 36500) throw new Error("保留天数必须为 1 至 36500 的正整数。");
+  return Number(raw);
+}
+
+function informationDisabledOnly() {
+  return !byId("information-include-active").checked;
 }
 
 function resetInformation() {
@@ -18687,6 +18751,10 @@ function resetInformation() {
   informationJobTimer = 0;
   informationPreview = null;
   informationJob = null;
+  informationHistory = [];
+  informationSettings = null;
+  informationStorage = [];
+  informationSettingsDirty = false;
   informationUsers = [];
   informationBlockedUsers = [];
   renderInformationBlockedUsers();
@@ -18696,12 +18764,19 @@ function resetInformation() {
   informationOperation = false;
   informationLoaded = false;
   informationUsersOffset = 0;
-  for (const id of ["information-preview-form", "information-users-form"]) {
+  for (const id of ["information-settings-form", "information-preview-form", "information-users-form"]) {
     const form = byId(id);
     if (!form) continue;
     delete form.dataset.operationId;
     delete form.dataset.operationPayload;
+    delete form.dataset.edited;
     form.reset();
+  }
+  const dialog = byId("information-delete-dialog");
+  if (dialog?.open) dialog.close();
+  if (dialog) { delete dialog.dataset.userIds; delete dialog.dataset.active; }
+  for (const id of ["information-policies", "information-history", "information-delete-list", "information-next-run", "information-delete-summary"]) {
+    byId(id)?.replaceChildren();
   }
   byId("information-user-rows")?.replaceChildren(tableMessage(4, "登录后加载候选用户。"));
   hide("information-preview");
@@ -18715,13 +18790,29 @@ function syncInformationControls() {
   const unavailable = informationOperation || loggingOut || state?.user?.role !== "owner";
   const preview = byId("information-preview-button");
   if (!preview) return;
-  preview.disabled = unavailable || informationJobRunning();
-  byId("information-create-job").disabled = unavailable || informationJobRunning() || !informationPreview;
-  byId("information-refresh").disabled = unavailable;
+  const conflict = informationJobConflict();
+  byId("information-job-conflict").textContent = conflict;
+  byId("information-job-conflict").classList.toggle("hidden", !conflict);
+  preview.disabled = unavailable || Boolean(conflict) || byId("information-preview-form").dataset.busy === "true";
+  byId("information-create-job").disabled = unavailable || Boolean(conflict) || !informationPreview;
+  byId("information-refresh").disabled = unavailable || byId("information-refresh").dataset.busy === "true";
+  byId("information-estimate").disabled = unavailable || !informationSettings || informationSettingsDirty || byId("information-estimate").dataset.busy === "true";
+  byId("information-settings-save").disabled = byId("information-settings-revert").disabled = unavailable || !informationSettingsDirty;
+  byId("information-run-time").disabled = unavailable || !informationSettings;
+  all("#information-policies input").forEach((input) => { input.disabled = unavailable; });
+  all("[data-information-action]").forEach((button) => {
+    button.disabled = unavailable || button.dataset.busy === "true" || (button.dataset.informationAction === "resume" && informationJobRunning());
+  });
+  if (informationJob) informationJobAction(byId("information-job-action"), informationJob);
+  byId("information-include-active").disabled = unavailable || !informationUsersReady && byId("information-include-active").dataset.busy === "true";
+  byId("information-clear-users").disabled = unavailable || !informationSelectedUsers.size;
   byId("information-delete-users").disabled = unavailable || !informationUsersReady || informationSelectedUsers.size === 0 || informationSelectedUsers.size > 100;
-  byId("information-selected-count").textContent = `已选 ${informationSelectedUsers.size} / 100 人`;
+  byId("information-confirm-delete").disabled = byId("information-delete-users").disabled ||
+    (!byId("information-active-warning").classList.contains("hidden") && !byId("information-confirm-active").checked);
   byId("information-select-all").disabled = unavailable || !informationUsersReady || !informationUsers.length;
   const visibleSelected = informationUsers.filter((user) => informationSelectedUsers.has(user.id)).length;
+  const elsewhere = informationSelectedUsers.size - visibleSelected;
+  byId("information-selected-count").textContent = `已选 ${informationSelectedUsers.size} / 100 人${elsewhere ? ` · 含其他页 ${elsewhere} 人` : ""}`;
   byId("information-select-all").checked = informationUsers.length > 0 && visibleSelected === informationUsers.length;
   byId("information-select-all").indeterminate = visibleSelected > 0 && visibleSelected < informationUsers.length;
   byId("information-users-prev").disabled = unavailable || !informationUsersReady || informationUsersOffset === 0;
@@ -18729,7 +18820,92 @@ function syncInformationControls() {
   all(".information-user-select").forEach((input) => { input.disabled = unavailable || !informationUsersReady; });
 }
 
-function renderInformationReport(report, target) {
+function renderInformationPolicies() {
+  const settings = informationSettings;
+  if (!settings) return;
+  const enabled = settings.policies.filter((policy) => policy.enabled).length;
+  const size = informationStorage.reduce((sum, item) => sum + item.bytes, 0);
+  const total = informationStorage.length === settings.policies.length ? `约占 ${informationSize(size)} · ` : "";
+  byId("information-next-run").textContent = total + (enabled
+    ? `${enabled} 类已启用 · 下次执行 ${informationTime(settings.next_run_at)}（北京时间）`
+    : "自动清理已关闭");
+  byId("information-run-time").value = settings.run_time;
+  byId("information-policies").replaceChildren(...Object.entries(informationCategories).map(([category, info]) => {
+    const policy = settings.policies.find((item) => item.category === category);
+    const storage = informationStorage.find((item) => item.category === category);
+    const cell = (label, value) => element("span", {className: "information-stat"},
+      element("small", {text: label}), element("span", {text: value}));
+    const days = element("input", {type: "text", attributes: {inputmode: "numeric", autocomplete: "off", "aria-label": info.name + "保留天数", name: category + "_days"}});
+    days.value = String(policy.retention_days);
+    const toggle = element("input", {type: "checkbox", attributes: {role: "switch", "aria-label": info.name + "自动清理", name: category + "_enabled"}});
+    toggle.checked = policy.enabled;
+    return element("div", {className: "information-policy", dataset: {category}},
+      element("div", {className: "information-policy-name"}, element("strong", {text: info.name}), element("small", {text: info.detail})),
+      cell("记录数", storage?.row_count == null ? "—" : formatInteger(storage.row_count)),
+      cell("占用空间", informationSize(storage?.bytes)),
+      cell("最早记录", storage?.oldest_at ? informationTime(storage.oldest_at).split(" ")[0] : "—"),
+      cell("预计可清理", storage?.estimated_delete_count == null ? "—" : formatInteger(storage.estimated_delete_count)),
+      element("label", {}, element("small", {text: "保留天数"}), days),
+      element("label", {className: "information-switch"}, element("small", {text: "自动清理"}), toggle));
+  }));
+  const previewForm = byId("information-preview-form");
+  if (!informationPreview && !previewForm.dataset.edited) {
+    const policy = settings.policies.find((item) => item.category === previewForm.elements.category.value);
+    if (policy) previewForm.elements.retention_days.value = String(policy.retention_days);
+  }
+  syncInformationControls();
+}
+
+// Overview refreshes must never overwrite a draft or let it silently inherit a newer revision.
+function receiveInformationSettings(settings, storage) {
+  if (!settings || !Object.keys(informationCategories).every((category) => settings.policies?.some((item) => item.category === category))) return;
+  if (informationSettingsDirty) {
+    if (settings.revision !== informationSettings?.revision) {
+      setLocalMessage(byId("information-settings-form"), "策略已在其他窗口更改。请撤销本地更改以读取新设置。");
+    }
+    return;
+  }
+  informationSettings = settings;
+  informationStorage = storage || [];
+  renderInformationPolicies();
+}
+
+async function saveInformationSettings(event) {
+  if (!informationSettings || !informationSettingsDirty || informationOperation) return;
+  const form = event.currentTarget, fields = form.elements;
+  const policies = Object.keys(informationCategories).map((category) => ({
+    category, retention_days: informationDays(fields[category + "_days"].value), enabled: fields[category + "_enabled"].checked,
+  }));
+  const runTime = fields.run_time.value;
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(runTime)) throw new Error("请设置有效的每日执行时间。");
+  const enabled = policies.filter((item) => item.enabled);
+  const plan = enabled.map((item) => `${informationCategoryName(item.category)}保留 ${item.retention_days} 天`);
+  const message = enabled.length
+    ? `每天北京时间 ${runTime} 自动清理全站数据？\n${plan.join("，")}。未启用的类别不会自动清理。清理后无法撤销。`
+    : "关闭所有类别的自动清理？";
+  if (!window.confirm(message + "\n策略变更会终止受影响的自动任务，已提交的批次会保留。")) return;
+  const current = informationIdentityCurrent();
+  const payload = {revision: informationSettings.revision, policies, run_time: runTime};
+  informationOverviewSequence++;
+  let settings;
+  try {
+    settings = await informationMutation(null, "/admin/information/settings", payload, "PUT");
+  } catch (error) {
+    if (error.code === "information_settings_changed") throw new Error("策略已在其他窗口更改。请撤销本地更改以读取新设置。");
+    throw error;
+  }
+  if (!settings || !current()) return;
+  informationSettingsDirty = false;
+  receiveInformationSettings(settings, informationStorage.map((item) => ({...item, estimated_delete_count: null})));
+  setLocalMessage(form, "策略已保存。", "ok");
+  if (informationHistory.some((job) => job.automatic && !informationJobFinished(job))) {
+    try { await loadInformationHistory(); }
+    catch (error) { if (current()) informationMessage(`策略已保存，任务状态刷新失败：${friendlyError(error)}`, true); }
+  }
+  if (current()) scheduleInformationJob();
+}
+
+function renderInformationReport(report, target, pending = false) {
   const deletions = report?.delete_counts || {};
   const retained = report?.retained_counts || {};
   const kinds = [...new Set([...Object.keys(deletions), ...Object.keys(retained)])];
@@ -18737,103 +18913,219 @@ function renderInformationReport(report, target) {
   for (const kind of kinds) tbody.append(element("tr", {},
     element("td", {text: informationCountLabels[kind] || "其他历史记录"}),
     element("td", {text: formatInteger(deletions[kind] || 0)}),
-    element("td", {text: formatInteger(retained[kind] || 0)}),
+    element("td", {text: retained[kind] == null ? pending ? "待统计" : "—" : formatInteger(retained[kind])}),
   ));
   if (!kinds.length) tbody.append(tableMessage(3, "暂无统计结果。"));
   const table = element("table", {},
     element("thead", {}, element("tr", {}, ...["记录类型", "删除数量", "保留数量"].map((text) => element("th", {text})))), tbody);
-  const reasons = Object.entries(report?.retained_reasons || {}).map(([reason, count]) =>
+  const reasons = Object.entries(report?.retained_reasons || {}).filter(([, count]) => count > 0).map(([reason, count]) =>
     element("li", {text: `${informationReasonLabels[reason] || reason}：${formatInteger(count)}`}));
   target.replaceChildren(element("div", {className: "table-wrap"}, table));
   if (reasons.length) target.append(element("p", {className: "muted", text: "保留原因（同一记录可能满足多个原因）"}), element("ul", {className: "information-reasons"}, ...reasons));
+}
+
+function informationJobStatus(job) {
+  if (job.status === "paused" && job.retry_at) return "等待重试";
+  return ({pending: "等待执行", queued: "排队中", running: "正在分批清理", paused: "已暂停", completed: "清理完成", superseded: "策略已变更，任务已终止", failed: "清理失败"})[job.status] || "状态待确认";
+}
+
+function informationJobScope(job) {
+  return `${informationCategoryName(job.category)} · ${job.automatic ? "自动" : "手动"} · 保留 ${formatInteger(job.retention_days)} 天`;
+}
+
+function informationJobError(job) {
+  if (informationJobFinished(job)) return "";
+  if (job.retry_at) return `连续失败 ${formatInteger(job.failure_count)} 次，预计 ${informationTime(job.retry_at)}（北京时间）自动重试。`;
+  if (job.error || job.status === "failed") return `清理未完成，已提交的批次会保留。${job.status === "paused" ? "请排查后手动重试。" : ""}`;
+  return "";
+}
+
+function informationJobAction(button, job) {
+  const pause = ["pending", "running"].includes(job.status);
+  const resume = job.status === "paused" || job.status === "failed";
+  button.classList.toggle("hidden", !pause && !resume);
+  button.dataset.informationAction = pause ? "pause" : "resume";
+  if (button.dataset.busy !== "true") button.textContent = pause ? "暂停任务" : job.error || job.retry_at || job.status === "failed" ? "立即重试" : "恢复任务";
+}
+
+function informationJobMetadata(job) {
+  const timeLabel = job.status === "superseded" ? "终止于" : "更新于";
+  return `已提交 ${formatInteger(job.batch_count)} 批 · ${timeLabel} ${formatDateTime(job.updated_at, "—")} · 任务 ${job.id}`;
+}
+
+function renderInformationHistory() {
+  const history = informationHistory;
+  const host = byId("information-history");
+  const expanded = new Set([...host.querySelectorAll("details[open]")].map((node) => node.dataset.jobId));
+  byId("information-history-count").textContent = formatInteger(history.length);
+  host.replaceChildren(...history.map((job) => {
+    const report = element("div");
+    const renderReport = () => renderInformationReport(job.report, report, !informationJobFinished(job));
+    const action = element("button", {type: "button", className: "secondary"});
+    informationJobAction(action, job);
+    action.addEventListener("click", () => runButton(action, () => changeInformationJob(job)));
+    const details = element("details", {dataset: {jobId: job.id}},
+      element("summary", {}, element("span", {text: `${formatDateTime(job.created_at, "—")} · ${informationJobScope(job)}`}),
+        element("span", {className: "status-badge", text: informationJobStatus(job), dataset: {status: job.status}})),
+      element("p", {text: `截止时间 ${informationCutoffText(job.cutoff)}`}),
+      element("p", {className: "muted information-job-meta", text: informationJobMetadata(job)}),
+      informationJobError(job) ? element("p", {className: "form-message", dataset: {kind: "error"}, text: informationJobError(job)}) : null,
+      action, report);
+    details.open = expanded.has(job.id);
+    if (details.open) renderReport();
+    else details.addEventListener("toggle", renderReport, {once: true});
+    return details;
+  }));
+  if (!history.length) host.append(element("p", {className: "muted", text: "还没有清理任务。"}));
 }
 
 function renderInformationJob(job) {
   informationJob = job || null;
   if (!job) { hide("information-job"); syncInformationControls(); return; }
   show("information-job");
-  byId("information-job-state").textContent = ({pending: "等待执行", queued: "等待执行", running: "正在分批清理", completed: "清理完成", failed: "清理失败"})[job.status] || "状态待确认";
+  byId("information-job-state").textContent = informationJobStatus(job);
   byId("information-job-state").dataset.status = job.status;
-  byId("information-job-cutoff").textContent = `固定截止时间：${informationCutoffText(job.cutoff)} · 保留 ${formatInteger(job.retention_days)} 天`;
-  byId("information-job-updated").textContent = `任务 ${job.id} · 更新于 ${formatDateTime(job.updated_at)}`;
-  byId("information-job-error").textContent = job.error ? "上次分批清理未完成，服务端将自动重试。已完成的批次不会重复执行。" : "";
-  byId("information-job-error").classList.toggle("hidden", !job.error);
-  renderInformationReport(job.report, byId("information-job-report"));
-  if (job.status === "completed") renderCleanedHistory(job.cutoff);
+  byId("information-job-cutoff").textContent = `${informationJobScope(job)} · 截止时间 ${informationCutoffText(job.cutoff)}`;
+  byId("information-job-updated").textContent = informationJobMetadata(job);
+  byId("information-job-error").textContent = informationJobError(job);
+  byId("information-job-error").classList.toggle("hidden", !informationJobError(job));
+  informationJobAction(byId("information-job-action"), job);
+  renderInformationReport(job.report, byId("information-job-report"), !informationJobFinished(job));
+  if (job.status === "completed" && ["all", "summaries"].includes(job.category || "all")) renderCleanedHistory(job.cutoff);
   syncInformationControls();
+}
+
+function updateInformationJob(job) {
+  const index = informationHistory.findIndex((item) => item.id === job.id);
+  if (index === -1) informationHistory.unshift(job);
+  else informationHistory[index] = job;
+  renderInformationHistory();
+  renderInformationJob(job);
+  scheduleInformationJob();
+}
+
+async function changeInformationJob(job) {
+  if (informationOperation || !job || informationJobFinished(job) || job.status === "queued") return;
+  const action = ["pending", "running"].includes(job.status) ? "pause" : "resume";
+  if (action === "resume" && (informationJobRunning() || !window.confirm(`继续清理${informationCategoryName(job.category)}？\n仍按 ${informationCutoffText(job.cutoff)} 执行，已提交的批次会保留。`))) return;
+  const current = informationIdentityCurrent();
+  informationOverviewSequence++;
+  const changed = await informationMutation(null, `/admin/information/jobs/${encodeURIComponent(job.id)}/${action}`, {});
+  if (!current() || !changed) return;
+  updateInformationJob(changed);
+  informationMessage(action === "pause" ? "任务已暂停，已提交的批次不会撤销。" : "任务已恢复。");
 }
 
 function scheduleInformationJob() {
   window.clearTimeout(informationJobTimer);
-  if (!informationJobRunning() || !ownerSectionVisible("information")) return;
-  const current = informationIdentityCurrent();
-  const id = informationJob.id;
+  if (!ownerSectionVisible("information")) return;
+  const active = informationJobRunning();
+  const waiting = informationHistory.some((job) => job.status === "queued" || job.retry_at);
+  if (!active && !waiting) return;
+  const identity = informationIdentityCurrent();
+  const id = informationJob?.id;
   informationJobTimer = window.setTimeout(async () => {
-    if (!current() || !ownerSectionVisible("information") || informationJob?.id !== id) return;
+    if (!identity() || !ownerSectionVisible("information") || informationJob?.id !== id) return;
+    const sequence = informationOverviewSequence;
+    const current = () => identity() && sequence === informationOverviewSequence && informationJob?.id === id && !informationOperation;
     try {
+      if (!current()) return;
+      if (!active) { await loadInformationHistory(); return; }
       const job = await api(`/admin/information/jobs/${encodeURIComponent(id)}`, {}, current);
-      if (!current() || informationJob?.id !== id) return;
-      const finished = !["pending", "queued", "running"].includes(job.status);
-      renderInformationJob(job);
-      if (finished) await loadInformationUsers(0);
+      if (!current()) return;
+      updateInformationJob(job);
+      if (!informationJobRunning()) await Promise.all([loadInformationHistory(), loadInformationUsers(0)]);
     } catch (error) {
-      if (current()) informationMessage(`任务状态暂不可用：${friendlyError(error)}。任务仍会在服务端继续。`, true);
-    } finally { if (current()) scheduleInformationJob(); }
-  }, 5000);
+      if (identity()) informationMessage(`任务状态暂不可用：${friendlyError(error)}。请刷新后重试。`, true);
+    } finally { if (identity()) scheduleInformationJob(); }
+  }, active ? 5000 : 15000);
 }
 
-async function loadInformationOverview() {
+// A queue or a delayed retry only needs the job list. Avoid scanning user
+// history and storage on the polling path, or replacing an in-flight estimate.
+async function loadInformationHistory() {
+  const identity = informationIdentityCurrent();
+  const sequence = informationOverviewSequence;
+  const current = () => identity() && !informationOperation && sequence === informationOverviewSequence;
+  if (!current()) return;
+  const result = await api("/admin/information?history_only=true", {}, current);
+  if (current()) receiveInformationHistory(result);
+}
+
+function receiveInformationHistory(result) {
+  const job = result.active_job || result.latest_job;
+  informationHistory = result.history || (job ? [job] : []);
+  renderInformationHistory();
+  renderInformationJob(job);
+  scheduleInformationJob();
+}
+
+async function loadInformationOverview(estimate = false) {
   const sequence = ++informationOverviewSequence;
   const identity = informationIdentityCurrent();
   const current = () => identity() && sequence === informationOverviewSequence;
   if (!current()) return;
-  const result = await api("/admin/information", {}, current);
+  const result = await api(estimate ? "/admin/information?estimate=true" : "/admin/information", {}, current);
   if (!current()) return;
-  renderInformationJob(result.active_job || result.latest_job);
+  receiveInformationSettings(result.settings, result.storage);
+  receiveInformationHistory(result);
   renderCleanedHistory(result.cleaned_before);
-  scheduleInformationJob();
+}
+
+function invalidateInformationPreview() {
+  informationSequence++;
+  informationPreview = null;
+  hide("information-preview");
+  syncInformationControls();
 }
 
 async function previewInformation(event) {
   const form = event.currentTarget;
-  if (informationOperation || informationJobRunning() || state?.user?.role !== "owner") return;
-  const raw = form.elements.retention_days.value.trim();
-  if (!/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(Number(raw))) throw new Error("保留天数必须为正整数。");
-  const days = Number(raw);
-  const sequence = ++informationSequence;
+  if (informationOperation || informationJobConflict() || state?.user?.role !== "owner") return;
+  invalidateInformationPreview();
+  const days = informationDays(form.elements.retention_days.value);
+  const category = form.elements.category.value;
+  if (!informationCategories[category]) throw new Error("请选择数据类别。");
+  const sequence = informationSequence;
   const identity = informationIdentityCurrent();
   const current = () => identity() && sequence === informationSequence;
-  informationPreview = null;
-  hide("information-preview");
-  syncInformationControls();
-  const report = await api("/admin/information/preview", {method: "POST", body: JSON.stringify({retention_days: days})}, current);
+  const report = await api("/admin/information/preview", {method: "POST", body: JSON.stringify({category, retention_days: days})}, current);
   if (!current()) return;
-  if (!Number.isFinite(Date.parse(report?.cutoff)) || (report.retention_days != null && report.retention_days !== days)) throw new Error("清理预览响应格式异常，请重新预览。");
-  informationPreview = {...report, retention_days: days};
-  byId("information-preview-cutoff").textContent = `将清理 ${informationCutoffText(report.cutoff)} 之前符合条件的记录。`;
+  if (!Number.isFinite(Date.parse(report?.cutoff)) || report.retention_days !== days || report.category !== category
+      || !report.delete_counts || !Object.values(report.delete_counts).every((value) => Number.isSafeInteger(value) && value >= 0)) throw new Error("清理预览响应格式异常，请重新预览。");
+  const count = Object.values(report.delete_counts).reduce((sum, value) => sum + value, 0);
+  informationPreview = {...report, category, retention_days: days, count};
+  const affected = report.affected_users == null ? "" : `，涉及 ${formatInteger(report.affected_users)} 位用户`;
+  byId("information-preview-cutoff").textContent = `${informationCategoryName(category)} · ${informationCutoffText(report.cutoff)} 之前 · 预计删除 ${formatInteger(count)} 条${affected}`;
+  byId("information-preview-impact").textContent = informationCategories[category].impact;
   renderInformationReport(report, byId("information-preview-report"));
   show("information-preview");
   informationMessage("预览已更新。执行时会重新检查依赖，实际数量可能变化。");
   syncInformationControls();
 }
 
-async function informationMutation(form, path, payload) {
+async function informationMutation(form, path, payload, method = "POST") {
   if (informationOperation) return null;
   const current = informationIdentityCurrent();
   if (!current()) return null;
-  const fingerprint = JSON.stringify({path, payload});
-  if (form.dataset.operationPayload !== fingerprint) {
-    form.dataset.operationPayload = fingerprint;
-    form.dataset.operationId = crypto.randomUUID();
+  if (form) {
+    const fingerprint = JSON.stringify({path, payload});
+    if (form.dataset.operationPayload !== fingerprint) {
+      form.dataset.operationPayload = fingerprint;
+      form.dataset.operationId = crypto.randomUUID();
+    }
+    payload = {...payload, operation_id: form.dataset.operationId};
   }
-  const body = JSON.stringify({...payload, operation_id: form.dataset.operationId});
+  const body = JSON.stringify(payload);
   informationOperation = true;
   syncInformationControls();
   try {
-    const result = await sensitiveAction(() => api(path, {method: "POST", body}, current), current);
+    const result = await sensitiveAction(() => api(path, {method, body}, current), current);
     if (!current()) return null;
-    delete form.dataset.operationId;
-    delete form.dataset.operationPayload;
+    if (form) {
+      delete form.dataset.operationId;
+      delete form.dataset.operationPayload;
+    }
     return result;
   } finally {
     if (current()) { informationOperation = false; syncInformationControls(); }
@@ -18841,20 +19133,19 @@ async function informationMutation(form, path, payload) {
 }
 
 async function createInformationJob() {
-  if (!informationPreview || informationOperation || informationJobRunning() || loggingOut || state?.user?.role !== "owner") return;
+  if (!informationPreview || informationOperation || informationJobConflict() || loggingOut || state?.user?.role !== "owner") return;
   const preview = informationPreview;
-  if (!window.confirm(`永久清理 ${informationCutoffText(preview.cutoff)} 之前符合条件的旧账务？\n保留 ${preview.retention_days} 天；当前余额、有效订阅及未结算请求所需记录会保留。此操作无法撤销。`)) return;
+  const affected = preview.affected_users == null ? "" : `，涉及 ${formatInteger(preview.affected_users)} 位用户`;
+  if (!window.confirm(`永久清理全站「${informationCategoryName(preview.category)}」？\n截止时间 ${informationCutoffText(preview.cutoff)}，保留 ${preview.retention_days} 天。预计删除 ${formatInteger(preview.count)} 条${affected}。\n${informationCategories[preview.category].impact}此操作无法撤销。`)) return;
   const current = informationIdentityCurrent();
   informationOverviewSequence++;
   const job = await informationMutation(byId("information-preview-form"), "/admin/information/jobs", {
-    retention_days: preview.retention_days, cutoff: preview.cutoff,
+    category: preview.category, retention_days: preview.retention_days, cutoff: preview.cutoff,
   });
   if (!job || !current()) return;
-  informationPreview = null;
-  hide("information-preview");
-  renderInformationJob(job);
+  invalidateInformationPreview();
+  updateInformationJob(job);
   informationMessage("清理任务已创建。任务会在服务端分批执行，离开页面或服务重启后仍会继续。");
-  scheduleInformationJob();
 }
 
 function renderInformationUsers() {
@@ -18877,7 +19168,8 @@ function renderInformationUsers() {
       element("td", {}, element("strong", {text: user.display_name || user.username}), element("small", {text: user.username})),
       element("td", {}, statusBadge(user.status || "active")), element("td", {text: formatDateTime(user.created_at, "—")}));
   });
-  byId("information-user-rows").replaceChildren(...(rows.length ? rows : [tableMessage(4, "当前没有符合条件的用户。") ]));
+  const empty = informationDisabledOnly() ? "没有符合条件的停用用户。可勾选上方选项查看启用中的用户。" : "当前没有符合条件的用户。";
+  byId("information-user-rows").replaceChildren(...(rows.length ? rows : [tableMessage(4, empty)]));
   byId("information-users-page").textContent = informationUsers.length ? `第 ${informationUsersOffset + 1}–${informationUsersOffset + informationUsers.length} 位候选用户` : "没有候选用户";
   syncInformationControls();
 }
@@ -18891,7 +19183,7 @@ async function loadInformationUsers(offset = 0) {
   syncInformationControls();
   setTableBusy(byId("information-user-rows"), 4, "正在重新核验候选用户…");
   try {
-    const query = new URLSearchParams({q: byId("information-user-search").value.trim(), limit: "100", offset: String(offset)});
+    const query = new URLSearchParams({q: byId("information-user-search").value.trim(), disabled_only: String(informationDisabledOnly()), limit: "100", offset: String(offset)});
     const result = await api(`/admin/information/deletable-users?${query}`, {}, current);
     if (!current()) return;
     if (!Array.isArray(result?.users)) throw new Error("候选用户响应格式异常。");
@@ -18912,20 +19204,46 @@ async function loadInformationUsers(offset = 0) {
   }
 }
 
+function clearInformationSelection() {
+  informationSelectedUsers.clear();
+  informationSelectedDetails.clear();
+  syncInformationControls();
+}
+
+function reviewInformationUsers() {
+  if (!informationUsersReady || informationOperation || !informationSelectedUsers.size || informationSelectedUsers.size > 100 || loggingOut || state?.user?.role !== "owner") return;
+  const users = [...informationSelectedUsers].map((id) => informationSelectedDetails.get(id));
+  if (users.some((user) => !user || (informationDisabledOnly() && user.status !== "disabled"))) {
+    throw new Error("候选名单已变化，请清空选择并重新核对。");
+  }
+  const active = users.filter((user) => user.status !== "disabled").length;
+  const elsewhere = users.filter((user) => !informationUsers.some((item) => item.id === user.id)).length;
+  byId("information-delete-summary").textContent = `共 ${users.length} 人，含 ${active} 位启用中的用户，${elsewhere} 人不在当前页。`;
+  byId("information-delete-list").replaceChildren(...users.map((user) =>
+    element("li", {}, element("div", {}, element("strong", {text: user.display_name || user.username}),
+      element("small", {text: user.username})), statusBadge(user.status))));
+  byId("information-active-warning").classList.toggle("hidden", active === 0);
+  byId("information-confirm-active").checked = false;
+  const dialog = byId("information-delete-dialog");
+  dialog.dataset.userIds = JSON.stringify([...informationSelectedUsers].sort());
+  dialog.dataset.active = String(active);
+  syncInformationControls();
+  openDialog("information-delete-dialog");
+}
+
 async function deleteInformationUsers() {
   if (!informationUsersReady || informationOperation || informationSelectedUsers.size === 0 || informationSelectedUsers.size > 100 || loggingOut || state?.user?.role !== "owner") return;
+  const dialog = byId("information-delete-dialog");
   const ids = [...informationSelectedUsers].sort();
-  const names = ids.map((id) => {
-    const user = informationSelectedDetails.get(id) || informationUsers.find((item) => item.id === id);
-    return user?.display_name || user?.username || id;
-  });
-  if (!window.confirm(`永久删除 ${ids.length} 位无账务用户及其全部登录凭证？\n${names.slice(0, 8).join("、")}${names.length > 8 ? "等" : ""}\n删除后已有会话与 API Key 立即失效。任一用户不再符合条件时，整批取消。`)) return;
+  const active = Number(dialog.dataset.active);
+  if (!dialog.open || dialog.dataset.userIds !== JSON.stringify(ids) ||
+      (active && (informationDisabledOnly() || !byId("information-confirm-active").checked))) return;
   const current = informationIdentityCurrent();
   try {
-    const result = await informationMutation(byId("information-users-form"), "/admin/information/users/delete", {user_ids: ids});
+    const result = await informationMutation(byId("information-users-form"), "/admin/information/users/delete", {user_ids: ids, disabled_only: !active});
     if (!result || !current()) return;
-    informationSelectedUsers.clear();
-    informationSelectedDetails.clear();
+    dialog.close();
+    clearInformationSelection();
     informationMessage(`已永久删除 ${formatInteger(result.deleted_count)} 位用户。`);
     try {
       await loadInformationUsers(0);
@@ -18935,13 +19253,13 @@ async function deleteInformationUsers() {
   } catch (error) {
     if (!current()) return;
     const reasons = (error.blockers || []).map((blocker) => {
-      const user = informationUsers.find((item) => item.id === blocker.user_id);
+      const user = informationSelectedDetails.get(blocker.user_id);
       return `${user?.display_name || user?.username || blocker.user_id}：${(blocker.reasons || []).map((reason) => informationReasonLabels[reason] || reason).join("、")}`;
     });
     informationMessage(`整批删除未完成：${friendlyError(error)}${reasons.length ? `。${reasons.join("；")}` : ""}`, true);
     if (error.status === 409) {
-      informationSelectedUsers.clear();
-      informationSelectedDetails.clear();
+      dialog.close();
+      clearInformationSelection();
       await loadInformationUsers(0);
     }
     throw error;
@@ -18949,9 +19267,30 @@ async function deleteInformationUsers() {
 }
 
 function bindInformation() {
+  bindAsync("information-settings-form", "submit", saveInformationSettings, "正在保存…", informationIdentityCurrent);
+  bindAsync("information-estimate", "click", () => loadInformationOverview(true), "正在估算…", informationIdentityCurrent);
+  bindAsync("information-settings-revert", "click", async () => {
+    informationSettingsDirty = false;
+    renderInformationPolicies();
+    setLocalMessage(byId("information-settings-form"));
+    await loadInformationOverview();
+  }, "正在读取…", informationIdentityCurrent);
+  byId("information-settings-form").addEventListener("input", (event) => {
+    informationSettingsDirty = true;
+    setLocalMessage(event.currentTarget);
+    syncInformationControls();
+  });
   bindAsync("information-preview-form", "submit", previewInformation, "正在预览…", informationIdentityCurrent);
   bindAsync("information-create-job", "click", createInformationJob, "正在创建…", informationIdentityCurrent);
-  bindAsync("information-delete-users", "click", deleteInformationUsers, "正在删除…", informationIdentityCurrent);
+  bindAsync("information-job-action", "click", () => changeInformationJob(informationJob), "正在处理…", informationIdentityCurrent);
+  bindAsync("information-delete-users", "click", reviewInformationUsers, "正在核验…", informationIdentityCurrent);
+  bindAsync("information-confirm-delete", "click", deleteInformationUsers, "正在删除…", informationIdentityCurrent);
+  byId("information-confirm-active").addEventListener("change", syncInformationControls);
+  byId("information-clear-users").addEventListener("click", () => { clearInformationSelection(); renderInformationUsers(); });
+  bindAsync("information-include-active", "change", () => {
+    clearInformationSelection();
+    return loadInformationUsers(0);
+  }, "正在查询…", informationIdentityCurrent);
   bindAsync("information-users-form", "submit", () => loadInformationUsers(0), "正在查询…", informationIdentityCurrent);
   bindAsync("information-refresh", "click", async () => {
     await Promise.all([loadInformationOverview(), loadInformationUsers(0)]);
@@ -18959,11 +19298,16 @@ function bindInformation() {
   }, "正在刷新…", informationIdentityCurrent);
   bindAsync("information-users-prev", "click", () => loadInformationUsers(Math.max(0, informationUsersOffset - 100)), "加载中…", informationIdentityCurrent);
   bindAsync("information-users-next", "click", () => loadInformationUsers(informationUsersOffset + 100), "加载中…", informationIdentityCurrent);
-  byId("information-preview-form").elements.retention_days.addEventListener("input", () => {
-    informationSequence++;
-    informationPreview = null;
-    hide("information-preview");
-    syncInformationControls();
+  const previewForm = byId("information-preview-form");
+  previewForm.elements.retention_days.addEventListener("input", () => {
+    previewForm.dataset.edited = "true";
+    invalidateInformationPreview();
+  });
+  previewForm.elements.category.addEventListener("change", () => {
+    const policy = informationSettings?.policies.find((item) => item.category === previewForm.elements.category.value);
+    if (policy) previewForm.elements.retention_days.value = String(policy.retention_days);
+    delete previewForm.dataset.edited;
+    invalidateInformationPreview();
   });
   byId("information-select-all").addEventListener("change", (event) => {
     for (const user of informationUsers) {
@@ -20763,6 +21107,7 @@ function soldSubscriptionCard(item) {
     element("small", {text: `最终到期：${item.expires_at ? formatDateTime(item.expires_at) : count === 0 ? "无限期" : "—"}`}),
     element("small", {className: "subscription-models", text: `适用模型：${billingModelText(billingModels(item)) || "无"}`}),
     element("small", {text: `购买时间：${formatDateTime(item.created_at)}`}),
+    item.data_complete === false ? element("small", {className: "billing-purchase-warning", text: "部分消费历史已清理，下方统计可能不完整。"}) : null,
     element("small", {className: "sold-subscription-consumed", text: `累计消耗 ${formatUSD(item.consumed_usd)} · ${formatInteger(item.requests)} 次请求`}),
     element("details", {className: "subscription-period-details"}, element("summary", {text: "按模型"}), soldSubscriptionUsageTable(item.models || [], "models")),
     element("details", {className: "subscription-period-details"}, element("summary", {text: "按账号"}), soldSubscriptionUsageTable(item.accounts || [], "accounts")));
@@ -20780,6 +21125,7 @@ function renderMySoldSubscriptions() {
   byId("my-sold-summary").textContent = all.length
     ? `使用中 ${formatInteger(live.length)} 个 · 已归档 ${formatInteger(archived.length)} 个 · 累计消耗 ${formatUSD(consumed)}${mySoldSubscriptions.truncated ? " · 只显示最近 500 个" : ""}`
     : "还没有人购买你的套餐。";
+  if (all.some((item) => item.data_complete === false)) byId("my-sold-summary").textContent += " 部分消费历史已清理，统计可能不完整。";
   host.replaceChildren(...(live.length ? live.map(soldSubscriptionCard) : [emptyState(all.length ? "没有使用中的订阅。" : "还没有已售订阅。")]));
   const archive = byId("my-sold-archive");
   archive?.classList.toggle("hidden", !archived.length);
@@ -21063,6 +21409,7 @@ async function showMySellerPlanUsage(plan) {
   const panel = byId("my-plan-usage");
   byId("my-plan-usage-title").textContent = `「${plan.name}」的用量`;
   byId("my-plan-usage-summary").textContent = `有效订阅 ${formatInteger(usage.subscribers)} 个 · 已消耗额度 ${formatUSD(usage.consumed_usd)}（只按账号汇总，不显示买家）`;
+  if (usage.data_complete === false) byId("my-plan-usage-summary").textContent += " 部分消费历史已清理，统计可能不完整。";
   byId("my-plan-usage-body").replaceChildren(...(usage.accounts.length ? usage.accounts.map((row) => element("tr", {},
     element("td", {text: row.label || row.account_id}), element("td", {text: providerNames[row.provider] || row.provider || "—"}),
     element("td", {text: formatInteger(row.requests)}), element("td", {text: formatInteger(row.input_tokens)}),

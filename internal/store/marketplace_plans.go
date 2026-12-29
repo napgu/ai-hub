@@ -948,10 +948,11 @@ type SellerPlanAccountUsage struct {
 // SellerPlanUsage summarizes a seller plan: active subscribers, how much of
 // its allowance was consumed and, per account, the requests it paid for.
 type SellerPlanUsage struct {
-	PlanID      string                   `json:"plan_id"`
-	Subscribers int64                    `json:"subscribers"`
-	ConsumedUSD string                   `json:"consumed_usd"`
-	Accounts    []SellerPlanAccountUsage `json:"accounts"`
+	DataComplete bool                     `json:"data_complete"`
+	PlanID       string                   `json:"plan_id"`
+	Subscribers  int64                    `json:"subscribers"`
+	ConsumedUSD  string                   `json:"consumed_usd"`
+	Accounts     []SellerPlanAccountUsage `json:"accounts"`
 }
 
 // SellerPlanUsage aggregates usage charged to subscriptions bought from one of
@@ -963,17 +964,28 @@ func (s *Store) SellerPlanUsage(ctx context.Context, sellerUserID, planID string
 		return SellerPlanUsage{}, err
 	}
 	usage := SellerPlanUsage{PlanID: plan.ID, Subscribers: plan.Subscribers, Accounts: []SellerPlanAccountUsage{}}
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE($1::timestamptz >= (`+informationSummaryBoundarySQL+`),true)`,
+		plan.CreatedAt).Scan(&usage.DataComplete); err != nil {
+		return usage, mapDBError("check seller usage completeness", err)
+	}
 	rows, err := s.db.QueryContext(ctx, `WITH charged AS (
 			SELECT a.request_id, sum(a.amount_usd) amount
 			FROM billing_charge_allocations a
 			JOIN billing_subscription_periods sp ON sp.id = a.subscription_period_id
 			JOIN billing_subscriptions s ON s.id = sp.subscription_id
 			WHERE a.source_type = 'subscription' AND s.source_plan_id = $1
-			GROUP BY a.request_id)
+			GROUP BY a.request_id
+		), consumption AS (
+			SELECT l.upstream_account_id,1::bigint request_count,l.input_tokens,l.output_tokens,c.amount
+			FROM charged c JOIN billing_ledger_entries l ON l.request_id=c.request_id AND l.entry_type='usage_charge'
+			UNION ALL
+			SELECT upstream_account_id,request_count,input_tokens,output_tokens,charged_usd
+			FROM retention_seller_usage_daily WHERE plan_id=$1 AND seller_user_id=$2 AND subscription_id IS NULL
+		)
 		SELECT COALESCE(l.upstream_account_id,''), COALESCE(NULLIF(u.alias,''),NULLIF(u.display_name,''),NULLIF(u.masked_email,''),l.upstream_account_id,''),
-			COALESCE(u.provider,''), count(*), COALESCE(sum(l.input_tokens),0), COALESCE(sum(l.output_tokens),0),
-			sum(c.amount)::numeric(30,12)::text
-		FROM charged c JOIN billing_ledger_entries l ON l.request_id = c.request_id AND l.entry_type = 'usage_charge'
+			COALESCE(u.provider,''), sum(l.request_count)::bigint, COALESCE(sum(l.input_tokens),0), COALESCE(sum(l.output_tokens),0),
+			sum(l.amount)::numeric(30,12)::text
+		FROM consumption l
 		LEFT JOIN upstream_accounts u ON u.id = l.upstream_account_id
 			AND u.owner_user_id = $2 AND u.credential_removed_at IS NULL
 		GROUP BY 1, 2, 3 ORDER BY 7 DESC, 1`, planID, sellerUserID)

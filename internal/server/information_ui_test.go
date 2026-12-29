@@ -23,7 +23,9 @@ func TestInformationDashboardOwnerNavigationAndConfirmation(t *testing.T) {
 	for _, required := range []string{
 		`href="#information" data-view="information" class="owner-only hidden"`,
 		`class="view owner-only hidden" data-section="information"`,
-		`id="information-preview-form"`, `name="retention_days"`, `value="90"`,
+		`id="information-preview-form"`, `name="retention_days"`, `value="30"`, `id="information-category"`,
+		`id="information-settings-form"`, `id="information-estimate"`, `id="information-job-action"`, `id="information-history"`,
+		`id="information-include-active"`, `id="information-delete-dialog"`, `id="information-clear-users"`,
 		`id="information-create-job"`, `id="information-user-rows"`, `id="information-delete-users"`,
 		`id="usage-cleaned-history"`, `id="upstream-concurrency-sampled"`,
 	} {

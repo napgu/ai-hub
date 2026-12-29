@@ -320,35 +320,17 @@ func (s *Store) SummarizeUpstreamAccounts(ctx context.Context, filter UpstreamAc
 		if filter.LiveFrom.IsZero() || filter.Until.IsZero() || !filter.LiveFrom.Before(filter.Until) {
 			return nil, fmt.Errorf("%w: invalid all-history upstream account interval", ErrInvalid)
 		}
-		usageSource = `
-			SELECT upstream_account_id, request_count, error_count, input_tokens,
-				cached_input_tokens, cache_write_tokens, cache_write_5m_tokens, cache_write_1h_tokens, output_tokens, reasoning_tokens
-			FROM usage_monthly WHERE usage_month < $1::date
-			UNION ALL
-			SELECT upstream_account_id, 1::bigint,
-				CASE WHEN state IN ('failed', 'cancelled') OR http_status >= 400 OR error_code IS NOT NULL THEN 1 ELSE 0 END::bigint,
-				input_tokens, cached_input_tokens, cache_write_tokens, cache_write_5m_tokens, cache_write_1h_tokens,
-				output_tokens, reasoning_tokens
-			FROM usage_requests
-			WHERE state <> 'in_progress' AND completed_at IS NOT NULL
-			  AND requested_at >= $2 AND requested_at < $3`
+		usageSource = retainedRequestUsageSQL(true)
 		args = []any{monthBucket(filter.LiveFrom), filter.LiveFrom, filter.Until}
-		ledgerTimeClause = `COALESCE(usage_requested_at, created_at) < $3`
+		ledgerTimeClause = `usage_at < $3 AND usage_until <= $3`
 	} else {
 		if filter.From.IsZero() || filter.Until.IsZero() || !filter.From.Before(filter.Until) {
 			return nil, fmt.Errorf("%w: invalid bounded upstream account interval", ErrInvalid)
 		}
-		usageSource = `
-			SELECT upstream_account_id, 1::bigint AS request_count,
-				CASE WHEN state IN ('failed', 'cancelled') OR http_status >= 400 OR error_code IS NOT NULL THEN 1 ELSE 0 END::bigint AS error_count,
-				input_tokens, cached_input_tokens, cache_write_tokens, cache_write_5m_tokens, cache_write_1h_tokens,
-				output_tokens, reasoning_tokens
-			FROM usage_requests
-			WHERE state <> 'in_progress' AND completed_at IS NOT NULL
-			  AND requested_at >= $1 AND requested_at < $2`
+		usageSource = retainedRequestUsageSQL(false)
 		args = []any{filter.From, filter.Until}
-		ledgerTimeClause = `COALESCE(usage_requested_at, created_at) >= $1
-			AND COALESCE(usage_requested_at, created_at) < $2`
+		ledgerTimeClause = `usage_at >= $1
+			AND usage_at < $2 AND usage_until <= $2`
 	}
 	args = append(args, s.upstreamProviderName(), s.upstreamOwnerArg())
 	providerArg := fmt.Sprintf("$%d", len(args)-1)
@@ -371,9 +353,9 @@ func (s *Store) SummarizeUpstreamAccounts(ctx context.Context, filter UpstreamAc
 		FROM usage_source GROUP BY upstream_account_id
 	), ledger_totals AS (
 		SELECT upstream_account_id,
-			COALESCE(sum(billing_original_cost_usd(l)), 0::numeric)::text equivalent_cost_usd
-		FROM billing_ledger_entries l
-		WHERE entry_type = 'usage_charge' AND ` + ledgerTimeClause + `
+			COALESCE(sum(original_cost_usd), 0::numeric)::text equivalent_cost_usd
+		FROM (` + retainedUsageCharges + `) l
+		WHERE ` + ledgerTimeClause + `
 		GROUP BY upstream_account_id
 	), dimensions AS (
 		SELECT id AS upstream_account_id FROM upstream_accounts

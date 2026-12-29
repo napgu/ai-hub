@@ -38,6 +38,38 @@ func TestInformationUserDeletionPostgresIntegration(t *testing.T) {
 		return billingIntegrationPrincipal(t, ctx, s, "del-"+label+"-"+suffix)
 	}
 
+	t.Run("disabled selection rejects reactivated user", func(t *testing.T) {
+		u, _ := makeUser("reactivated")
+		if _, err := s.DB().ExecContext(ctx, `UPDATE users SET status='disabled',disabled_at=now() WHERE id=$1`, u.ID); err != nil {
+			t.Fatal(err)
+		}
+		candidates, err := s.ListInformationCandidates(ctx, u.Username, 10, 0, true)
+		if err != nil || len(candidates) != 1 || candidates[0].ID != u.ID {
+			t.Fatalf("disabled candidates %+v, %v", candidates, err)
+		}
+		if _, err := s.DB().ExecContext(ctx, `UPDATE users SET status='active',disabled_at=NULL WHERE id=$1`, u.ID); err != nil {
+			t.Fatal(err)
+		}
+		params := deletion(u.ID)
+		params.DisabledOnly = true
+		var blocked *UserDeletionBlockedError
+		if _, err := s.DeleteInformationUsers(ctx, params); !errors.As(err, &blocked) || len(blocked.Blockers) != 1 || strings.Join(blocked.Blockers[0].Reasons, ",") != "active" {
+			t.Fatalf("expected reactivation blocker, got %+v, %v", blocked, err)
+		}
+		candidates, err = s.ListInformationCandidates(ctx, u.Username, 10, 0, true)
+		if err != nil || len(candidates) != 0 {
+			t.Fatalf("reactivated user remains a candidate, %+v, %v", candidates, err)
+		}
+		params.DisabledOnly = false
+		if _, err := s.DeleteInformationUsers(ctx, params); err != nil {
+			t.Fatal(err)
+		}
+		params.DisabledOnly = true
+		if _, err := s.DeleteInformationUsers(ctx, params); !errors.Is(err, ErrConflict) {
+			t.Fatalf("changed deletion scope replayed: %v", err)
+		}
+	})
+
 	t.Run("empty account credentials audit group and idempotent replay", func(t *testing.T) {
 		u, key := makeUser("empty")
 		hash := sha256.Sum256([]byte(u.ID))

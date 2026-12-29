@@ -133,16 +133,10 @@ func (s *Server) groupAccountStats(w http.ResponseWriter, r *http.Request) {
 			ids = strings.Split(raw, ",")
 		}
 	}
-	values, err := s.store.GroupAccountStats(r.Context(), r.PathValue("id"), ids)
+	values, complete, err := s.store.GroupAccountStatsWithCompleteness(r.Context(), r.PathValue("id"), ids)
 	if err != nil {
 		s.groupStoreError(w, r, "group account statistics", err)
 		return
-	}
-	complete := true
-	for _, v := range values {
-		if !v.DataComplete {
-			complete = false
-		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"group_id": r.PathValue("id"), "stats": values, "accounts": values, "data_complete": complete})
 }

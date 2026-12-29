@@ -489,31 +489,17 @@ func (s *Store) GlobalUsage(ctx context.Context, from, until time.Time, model st
 		if liveFrom.IsZero() || until.IsZero() || !liveFrom.Before(until) {
 			return nil, fmt.Errorf("%w: invalid all-history usage interval", ErrInvalid)
 		}
-		usageSource = `
-			SELECT user_id, model, request_count, input_tokens, cached_input_tokens,
-				cache_write_tokens, cache_write_5m_tokens, cache_write_1h_tokens, output_tokens, reasoning_tokens
-			FROM usage_monthly WHERE usage_month < $1::date
-			UNION ALL
-			SELECT user_id, model, 1::bigint, input_tokens, cached_input_tokens,
-				cache_write_tokens, cache_write_5m_tokens, cache_write_1h_tokens, output_tokens, reasoning_tokens
-			FROM usage_requests
-			WHERE state <> 'in_progress' AND completed_at IS NOT NULL
-			  AND requested_at >= $2 AND requested_at < $3`
+		usageSource = retainedRequestUsageSQL(true)
 		args = []any{liveFrom.Format("2006-01-02"), liveFrom, until}
-		ledgerTimeClause = `COALESCE(usage_requested_at, created_at) < $3`
+		ledgerTimeClause = `usage_at < $3 AND usage_until <= $3`
 	} else {
 		if from.IsZero() || until.IsZero() || !from.Before(until) {
 			return nil, fmt.Errorf("%w: invalid bounded usage interval", ErrInvalid)
 		}
-		usageSource = `
-			SELECT user_id, model, 1::bigint AS request_count, input_tokens,
-				cached_input_tokens, cache_write_tokens, cache_write_5m_tokens, cache_write_1h_tokens, output_tokens, reasoning_tokens
-			FROM usage_requests
-			WHERE state <> 'in_progress' AND completed_at IS NOT NULL
-			  AND requested_at >= $1 AND requested_at < $2`
+		usageSource = retainedRequestUsageSQL(false)
 		args = []any{from, until}
-		ledgerTimeClause = `COALESCE(usage_requested_at, created_at) >= $1
-			AND COALESCE(usage_requested_at, created_at) < $2`
+		ledgerTimeClause = `usage_at >= $1
+			AND usage_at < $2 AND usage_until <= $2`
 	}
 	modelClause := ""
 	ledgerModelClause := ""
@@ -531,18 +517,16 @@ func (s *Store) GlobalUsage(ctx context.Context, from, until time.Time, model st
 			sum(output_tokens)::bigint output_tokens, sum(reasoning_tokens)::bigint reasoning_tokens
 		FROM usage_source` + modelClause + ` GROUP BY user_id, model
 	), ledger_source AS (
-		SELECT user_id, COALESCE(actual_model, model, '') AS model,
-			COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0) AS ledger_tokens,
-			billing_original_cost_usd(l) AS original_cost_usd, actual_cost_usd, charged_usd, uncovered_usd
-		FROM billing_ledger_entries l
-		WHERE entry_type = 'usage_charge' AND ` + ledgerTimeClause + `
+		SELECT user_id, model, ledger_tokens, original_cost_usd, actual_cost_usd, charged_usd, uncovered_usd, self_use_usd
+		FROM (` + retainedUsageCharges + `) l
+		WHERE ` + ledgerTimeClause + `
 	), ledger_totals AS (
 		SELECT user_id, model, sum(ledger_tokens)::bigint ledger_tokens,
 			COALESCE(sum(original_cost_usd), 0)::text original_cost_usd,
 			COALESCE(sum(actual_cost_usd), 0)::text actual_cost_usd,
 			COALESCE(sum(charged_usd), 0)::text charged_usd,
 			COALESCE(sum(uncovered_usd), 0)::text uncovered_usd,
-			COALESCE(sum(actual_cost_usd) FILTER (WHERE charged_usd = 0 AND uncovered_usd = 0), 0)::text self_use_usd
+			COALESCE(sum(self_use_usd), 0)::text self_use_usd
 		FROM ledger_source` + ledgerModelClause + ` GROUP BY user_id, model
 	), dimensions AS (
 		SELECT user_id, model FROM usage_totals
@@ -602,8 +586,8 @@ func (s *Store) GlobalUsage(ctx context.Context, from, until time.Time, model st
 	return result, nil
 }
 
-// GlobalPricingBreakdown exposes v2 settlement dimensions directly from the
-// immutable ledger. Per-request charges (Alpha Search) count in GlobalUsage
+// GlobalPricingBreakdown combines v2 settlement dimensions from both
+// live charges and their daily totals. Per-request charges (Alpha Search) count in GlobalUsage
 // but have no token pricing tier or context class. Group only populated
 // dimensions. Fallback reasons are split into individual counters even
 // when one request needed more than one conservative rule.
@@ -616,21 +600,21 @@ func (s *Store) GlobalPricingBreakdown(ctx context.Context, from, until time.Tim
 			return nil, fmt.Errorf("%w: invalid all-history pricing interval", ErrInvalid)
 		}
 		args = []any{until}
-		timeClause = `COALESCE(usage_requested_at, created_at) < $1`
+		timeClause = `usage_at < $1 AND usage_until <= $1`
 	} else {
 		if from.IsZero() || until.IsZero() || !from.Before(until) {
 			return nil, fmt.Errorf("%w: invalid bounded pricing interval", ErrInvalid)
 		}
 		args = []any{from, until}
-		timeClause = `COALESCE(usage_requested_at, created_at) >= $1
-			AND COALESCE(usage_requested_at, created_at) < $2`
+		timeClause = `usage_at >= $1
+			AND usage_at < $2 AND usage_until <= $2`
 	}
 	modelClause := ""
 	if model != "" {
 		args = append(args, model)
-		modelClause = fmt.Sprintf(" AND COALESCE(actual_model, model, '') = $%d", len(args))
+		modelClause = fmt.Sprintf(" AND model = $%d", len(args))
 	}
-	base := `entry_type = 'usage_charge' AND pricing_rule_version = 2 AND ` + timeClause + modelClause
+	base := `pricing_rule_version = 2 AND ` + timeClause + modelClause
 	query := globalPricingBreakdownSQL(base)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -656,7 +640,7 @@ func (s *Store) GlobalPricingBreakdown(ctx context.Context, from, until time.Tim
 func globalPricingBreakdownSQL(base string) string {
 	// Compute the original price once per request, even if it has several
 	// fallback reasons in addition to its service tier and context class.
-	const metrics = `count(*)::bigint request_count,
+	const metrics = `sum(request_count)::bigint request_count,
 			COALESCE(sum(cache_write_tokens), 0)::bigint cache_write_tokens,
 			COALESCE(sum(cache_write_5m_tokens), 0)::bigint cache_write_5m_tokens,
 			COALESCE(sum(cache_write_1h_tokens), 0)::bigint cache_write_1h_tokens,
@@ -665,9 +649,9 @@ func globalPricingBreakdownSQL(base string) string {
 			COALESCE(sum(actual_cost_usd), 0)::text actual_cost_usd`
 	return `WITH priced AS (
 		SELECT pricing_service_tier, context_class, pricing_fallback_reason,
-			cache_write_tokens, cache_write_5m_tokens, cache_write_1h_tokens,
-			billing_original_cost_usd(l) AS original_cost_usd, charged_usd, actual_cost_usd
-		FROM billing_ledger_entries l WHERE ` + base + `
+			request_count, cache_write_tokens, cache_write_5m_tokens, cache_write_1h_tokens,
+			original_cost_usd, charged_usd, actual_cost_usd
+		FROM (` + retainedUsageCharges + `) l WHERE ` + base + `
 	), dimensions AS (
 		SELECT 'service_tier'::text dimension, pricing_service_tier::text value, ` + metrics + `
 		FROM priced WHERE pricing_service_tier IS NOT NULL
@@ -702,7 +686,9 @@ func (s *Store) AggregateUsageDay(ctx context.Context, day time.Time, timezone s
 			return err
 		}
 		var cleaned bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM information_cleanup_jobs WHERE (cutoff AT TIME ZONE 'UTC')::date > $1::date)`, dayText).Scan(&cleaned); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM information_cleanup_jobs WHERE
+            (category IN ('all','summaries') AND (status IN ('pending','running','completed') OR batch_count>0)
+            OR category='runtime' AND batch_count>0) AND (cutoff AT TIME ZONE 'UTC')::date > $1::date)`, dayText).Scan(&cleaned); err != nil {
 			return mapDBError("check daily information retention", err)
 		}
 		if cleaned {
@@ -809,8 +795,8 @@ func (s *Store) AggregateUsageMonth(ctx context.Context, month time.Time, timezo
 		if err := lockInformationMaintenanceTx(ctx, tx); err != nil {
 			return err
 		}
-		var cutoff *time.Time
-		if err := tx.QueryRowContext(ctx, `SELECT max(cutoff) FROM information_cleanup_jobs`).Scan(&cutoff); err != nil {
+		var cutoff, detailsBefore *time.Time
+		if err := tx.QueryRowContext(ctx, `SELECT (`+informationSummaryBoundarySQL+`),(`+informationDetailBoundarySQL+`)`).Scan(&cutoff, &detailsBefore); err != nil {
 			return mapDBError("check monthly information retention", err)
 		}
 		monthStart, _ := time.Parse("2006-01-02", monthText)
@@ -823,7 +809,10 @@ func (s *Store) AggregateUsageMonth(ctx context.Context, month time.Time, timezo
 		if cutoff != nil && !cutoff.Before(monthStart) {
 			return rebuildInformationMonthTx(ctx, tx, *cutoff, timezone)
 		}
-		if monthStart.Before(s.now().UTC().AddDate(0, 0, -90)) {
+		// Pre-upgrade hourly cleanup did not record a job or a cutoff.
+		// Its 90-day rule only informs which source to read, never deletion.
+		legacyPruned := detailsBefore == nil && monthStart.Before(s.now().UTC().AddDate(0, 0, -90))
+		if legacyPruned || (detailsBefore != nil && monthStart.Before(*detailsBefore)) {
 			return rebuildInformationMonthTx(ctx, tx, monthStart, timezone)
 		}
 		if _, err := tx.ExecContext(ctx,

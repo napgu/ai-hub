@@ -12,11 +12,24 @@ const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const initialState = {user: {id: "owner", username: "owner", display_name: "团队管理员", role: "owner", status: "active"},
   recently_verified: true, login_methods: {password: true}, projects: [], api_keys: [], passkeys: []};
-const cutoff = "2026-06-24T00:00:00Z";
-const report = {retention_days: 90, cutoff,
-  delete_counts: {usage_requests: 12408, billing_ledger_entries: 12317, billing_operations: 82, billing_charge_allocations: 12408, usage_daily: 450, audit_events: 82, marketplace_sales: 6},
-  retained_counts: {usage_requests: 2, billing_ledger_entries: 16, billing_operations: 16},
-  retained_reasons: {current_balance: 12, active_subscription: 4, unsettled_request: 2}};
+const cutoff = "2026-11-24T00:00:00Z";
+const settings = {
+  policies: ["runtime", "consumption", "summaries", "finance"].map((category, i) => ({
+    category, retention_days: [30, 60, 180, 180][i], enabled: true,
+  })),
+  run_time: "04:00", next_run_at: "2026-12-24T20:00:00Z", revision: 1,
+};
+const storage = settings.policies.map(({category}, i) => ({
+  category, row_count: [1064531, 234967, 18542, 5941][i], bytes: [2314457088, 645790720, 35790848, 8312832][i],
+  oldest_at: ["2026-11-12", "2026-09-21", "2026-06-10", "2026-02-16"][i] + "T00:00:00Z",
+}));
+const report = {category: "runtime", retention_days: 30, cutoff, affected_users: 43,
+  delete_counts: {usage_requests: 12408, quota_reservations: 12317, billing_reservations: 82, quota_counters: 140, concurrency_leases: 0},
+  retained_counts: {usage_requests: 2, quota_reservations: 2, billing_reservations: 0, concurrency_leases: 2},
+  retained_reasons: {unsettled_billing: 2, running_requests: 2}};
+const prior = {id: "cleanup-test-0", category: "finance", automatic: true, retention_days: 180,
+  status: "completed", cutoff: "2026-06-26T00:00:00Z", batch_count: 3, created_at: "2026-12-23T20:00:00Z", updated_at: "2026-12-23T20:00:55Z",
+  report: {delete_counts: {marketplace_sales: 26}, retained_counts: {marketplace_sales: 1}, retained_reasons: {active_subscriptions: 1}}};
 const candidates = [
   {id: "user-alpha", username: "alpha", display_name: "测试成员甲", status: "active", created_at: "2026-08-12T09:00:00Z"},
   {id: "user-beta", username: "beta", display_name: "测试成员乙", status: "disabled", created_at: "2026-08-13T09:00:00Z"},
@@ -31,7 +44,7 @@ const accounts = [
   {id: "a1b2c3d4e5f60001", email_masked: "al***@example.test", status: "available", cliproxy_status: "active", gateway_manual_status: "enabled", gateway_quota_status: "available", can_manage: true, plan: "Plus", allocation_weight: 1},
   {id: "a1b2c3d4e5f60002", email_masked: "be***@example.test", status: "unavailable", cliproxy_status: "active", gateway_manual_status: "manual_disabled", gateway_quota_status: "available", can_manage: true, plan: "Pro", allocation_weight: 2},
   {id: "a1b2c3d4e5f60003", email_masked: "ga***@example.test", status: "available", cliproxy_status: "active", gateway_manual_status: "enabled", gateway_quota_status: "available", can_manage: true, plan: "Plus", allocation_weight: 1},
-].map((account) => ({last_synced_at: "2026-09-22T09:00:00Z", request_count: 384, input_tokens: 78000, output_tokens: 24500,
+].map((account) => ({last_synced_at: "2026-12-24T09:00:00Z", request_count: 384, input_tokens: 78000, output_tokens: 24500,
   equivalent_cost_usd: "18.732", rolling_cost_usd: "2.43", rolling_cost_share: "0.25", target_share: "0.25", ...account}));
 
 async function main() {
@@ -41,8 +54,10 @@ async function main() {
     const context = await browser.newContext({viewport: {width: 1440, height: 1100}, deviceScaleFactor: 1, locale: "zh-CN"});
     const page = await context.newPage();
     const errors = [], previews = [], jobs = [], deletions = [], events = [], confirms = [];
-    let users = [...candidates], latestJob = null, failCreate = true, blockDeletion = false, jobReads = 0;
+    let users = [...candidates], latestJob = prior, failCreate = true, blockDeletion = false, jobReads = 0;
     let concurrencyReads = 0, failConcurrency = false;
+    let estimates = 0;
+    const policyWrites = [], controls = [];
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("dialog", async (dialog) => { confirms.push(dialog.message()); await dialog.accept(); });
     await page.route("**/*", async (route) => {
@@ -59,25 +74,48 @@ async function main() {
       if (url.pathname === "/admin/billing/me") return send({user: initialState.user, cash_balance_usd: "0", subscriptions: {}});
       if (url.pathname === "/admin/usage") return send({summary: {requests: 0, tokens: 0, error_rate: 0}, requests: []});
       if (url.pathname === "/admin/usage/models") return send({models: [], total: {requests: 0, tokens: 0, charged_usd: "0"}});
-      if (url.pathname === "/admin/information") return send({latest_job: latestJob, cleaned_before: latestJob?.status === "completed" ? cutoff : null});
+      if (url.pathname === "/admin/information") {
+        if (url.searchParams.get("history_only") === "true") return send({latest_job: latestJob, history: [latestJob, prior]});
+        const estimate = url.searchParams.get("estimate") === "true";
+        if (estimate) estimates++;
+        return send({latest_job: latestJob, cleaned_before: null, settings, history: latestJob === prior ? [prior] : [latestJob, prior],
+          storage: estimate ? storage.map((item, i) => ({...item, estimated_delete_count: [24947, 15002, 420, 163][i]})) : storage});
+      }
+      if (url.pathname === "/admin/information/settings") {
+        assert.equal(request.method(), "PUT");
+        const body = request.postDataJSON();
+        assert.equal(body.revision, settings.revision);
+        policyWrites.push(body);
+        Object.assign(settings, body);
+        settings.revision++;
+        return send(settings);
+      }
+      if (url.pathname.endsWith("/cleanup-test-1/pause") || url.pathname.endsWith("/cleanup-test-1/resume")) {
+        assert.deepEqual(request.postDataJSON(), {});
+        controls.push(url.pathname.split("/").at(-1));
+        latestJob.status = controls.at(-1) === "pause" ? "paused" : "running";
+        return send(latestJob);
+      }
       if (url.pathname === "/admin/information/preview") { previews.push(request.postDataJSON()); return send(report); }
       if (url.pathname === "/admin/information/jobs") {
         jobs.push(request.postDataJSON()); events.push("job");
         if (failCreate) return send({error: {message: "模拟网络结果未确认"}}, 503);
-        latestJob = {id: "cleanup-test-1", retention_days: 90, cutoff, status: "running", report,
-          created_at: "2026-09-22T09:00:00Z", updated_at: "2026-09-22T09:00:00Z"};
+        latestJob = {id: "cleanup-test-1", category: "runtime", retention_days: 30, cutoff, status: "running", report, batch_count: 25,
+          created_at: "2026-12-24T09:00:00Z", updated_at: "2026-12-24T09:00:00Z"};
         return send(latestJob);
       }
       if (url.pathname === "/admin/information/jobs/cleanup-test-1") {
         jobReads++;
         latestJob.status = "completed";
-        latestJob.updated_at = "2026-09-22T09:01:00Z";
+        latestJob.updated_at = "2026-12-24T09:01:00Z";
         return send(latestJob);
       }
       if (url.pathname === "/admin/information/deletable-users") {
         const query = url.searchParams.get("q");
         const blocked = query ? blockedUsers.filter((user) => `${user.username} ${user.display_name}`.includes(query)) : [];
-        return send({users: users.filter((user) => !query || `${user.username} ${user.display_name}`.includes(query)), limit: 100, offset: 0, blocked});
+        const disabledOnly = url.searchParams.get("disabled_only") === "true";
+        return send({users: users.filter((user) => (!disabledOnly || user.status === "disabled") &&
+          (!query || `${user.username} ${user.display_name}`.includes(query))), limit: 100, offset: 0, blocked});
       }
       if (url.pathname === "/admin/information/users/delete") {
         const body = request.postDataJSON(); deletions.push(body);
@@ -101,8 +139,31 @@ async function main() {
     await page.goto("http://127.0.0.1:8765/manage#information");
     await page.evaluate((value) => { bindUI(); initializeDateFilters(); renderState(value); setConnection("已连接", "ok"); }, initialState);
     await page.waitForFunction(() => informationUsersReady);
-    assert.equal(await page.locator("#information-user-rows tr").count(), 2);
-    assert.equal(await page.locator('[name="retention_days"]').inputValue(), "90");
+    await page.waitForFunction(() => informationSettings);
+    assert.equal(await page.locator("#information-user-rows tr").count(), 1);
+    assert.equal(estimates, 0);
+    assert.match(await page.locator("#information-next-run").textContent(), /04:00/);
+    await page.locator("#information-estimate").click();
+    await page.waitForFunction(() => document.getElementById("information-policies").textContent.includes("24,947"));
+    assert.equal(estimates, 1);
+    const days = page.locator('[name="finance_days"]');
+    await days.fill("36501");
+    await page.locator("#information-settings-save").click();
+    assert.equal(policyWrites.length, 0);
+    await days.fill("185");
+    await page.locator("#information-refresh").click();
+    await page.waitForFunction(() => byId("information-refresh").dataset.busy === "false");
+    assert.equal(await days.inputValue(), "185");
+    await page.locator("#information-settings-save").click();
+    await page.waitForFunction(() => informationSettings.revision === 2);
+    assert.equal(policyWrites[0].policies[3].retention_days, 185);
+    await days.fill("180");
+    await page.locator("#information-settings-save").click();
+    await page.waitForFunction(() => informationSettings.revision === 3);
+    await page.locator("#information-category").selectOption("finance");
+    assert.equal(await page.locator('[name="retention_days"]').inputValue(), "180");
+    await page.locator("#information-category").selectOption("runtime");
+    assert.equal(await page.locator('[name="retention_days"]').inputValue(), "30");
     for (const invalid of ["0", "-1", "1.5", "1e2", "", "9007199254740993"]) {
       await page.locator('[name="retention_days"]').fill(invalid);
       await page.locator("#information-preview-button").click();
@@ -110,12 +171,12 @@ async function main() {
       assert.match(await page.locator("#information-preview-form .form-message").textContent(), /正整数/);
     }
     assert.equal(previews.length, 0);
-    await page.locator('[name="retention_days"]').fill("90");
+    await page.locator('[name="retention_days"]').fill("30");
     await page.locator("#information-preview-button").click();
     await page.locator("#information-preview").waitFor({state: "visible"});
-    assert.deepEqual(previews, [{retention_days: 90}]);
-    assert.match(await page.locator("#information-preview-cutoff").textContent(), /2026-06-24 00:00:00 UTC/);
-    assert.match(await page.locator("#information-preview-report").textContent(), /支撑当前余额/);
+    assert.deepEqual(previews, [{category: "runtime", retention_days: 30}]);
+    assert.match(await page.locator("#information-preview-cutoff").textContent(), /2026-11-24 00:00:00 UTC/);
+    assert.match(await page.locator("#information-preview-report").textContent(), /资金预留尚未结算/);
     await page.evaluate(() => { state.recently_verified = false; });
     await page.locator("#information-create-job").click();
     await page.locator("#reauth-dialog").waitFor({state: "visible"});
@@ -124,23 +185,37 @@ async function main() {
     await page.locator('#reauth-form button[type="submit"]').click();
     await page.waitForFunction(() => !informationOperation);
     assert.deepEqual(events.slice(0, 2), ["verified", "job"]);
-    assert.match(confirms[0], /2026-06-24 00:00:00 UTC/);
+    assert.match(confirms.at(-1), /2026-11-24 00:00:00 UTC/);
     failCreate = false;
     await page.locator("#information-create-job").click();
     await page.waitForFunction(() => informationJob?.status === "running");
     assert.equal(jobs[0].operation_id, jobs[1].operation_id, "ambiguous result retry must reuse the operation ID");
     assert.equal(jobs[1].cutoff, cutoff);
     assert.equal(await page.locator("#information-preview-button").isDisabled(), true);
+    await page.locator("#information-job-action").click();
+    await page.waitForFunction(() => informationJob.status === "paused");
+    assert.equal(await page.locator("#information-job-action").textContent(), "恢复任务");
+    await page.locator("#information-job-action").click();
+    await page.waitForFunction(() => informationJob.status === "running");
+    assert.deepEqual(controls, ["pause", "resume"]);
     // Execute the existing timer callback after its actual five-second interval.
     await page.waitForFunction(() => informationJob?.status === "completed", {timeout: 12000});
     assert.equal(jobReads, 1);
     assert.equal(await page.locator("#information-preview-button").isDisabled(), false);
 
+    await page.locator("#information-include-active").check();
+    await page.waitForFunction(() => informationUsersReady && informationUsers.length === 2);
     await page.locator("#information-select-all").check();
     assert.match(await page.locator("#information-selected-count").textContent(), /2 \/ 100/);
     blockDeletion = true;
     await page.locator("#information-delete-users").click();
+    assert.equal(await page.locator("#information-confirm-delete").isDisabled(), true);
+    assert.equal(await page.locator("#information-delete-list li").count(), 2);
+    await page.screenshot({path: path.join(screenshots, "information-delete-review.png")});
+    await page.locator("#information-confirm-active").check();
+    await page.locator("#information-confirm-delete").click();
     await page.waitForFunction(() => informationUsersReady && informationUsers.length === 1);
+    assert.equal(deletions[0].disabled_only, false);
     assert.deepEqual(deletions[0].user_ids, ["user-alpha", "user-beta"]);
     assert.match(await page.locator("#information-message").textContent(), /整批删除未完成.*余额不为零、仍有供应商账号、仍有商城成交记录/);
     await page.evaluate(() => { hide("notice"); window.scrollTo(0, 0); });
@@ -149,15 +224,29 @@ async function main() {
     blockDeletion = false;
     await page.locator("#information-select-all").check();
     await page.locator("#information-delete-users").click();
+    await page.locator("#information-confirm-delete").click();
     await page.waitForFunction(() => informationUsersReady && informationUsers.length === 0);
+    assert.equal(deletions[1].disabled_only, true);
     assert.match(await page.locator("#information-message").textContent(), /已永久删除 1 位用户/);
     users = [...candidates];
-    await page.locator("#information-refresh").click();
-    await page.waitForFunction(() => informationUsersReady && informationUsers.length === 2);
+    await page.locator("#information-include-active").uncheck();
+    await page.waitForFunction(() => informationUsersReady && informationUsers.length === 1);
     await page.locator("#information-preview-button").click();
     await page.locator("#information-preview").waitFor({state: "visible"});
     await page.evaluate(() => { hide("notice"); window.scrollTo(0, 0); });
+    await page.locator("#information-estimate").click();
+    await page.waitForFunction(() => document.getElementById("information-policies").textContent.includes("24,947"));
+    await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({path: path.join(screenshots, "information-desktop.png"), fullPage: true});
+    await page.emulateMedia({colorScheme: "dark"});
+    await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+    await page.screenshot({path: path.join(screenshots, "information-dark.png"), fullPage: true});
+    for (const width of [320, 390, 640, 768, 900, 1100, 1180]) {
+      await page.setViewportSize({width, height: 844});
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "horizontal overflow at width " + width);
+    }
+    await page.emulateMedia({colorScheme: "light"});
+    await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
     await page.setViewportSize({width: 390, height: 844});
     await page.evaluate(() => window.scrollTo(0, 0));
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -179,6 +268,11 @@ async function main() {
     await page.locator("#information-users-form button[type=submit]").click();
     await page.locator("#information-blocked").waitFor({state: "hidden"});
 
+    if (process.env.INFORMATION_ONLY) {
+      assert.deepEqual(errors, []);
+      console.log(JSON.stringify({previews: previews.length, jobs: jobs.length, deletions: deletions.length, controls, estimates, errors}));
+      return;
+    }
     await page.setViewportSize({width: 1440, height: 1100});
     await page.evaluate(async () => { location.hash = "upstream-accounts"; await loadUpstreamAccounts(new URLSearchParams("all=true")); });
     await page.waitForFunction(() => upstreamConcurrencySnapshot !== null);
