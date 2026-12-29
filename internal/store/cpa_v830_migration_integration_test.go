@@ -168,6 +168,9 @@ func TestCPAV830ModelMigrationPostgresIntegration(t *testing.T) {
 	}
 	rule := builtIn.Models["gemini-3.8-flash-high"]
 	billingIntegrationFundingLayerSchema(t, ctx, s)
+	// ListUsageModels also reads archived usage. Install its schema without
+	// advancing the catalog past the v8.0.30 cutover under test.
+	billingIntegrationHelperMigration(t, ctx, s, "0088_retention_usage.sql")
 	params := billingIntegrationAdmission(user, key, requestID, now)
 	params.Usage.Model = removed[0]
 	params.Usage.PricingRuleVersion = config.PricingSchemaV2
