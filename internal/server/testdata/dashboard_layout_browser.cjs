@@ -67,7 +67,7 @@ async function checkDrawer(page, manage) {
     assert.equal(result.views.includes("channels"), !manage);
     assert.deepEqual(await page.locator('#links-operations a:is([data-view="site-settings"],[data-view="gateway-settings"]):visible').allTextContents(),
       manage ? ["界面设置", "网关设置"] : []);
-    assert.deepEqual(result.switches, [manage ? "/" : "/manage"]);
+    assert.deepEqual(result.switches, manage ? ["/"] : []);
     assert.deepEqual(result.small, []);
     assert.equal(result.overflow, false);
     if (width === 320) await page.screenshot({path: path.join(screenshots, manage ? "navigation-manage-small.png" : "navigation-user-small.png")});
@@ -160,7 +160,7 @@ async function main() {
       }
       throw new Error(`Unexpected fixture request: ${req.method()} ${url.pathname}`);
     });
-    const initialize = async () => page.evaluate((value) => { bindUI(); initializeDateFilters(); renderState(value); setConnection("已连接", "ok"); }, initial(identity));
+    const initialize = async (value = initial(identity)) => page.evaluate((value) => { bindUI(); initializeDateFilters(); renderState(value); setConnection("已连接", "ok"); }, value);
     const overviewSettled = () => page.waitForFunction(() => [...document.querySelectorAll('[data-section="overview"] [aria-busy]')].every((n) => !n.getClientRects().length || n.getAttribute("aria-busy") !== "true"));
     const accountSettled = () => page.waitForFunction(() => !upstreamAccountListLoading && upstreamAccounts.length > 0);
     const capture = async (options) => { await page.evaluate(() => { document.activeElement?.blur(); window.scrollTo(0, 0); }); await page.screenshot(options); };
@@ -190,7 +190,15 @@ async function main() {
     assert.equal(await page.locator("#usage-rows").getByText("de***@example.test").count(), 0);
     await page.click(".user-navigation [data-view=overview]");
     await overviewSettled();
-    await page.click(".workspace-header a[href='/manage']");
+    await page.setViewportSize({width: 390, height: 844});
+    await page.click("#navigation-toggle");
+    assert.deepEqual((await page.evaluate(drawerSnapshot)).switches, ["/manage"]);
+    await page.click("#navigation-close");
+    await page.click("#profile-menu summary");
+    assert.deepEqual(await page.locator("#profile-menu a[href='/manage']:visible").allTextContents(), ["管理中心"]);
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({width: 1440, height: 1080});
+    await page.locator(".workspace-header").getByRole("link", {name: "管理中心"}).click();
     await page.waitForURL(origin + "/manage"); await initialize(); await overviewSettled();
     assert.equal(await page.locator(".overview-personal-metrics").isVisible(), false);
     assert.match(await page.locator("#overview-codex-accounts").textContent(), /1 可用/);
@@ -404,6 +412,7 @@ async function main() {
     identity = member;
     await page.evaluate((value) => { history.replaceState(null, "", "#overview"); renderState(value); }, initial(member)); await overviewSettled();
     assert.equal(await page.locator("#seller-disabled").isVisible(), true);
+    assert.equal(await page.locator(".seller-entries").isVisible(), false);
     assert.equal(await page.locator("#monitoring-recent-rows [data-request-id]").count(), 0);
     assert.match(await pause.textContent(), /暂停/);
     assert.equal(await page.locator('[aria-labelledby="nav-management"]').isVisible(), false);
@@ -412,9 +421,13 @@ async function main() {
     assert.equal(await page.locator('[data-shortcut="monitoring"]').count(), 0);
     await search.press("Escape");
     await page.evaluate(() => renderState({...state, marketplace: {enabled: true}}));
-    await page.setViewportSize({width: 360, height: 640});
+    await page.setViewportSize({width: 320, height: 568});
+    await noOverflow("mobile seller overview");
     await page.click("#navigation-toggle");
     assert.deepEqual((await page.evaluate(drawerSnapshot)).views, ["overview", "providers", "egress-servers", "my-plans"]);
+    assert.equal(await page.locator("#nav-workspace").innerText(), "卖家中心");
+    assert.equal(await page.locator('#sidebar [data-view="overview"]').innerText(), "概览");
+    assert.equal(await page.locator('#sidebar [data-view="my-plans"]').innerText(), "我出售的套餐");
     assert.equal(await page.locator("#sidebar .owner-only:visible").count(), 0);
     await page.click("#navigation-close");
     await page.setViewportSize({width: 851, height: 1080});
@@ -424,6 +437,36 @@ async function main() {
     assert.equal(await balanceTab.getAttribute("href"), "/balance");
     assert.ok(await page.evaluate(() => document.querySelector(".workspace-heading").getBoundingClientRect().right <=
       document.querySelector(".user-navigation a").getBoundingClientRect().left), "851px user navigation fits beside the heading");
+    // The marketplace switch can change while a member is signed in.
+    const seller = {...initial(member), marketplace: {enabled: true}};
+    for (const [name, viewport] of [["desktop", {width: 1440, height: 900}], ["mobile", {width: 390, height: 844}]]) {
+      await page.setViewportSize(viewport);
+      await page.evaluate(value => renderState(value), seller); await overviewSettled();
+      if (name === "mobile") {
+        await page.click("#navigation-toggle");
+        assert.deepEqual((await page.evaluate(drawerSnapshot)).switches, []);
+        await page.click("#navigation-close");
+      }
+      await page.click("#profile-menu summary");
+      assert.deepEqual(await page.locator("a[href='/manage']:visible").allTextContents(), ["卖家中心"]);
+      await page.screenshot({path: path.join(screenshots, `seller-menu-${name}.png`)});
+      await page.locator("#profile-menu").getByRole("link", {name: "卖家中心"}).click();
+      await page.waitForURL(origin + "/manage"); await initialize(seller);
+      const sellerHome = page.locator("#member-management");
+      assert.equal(await page.locator("#page-title").innerText(), "卖家中心");
+      assert.match(await sellerHome.innerText(), /只使用平台服务.*无需/);
+      assert.equal(await sellerHome.locator("a[href='#my-plans'] strong").innerText(), "我出售的套餐");
+      const backToUser = page.getByRole("link", {name: "返回用户中心", exact: true});
+      assert.equal(await backToUser.count(), 1);
+      await noOverflow(`seller overview ${name}`);
+      await capture({path: path.join(screenshots, `seller-home-${name}.png`)});
+      await backToUser.click();
+      await page.waitForURL(origin + "/"); await initialize(seller); await overviewSettled();
+      await page.evaluate(() => renderState({...state, marketplace: {enabled: false}})); await overviewSettled();
+      await page.click("#profile-menu summary");
+      assert.equal(await page.locator("a[href='/manage']:visible").count(), 0);
+      await page.keyboard.press("Escape");
+    }
     const userViews = await checkDrawer(page, false);
     await page.click("#navigation-toggle");
     await page.setViewportSize({width: 851, height: 620});

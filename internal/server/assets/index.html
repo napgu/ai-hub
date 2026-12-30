@@ -304,11 +304,11 @@
               </div>
             </div>
             <div class="nav-group member-market hidden" aria-labelledby="nav-providers">
-              <button type="button" id="nav-providers" class="nav-group-title quiet" aria-controls="links-providers" aria-expanded="true">我的供应商</button>
+              <button type="button" id="nav-providers" class="nav-group-title quiet" aria-controls="links-providers" aria-expanded="true">账号与售卖</button>
               <div class="nav-links" id="links-providers">
                 <a href="#providers" data-view="providers"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6h.1M7 17h.1"/></svg>我的供应商</a>
                 <a href="#egress-servers" data-view="egress-servers"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM8 10h8m-4 0v4m-2-2 2 2 2-2"/></svg>我的出口</a>
-                <a href="#my-plans" data-view="my-plans"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v13H4zM8 7V4h8v3M9 13h6"/></svg>我的套餐</a>
+                <a href="#my-plans" data-view="my-plans"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v13H4zM8 7V4h8v3M9 13h6"/></svg>我出售的套餐</a>
               </div>
             </div>
             <div class="nav-group owner-only hidden" aria-labelledby="nav-management">
@@ -353,7 +353,7 @@
           <div class="profile">
             <div><strong id="whoami">—</strong><small id="role">—</small></div>
             <a href="#security" data-view="security">账号管理</a>
-            <a href="/manage" class="user-only switch-workspace"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h17l-4-4m5 14H4l4 4"/></svg>管理中心</a>
+            <a href="/manage" class="user-only switch-workspace hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h17l-4-4m5 14H4l4 4"/></svg>管理中心</a>
             <a href="/" class="manage-only switch-workspace"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h17l-4-4m5 14H4l4 4"/></svg>返回用户中心</a>
             <button id="logout" class="quiet" type="button">退出</button>
           </div>
@@ -384,7 +384,7 @@
               <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 8V4L4 6a2 2 0 0 0-1 2v10a2 2 0 0 0 2 2h15V8H3m17 4h-5v4h5"/></svg>
               <span>余额</span><strong id="user-balance">—</strong>
             </a>
-            <a href="/manage" class="user-only switch-workspace">管理中心</a>
+            <a href="/manage" class="user-only switch-workspace hidden">管理中心</a>
             <a href="/" class="manage-only switch-workspace">返回用户中心</a>
             <span id="connection" class="connection" role="status" data-state="loading">正在连接</span>
             <div class="page-tools hidden" id="page-tools" role="group" aria-label="页面快捷操作">
@@ -401,7 +401,7 @@
               <div class="user-popover">
                 <a href="/account" data-view="security">账号管理</a>
                 <a href="/balance">账户余额</a>
-                <a href="/manage">管理中心</a>
+                <a href="/manage" id="profile-manage" class="hidden"></a>
                 <button id="profile-logout" class="quiet" type="button">退出登录</button>
               </div>
             </details>
@@ -414,12 +414,18 @@
           <section class="view" data-section="overview" aria-labelledby="overview-title">
             <h2 id="overview-title" class="sr-only">概览</h2>
             <div id="member-management" class="panel hidden">
-              <h2>我的服务</h2>
-              <p id="seller-disabled" class="muted">商城尚未开放。开放后可以在这里接入供应商、配置出口和发布套餐。</p>
+              <div class="panel-heading">
+                <div>
+                  <h2 class="member-market hidden">发布套餐或接入账号</h2>
+                  <h2 id="seller-disabled">商城尚未开放</h2>
+                  <p>只使用平台服务，无需在此配置。</p>
+                </div>
+                <a href="/" class="button secondary">返回用户中心</a>
+              </div>
               <div class="seller-entries member-market hidden">
-                <a href="#providers"><strong>我的供应商</strong><span>接入上游账号和第三方 API</span></a>
-                <a href="#egress-servers"><strong>我的出口</strong><span>配置节点并测试连通性</span></a>
-                <a href="#my-plans"><strong>我的套餐</strong><span>发布套餐，查看销售和收入</span></a>
+                <a href="#my-plans"><strong>我出售的套餐</strong><span>发布套餐，查看销售收入。使用自己的额度时无需挂载账号。</span></a>
+                <a href="#providers"><strong>我的供应商</strong><span>接入上游账号，供自己使用或为套餐提供服务。</span></a>
+                <a href="#egress-servers"><strong>我的出口</strong><span>配置账号出口，测试节点连通性。</span></a>
               </div>
             </div>
             <div id="overview-welcome" class="overview-welcome">
@@ -2220,7 +2226,7 @@ cli_auth_credentials_store = "file"</code></pre>
 
           <section class="view hidden" data-section="providers" aria-labelledby="providers-title">
             <div class="section-head"><div><h2 id="providers-title">我的供应商</h2><p class="page-slogan" data-page-role="seller">你出水源，我来汇流</p><p>上游账号归你所有，凭据由你管理。符合条件的账号可供你自用，也可为已售套餐提供服务。</p></div><button id="providers-refresh" type="button" class="secondary">刷新</button></div>
-            <p class="callout">选好协议后，授权登录或导入凭据。<span id="provider-supplier-hint" class="hidden">你也可以添加 API Key 供应商。</span>默认使用全局出口，可在<a href="#egress-servers">我的出口</a>添加服务器。在<a href="#my-plans">我的套餐</a>选择为每款套餐提供服务的账号。</p>
+            <p class="callout">选好协议后，授权登录或导入凭据。<span id="provider-supplier-hint" class="hidden">你也可以添加 API Key 供应商。</span>默认使用全局出口，可在<a href="#egress-servers">我的出口</a>添加服务器。在<a href="#my-plans">我出售的套餐</a>选择为每款套餐提供服务的账号。</p>
             <p id="providers-summary" class="muted" aria-live="polite">正在加载…</p>
             <form id="provider-add-form" class="tool-block provider-add" autocomplete="off">
               <h3>添加账号</h3>
@@ -2245,7 +2251,7 @@ cli_auth_credentials_store = "file"</code></pre>
           </section>
 
           <section class="view hidden" data-section="my-plans" aria-labelledby="my-plans-title">
-            <div class="section-head"><div><h2 id="my-plans-title">我的套餐</h2><p class="page-slogan" data-page-role="seller">你出水源，我来汇流</p><p>用自己的供应商发布套餐。审核通过并上架后，其他成员即可购买。成交款扣除抽成后记入你的咕嘎币余额。</p></div><div class="actions"><button id="my-plans-refresh" type="button" class="secondary">刷新</button><button id="my-plan-create" type="button">发布套餐</button></div></div>
+            <div class="section-head"><div><h2 id="my-plans-title">我出售的套餐</h2><p class="page-slogan" data-page-role="seller">你出水源，我来汇流</p><p>可以使用自己的额度发布套餐，无需额外挂载账号。审核通过并上架后，其他成员即可购买。成交款扣除抽成后记入你的咕嘎币余额。</p></div><div class="actions"><button id="my-plans-refresh" type="button" class="secondary">刷新</button><button id="my-plan-create" type="button">发布套餐</button></div></div>
             <p class="callout">受信任卖家提交新套餐或修改价格、额度、周期、模型、名称或说明时可自动通过。其他卖家需等待 Owner 审核，审核期间暂停销售。请以套餐当前状态为准。调整供应商范围或上下架无需审核。额度用完后超出的部分由你承担，不会扣买家的咕嘎币余额。<span id="my-plans-buyer-visibility">你看不到买家身份，只看到买家编号。</span></p>
             <p id="my-plans-message" class="form-message hidden" role="status" aria-live="polite"></p>
             <section id="seller-plan-pending" class="billing-plan-pending hidden" aria-labelledby="seller-plan-pending-title" tabindex="-1">
@@ -2966,8 +2972,8 @@ cli_auth_credentials_store = "file"</code></pre>
         <label>每周期额度（USD）<span class="usd-input"><input name="allowance_usd" required inputmode="decimal" autocomplete="off" placeholder="例如 25.00"></span></label>
         <label>限购数量（份）<input name="purchase_limit" type="number" required min="0" max="1000000" step="1" value="0" aria-describedby="seller-plan-limit-help"></label>
         <small id="seller-plan-limit-help" class="muted">每份订阅固定 1 期，只能续费下一期。每买一份或续费一次均计 1 份，0 表示不限购。修改限购无需重新审核，可随时重置“已购”。</small>
-        <label><input type="checkbox" name="use_own_quota" checked aria-describedby="seller-plan-quota-help"> 使用自己的额度</label>
-        <small id="seller-plan-quota-help" class="muted">套餐供应商均不可用时，按你的扣费顺序使用额度。官方额度（含群组额度）按管理员默认渠道转发和计费，成员套餐按 1.0× 消耗。</small>
+        <label class="check-label"><input type="checkbox" name="use_own_quota" checked aria-describedby="seller-plan-quota-help"> 使用自己的额度</label>
+        <small id="seller-plan-quota-help" class="muted">勾选后无需额外挂载账号。未接入供应商或套餐供应商均不可用时，按你的扣费顺序使用额度。官方额度（含群组额度）按管理员默认渠道转发和计费，成员套餐按 1.0× 消耗。</small>
         <label>上架意向<select name="active"><option value="true">审核通过后上架</option><option value="false">暂不上架</option></select></label>
       </fieldset>
       <p id="seller-plan-review-warning" class="billing-purchase-warning hidden">修改价格、额度、周期、模型、名称或说明时，受信任卖家可自动通过，其他卖家在审核期间暂停销售。已售订阅的权益不变。</p>
