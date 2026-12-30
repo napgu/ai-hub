@@ -283,6 +283,8 @@ async function sellerRecovery(page, name) {
         return undefined;
       });
       await page.locator(".billing-plan-card", {hasText: "驳回原因"}).waitFor();
+      assert.equal(await page.title(), "我出售的套餐 · 百川阁");
+      assert.equal(await page.locator("#my-plans-title").textContent(), "我出售的套餐");
       assert.match(await page.locator('[data-section="my-plans"] .callout').innerText(), /受信任.*自动通过/);
       await page.locator("#my-sales-body", {hasText: "买家 #2"}).waitFor();
       await page.locator(".billing-plan-card", {hasText: "Alice 的 Claude 周卡"}).getByRole("button", {name: "查看用量"}).click();
@@ -310,6 +312,8 @@ async function sellerRecovery(page, name) {
         await page.setViewportSize({width: 1440, height: 1500});
         await page.getByRole("button", {name: "发布套餐"}).click();
         await page.locator("#seller-plan-dialog").waitFor({state: "visible"});
+        assert.ok(await page.locator('#seller-plan-form [name="use_own_quota"]').isChecked());
+        assert.match(await page.locator("#seller-plan-quota-help").innerText(), /无需额外挂载账号/);
         await page.waitForSelector("#seller-plan-models .model-picker-choice", {state: "attached"});
         await page.locator("#seller-plan-models .model-picker-brand").first().evaluate((group) => { group.open = true; });
         await page.locator("#seller-plan-models").getByLabel("GPT 全系", {exact: true}).check();

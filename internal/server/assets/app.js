@@ -33,7 +33,7 @@ const sectionTitles = {
   versions: "版本管理",
   providers: "我的供应商",
   "tenant-providers": "租户供应商",
-  "my-plans": "我的套餐",
+  "my-plans": "我出售的套餐",
   market: "商城管理",
 };
 // API Keys have a separate anchor on the resources page; old #keys links land there.
@@ -70,6 +70,7 @@ const userSections = new Map(Object.entries(userRoutes).map(([section, path]) =>
 const managementNames = {
   overview: "管理概览", plans: "普通套餐", billing: "账务管理", usage: "使用统计", security: "邀请与恢复",
 };
+const sellerNames = {overview: "卖家中心", "egress-servers": "我的出口"};
 
 function isManagePage() {
   return typeof location !== "undefined" && location.pathname === "/manage";
@@ -18689,7 +18690,7 @@ const informationReasonRemedies = {
   management_history: "该用户执行过需要长期保留的管理操作，不能删除。",
   providers: "成员在“我的供应商”中删除；成员已停用时，在“租户供应商”中转给平台后删除。",
   egress_servers: "成员在“我的出口”中删除，或由 Owner 在“租户供应商”中删除。",
-  seller_plans: "成员在“我的套餐”中删除（成员已停用时需先恢复启用）。",
+  seller_plans: "成员在“我出售的套餐”中删除（成员已停用时需先恢复启用）。",
   plan_subscriptions: "买家的订阅到期停用后，由资金与交易清理删除。",
   marketplace_sales: "清理资金与交易时，已无可用权益、近期退款及流水关联的成交记录随之删除。",
   not_found: "用户已不存在。",
@@ -20269,7 +20270,7 @@ function syncNavigation(navigating) {
   const targets = isManagementOwner() ? ["billing", "upstream-accounts", "monitoring"] :
     isManagePage() ? ["providers", "egress-servers", "my-plans"] : ["resources", "usage", "billing"];
   const labels = {billing: "账务", usage: "用量", resources: "密钥", monitoring: "监控", "upstream-accounts": "上游",
-    providers: "供应商", "egress-servers": "出口", "my-plans": "套餐"};
+    providers: "供应商", "egress-servers": "出口", "my-plans": "售卖"};
   const scope = targets.filter(sectionAllowed).join(",");
   if (shortcuts.dataset.scope !== scope) {
     shortcuts.dataset.scope = scope;
@@ -20506,21 +20507,28 @@ function sectionAllowed(section) {
 
 function renderWorkspace() {
   const manage = isManagePage();
-  const seller = manage && !isManagementOwner();
+  const owner = state.user.role === "owner";
+  const seller = manage && !owner;
+  const centerName = owner ? "管理中心" : sellerNames.overview;
   const theme = document.querySelector(".workspace-header .theme-switcher");
   if (manage && theme.closest("#profile-menu")) byId("profile-menu").before(theme);
   else if (!manage && !theme.closest("#profile-menu")) byId("profile-logout").before(theme);
+  // Owners keep the workspace switch. Members enter only from the profile menu.
+  all(".user-only.switch-workspace").forEach(link => link.classList.toggle("hidden", !owner));
+  const entry = byId("profile-manage");
+  entry.textContent = centerName;
+  entry.classList.toggle("hidden", !owner && !marketplaceMember());
   byId("member-management").classList.toggle("hidden", !seller);
   byId("seller-disabled").classList.toggle("hidden", marketplaceMember());
   byId("group-billing").classList.toggle("hidden", seller);
   byId("nav-billing").textContent = manage ? "用量与套餐" : "用量与账务";
-  byId("nav-workspace").textContent = manage ? "管理中心" : "工作台";
+  byId("nav-workspace").textContent = manage ? centerName : "工作台";
   for (const link of all("#sidebar [data-view]")) {
     const key = link.dataset.view;
     link.classList.toggle("hidden", !sectionAllowed(key) || (link.classList.contains("owner-only") && !isManagementOwner()));
     if (Object.hasOwn(userRoutes, key)) {
       link.href = manage ? "#" + key : userRoutes[key];
-      link.lastChild.textContent = (manage && managementNames[key]) || sectionTitles[key];
+      link.lastChild.textContent = (manage && owner && managementNames[key]) || sectionTitles[key];
     }
   }
   byId("security-title").textContent = manage ? managementNames.security : sectionTitles.security;
@@ -20579,8 +20587,8 @@ function routeFromHash(focusContent = true, {deferPlanLoad = false} = {}) {
     link.classList.toggle("active", active);
     if (active) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
   });
-  const pageTitle = section === "egress-servers" && !isManagementOwner() ? "我的出口" :
-    (manage && managementNames[route]) || sectionTitles[route];
+  const names = isManagementOwner() ? managementNames : sellerNames;
+  const pageTitle = (manage && names[route]) || sectionTitles[route];
   byId("page-title").textContent = pageTitle;
   document.title = `${pageTitle} · ${brandName}`;
   if (focusContent || navigationDrawerOpen) {
@@ -20984,7 +20992,7 @@ async function loadMySellerPlans() {
     api("/admin/me/sold-subscriptions", undefined, current)]);
   if (!current()) return;
   if (!Array.isArray(plans?.plans) || !plans.scopes || typeof plans.scopes !== "object" || !Array.isArray(plans.candidates) ||
-    !Array.isArray(sales?.sales) || !sales.summary || !Array.isArray(sold?.subscriptions)) throw new Error("我的套餐响应格式异常。");
+    !Array.isArray(sales?.sales) || !sales.summary || !Array.isArray(sold?.subscriptions)) throw new Error("卖家套餐响应格式异常。");
   mySellerPlans = plans;
   mySales = sales;
   mySoldSubscriptions = sold;
@@ -21415,7 +21423,7 @@ async function submitSellerPlan() {
 async function submitMySellerPlan(plan) {
   await startSellerPlanOperation("submit", plan, `/admin/me/plans/${encodeURIComponent(plan.id)}/submit`, "POST", {version: plan.version},
     (result) => result?.review_status === "approved"
-      ? result.on_sale ? `「${plan.name}」已自动通过并上架。` : `「${plan.name}」已自动通过，可在「我的套餐」上架。`
+      ? result.on_sale ? `「${plan.name}」已自动通过并上架。` : `「${plan.name}」已自动通过，可在「我出售的套餐」上架。`
       : `已提交「${plan.name}」，等待 Owner 审核。`);
 }
 
