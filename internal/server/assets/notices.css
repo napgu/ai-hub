@@ -1,8 +1,7 @@
 /* Public index and the same articles inside the registration reader. */
 .notices-link { color: var(--accent-text); font-size: .9rem; font-weight: 600; white-space: nowrap; }
 .auth-header .notices-link { display: inline-flex; align-items: center; min-height: 44px; }
-.overview-welcome .notices-link { display: inline-block; margin-inline-start: .8rem; padding: .6rem .2rem; color: #fffaf0; }
-.is-connected .notices-link { margin-inline-start: 0; }
+.overview-welcome-copy .notices-link { display: inline-block; margin-inline: .8rem; padding: .6rem .2rem; }
 #site-footer .notices-link { margin-inline: .5rem; font-size: inherit; text-decoration: underline; }
 .notices-page .auth-header, #notices { width: min(74rem, calc(100% - 2 * var(--auth-gutter))); margin-inline: auto; }
 #notices {

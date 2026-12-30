@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
-const {dashboardAsset} = require("./dashboard-assets.cjs");
+const {dashboardAsset, serveDashboardArt} = require("./dashboard-assets.cjs");
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../../docs/screenshots");
 const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
@@ -88,6 +88,7 @@ async function main() {
       unexpected.push(`${request.method()} ${url.pathname}`);
       return send({error: {type: "invalid_request_error", code: "not_found", message: "未模拟的请求"}}, 404);
     });
+    await serveDashboardArt(page);
     const capture = async (selector, name) => {
       await page.evaluate(() => { document.activeElement?.blur(); window.scrollTo(0, 0); });
       // Clip from a full-page capture so the sticky top bar cannot cover the section.

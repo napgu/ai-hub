@@ -8,7 +8,7 @@ const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const assets = path.join(__dirname, "../assets");
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../../docs/screenshots");
-const {dashboardAsset} = require("./dashboard-assets.cjs");
+const {dashboardAsset, serveDashboardArt} = require("./dashboard-assets.cjs");
 const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const origin = "http://127.0.0.1:8765";
@@ -110,6 +110,7 @@ async function main() {
         }
         return send({ok: true});
       });
+      await serveDashboardArt(page);
       await page.goto(origin + (user.role === "owner" ? "/manage#plans" : "/purchase"));
       const session = {user, recently_verified: true, login_methods: {password: true}, projects: [], api_keys: [], passkeys: [],
         marketplace, promotions: {official_discount: discount, default_channel: standard}};

@@ -1,5 +1,5 @@
 "use strict";
-const {dashboardAsset} = require("./dashboard-assets.cjs");
+const {dashboardAsset, serveDashboardArt, trendFixture} = require("./dashboard-assets.cjs");
 
 // Optional browser validation of quota freshness labels, refresh buttons and
 // quota line bars. Install Playwright outside the application and set
@@ -15,7 +15,7 @@ const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const origin = "http://127.0.0.1:8765";
 // The production policy from internal/httpx: no inline styles or scripts.
-const csp = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'";
+const csp = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'";
 const now = Date.parse("2026-11-06T06:00:00Z");
 const hour = 60 * 60 * 1000;
 const at = (offset) => new Date(now + offset).toISOString();
@@ -146,6 +146,7 @@ async function main() {
       if (url.pathname === "/admin/billing/users") return send({users: [owner, member]});
       if (url.pathname === "/admin/model-catalog") return send({models: [{id: "gpt-5.6"}, {id: "claude-sonnet-5"}]});
       if (url.pathname === "/admin/usage") return send({summary: {requests: 12, tokens: 345678, original_cost_usd: "4.45", charged_usd: "6.4182", error_rate: 0.02}, requests: usageRequests});
+      if (url.pathname === "/admin/usage/trend") return send(trendFixture());
       if (url.pathname === "/admin/usage/models") return send(usageModels);
       if (url.pathname === "/admin/usage/global") {
         const usage = {requests: 345, tokens: 1234567, priced_tokens: 1234567, unpriced_tokens: 0, original_cost_usd: "65.01", original_cost_cny: "455.07",
@@ -181,6 +182,7 @@ async function main() {
       unexpected.push(`${request.method()} ${url.pathname}`);
       return send({error: {type: "invalid_request_error", code: "not_found", message: "未模拟的请求"}}, 404);
     });
+    await serveDashboardArt(page);
     const capture = async (selector, name) => {
       // Park the pointer so hover styles never leak into a screenshot.
       await page.mouse.move(0, 0);
@@ -208,6 +210,7 @@ async function main() {
 
     // Overview: both balance cards show when the balance was read and refresh alone.
     await open("overview", member, "await loadOverview();");
+    await page.locator(".lake-full > summary").click();
     assert.match(await page.locator("#overview-billing-updated").textContent(), dataTime);
     assert.match(await page.locator("#overview-subscriptions-updated").textContent(), dataTime);
     const before = reads.length;

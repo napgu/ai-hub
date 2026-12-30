@@ -1,5 +1,5 @@
 "use strict";
-const {dashboardAsset} = require("./dashboard-assets.cjs");
+const {dashboardAsset, serveDashboardArt, trendFixture} = require("./dashboard-assets.cjs");
 const {acceptNotices, notice} = require("./registration_notices_browser.cjs");
 // Real cross-site HTTPS navigation and Strict cookies, synthetic backend and
 // identities. This checks browser behavior, not a real Supabase integration.
@@ -18,7 +18,7 @@ const cookie = (name, value) => `${name}=${value}; Path=/; Secure; HttpOnly; Sam
 const initial = () => ({user: {id: "synthetic-user", username: "lin", display_name: "林同学", role: "member", status: "active"},
   recent_verification_required: true, recently_verified: false, login_methods: {password: true}, passkeys: [], projects: [], api_keys: [],
   external_identity: {enabled: true, linked: false, masked_email: "", linked_at: null}});
-const csp = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'";
+const csp = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'";
 const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
 const waitForSignal = async (ready) => {
   const deadline = Date.now() + 10000;
@@ -154,6 +154,8 @@ async function main() {
       if (url.pathname === "/admin/billing/me") return send({cash_balance_usd: "48.75", subscriptions: {}});
       if (url.pathname === "/admin/billing/plans") return send({plans: []});
       if (url.pathname === "/admin/usage") return send({summary: {requests: 0, tokens: 0}, requests: []});
+      if (url.pathname === "/admin/usage/trend") return send(trendFixture());
+      if (url.pathname === "/admin/usage/models") return send({models: [], total: {requests: 0, tokens: 0, charged_usd: "0"}});
       if (url.pathname === "/favicon.ico") return send("", 204);
       throw new Error(`Unexpected request ${url.pathname}`);
     } catch (error) {errors.push(error.message); res.writeHead(500); res.end("fixture error");}
@@ -172,6 +174,7 @@ async function main() {
       window.fetch = (...args) => {window.oidcLocationsAtFetch.push(location.href); return original(...args);};
     });
     const page = await context.newPage();
+    await serveDashboardArt(page);
     page.on("pageerror", (error) => errors.push(error.message));
     const count = (endpoint) => requests.filter((request) => request.path === endpoint).length;
     const goCallback = async (query = "state=synthetic-state&code=synthetic-code", seed = true) => {

@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 const {mkdirSync} = require("node:fs");
 const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
-const {dashboardAsset: read} = require("./dashboard-assets.cjs");
+const {dashboardAsset: read, serveDashboardArt} = require("./dashboard-assets.cjs");
 const origin = "http://127.0.0.1:8771";
 const source = read("app.js");
 const script = source.slice(0, source.lastIndexOf("\nstart().catch("));
@@ -82,6 +82,7 @@ async function exercise(browser, role, viewport) {
       credential_kind: "combination", combination_revision: (data.revision || 0) + 1};
     return send({id, revision: combination.combination_revision});
   });
+  await serveDashboardArt(page);
   await page.goto(origin + (owner ? "/manage#upstream-accounts" : "/manage#providers"));
   await page.evaluate((role) => {
     bindUI();

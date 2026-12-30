@@ -1,5 +1,5 @@
 "use strict";
-const {dashboardAsset} = require("./dashboard-assets.cjs");
+const {dashboardAsset, serveDashboardArt} = require("./dashboard-assets.cjs");
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -129,6 +129,7 @@ async function main() {
       if (url.pathname === "/admin/usage") return send({summary: {requests: 0, tokens: 0, error_rate: 0}, requests: []});
       return send({});
     });
+    await serveDashboardArt(page);
     await page.goto("http://127.0.0.1:8765/manage#billing-channels");
     await page.evaluate((value) => { bindUI(); initializeDateFilters(); renderState(value); setConnection("已连接", "ok"); }, session);
     const card = (id) => page.locator('.billing-channel-card[data-channel-id="' + id + '"]');

@@ -2745,7 +2745,16 @@ function overviewUpdated(at = new Date()) {
 }
 
 function resetOverview() {
+  globalThis.overviewCharts?.reset();
   if (navigationMedia) {
+    byId("lake-name").textContent = "";
+    byId("lake-find-key").value = "";
+    byId("lake-reminders").replaceChildren();
+    byId("lake-bell").classList.add("read");
+    byId("lake-bell").setAttribute("aria-expanded", "false");
+    hide("lake-alerts");
+    document.querySelector(".lake-full").open = false;
+    if (byId("lake-art").open) byId("lake-art").close();
     byId("user-balance").textContent = "—";
     byId("user-balance").removeAttribute("title");
     byId("profile-menu").open = false;
@@ -2779,6 +2788,8 @@ function resetOverview() {
 }
 
 function renderOverviewBilling(detail, receivedAt = new Date()) {
+  globalThis.overviewCharts?.balance(detail);
+  renderReminders(detail);
   byId("overview-cash").replaceChildren(moneySummary(detail?.cash_balance_usd ?? detail?.account?.cash_balance_usd, "Guga"));
   renderHeaderBalance(detail);
   const active = billingSubscriptions(detail).filter(billingSubscriptionEnabled);
@@ -2812,6 +2823,8 @@ async function loadOverviewBilling() {
     overviewSnapshots.billing = result;
   } catch (error) {
     if (!current()) return;
+    globalThis.overviewCharts?.balance(null);
+    renderReminders(null);
     byId("overview-cash").textContent = "加载失败";
     byId("overview-subscriptions").textContent = "数据不可用";
     byId("overview-next-expiry").textContent = "—";
@@ -2910,6 +2923,7 @@ async function loadOverview() {
   };
   byId("overview-usage-updated").textContent = "正在刷新本人最近 7 天…";
   const tasks = isManagePage() ? [] : [
+    globalThis.overviewCharts?.load(current),
     loadOverviewBilling(),
     snapshot("usage", `/admin/usage?scope=self&${overviewPeriodQuery()}`, "overview-recent-requests", renderOverviewUsage, (error) => {
       renderOnboarding();
@@ -3058,12 +3072,19 @@ function renderProjects() {
 
 function renderAPIKeys() {
   const filter = byId("key-filter").value;
-  const keys = state.api_keys.filter((key) => filter === "all" || filter === (key.app_id ? "apps" : "manual"));
+  const term = byId("lake-find-key")?.value?.trim().toLowerCase();
+  const keys = state.api_keys.filter(key =>
+    (filter === "all" || filter === (key.app_id ? "apps" : "manual")) &&
+    (!term || [key.name, key.key_prefix].some(value => value?.toLowerCase().includes(term))));
   const projects = new Map(state.projects.map((item) => [item.id, item.slug]));
   const container = byId("keys");
   container.classList.remove("loading");
   container.setAttribute("aria-busy", "false");
   if (!keys.length) {
+    if (term) {
+      container.replaceChildren(emptyState("没有符合搜索条件的密钥。"));
+      return;
+    }
     if (filter === "apps") {
       container.replaceChildren(emptyState("尚未授权应用。请在应用中选择「一键连接百川阁」。"));
       return;
@@ -3860,6 +3881,7 @@ function renderCurrentIdentity() {
   const name = state.user.display_name || state.user.username;
   byId("whoami").textContent = name;
   byId("user-name").textContent = name;
+  if (navigationMedia) byId("lake-name").textContent = name;
   byId("user-avatar").textContent = Array.from(name || "我")[0].toUpperCase();
   byId("role").textContent = `${state.user.username} · ${state.user.role === "owner" ? "Owner" : "Member"}`;
   renderProfile();
@@ -3975,6 +3997,7 @@ function renderState(value, {deferPlanLoad = false} = {}) {
   show("dashboard");
   renderProjects();
   renderAPIKeys();
+  renderReminders();
   renderPasskeys();
   renderLoginMethods();
   renderIdentityLink();
@@ -4215,6 +4238,7 @@ async function createKey(event) {
   form.reset();
   form.elements.expires_days.value = "0";
   byId("key-filter").value = "all";
+  if (navigationMedia) byId("lake-find-key").value = "";
   byId("key-model-picker").modelPicker = null;
   syncKeyModelScope();
   form.closest("dialog")?.close();
@@ -5684,6 +5708,10 @@ function renderHeaderBalance(detail) {
 }
 
 function renderBillingDetail(detail, receivedAt = new Date()) {
+  if (!isManagePage() && normalizeBillingUser(detail?.user || detail).id === state?.user?.id) {
+    overviewSnapshots.billing = detail;
+    renderReminders();
+  }
   renderHeaderBalance(detail);
   billingDetail = detail || {};
   billingDetailReceivedAt = receivedAt;
@@ -20382,22 +20410,86 @@ function openNavigationDrawer(opener) {
   byId(searching ? "nav-search" : "navigation-close").focus({preventScroll: true});
 }
 
+// The bell summarizes current, personal expiry dates only. Do not store
+// credentials or notifications across sessions, or request owner data.
+function renderReminders(detail = overviewSnapshots.billing ?? null) {
+  if (!navigationMedia || isManagePage() || !state?.user || loggingOut) return;
+  const soon = Date.now() + 7 * 24 * 60 * 60 * 1000;
+  const items = [];
+  function add(entries, href, icon, label) {
+    const ending = entries.filter(item => Date.parse(item.expires_at) <= soon);
+    if (!ending.length) return;
+    const next = Math.min(...ending.map(item => Date.parse(item.expires_at)));
+    items.push(element("a", {attributes: {href}},
+      lakeIcon(icon), element("div", {text: ending.length + label + "将在 7 天内到期"},
+        element("small", {text: "最近到期 " + formatDateTime(new Date(next).toISOString())})), lakeIcon("chevron-right")));
+  }
+  add(billingSubscriptions(detail).filter(billingSubscriptionEnabled), "/subscriptions", "layers", " 份订阅");
+  add(usableAPIKeys(), "/keys", "key-round", " 个密钥");
+  byId("lake-bell").classList.toggle("read", !items.length);
+  if (!detail) items.push(element("p", {className: "muted", text: "订阅到期信息暂不可用"}));
+  if (!items.length) items.push(element("p", {className: "muted", text: "暂无到期提醒"}));
+  byId("lake-reminders").replaceChildren(...items);
+}
+
+function closeReminders() {
+  hide("lake-alerts");
+  byId("lake-bell").setAttribute("aria-expanded", "false");
+}
+
 function bindUserMenu() {
+  const rail = byId("lake-fold");
+  rail.addEventListener("click", () => {
+    const folded = document.body.classList.toggle("folded");
+    rail.setAttribute("aria-expanded", String(!folded));
+    rail.title = folded ? "展开侧栏" : "收起侧栏";
+    rail.setAttribute("aria-label", rail.title);
+  });
+  byId("lake-theme").addEventListener("click", () => {
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    document.querySelector(`.workspace-header [data-theme-choice="${next}"]`).click();
+  });
+  const artwork = byId("lake-art");
+  byId("lake-picture").addEventListener("click", () => artwork.showModal());
+  artwork.addEventListener("click", event => {
+    if (event.target === artwork) artwork.close();
+  });
+  const bell = byId("lake-bell");
+  const reminders = byId("lake-alerts");
+  bell.addEventListener("click", () => {
+    if (!reminders.classList.contains("hidden")) return closeReminders();
+    menu.open = false;
+    renderReminders();
+    if (!overviewSnapshots.billing && byId("overview-subscriptions").getAttribute("aria-busy") !== "true") {
+      void loadOverviewBilling();
+    }
+    show("lake-alerts");
+    bell.setAttribute("aria-expanded", "true");
+  });
+  function dismissReminders(event) {
+    if (!bell.contains(event.target) && !reminders.contains(event.target)) closeReminders();
+  }
   const menu = byId("profile-menu");
   byId("profile-logout").addEventListener("click", () => byId("logout").click());
   byId("overview-admin-refresh").addEventListener("click", (event) =>
     runButton(event.currentTarget, () => refreshState({waitForOverview: true}), "刷新中…"));
   document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !reminders.classList.contains("hidden")) {
+      closeReminders();
+      bell.focus();
+    }
     if (menu.open && event.key === "Escape") {
       menu.open = false;
       menu.querySelector("summary").focus();
     }
   });
   document.addEventListener("focusin", (event) => {
+    dismissReminders(event);
     if (menu.open && !menu.contains(event.target)) menu.open = false;
   });
   document.addEventListener("click", (event) => {
     const link = event.target.closest("a[href]");
+    dismissReminders(event);
     if (menu.open && (!menu.contains(event.target) || link)) menu.open = false;
     // Keep in-page filters and pending transactions intact. Crossing the
     // workspace boundary is a full navigation, including the unload guard.
@@ -20510,6 +20602,7 @@ function renderWorkspace() {
   const owner = state.user.role === "owner";
   const seller = manage && !owner;
   const centerName = owner ? "管理中心" : sellerNames.overview;
+  byId("workspace-center").textContent = centerName;
   const theme = document.querySelector(".workspace-header .theme-switcher");
   if (manage && theme.closest("#profile-menu")) byId("profile-menu").before(theme);
   else if (!manage && !theme.closest("#profile-menu")) byId("profile-logout").before(theme);
@@ -20543,6 +20636,9 @@ function renderBillingPage(section) {
   related.href = subscriptions ? "/purchase" : "/subscriptions";
   related.textContent = subscriptions ? "选购套餐" : "我的订阅";
   byId("billing-title").textContent = owner ? managementNames.billing : sectionTitles[section];
+  if (navigationMedia && !owner) {
+    document.querySelector('[data-section="billing"] .lake-section-icon').replaceChildren(lakeIcon(subscriptions ? "layers" : "wallet"));
+  }
   byId("billing-description").textContent = owner ? "查看并管理用户的余额、订阅与账务流水。" :
     subscriptions ? "查看订阅额度、到期时间和续费选项。" : "管理余额扣费方式，查看充值和结算流水。";
 }
@@ -20580,6 +20676,7 @@ function routeFromHash(focusContent = true, {deferPlanLoad = false} = {}) {
   if (navigating || location.pathname + location.hash !== target) history.replaceState({dashboardEntry}, "", target);
   document.body.dataset.page = route;
   byId("profile-menu").open = false;
+  if (navigationMedia) closeReminders();
   if (section === "billing") renderBillingPage(route);
   all(".view").forEach((view) => view.classList.toggle("hidden", view.dataset.section !== section));
   all("#dashboard [data-view]").forEach((link) => {
@@ -21869,6 +21966,7 @@ function bindUI() {
   }, "正在退出…");
   bindAsync("project-form", "submit", (event) => submitResource(event, "/admin/projects", "项目已添加。"), "添加中…");
   byId("key-filter").addEventListener("change", renderAPIKeys);
+  byId("lake-find-key").addEventListener("input", renderAPIKeys);
   byId("connect-reset").addEventListener("change", syncConnectExpiry);
   byId("connect-cancel").addEventListener("click", () => finishConnect());
   byId("connect-form").addEventListener("submit", confirmConnect);

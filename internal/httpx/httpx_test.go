@@ -35,7 +35,7 @@ func TestAnthropicErrorPreservesGatewayCode(t *testing.T) {
 	}
 }
 
-func TestSecurityHeadersAllowOnlySameOriginBrandImages(t *testing.T) {
+func TestSecurityHeadersAllowOnlySameOriginBrandImagesAndFonts(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	SecurityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -47,7 +47,7 @@ func TestSecurityHeadersAllowOnlySameOriginBrandImages(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		"default-src": "'none'", "script-src": "'self'", "style-src": "'self'",
-		"img-src": "'self'", "connect-src": "'self'", "frame-ancestors": "'none'",
+		"font-src": "'self'", "img-src": "'self'", "connect-src": "'self'", "frame-ancestors": "'none'",
 	} {
 		if got := directives[name]; got != want {
 			t.Errorf("CSP %s = %q, want %q", name, got, want)

@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
-const {dashboardAsset} = require("./dashboard-assets.cjs");
+const {dashboardAsset, serveDashboardArt} = require("./dashboard-assets.cjs");
 const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const origin = "http://127.0.0.1:8765";
@@ -65,6 +65,7 @@ const output = process.env.SCREENSHOT_DIR || "/tmp/gateway-egress-screenshots";
       if (url.pathname === "/admin/upstream-accounts/0123456789abcdef/egress") { binding = request.postDataJSON().egress_server_id; return send({id: "0123456789abcdef", egress_server_id: binding}); }
       throw new Error(`Unexpected fixture request ${request.method()} ${url.pathname}`);
     });
+    await serveDashboardArt(page);
     await page.goto(origin + "/manage#egress-servers");
     await page.evaluate(value => {bindUI(); initializeDateFilters(); renderState(value);}, {user: {id: "owner", role: "owner", display_name: "管理员"}, recently_verified: true, projects: [], api_keys: [], passkeys: []});
     await page.getByRole("button", {name: "新增节点", exact: true}).click();

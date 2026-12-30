@@ -9,7 +9,7 @@ const (
 	testBrandName    = "百川阁"
 	testBrandSlogan  = "众源成流，聚流成渊"
 	testSellerSlogan = "你出水源，我来汇流"
-	testBuyerSlogan  = "一处接入，百家模型"
+	testBuyerSlogan  = "按使用量和模型范围，选择适合你的套餐。"
 )
 
 // dashboardSection returns the markup of one dashboard view, from its
@@ -37,14 +37,15 @@ func TestBrandNameAndMainSloganAreConsistent(t *testing.T) {
 		`<meta name="description" content="` + testBrandName + `：` + testBrandSlogan + `。`,
 		`aria-label="` + testBrandName + `首页"`,
 		`<span><strong>` + testBrandName + `</strong><small>ai-hub</small></span>`,
-		`<p class="eyebrow">BAICHUAN GE · AI GATEWAY</p>`,
+		`<p class="eyebrow">BAICHUAN · AI GATEWAY</p>`,
 		`<h2>众源成流，<br><span>聚流成渊。</span></h2>`,
 		`<h1>欢迎回到` + testBrandName + `</h1>`,
 		`<h1 id="join-title" tabindex="-1" aria-describedby="join-help">加入` + testBrandName + `</h1>`,
 		`<footer class="auth-footer"><span>` + testBrandName + ` · ` + testBrandSlogan + `</span>`,
 		`aria-label="` + testBrandName + `控制台"`,
 		`<div><strong>` + testBrandName + `</strong><small>` + testBrandSlogan + `</small></div>`,
-		`<p class="workspace-eyebrow">` + testBrandName + ` / 控制台</p>`,
+		`<p class="workspace-eyebrow"><span class="manage-only">` + testBrandName + ` / <span id="workspace-center"></span></span><span class="user-only">控制台</span>`,
+		`<p>` + testBrandSlogan + `。</p>`,
 	} {
 		if !strings.Contains(html, required) {
 			t.Fatalf("dashboard HTML is missing brand markup %s", required)
@@ -92,7 +93,7 @@ func TestBrandIconViews(t *testing.T) {
 	if strings.Contains(svg, "WaterMiao") {
 		t.Fatal("favicon still contains the retired WaterMiao brand")
 	}
-	for _, view := range []string{"mark", "logo"} {
+	for _, view := range []string{"mark", "logo", "night"} {
 		if !strings.Contains(svg, `<view id="`+view+`"`) {
 			t.Errorf("favicon is missing the %q view", view)
 		}

@@ -2,7 +2,7 @@
 // Every request is intercepted; screenshots and identities contain synthetic data only.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const {dashboardAsset, keyChannels} = require("./dashboard-assets.cjs");
+const {dashboardAsset, keyChannels, serveDashboardArt, trendFixture} = require("./dashboard-assets.cjs");
 const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const assets = path.join(__dirname, "../assets");
@@ -145,6 +145,11 @@ async function main() {
         return send({summary: {requests: 1}, requests: [{...requests[2], request_id: monitorID}]});
       }
       if (url.pathname === "/admin/usage") return send({...usage, requests: requests.map((row) => ({...row, user_id: identity.id}))});
+      if (url.pathname === "/admin/usage/trend") {
+        assert.equal(url.searchParams.get("scope"), "self");
+        assert.equal(url.searchParams.getAll("boundary").length, 31);
+        return send(trendFixture());
+      }
       if (url.pathname === "/admin/usage/models") return send({models: [], total: {requests: 0, tokens: 0, charged_usd: "0"}});
       if (url.pathname === "/admin/usage/global") return send({summary: {usage: {tokens: 87654321, requests: 21456, actual_cost_usd: "246.12345", unpriced_tokens: 1200}, pricing_coverage: 0.987, active_users: 12, total_users: 16}});
       if (url.pathname === "/admin/alerts") return send({alerts: [{severity: "warning"}]});
@@ -160,6 +165,7 @@ async function main() {
       }
       throw new Error(`Unexpected fixture request: ${req.method()} ${url.pathname}`);
     });
+    await serveDashboardArt(page);
     const initialize = async (value = initial(identity)) => page.evaluate((value) => { bindUI(); initializeDateFilters(); renderState(value); setConnection("已连接", "ok"); }, value);
     const overviewSettled = () => page.waitForFunction(() => [...document.querySelectorAll('[data-section="overview"] [aria-busy]')].every((n) => !n.getClientRects().length || n.getAttribute("aria-busy") !== "true"));
     const accountSettled = () => page.waitForFunction(() => !upstreamAccountListLoading && upstreamAccounts.length > 0);
@@ -171,7 +177,7 @@ async function main() {
     assert.match(await page.locator("#overview-cash button").getAttribute("title"), /123\.456789/);
     assert.equal(await page.locator(".overview-management").isVisible(), false);
     assert.equal(await page.locator("#sidebar").isVisible(), false);
-    assert.deepEqual(reads.sort(), ["/admin/billing/me", "/admin/usage"]);
+    assert.deepEqual(reads.sort(), ["/admin/billing/me", "/admin/usage", "/admin/usage/models", "/admin/usage/trend"]);
     await page.click(".user-navigation [data-view=channels]");
     await page.waitForURL(origin + "/channels");
     await page.locator("#my-channels").getByText("标准渠道").waitFor();
@@ -198,7 +204,7 @@ async function main() {
     assert.deepEqual(await page.locator("#profile-menu a[href='/manage']:visible").allTextContents(), ["管理中心"]);
     await page.keyboard.press("Escape");
     await page.setViewportSize({width: 1440, height: 1080});
-    await page.locator(".workspace-header").getByRole("link", {name: "管理中心"}).click();
+    await page.locator("#lake-rail").getByRole("link", {name: "管理中心"}).click();
     await page.waitForURL(origin + "/manage"); await initialize(); await overviewSettled();
     assert.equal(await page.locator(".overview-personal-metrics").isVisible(), false);
     assert.match(await page.locator("#overview-codex-accounts").textContent(), /1 可用/);
@@ -435,8 +441,8 @@ async function main() {
     await page.waitForURL(origin + "/"); await initialize(); await overviewSettled();
     assert.match(await page.locator("#overview-cash button").getAttribute("title"), /9\.876543/);
     assert.equal(await balanceTab.getAttribute("href"), "/balance");
-    assert.ok(await page.evaluate(() => document.querySelector(".workspace-heading").getBoundingClientRect().right <=
-      document.querySelector(".user-navigation a").getBoundingClientRect().left), "851px user navigation fits beside the heading");
+    assert.ok(await page.evaluate(() => document.querySelector(".user-navigation a").getBoundingClientRect().right <=
+      document.querySelector(".workspace-heading").getBoundingClientRect().left), "851px user navigation fits beside the heading");
     // The marketplace switch can change while a member is signed in.
     const seller = {...initial(member), marketplace: {enabled: true}};
     for (const [name, viewport] of [["desktop", {width: 1440, height: 900}], ["mobile", {width: 390, height: 844}]]) {
@@ -500,7 +506,7 @@ async function main() {
     await page.locator(".workspace-header .theme-switcher").waitFor();
     await page.keyboard.press("Escape");
     assert.equal(await page.locator("#profile-menu").evaluate(node => node.open), false);
-    const action = page.locator("#overview-start");
+    const action = page.locator("#overview-refresh");
     await action.evaluate((button) => runButton(button, () => { throw new Error("模拟操作失败"); }));
     await page.locator(".action-feedback").waitFor();
     await page.click(".action-feedback button");

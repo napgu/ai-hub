@@ -3,14 +3,14 @@
 // same-origin requests. No external service, account or credential is used.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const {dashboardAsset} = require("./dashboard-assets.cjs");
+const {dashboardAsset, serveDashboardArt, trendFixture} = require("./dashboard-assets.cjs");
 const {notice} = require("./registration_notices_browser.cjs");
 const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const assets = path.join(__dirname, "../assets");
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../../docs/screenshots/shuiyuan");
 const origin = "http://127.0.0.1:8765";
-const csp = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'";
+const csp = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'";
 const member = {id: "member", username: "lin", display_name: "林同学", role: "member", status: "active"};
 const state = {user: member, recently_verified: true, login_methods: {password: true}, passkeys: [], projects: [],
   api_keys: [{id: "key", name: "工作凭证", key_prefix: "gw_synthetic", status: "active"}]};
@@ -68,9 +68,11 @@ async function fixture(browser, options = {}, {authenticated = false, instrument
     if (url.pathname === "/admin/billing/me") return send(billing);
     if (url.pathname === "/admin/billing/plans") return send({plans: []});
     if (url.pathname === "/admin/usage") return send(usage);
+    if (url.pathname === "/admin/usage/trend") return send(trendFixture());
     if (url.pathname === "/admin/usage/models") return send({models: [], total: {requests: 0, tokens: 0, charged_usd: "0"}});
     throw new Error(`Unexpected fixture request: ${request.method()} ${url.pathname}`);
   });
+  await serveDashboardArt(context);
   return {context, page, errors, writes};
 }
 
@@ -105,6 +107,19 @@ async function checkBrandImage(page, selector, view) {
   const box = await image.boundingBox();
   assert.ok(box && box.width > 0 && box.height > 0 && box.x >= 0 && box.x + box.width <= page.viewportSize().width,
     `${selector} is visible and fits the viewport width`);
+}
+async function checkArtwork(page, selector, pseudo = null) {
+  const theme = await currentTheme(page);
+  const expected = theme === "dark" ? "night" : "day";
+  const image = await page.locator(selector).evaluate(async (node, pseudo) => {
+    const style = getComputedStyle(node, pseudo);
+    const image = new Image();
+    image.src = style.backgroundImage.slice(5, -2);
+    await image.decode();
+    return {src: image.src, pointerEvents: style.pointerEvents};
+  }, pseudo);
+  assert.equal(image.src, origin + "/static/art/" + expected + ".webp");
+  if (pseudo) assert.equal(image.pointerEvents, "none");
 }
 async function checkAuthBrand(page) {
   assert.equal(await page.locator('link[rel="icon"]').getAttribute("href"), "/static/favicon.svg");
@@ -148,21 +163,21 @@ async function checkAuthContrast(page, theme) {
   assertContrast(colors.loginSwitch, colors.paper, 4.5, `${theme} local login switch`);
 }
 async function checkOverviewContrast(page, theme) {
-  const welcome = page.locator(".overview-welcome");
+  const welcome = page.locator("#overview-welcome");
   await settleTransitions(welcome);
+  await checkArtwork(page, ".lake-scene");
   const colors = await welcome.evaluate((hero) => {
-    const body = getComputedStyle(hero.querySelector(".overview-welcome-copy > p:not(.eyebrow)"));
-    const action = getComputedStyle(hero.querySelector(".button"));
-    return {gradient: getComputedStyle(hero).backgroundImage, text: body.color, actionInk: action.color,
-      action: action.backgroundColor, caption: getComputedStyle(hero.querySelector(".eyebrow")).color};
+    const body = getComputedStyle(hero.querySelector(".lake-copy p"));
+    const action = getComputedStyle(hero.querySelector("#lake-key"));
+    return {paper: getComputedStyle(hero).backgroundColor, text: body.color, actionInk: action.color,
+      action: action.backgroundColor, gradient: action.backgroundImage, caption: getComputedStyle(hero.querySelector("h2")).color};
   });
-  const gradientStops = colors.gradient.match(/rgb\([^)]+\)/g) || [];
-  assert.equal(gradientStops.length, 3, "the console hero has an ink wash behind the text");
-  for (const stop of gradientStops) {
-    assertContrast(colors.text, stop, 4.5, `${theme} overview summary`);
-    assertContrast(colors.caption, stop, 4.5, `${theme} overview caption`);
+  assertContrast(colors.text, colors.paper, 4.5, theme + " overview summary");
+  assertContrast(colors.caption, colors.paper, 4.5, theme + " overview caption");
+  assertContrast(colors.actionInk, colors.action, 4.5, theme + " setup action");
+  for (const stop of colors.gradient.match(/rgb\([^)]+\)/g) || []) {
+    assertContrast(colors.actionInk, stop, 4.5, theme + " setup gradient");
   }
-  assertContrast(colors.actionInk, colors.action, 4.5, `${theme} setup action`);
 }
 const capture = async (page, name) => {
   await page.evaluate(() => {document.activeElement?.blur(); window.scrollTo(0, 0);});
@@ -192,7 +207,7 @@ async function main() {
     assert.match(await page.title(), /百川阁/);
     assert.match(await page.locator("#auth").textContent(), /百川阁[\s\S]*众源成流，[\s\S]*聚流成渊/);
     await checkAuthBrand(page);
-    await checkBrandImage(page, ".brand-story img", "logo");
+    await checkArtwork(page, ".brand-story", "::after");
     assert.equal(await currentTheme(page), "light");
     assert.equal(await choice(page, "system").getAttribute("aria-pressed"), "true");
     assert.equal(await page.evaluate(() => localStorage.length), 0, "system default does not write storage");
@@ -234,11 +249,9 @@ async function main() {
         await page.setViewportSize({width, height: 844});
         await noOverflow(page, `${width} ${theme} login fits`);
         await checkBrandImage(page, ".auth-brand img", "mark");
-        await checkBrandImage(page, ".brand-story img", "logo");
+        await checkArtwork(page, ".brand-story", "::after");
         const control = await choice(page, theme).boundingBox();
         assert.ok(control.width >= 44 && control.height >= 44, "mode controls have usable touch targets");
-        assert.equal(await page.locator(".story-landscape").getAttribute("aria-hidden"), "true");
-        assert.equal(await page.locator(".story-landscape").evaluate((svg) => getComputedStyle(svg).pointerEvents), "none");
         if (width === 390) await capture(page, `login-${theme}-mobile.png`);
         await page.locator("#show-local-login").click();
         await noOverflow(page, `${width} ${theme} local login fits`);
@@ -251,7 +264,7 @@ async function main() {
     // Windows-style high contrast should still show a keyboard focus indicator.
     await page.setViewportSize({width: 320, height: 600});
     await page.emulateMedia({forcedColors: "active", reducedMotion: "reduce"});
-    assert.equal(await page.locator(".story-landscape").isVisible(), false);
+    assert.equal(await page.locator(".brand-story").evaluate(node => getComputedStyle(node, "::after").display), "none");
     await page.locator("#show-local-login").click();
     const username = page.locator('#password-login-form input[name="username"]');
     await username.focus();
@@ -267,11 +280,11 @@ async function main() {
     await settled(page);
     assert.equal(writes.length, 1);
     assert.equal(await currentTheme(page), "dark");
-    await checkNotices(page, ".overview-welcome");
+    await checkNotices(page, "#site-footer");
     assert.match(await page.locator("#sidebar .brand").textContent(), /百川阁\s*众源成流，聚流成渊/);
     assert.match(await page.locator("#overview-cash button").getAttribute("title"), /12\.345678/);
     assert.match(await page.locator("#overview-subscriptions").textContent(), /标准月额度.*165\.25/);
-    await page.locator(".overview-welcome .button").click();
+    await page.locator('#overview-welcome a[href="/guide"]').click();
     await page.locator('[data-section="guide"]').waitFor({state: "visible"});
     await page.goBack();
     await page.locator('[data-section="overview"]').waitFor({state: "visible"});
@@ -281,7 +294,7 @@ async function main() {
       for (const width of [1440, 1024, 851, 850, 390, 320]) {
         await page.setViewportSize({width, height: width < 600 ? 844 : 1080});
         await noOverflow(page, `${width} ${theme} overview fits`);
-        if (width === 1440) await checkBrandImage(page, ".user-brand img", "mark");
+        await checkBrandImage(page, width > 850 ? ".lake-brand img" : ".user-brand img", "mark");
         if (width === 1440 || width === 390) await capture(page, `dashboard-${theme}-${width === 1440 ? "desktop" : "mobile"}.png`);
       }
       for (const section of ["resources", "guide", "billing", "security", "usage"]) {

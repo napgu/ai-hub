@@ -1,5 +1,5 @@
 "use strict";
-const {dashboardAsset, keyChannels} = require("./dashboard-assets.cjs");
+const {dashboardAsset, keyChannels, serveDashboardArt} = require("./dashboard-assets.cjs");
 // Exercise the real key form against a synthetic catalog and intercepted requests.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -40,6 +40,7 @@ async function main() {
       }
       throw new Error(`Unexpected request: ${url.pathname}`);
     });
+    await serveDashboardArt(page);
     await page.goto("http://127.0.0.1:8765/#resources");
     await page.evaluate((value) => { bindUI(); renderState(value); }, session);
     await page.locator("#new-key").click();
