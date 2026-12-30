@@ -1,5 +1,5 @@
 "use strict";
-const {dashboardAsset} = require("./dashboard-assets.cjs");
+const {dashboardAsset, serveDashboardArt} = require("./dashboard-assets.cjs");
 
 // Optional browser verification using synthetic state and locally served assets.
 const assert = require("node:assert/strict");
@@ -106,6 +106,7 @@ async function main() {
       if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
       throw new Error(`Unexpected synthetic request: ${url.pathname}`);
     });
+    await serveDashboardArt(page);
     await page.goto(`${origin}/#guide`);
     await page.evaluate((value) => {
       bindUI(); initializeDateFilters(); renderState(value); setConnection("已连接", "ok");

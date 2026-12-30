@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
-const {dashboardAsset} = require("./dashboard-assets.cjs");
+const {dashboardAsset, serveDashboardArt} = require("./dashboard-assets.cjs");
 const {acceptNotices, notice} = require("./registration_notices_browser.cjs");
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../../docs/screenshots");
 const source = dashboardAsset("app.js");
@@ -23,23 +23,33 @@ async function checkUnavailableNotices(page) {
     await held;
     await route.fulfill({status: 503, body: "unavailable"});
   }, {times: 1});
-  const terms = page.locator('#registration-notice [data-notice-doc="terms"]');
-  const dialog = page.locator("#notice-reader");
-  const verifyDisabled = async () => {
-    // Let resize and scroll events run for the short status message.
-    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    assert.equal(await dialog.locator("[data-notice-read]").isDisabled(), true);
-  };
-  await terms.click();
-  await dialog.waitFor();
-  try {await verifyDisabled();} finally {release();}
-  await dialog.getByText(/无法加载/).waitFor();
-  await verifyDisabled();
-  await dialog.locator("[data-notice-close]").click();
-  await terms.click();
-  await dialog.locator("article").waitFor();
-  await page.keyboard.press("Escape");
-  assert.equal(await page.locator("#join-form button[type=submit]").isDisabled(), true);
+  const block = page.locator("#registration-notice");
+  const submit = page.locator("#join-form button[type=submit]");
+  const boxes = block.locator('input[type="checkbox"]');
+  try {
+    for (const box of await boxes.all()) await box.check();
+    assert.ok(await submit.isDisabled(), "no submission until the version is available");
+  } finally { release(); }
+  await block.getByText(/加载失败/).waitFor();
+  assert.ok(await submit.isDisabled());
+  await block.getByRole("button", {name: "重新加载须知"}).click();
+  await page.locator("#join-form button[type=submit]:enabled").waitFor();
+  // The reader is optional. Opening and closing it never accepts a statement.
+  await boxes.first().uncheck();
+  const reader = page.locator("#notice-reader");
+  const body = reader.locator("#notice-reader-body");
+  for (const id of notice.documents) {
+    await block.locator('[data-notice-doc="' + id + '"]').click();
+    await body.locator("article").waitFor();
+    assert.match(await reader.locator("h2").first().innerText(), /v1\.0/);
+    assert.ok(await body.evaluate(node => node.scrollWidth <= node.clientWidth + 1), id + " fits the reader");
+    await reader.locator("[data-notice-close]").click();
+    await reader.waitFor({state: "hidden"});
+    assert.ok(await submit.isDisabled());
+    assert.equal(await boxes.first().isChecked(), false);
+  }
+  await boxes.first().check();
+  assert.ok(await submit.isEnabled());
 }
 
 async function main() {
@@ -151,6 +161,7 @@ async function main() {
       if (url.pathname === "/auth/logout") { authenticated = false; return send({ok: true}); }
       throw new Error(`Unexpected mocked request: ${request.method()} ${url.pathname}`);
     });
+    await serveDashboardArt(page);
 
     await page.goto("http://127.0.0.1:8765/manage#invitations");
     await page.evaluate((value) => { bindUI(); initializeDateFilters(); renderState(value); }, owner);
@@ -341,7 +352,7 @@ async function main() {
       }
       const before = writes.length;
       await acceptNotices(page, page.locator("#join-form"));
-      assert.equal(writes.length, before, "unread or unchecked notices block registration and Passkey prompts");
+      assert.equal(writes.length, before, "unchecked notices block registration and Passkey prompts");
       await page.locator('#join-form button[type="submit"]').click();
       await page.locator("#secret-dialog[open]").waitFor();
       const profile = {username: "new-member", display_name: "新同事", invitation_token: "member-private-token"};

@@ -1,5 +1,5 @@
 "use strict";
-const {dashboardAsset} = require("./dashboard-assets.cjs");
+const {dashboardAsset, serveDashboardArt} = require("./dashboard-assets.cjs");
 
 // Synthetic, intercepted owner session. No billing request leaves the browser.
 const assert = require("node:assert/strict");
@@ -53,6 +53,7 @@ async function main() {
       }
       return send(ledger.get(id));
     });
+    await serveDashboardArt(page);
 
     await page.goto("http://127.0.0.1:8765/manage#billing");
     await page.evaluate(async (state) => {

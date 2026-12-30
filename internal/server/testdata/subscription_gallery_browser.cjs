@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
-const {dashboardAsset} = require("./dashboard-assets.cjs");
+const {dashboardAsset, serveDashboardArt} = require("./dashboard-assets.cjs");
 const dir = process.env.SCREENSHOT_DIR;
 const origin = "http://127.0.0.1:8765";
 const member = {id: "member", username: "lin", display_name: "林同学", role: "member", status: "active"};
@@ -54,7 +54,7 @@ async function main() {
       assert.equal(request.method(), "GET");
       if (file === "/purchase" || file === "/balance" || file === "/subscriptions" || file === "/") {
         return route.fulfill({contentType: "text/html", body: dashboardAsset("index.html"), headers: {
-          "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'",
+          "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'",
         }});
       }
       if (file.startsWith("/static/covers/")) return route.fulfill({path: path.join(__dirname, "../assets/covers", path.basename(file))});
@@ -73,6 +73,7 @@ async function main() {
       if (file === "/admin/usage") return send({summary: {}, requests: []});
       return send({});
     });
+    await serveDashboardArt(page);
     const selected = () => page.locator(".offer-title").textContent();
     const deck = page.locator(".offer-gallery");
     const catalogReads = () => calls.filter(url => url.startsWith("/admin/billing/plans")).length;
@@ -178,7 +179,8 @@ async function main() {
     await page.locator(".subscription-thumb").waitFor();
     assert.equal(await page.locator(".subscription-thumb").getAttribute("src"), "/static/covers/2.webp");
     assert.equal(await page.locator(".billing-ledger-panel").isVisible(), false);
-    await page.locator(".workspace-header .user-wallet").click();
+    await page.locator("#profile-menu > summary").click();
+    await page.locator('#profile-menu a[href="/balance"]').click();
     await page.waitForURL("**/balance");
     assert.equal(await page.locator(".billing-period-panel").isVisible(), false);
     assert.equal(await page.locator(".billing-ledger-panel").isVisible(), true);

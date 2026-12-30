@@ -86,6 +86,7 @@ type Server struct {
 	groupRepo               groupRepository
 	groupAccountUsageRepo   groupAccountUsageRepository
 	usageModelRepo          usageModelRepository
+	usageTrendRepo          usageTrendRepository
 	groupUsageBreakdownRepo groupUsageBreakdownRepository
 	groupPoolUsageRepo      groupPoolUsageRepository
 	informationRepo         informationRepository
@@ -225,6 +226,7 @@ func (s *Server) routes() {
 	s.mux.Handle("POST /api/connect/exchange", httpx.NoStore(s.limitBrowserAttempts(http.HandlerFunc(s.connectExchange))))
 	s.mux.HandleFunc("GET /recover", s.page)
 	s.mux.HandleFunc("GET /static/covers/{cover}", s.subscriptionCover)
+	s.mux.HandleFunc("GET /static/art/{name}", s.dashboardArt)
 	s.mux.HandleFunc("GET /static/app.js", s.javascript)
 	s.mux.HandleFunc("GET /static/style.css", s.stylesheet)
 	s.mux.HandleFunc("GET /static/theme.js", s.themeJavascript)
@@ -273,6 +275,7 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /admin/usage", s.requireSession(http.HandlerFunc(s.usageJSON)))
 	s.mux.Handle("GET /admin/usage.csv", s.requireSession(http.HandlerFunc(s.usageCSV)))
 	s.mux.Handle("GET /admin/usage/models", s.requireSession(http.HandlerFunc(s.usageModelsJSON)))
+	s.mux.Handle("GET /admin/usage/trend", s.requireSession(http.HandlerFunc(s.usageTrendJSON)))
 	s.mux.Handle("GET /admin/monitoring", s.requireSession(s.ownerOnly(http.HandlerFunc(s.monitoringJSON))))
 	s.mux.Handle("GET /admin/usage/global", s.requireSession(s.ownerOnly(http.HandlerFunc(s.globalUsageJSON))))
 	s.mux.Handle("GET /admin/upstream-accounts", s.requireSession(s.ownerOnly(http.HandlerFunc(s.upstreamAccountsJSON))))

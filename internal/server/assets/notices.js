@@ -41,28 +41,29 @@
     const progress = node("span");
     progress.setAttribute("role", "status");
     const heading = node("div", "", "notice-heading");
-    heading.append(node("strong", "开通前请阅读"), progress);
+    heading.append(node("strong", "用户须知"), progress);
     const region = node("p", "百川阁不向位于中国大陆、香港特别行政区、澳门特别行政区及台湾地区的用户提供服务。");
     const summary = node("p", "请求由本网关转发给第三方上游。正常转发不另存对话历史，本站保留必要的账号、用量、账务和安全记录。调用可能产生费用，请勿提交密钥或无权分享的资料。");
     const list = node("div", "", "notice-documents");
     const status = node("p", "", "notice-guidance");
     status.setAttribute("role", "status");
+    const retry = node("button", "重新加载须知", "secondary");
+    retry.type = "button";
+    retry.addEventListener("click", ensureNotices);
     const checks = node("div", "", "notice-checks");
-    const read = new Set();
-    const buttons = new Map();
     const boxes = new Map();
     let source = null;
+    let pending = null;
+    let failed = false;
     let active = "";
-    let version = "";
 
     for (const [id, title] of Object.entries(titles)) {
       const button = node("button", "", "secondary");
       button.type = "button";
       button.dataset.noticeDoc = id;
       button.setAttribute("aria-haspopup", "dialog");
-      button.append(node("span", title), node("span", "阅读 ›"));
+      button.append(node("span", title), node("span", "查看 ›"));
       button.addEventListener("click", () => open(id));
-      buttons.set(id, button);
       list.append(button);
     }
     for (const [key, text] of Object.entries(confirmations)) {
@@ -70,12 +71,15 @@
       const box = node("input");
       box.type = "checkbox";
       box.autocomplete = "off";
-      box.addEventListener("change", update);
+      box.addEventListener("change", () => {
+        if (box.checked && !source && !pending) ensureNotices();
+        else update();
+      });
       boxes.set(key, box);
       label.append(box, node("span", text));
       checks.append(label);
     }
-    container.replaceChildren(heading, region, summary, list, status, checks);
+    container.replaceChildren(heading, region, summary, list, status, retry, checks);
 
     const reader = node("dialog");
     reader.id = "notice-reader";
@@ -93,96 +97,88 @@
     close.type = "button";
     close.dataset.noticeClose = "";
     close.addEventListener("click", () => reader.close());
-    const confirm = node("button", "我已阅读");
-    confirm.type = "button";
-    confirm.dataset.noticeRead = "";
     const bar = node("div", "", "notice-reader-bar");
-    bar.append(close, confirm);
+    bar.append(close);
     reader.append(title, announcement, body, bar);
     document.body.append(reader);
 
-    function syncScroll() {
-      if (!active || !reader.open || !body.querySelector("article")) return;
-      const atEnd = body.scrollHeight - body.clientHeight - body.scrollTop <= 2;
-      confirm.disabled = !atEnd;
-      confirm.textContent = atEnd ? "我已阅读" : "请滚动至文末";
-    }
-    body.addEventListener("scroll", syncScroll);
-    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(syncScroll) : null;
-    confirm.addEventListener("click", () => {
-      syncScroll();
-      if (!active || !reader.open || !body.querySelector("article") || confirm.disabled) return;
-      read.add(active);
-      reader.close();
+    // Checking a box and viewing a document share the same versioned snapshot.
+    // A reset invalidates pending reads as well as the previous confirmations.
+    async function ensureNotices() {
+      if (source || pending) return;
+      failed = false;
+      const request = loadNotices();
+      pending = request;
       update();
-    });
+      try {
+        const root = await request;
+        if (pending !== request) return;
+        source = root;
+      } catch {
+        if (pending !== request) return;
+        failed = true;
+      }
+      pending = null;
+      update();
+      if (reader.open) renderDocument();
+    }
 
-    async function open(id) {
+    function open(id) {
       if (reader.open) return;
       active = id;
-      resize?.disconnect();
       announcement.textContent = "";
       title.textContent = titles[id];
       body.textContent = "正在加载…";
-      confirm.disabled = true;
-      confirm.textContent = "我已阅读";
       reader.showModal();
       body.focus();
-      source ??= loadNotices();
-      const pending = source;
-      try {
-        const root = await pending;
-        if (source !== pending || !reader.open || active !== id) return;
-        const article = root.querySelector("article#" + id).cloneNode(true);
-        article.removeAttribute("id");
-        article.querySelector("h2").remove();
-        for (const anchor of article.querySelectorAll("a")) {
-          anchor.href = "/notices" + anchor.hash;
-          anchor.target = "_blank";
-          anchor.rel = "noopener noreferrer";
-        }
-        version = root.dataset.noticeVersion;
-        title.textContent = titles[id] + " · v" + version;
-        body.replaceChildren(article);
-        body.scrollTop = 0;
-        resize?.observe(body);
-        resize?.observe(article);
-        syncScroll();
-        announcement.textContent = title.textContent + " 加载完成。" + (confirm.disabled ? "请滚动至文末。" : "");
-      } catch {
-        if (source !== pending || active !== id) return;
-        source = null;
-        if (!reader.open) return;
-        body.textContent = "暂时无法加载文件，请关闭后重新打开。";
+      if (source) renderDocument();
+      else ensureNotices();
+    }
+
+    function renderDocument() {
+      if (!source) {
+        body.textContent = "暂时无法加载文件，请关闭后重试。";
         announcement.textContent = body.textContent;
+        return;
       }
+      const article = source.querySelector("article#" + active).cloneNode(true);
+      article.removeAttribute("id");
+      article.querySelector("h2").remove();
+      for (const anchor of article.querySelectorAll("a")) {
+        anchor.href = "/notices" + anchor.hash;
+        anchor.target = "_blank";
+        anchor.rel = "noopener noreferrer";
+      }
+      title.textContent = titles[active] + " · v" + source.dataset.noticeVersion;
+      body.replaceChildren(article);
+      body.scrollTop = 0;
+      announcement.textContent = title.textContent + " 加载完成。";
     }
 
     function ready() {
-      return read.size === buttons.size && Array.from(boxes.values()).every(box => box.checked);
+      return Boolean(source) && Array.from(boxes.values()).every(box => box.checked);
     }
     function update() {
-      progress.textContent = "已读 " + read.size + " / " + buttons.size;
-      for (const [id, button] of buttons) {
-        button.lastElementChild.textContent = read.has(id) ? "已读 ✓" : "阅读 ›";
-      }
-      for (const box of boxes.values()) box.disabled = read.size !== buttons.size;
-      status.textContent = read.size < buttons.size ? "请逐份打开并阅读至文末，再逐项确认。" :
-        ready() ? "已完成阅读和确认。" : "四份文件均已阅读，请逐项确认。";
+      const confirmed = Array.from(boxes.values()).filter(box => box.checked).length;
+      progress.textContent = "已确认 " + confirmed + " / " + boxes.size;
+      retry.classList.toggle("hidden", !failed);
+      status.textContent = failed ? "用户须知加载失败，请重试。" :
+        pending ? "正在加载用户须知…" :
+        ready() ? "已完成确认。" : "请阅读用户须知并逐项勾选确认。";
       container.dispatchEvent(new Event("noticechange"));
     }
     function reset() {
       active = "";
-      version = "";
+      pending = null;
       source = null;
+      failed = false;
       if (reader.open) reader.close();
-      read.clear();
       for (const box of boxes.values()) box.checked = false;
       update();
     }
     function value() {
       if (!ready()) return null;
-      return {version, documents: Object.keys(titles),
+      return {version: source.dataset.noticeVersion, documents: Object.keys(titles),
         ...Object.fromEntries(Array.from(boxes, ([key, box]) => [key, box.checked]))};
     }
     reset();

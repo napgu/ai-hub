@@ -1,5 +1,5 @@
 "use strict";
-const {dashboardAsset} = require("./dashboard-assets.cjs");
+const {dashboardAsset, serveDashboardArt} = require("./dashboard-assets.cjs");
 
 // Synthetic usage metadata only. No live gateway, credentials or billing.
 const assert = require("node:assert/strict");
@@ -94,6 +94,7 @@ async function main() {
         {...row, State: "completed", HTTPStatus: 200, ErrorCode: null, Endpoint: "alpha.search", funding, original_cost_usd: "0.005", charged_usd: "0.010001"},
       ]});
     });
+    await serveDashboardArt(page);
     await page.goto("http://127.0.0.1:8765/usage");
     await initialize(page);
     const csv = page.locator("#csv-link"), rows = page.locator("#usage-rows");

@@ -114,6 +114,14 @@ func TestDashboardAssetsRemainDependencyFreeAndCSPCompatible(t *testing.T) {
 		t.Fatal("dashboard must define and reuse the inline Guga symbol")
 	}
 	stylesheet = strings.Replace(stylesheet, gugaClip, "", 1)
+	// Allow only these exact same-origin artwork and font references.
+	for _, path := range []string{"/static/art/inter.woff2", "/static/art/day.webp", "/static/art/night.webp", "/static/favicon.svg#night"} {
+		ref := `url("` + path + `")`
+		if strings.Count(stylesheet, ref) != 1 {
+			t.Fatalf("dashboard stylesheet must reference %s once", path)
+		}
+		stylesheet = strings.Replace(stylesheet, ref, "", 1)
+	}
 	if strings.Contains(stylesheet, "url(") || strings.Contains(stylesheet, "@import") {
 		t.Fatal("dashboard stylesheet contains an external asset hook")
 	}
@@ -124,6 +132,35 @@ func TestDashboardAssetsRemainDependencyFreeAndCSPCompatible(t *testing.T) {
 		if !strings.Contains(html, required) {
 			t.Fatalf("dashboard HTML is missing %s", required)
 		}
+	}
+}
+
+func TestDashboardArtRoutes(t *testing.T) {
+	t.Parallel()
+	server := &Server{mux: http.NewServeMux()}
+	server.routes()
+	for _, tc := range []struct{ name, typ, signature string }{
+		{"day.webp", "image/webp", "RIFF"},
+		{"night.webp", "image/webp", "RIFF"},
+		{"inter.woff2", "font/woff2", "wOF2"},
+		{"index.html", "", ""},
+		{"app.js", "", ""},
+		{"extra.webp", "", ""},
+		{"..%2Ftheme.js", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			server.mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/static/art/"+tc.name, nil))
+			if tc.typ == "" {
+				if recorder.Code != http.StatusNotFound {
+					t.Fatalf("unexpected status for private asset: %d", recorder.Code)
+				}
+				return
+			}
+			if recorder.Code != http.StatusOK || recorder.Header().Get("Content-Type") != tc.typ || !strings.HasPrefix(recorder.Body.String(), tc.signature) {
+				t.Fatalf("expected %s, got HTTP %d (%s)", tc.typ, recorder.Code, recorder.Header().Get("Content-Type"))
+			}
+		})
 	}
 }
 

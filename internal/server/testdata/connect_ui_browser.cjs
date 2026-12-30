@@ -1,5 +1,5 @@
 "use strict";
-const {keyChannels} = require("./dashboard-assets.cjs");
+const {dashboardAsset, keyChannels, serveDashboardArt} = require("./dashboard-assets.cjs");
 // Optional screenshots and browser checks. All sessions, codes and data are synthetic.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -24,6 +24,8 @@ async function main() {
     await page.route("**/*", async (route) => {
       const {pathname, searchParams} = new URL(route.request().url());
       if (pathname === "/connect/authorize") return route.fulfill({path: path.join(__dirname, "../assets/index.html")});
+      if (pathname === "/static/app.js") return route.fulfill({contentType: "application/javascript", body: dashboardAsset("app.js")});
+      if (pathname === "/static/style.css") return route.fulfill({contentType: "text/css", body: dashboardAsset("style.css")});
       if (pathname.startsWith("/static/")) return route.fulfill({path: path.join(__dirname, "../assets", path.basename(pathname))});
       if (pathname === "/auth/oidc/config") return route.fulfill({json: {enabled: true}});
       if (pathname === "/auth/password/login") signedIn = true;
@@ -41,6 +43,7 @@ async function main() {
       }
       return route.fulfill({json: {}});
     });
+    await serveDashboardArt(page);
     page.setDefaultTimeout(5000);
     await open("thirdparty_writer", "墨笺写作");
     await page.locator("#connect-confirm").waitFor();

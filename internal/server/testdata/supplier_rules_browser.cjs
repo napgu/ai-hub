@@ -7,7 +7,7 @@ const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const origin = "http://127.0.0.1:8771";
 const screenshots = process.env.SCREENSHOT_DIR;
-const {dashboardAsset: read} = require("./dashboard-assets.cjs");
+const {dashboardAsset: read, serveDashboardArt} = require("./dashboard-assets.cjs");
 const source = read("app.js");
 const script = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const catalog = [
@@ -71,6 +71,7 @@ async function checkRules(browser, role, viewport) {
     suppliers[1].rule = request.postDataJSON().rule;
     return send({status: "ok", account_id: premium.id, revision: ++suppliers[1].revision, rule: suppliers[1].rule});
   });
+  await serveDashboardArt(page);
   await page.goto(origin + (owner ? "/manage#upstream-accounts" : "/manage#providers"));
   await page.evaluate((role) => {
     bindUI();

@@ -36,6 +36,7 @@ RUN apk upgrade --no-cache zlib musl musl-utils libcrypto3 libssl3 busybox busyb
     && addgroup -S -g 10001 gateway \
     && adduser -S -D -H -u 10001 -G gateway gateway
 COPY --from=build --chown=10001:10001 /out/gateway /usr/local/bin/gateway
+COPY THIRD_PARTY_NOTICES /usr/share/licenses/ai-hub/THIRD_PARTY_NOTICES
 
 USER 10001:10001
 EXPOSE 8080

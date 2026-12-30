@@ -1,5 +1,5 @@
 "use strict";
-const {dashboardAsset, keyChannels} = require("./dashboard-assets.cjs");
+const {dashboardAsset, keyChannels, serveDashboardArt, trendFixture} = require("./dashboard-assets.cjs");
 // Synthetic identities and credentials only. Standalone dashboard browser checks;
 // the workbench suite exercises exchange and CORS with two live local origins.
 const assert = require("node:assert/strict");
@@ -47,8 +47,11 @@ async function main() {
         }
         if (url.pathname === "/admin/billing/me") return send({cash_balance_usd: "0", subscriptions: {}});
         if (url.pathname === "/admin/usage") return send({summary: {requests: 0, tokens: 0, error_rate: 0}, requests: []});
+        if (url.pathname === "/admin/usage/trend") return send(trendFixture());
+        if (url.pathname === "/admin/usage/models") return send({models: [], total: {requests: 0, tokens: 0, charged_usd: "0"}});
         throw new Error(`Unexpected dashboard request ${url.pathname}`);
       });
+      await serveDashboardArt(page);
       const initialize = async (value) => page.evaluate((data) => {bindUI(); initializeDateFilters(); renderState(data);}, value);
       const open = async () => {await page.locator('[data-section="overview"] [data-browser-handoff-open]').click(); await page.waitForFunction(() => browserHandoffDraft?.resourcesReady && !browserHandoffDraft.busy);};
       await page.goto(`${origin}/#overview`); await initialize(state);

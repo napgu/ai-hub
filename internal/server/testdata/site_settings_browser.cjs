@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const zlib = require("node:zlib");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
-const {dashboardAsset} = require("./dashboard-assets.cjs");
+const {dashboardAsset, serveDashboardArt, trendFixture} = require("./dashboard-assets.cjs");
 const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const origin = "http://127.0.0.1:8765";
@@ -133,9 +133,12 @@ async function routes(page) {
       return send({user: member, subscriptions: [], cash_preferences: {priority: 100, charge_enabled: true}, cash_balance_usd: "3.5", ledger_entries: [], pagination: {offset: 0, limit: 50, has_more: false}});
     }
     if (url.pathname === "/admin/usage") return send({summary: {requests: 42, tokens: 182340, error_rate: 0.02}, requests: []});
+    if (url.pathname === "/admin/usage/trend") return send(trendFixture());
+    if (url.pathname === "/admin/usage/models") return send({models: [], total: {requests: 0, tokens: 0, charged_usd: "0"}});
     if (request.method() === "GET") return send({});
     throw new Error(`Unexpected fixture request ${request.method()} ${url.pathname}`);
   });
+  await serveDashboardArt(page);
   return errors;
 }
 

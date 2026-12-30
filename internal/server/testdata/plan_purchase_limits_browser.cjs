@@ -7,7 +7,7 @@ const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const assets = path.join(__dirname, "../assets");
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../../docs/screenshots/plan-purchase-limits");
-const {dashboardAsset} = require("./dashboard-assets.cjs");
+const {dashboardAsset, serveDashboardArt} = require("./dashboard-assets.cjs");
 const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const owner = {id: "synthetic-owner", username: "lin", display_name: "林同学", role: "owner", status: "active"};
@@ -83,6 +83,7 @@ async function open(browser, user, viewport, memberRules = false) {
     }
     return send({ok: true});
   });
+  await serveDashboardArt(page);
   await page.goto("http://127.0.0.1:8765" + (user.role === "owner" ? "/manage#plans" : "/purchase"));
   await page.evaluate(async (value) => {
     bindUI(); initializeDateFilters(); renderState(value);

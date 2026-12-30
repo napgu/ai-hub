@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
-const {dashboardAsset} = require("./dashboard-assets.cjs");
+const {dashboardAsset, serveDashboardArt} = require("./dashboard-assets.cjs");
 
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../../docs/screenshots");
 const source = dashboardAsset("app.js");
@@ -74,6 +74,7 @@ async function main() {
       }
       return route.fulfill({json: {}});
     });
+    await serveDashboardArt(page);
     await page.goto("http://127.0.0.1:8765/manage#billing-channels");
     await page.evaluate((value) => {
       bindUI(); initializeDateFilters(); renderState(value); setConnection("已连接", "ok"); hide("notice");

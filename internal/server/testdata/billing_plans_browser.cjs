@@ -6,7 +6,7 @@ const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const assets = path.join(__dirname, "../assets");
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../../docs/screenshots/multi-subscriptions");
-const {dashboardAsset, keyChannels} = require("./dashboard-assets.cjs");
+const {dashboardAsset, keyChannels, serveDashboardArt} = require("./dashboard-assets.cjs");
 const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const owner = {id: "synthetic-owner", username: "lin", display_name: "林同学", role: "owner", status: "active"};
@@ -116,6 +116,7 @@ async function main() {
       if (url.pathname === "/admin/api-keys") return send({api_key: "synthetic-key", prefix: "test"});
       return send({ok: true});
     });
+    await serveDashboardArt(page);
     const visit = async (path) => {
       await page.goto("http://127.0.0.1:8765" + path);
       await page.evaluate(async (value) => {

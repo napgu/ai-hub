@@ -12,12 +12,12 @@ var indexHTML []byte
 // Assemble the dashboard and callback assets at startup. This keeps the
 // production build independent of a bundler.
 //
-//go:embed assets/*.css assets/app.js assets/gallery.js assets/notices.js assets/oidc-callback.js assets/covers/*.webp
+//go:embed assets/*.css assets/*.js assets/covers/*.webp assets/art/*.webp assets/art/*.woff2
 var dashboardFiles embed.FS
 
 var (
-	appJS          = dashboardBundle("notices.js", "gallery.js", "app.js")
-	styleCSS       = dashboardBundle("style.css", "shell.css", "plan-admin.css", "gallery.css", "notices.css")
+	appJS          = dashboardBundle("notices.js", "gallery.js", "icons.js", "overview-charts.js", "app.js")
+	styleCSS       = dashboardBundle("style.css", "shell.css", "plan-admin.css", "gallery.css", "notices.css", "lake.css")
 	oidcCallbackJS = dashboardBundle("notices.js", "oidc-callback.js")
 )
 
@@ -41,6 +41,22 @@ func (s *Server) subscriptionCover(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	http.ServeFileFS(w, r, dashboardFiles, "assets/covers/"+name)
+}
+
+// Only the dashboard's bundled font and illustrations are public here.
+func (s *Server) dashboardArt(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	switch name {
+	case "day.webp", "night.webp":
+		w.Header().Set("Content-Type", "image/webp")
+	case "inter.woff2":
+		w.Header().Set("Content-Type", "font/woff2")
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	http.ServeFileFS(w, r, dashboardFiles, "assets/art/"+name)
 }
 
 //go:embed assets/theme.js

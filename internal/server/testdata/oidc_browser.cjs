@@ -1,5 +1,5 @@
 "use strict";
-const {dashboardAsset} = require("./dashboard-assets.cjs");
+const {dashboardAsset, serveDashboardArt, trendFixture} = require("./dashboard-assets.cjs");
 const {acceptNotices, notice} = require("./registration_notices_browser.cjs");
 // Real cross-site HTTPS navigation and Strict cookies, synthetic backend and
 // identities. This checks browser behavior, not a real Supabase integration.
@@ -18,7 +18,7 @@ const cookie = (name, value) => `${name}=${value}; Path=/; Secure; HttpOnly; Sam
 const initial = () => ({user: {id: "synthetic-user", username: "lin", display_name: "林同学", role: "member", status: "active"},
   recent_verification_required: true, recently_verified: false, login_methods: {password: true}, passkeys: [], projects: [], api_keys: [],
   external_identity: {enabled: true, linked: false, masked_email: "", linked_at: null}});
-const csp = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'";
+const csp = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'";
 const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
 const waitForSignal = async (ready) => {
   const deadline = Date.now() + 10000;
@@ -154,6 +154,8 @@ async function main() {
       if (url.pathname === "/admin/billing/me") return send({cash_balance_usd: "48.75", subscriptions: {}});
       if (url.pathname === "/admin/billing/plans") return send({plans: []});
       if (url.pathname === "/admin/usage") return send({summary: {requests: 0, tokens: 0}, requests: []});
+      if (url.pathname === "/admin/usage/trend") return send(trendFixture());
+      if (url.pathname === "/admin/usage/models") return send({models: [], total: {requests: 0, tokens: 0, charged_usd: "0"}});
       if (url.pathname === "/favicon.ico") return send("", 204);
       throw new Error(`Unexpected request ${url.pathname}`);
     } catch (error) {errors.push(error.message); res.writeHead(500); res.end("fixture error");}
@@ -172,6 +174,7 @@ async function main() {
       window.fetch = (...args) => {window.oidcLocationsAtFetch.push(location.href); return original(...args);};
     });
     const page = await context.newPage();
+    await serveDashboardArt(page);
     page.on("pageerror", (error) => errors.push(error.message));
     const count = (endpoint) => requests.filter((request) => request.path === endpoint).length;
     const goCallback = async (query = "state=synthetic-state&code=synthetic-code", seed = true) => {
@@ -296,15 +299,15 @@ async function main() {
     for (const width of [1440, 390]) {
       await page.setViewportSize({width, height: width < 600 ? 844 : 1000});
       await checkLogin("water5");
-      assert.equal(await loginCard.locator("#login-intro").innerText(), "请通过吾水阁登陆");
-      assert.ok(await loginCard.getByRole("button", {name: "通过吾水阁登陆", exact: true}).isVisible());
+      assert.equal(await loginCard.locator("#login-intro").innerText(), "登录后即可管理你的模型、密钥与用量。");
+      assert.ok(await loginCard.getByRole("button", {name: "通过吾水阁登录", exact: true}).isVisible());
       await page.screenshot({path: path.join(screenshots, `login-${width}.png`), fullPage: true});
-      await loginCard.getByText("我是老用户，没有绑定吾水阁", {exact: true}).click();
+      await loginCard.getByText("使用本地账号或 Passkey 登录", {exact: true}).click();
       await checkLogin("local");
       assert.ok(await loginCard.locator('input[name="username"]').evaluate((field) => field === document.activeElement));
       const password = loginCard.locator('input[name="password"]');
       await password.fill("synthetic-password");
-      await loginCard.getByText("返回吾水阁登陆", {exact: true}).click();
+      await loginCard.getByText("返回吾水阁登录", {exact: true}).click();
       await checkLogin("water5");
       assert.ok(await loginCard.locator("#oidc-login").evaluate((button) => button === document.activeElement));
       assert.equal(await password.inputValue(), "", "leaving local login clears the password");
@@ -416,7 +419,7 @@ async function main() {
       await goCallback();
       const reads = count("/notices");
       await acceptNotices(page, page.locator("#oidc-register-form"));
-      assert.equal(count("/auth/oidc/register"), creates, "reading and checking alone never creates an account");
+      assert.equal(count("/auth/oidc/register"), creates, "checking the confirmations alone never creates an account");
       assert.equal(count("/notices"), reads + 1, "all documents come from the same snapshot");
       const read = requests.filter((r) => r.path === "/notices").at(-1);
       assert.equal(read.query, "");

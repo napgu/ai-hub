@@ -15,7 +15,7 @@ Owner 从“邀请管理”创建注册邀请码，或在群组详情选择“�
 注册时用户名为 3–32 位，须以英文字母开头，只能包含英文字母、数字、下划线或短横线，首尾空白会去除，
 大小写视为相同。切换到 Passkey 会清空并停用密码输入框。
 
-首次创建账号（含 Owner 初始化和待审核申请）前须阅读[四份用户须知](registration-notices.md)，逐项勾选确认。
+首次创建账号（含 Owner 初始化和待审核申请）时，须勾选[用户须知](registration-notices.md)的三项确认。已阅读的用户可直接勾选，无需逐份打开文件。
 `POST /auth/password/register` 和 `POST /auth/register/finish` 在建号时要求 `notice` 字段。
 Passkey 申请挑战前页面会检查确认状态，`/auth/register/begin` 不传该字段。
 已有账号的恢复邀请、群组邀请不需要重新确认。

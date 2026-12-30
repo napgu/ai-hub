@@ -1,25 +1,14 @@
 /* User centre and management share the same theme and session. Keep layout
    decisions here, so each page can still use the native form and table styles. */
-:root:not([data-theme="dark"]) body[data-workspace] {
-  --bg: #f8f9f8;
-  --bg-elevated: #fff;
-  --surface: #fff;
-  --surface-soft: #f6f8f7;
-  --surface-strong: #e8f1ec;
-  --line: #e1e6e3;
-  --line-strong: #bdcbc3;
-  --header-bg: rgb(255 255 255 / 97%);
-}
 body[data-workspace] {
-  --content-width: 82rem;
-  --gutter: clamp(1rem, 3vw, 2.25rem);
+  --content-width: 1440px;
+  --gutter: clamp(22px, 2.25vw, 40px);
+  --head: 70px;
+  --rail: clamp(202px, 16vw, 244px);
+  --gap: clamp(16px, 1.4vw, 24px);
+  --pad: clamp(18px, 1.6vw, 28px);
 }
 body[data-workspace] .workspace { background: var(--bg); }
-body[data-workspace] #content { padding: var(--gutter); }
-body[data-workspace] :is(.panel, .metrics article, .subscription-card) {
-  border-radius: var(--radius-md);
-  box-shadow: none;
-}
 body[data-workspace] .switch-workspace {
   display: inline-flex;
   align-items: center;
@@ -40,32 +29,8 @@ body[data-workspace="user"] [data-section="usage"] > .tabs,
 body[data-workspace="user"][data-page="subscriptions"] [data-section="billing"] > :is(.billing-metrics, #billing-recharge, #billing-self-use, #billing-group, .billing-ledger-panel),
 body[data-workspace="user"][data-page="billing"] .billing-period-panel { display: none; }
 
-/* Brand and identity on the first row, current page and task links below. */
-body[data-workspace="user"] #dashboard { grid-template-columns: minmax(0, 1fr); }
 body[data-workspace="user"] #content { max-width: var(--content-width); }
-body[data-workspace="user"] .workspace-header {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-areas: "logo tools" "title tabs";
-  align-items: center;
-  padding: 0 max(var(--gutter), calc((100% - var(--content-width)) / 2 + var(--gutter)));
-  min-height: unset;
-  gap: 0 1rem;
-}
-body[data-workspace="user"] .workspace-header::after {
-  content: "";
-  position: absolute;
-  top: 4.45rem;
-  inset-inline: 0;
-  border-top: 1px solid var(--line);
-  pointer-events: none;
-}
-body[data-workspace="user"] :is(.workspace-eyebrow, .workspace-current, .connection, #page-menu) { display: none; }
-body[data-workspace="user"] .connection[data-state="error"] { display: inline-flex; }
-body[data-workspace="user"] .workspace-heading { grid-area: title; }
-body[data-workspace="user"] .workspace-heading h1 { font-family: inherit; font-weight: 650; font-size: 1.24rem; }
-body[data-workspace="user"] .workspace-tools { grid-area: tools; height: 4.45rem; gap: clamp(.7rem, 1.65vw, 1.4rem); }
-.user-brand img { border-radius: 10px; }
+body[data-workspace="user"] #page-menu { display: none; }
 .user-brand {
   grid-area: logo;
   display: flex;
@@ -77,40 +42,6 @@ body[data-workspace="user"] .workspace-tools { grid-area: tools; height: 4.45rem
   letter-spacing: .08em;
   white-space: nowrap;
 }
-.user-navigation {
-  grid-area: tabs;
-  display: flex;
-  align-items: stretch;
-  justify-content: flex-end;
-  gap: clamp(.7rem, 2.4vw, 2rem);
-  margin: 0;
-  min-height: 3.6rem;
-  overflow: visible;
-}
-.user-navigation a {
-  display: flex;
-  align-items: center;
-  font-size: .94rem;
-  font-weight: 550;
-  padding: .65rem .1rem;
-  border-radius: 0;
-  border-bottom: 3px solid transparent;
-  white-space: nowrap;
-}
-.user-navigation a:is(:hover,.active) { color: var(--accent-text); background: transparent; box-shadow: none; }
-.user-navigation a.active { font-weight: 700; border-color: currentColor; }
-.user-wallet {
-  display: flex;
-  align-items: center;
-  gap: .45rem;
-  color: var(--muted);
-  text-decoration: none;
-  min-height: 44px;
-  font-size: .88rem;
-  white-space: nowrap;
-}
-.user-wallet strong { color: var(--text); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; max-width: 12rem; }
-.user-wallet:is(:hover,.active), .user-wallet:is(:hover,.active) strong { color: var(--accent-text); }
 .user-profile { position: relative; }
 .user-profile > summary {
   list-style: none;
@@ -171,30 +102,15 @@ body[data-workspace="user"] .workspace-tools { grid-area: tools; height: 4.45rem
 }
 .user-popover :is(a,button.quiet):is(:hover,.active) { color: var(--accent-text); background: var(--hover); }
 body[data-workspace="user"] .view > .section-head::after { display: none; }
-body[data-workspace="user"] .overview-welcome { border-radius: var(--radius-md); padding: clamp(1.3rem, 2.8vw, 2.3rem); }
-body[data-workspace="user"] .overview-welcome h2 { font-size: clamp(1.55rem, 2.4vw, 2.2rem); }
-/* Once a client has made a model call, leave more room for balances and usage. */
-body[data-workspace="user"] .overview-welcome.is-connected {
-  padding: .95rem 1.35rem;
-  margin-bottom: .85rem;
-}
-.is-connected .overview-welcome-copy { display: flex; align-items: center; gap: 1.25rem; }
-.is-connected .overview-welcome-copy :is(.eyebrow, #overview-headline, #overview-hint) { display: none; }
-#onboarding-complete { display: flex; align-items: center; gap: .55rem; font-size: 1.1rem; font-weight: 650; color: #fffaf0; }
-#onboarding-complete .nav-icon { width: 1.4rem; height: 1.4rem; color: #b1e7c8; }
-.is-connected .overview-landscape { width: min(60%, 34rem); height: 145%; }
+.overview-welcome-copy { margin-bottom: 1rem; }
+#overview-headline { margin: 0 0 .3rem; font-size: 1.1rem; }
+#overview-hint { margin: 0 0 .8rem; color: var(--muted); }
+#onboarding-complete { display: flex; align-items: center; gap: .55rem; color: var(--success); }
 .overview-personal-metrics .overview-metric-label span { display: inline; color: inherit; font: inherit; }
 .overview-scope { flex-wrap: wrap; }
 .overview-scope .browser-handoff-entry { margin-inline-start: auto; }
 #overview-failure { color: var(--danger); }
-@media (min-width: 920px) {
-  .is-connected ~ .overview-personal-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .is-connected ~ .overview-personal-metrics > article:nth-child(-n + 2) { grid-column: auto; }
-}
 @media (max-width: 850px) {
-  body[data-workspace="user"] .overview-welcome.is-connected { padding: .45rem .8rem; margin-bottom: .4rem; }
-  .is-connected .overview-welcome-copy { gap: .4rem .8rem; flex-wrap: wrap; }
-  .overview-welcome .button { min-height: 44px; }
   .overview-scope, .overview-management > .panel-heading { gap: 0 .6rem; margin-bottom: .45rem; }
   .overview-scope { align-items: center; }
   #overview-failure { min-height: 44px; font-size: .9rem; }
@@ -439,9 +355,7 @@ details.billing-source-help { margin-bottom: 1rem; }
   body[data-workspace] .workspace-header .workspace-tools { display: contents; }
   body[data-workspace] .workspace-heading { min-width: 0; flex: 1; }
   body[data-workspace] .workspace-heading h1 { font-family: inherit; font-weight: 650; font-size: 1.1rem; }
-  body[data-workspace] .workspace-eyebrow,
-  body[data-workspace="user"] .workspace-header::after,
-  body[data-workspace="user"] .user-navigation { display: none; }
+  body[data-workspace] .workspace-eyebrow { display: none; }
   body[data-workspace] #connection { display: none; }
   body[data-workspace] #connection[data-state="error"] {
     order: 1;
@@ -455,8 +369,6 @@ details.billing-source-help { margin-bottom: 1rem; }
   body[data-workspace] .workspace-tools .theme-switcher button { padding-inline: .3rem; }
   body[data-workspace="user"] .user-brand { min-height: 44px; gap: .4rem; font-size: 1.18rem; }
   .user-brand img { width: 32px; height: 32px; }
-  .user-wallet { min-width: 44px; justify-content: center; gap: .35rem; }
-  .user-wallet strong { max-width: min(21vw, 8rem); }
   .user-profile > summary { justify-content: center; width: 44px; }
   .user-profile > summary::after { display: none; }
   .user-popover {
@@ -489,7 +401,6 @@ details.billing-source-help { margin-bottom: 1rem; }
   body[data-workspace] #sidebar nav a { padding-inline: .45rem; }
 }
 @media (max-width: 640px) {
-  body[data-workspace="user"] .user-brand, .user-wallet span { display: none; }
   /* Match the theme switcher's 44px buttons, padding and border so changing
      tools cannot shift the scroll position back across the threshold. */
   body[data-workspace="manage"] .page-tools { min-height: 52px; }
@@ -497,16 +408,10 @@ details.billing-source-help { margin-bottom: 1rem; }
 }
 @media (max-width: 480px) {
   body[data-workspace="user"] .workspace-tools > .switch-workspace { display: none; }
-  /* Keep the title and back-to-top button on one line with a large balance. */
-  .workspace-tools:has(#page-tools:not(.hidden)) .user-wallet strong { max-width: 17vw; }
-}
-@media (max-width: 389px) {
-  .user-wallet .nav-icon { display: none; }
 }
 @media (max-width: 370px) {
   body[data-workspace] .workspace-header { gap: .25rem; padding-inline: max(.5rem, env(safe-area-inset-left)) max(.5rem, env(safe-area-inset-right)); }
   body[data-workspace] .workspace-heading h1 { font-size: 1rem; }
-  .workspace-tools:has(#page-tools:not(.hidden)) .user-wallet strong { max-width: 14vw; }
   body[data-workspace] #sidebar nav a { gap: .35rem; padding-inline: .3rem; font-size: .9rem; }
 }
 

@@ -37,31 +37,14 @@
 
 ## 界面
 
-<table>
-  <tr>
-    <td width="50%"><img alt="选购套餐" src="docs/screenshots/subscriptions/gallery.webp"></td>
-    <td width="50%"><img alt="套餐对比" src="docs/screenshots/frontend-upgrade/comparison.webp"></td>
-  </tr>
-  <tr>
-    <td align="center">选购套餐</td>
-    <td align="center">套餐对比</td>
-  </tr>
-</table>
+个人概览显示余额、今日请求、Token 和实际费用。选择近 7、14 或 30 天查看用量趋势，点击模型名称即可查看对应的请求记录。展开「账户与计费明细」可查看精确金额及订阅额度。
 
-<table>
-  <tr>
-    <td width="25%"><img alt="手机端概览" src="docs/screenshots/mobile-ui/overview.png"></td>
-    <td width="25%"><img alt="手机端深色模式" src="docs/screenshots/mobile-ui/subscriptions-dark.png"></td>
-    <td width="25%"><img alt="手机端管理中心" src="docs/screenshots/mobile-ui/management.png"></td>
-    <td width="25%"><img alt="手机端上游账号" src="docs/screenshots/mobile-ui/accounts.png"></td>
-  </tr>
-  <tr>
-    <td align="center">概览</td>
-    <td align="center">深色模式</td>
-    <td align="center">管理中心</td>
-    <td align="center">上游账号</td>
-  </tr>
-</table>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/baichuan/workspace-dark.webp">
+  <img alt="百川阁个人概览，展示每日用量和模型分布" src="docs/screenshots/baichuan/workspace.webp" width="100%">
+</picture>
+
+[登录页](docs/screenshots/baichuan/login.webp) · [手机端概览](docs/screenshots/baichuan/mobile.webp) · [控制台验证记录](docs/baichuan-ui-validation.md)
 
 ## 架构
 

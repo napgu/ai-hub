@@ -1,5 +1,5 @@
 "use strict";
-const {dashboardAsset} = require("./dashboard-assets.cjs");
+const {dashboardAsset, serveDashboardArt} = require("./dashboard-assets.cjs");
 // All requests and identities are synthetic. No service or account is required.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -73,6 +73,7 @@ async function main() {
       }
       throw new Error(`Unexpected fixture request ${req.method()} ${url.pathname}`);
     });
+    await serveDashboardArt(page);
     const open = async (route) => {
       await page.goto(origin + route);
       await page.evaluate((value) => { bindUI(); initializeDateFilters(); renderState(value); }, data);

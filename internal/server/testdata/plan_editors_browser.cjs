@@ -6,7 +6,7 @@ const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const assets = path.join(__dirname, "../assets");
 const screenshots = process.env.SCREENSHOT_DIR;
-const {dashboardAsset} = require("./dashboard-assets.cjs");
+const {dashboardAsset, serveDashboardArt} = require("./dashboard-assets.cjs");
 const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const saved = {id: "plan-1", name: "标准月卡", tier: "month", period_days: 31, active: true, version: 4,
@@ -55,6 +55,7 @@ async function exercise(browser, seller) {
     if (url.pathname === (seller ? "/admin/me/plans" : "/admin/billing/plans")) return send({plans: newOffer ? [latest, newOffer] : [latest]});
     return send({});
   });
+  await serveDashboardArt(page);
   await page.goto("http://127.0.0.1:8765/manage#" + (seller ? "my-plans" : "plans"));
   await page.evaluate(async ({saved, seller}) => {
     bindUI();

@@ -106,6 +106,20 @@ func TestSummarizeUsageByModelPostgresIntegration(t *testing.T) {
 		t.Fatalf("totals do not match the summary: breakdown=%+v summary=%+v", breakdown, summary)
 	}
 
+	// The dashboard uses the same ledger rows, without the detail row limit.
+	// Check the exact lower bound, a missing day, half-open buckets, and a
+	// second user's request at the same instant as this user's request.
+	days, err := repository.UsageTrend(ctx, user.ID, []time.Time{
+		now.Add(-29 * time.Hour), now.Add(-3 * time.Hour), now.Add(22 * time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(days) != 2 || days[0] != (UsageInterval{ChargedUSD: "0"}) ||
+		days[1] != (UsageInterval{Requests: 4, InputTokens: 312, OutputTokens: 61, ChargedUSD: "2.800000000001"}) {
+		t.Fatalf("unexpected usage trend: %+v", days)
+	}
+
 	modelOnly := filter
 	modelOnly.Model = cheap
 	single, err := repository.SummarizeUsageByModel(ctx, modelOnly)

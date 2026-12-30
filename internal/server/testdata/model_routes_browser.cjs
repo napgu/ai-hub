@@ -1,5 +1,5 @@
 "use strict";
-const {dashboardAsset} = require("./dashboard-assets.cjs");
+const {dashboardAsset, serveDashboardArt} = require("./dashboard-assets.cjs");
 
 // All API requests use synthetic fixtures. No real credentials or models are called.
 const assert = require("node:assert/strict");
@@ -43,6 +43,7 @@ const catalog = ["claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5", "gp
       }
       throw new Error(`Unexpected fixture request ${request.method()} ${url.pathname}`);
     });
+    await serveDashboardArt(page);
     await page.goto(origin + "/#keys");
     await page.evaluate(value => {bindUI(); initializeDateFilters(); renderState(value); return loadModelRoutes();}, {
       user: {id: "member", role: "member", display_name: "成员"}, recently_verified: true, projects: [],

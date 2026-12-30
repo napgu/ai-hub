@@ -1,5 +1,5 @@
 "use strict";
-const {dashboardAsset, keyChannels} = require("./dashboard-assets.cjs");
+const {dashboardAsset, keyChannels, serveDashboardArt, trendFixture} = require("./dashboard-assets.cjs");
 
 // Optional Chromium regression; all HTTP responses and screenshot data are synthetic.
 const assert = require("node:assert/strict");
@@ -26,6 +26,56 @@ const usage = {summary: {requests: 128, tokens: 180234, error_rate: 2 / 128, ori
     RequestedAt: `2026-09-29T06:${String(50 - index).padStart(2, "0")}:00Z`, State: index === 3 ? "failed" : "completed", HTTPStatus: index === 3 ? 503 : 200,
     APIKeyID: "key", KeyPrefix: "gw_demo", InputTokens: 110, OutputTokens: 45}))};
 
+function overviewModels(days) {
+  const rows = trendFixture().daily.slice(-days);
+  const totals = rows.reduce((sum, day) => sum + day.requests, 0);
+  const model = (model, requests) => ({model, requests, tokens: requests * 1870, charged_usd: (requests / 10).toFixed(2)});
+  const first = Math.floor(totals / 2), second = Math.floor(totals / 3);
+  return {
+    models: [model("gpt-example", first), model("gemini-example", second), model("claude-example", totals - first - second)],
+    total: model("", totals),
+  };
+}
+
+async function checkCharts(page) {
+  await page.locator("#lake-slices button").first().waitFor();
+  const chart = page.locator("#lake-graph");
+  const today = trendFixture().daily.at(-1);
+  assert.equal(await page.locator("#lake-stats .stat-1 strong").textContent(), String(today.requests));
+  assert.equal(await chart.locator("circle").count(), 14);
+  await page.click('[data-series="requests"]');
+  await chart.press("ArrowRight");
+  assert.match(await chart.locator(".lake-tip").innerText(), new RegExp("请求次数\\s*" + today.requests));
+  await chart.press("Escape");
+  assert.ok(await chart.locator(".lake-tip").isHidden());
+  await page.click('[data-series="charged_usd"]');
+  await page.selectOption("#lake-days", "30");
+  await page.selectOption("#lake-measure", "tokens");
+  assert.equal(await chart.locator("circle").count(), 0);
+  await page.locator("#lake-period").filter({hasText: "近 30 天 · 3 个模型"}).waitFor();
+  const selected = page.locator("#lake-slices button").first();
+  assert.match(await selected.innerText(), /gpt-example/);
+  await selected.focus();
+  assert.match(await page.locator("#lake-wheel span").innerText(), /占比/);
+  const expected = await page.evaluate(() => {
+    const dates = new Date();
+    const until = inputDate(dates);
+    dates.setDate(dates.getDate() - 29);
+    return [inputDate(dates), until];
+  });
+  await selected.click();
+  await page.waitForURL("**/usage");
+  for (const [name, value] of [["user_id", ""], ["model", "gpt-example"], ["from", expected[0]], ["until", expected[1]]]) {
+    assert.equal(await page.locator("#usage-filter [name=" + name + "]").inputValue(), value);
+  }
+  await page.goBack();
+  await page.waitForURL("**/");
+  await page.click('[data-series="tokens"]');
+  await page.selectOption("#lake-days", "7");
+  await page.selectOption("#lake-measure", "requests");
+  await page.locator("#lake-period").filter({hasText: "近 7 天 · 3 个模型"}).waitFor();
+}
+
 async function checkFirstScreen(page, selector, count) {
   await page.evaluate(() => window.scrollTo(0, 0));
   const visible = await page.locator(selector).evaluateAll(nodes => {
@@ -39,6 +89,7 @@ async function checkFirstScreen(page, selector, count) {
 }
 
 async function checkMoneyDialog(page) {
+  await page.locator(".lake-full > summary").click();
   const cash = page.locator("#overview-cash button");
   const dialog = page.locator("#money-dialog");
   await page.evaluate(() => {
@@ -151,7 +202,21 @@ async function main() {
         return send({requests: guideRows});
       }
       if (url.pathname === "/admin/usage") return send(recent);
-      if (url.pathname === "/admin/usage/models") return send({models: [], total: {requests: 0, tokens: 0, original_cost_usd: "0", charged_usd: "0"}});
+      if (url.pathname === "/admin/usage/trend") {
+        assert.equal(url.searchParams.get("scope"), "self");
+        assert.equal(url.searchParams.has("user_id"), false);
+        assert.equal(url.searchParams.getAll("boundary").length, 31);
+        const trend = trendFixture();
+        if (actor === "new") trend.daily.fill({requests: 0, tokens: 0, input_tokens: 0, output_tokens: 0, charged_usd: "0"});
+        return send(trend);
+      }
+      if (url.pathname === "/admin/usage/models") {
+        assert.equal(url.searchParams.get("scope"), "self");
+        assert.equal(url.searchParams.has("user_id"), false);
+        const span = Date.parse(url.searchParams.get("until")) - Date.parse(url.searchParams.get("from"));
+        if (actor !== "new" && span > 0) return send(overviewModels(Math.round(span / 86400000)));
+        return send({models: [], total: {requests: 0, tokens: 0, original_cost_usd: "0", charged_usd: "0"}});
+      }
       if (url.pathname === "/admin/usage/global") return send({summary: {usage: {tokens: 9012345, requests: 2010, original_cost_usd: "109.432100", charged_usd: "127.123456", actual_cost_usd: "128.123456", unpriced_tokens: 45}, pricing_coverage: "0.99", active_users: 7, total_users: 12}});
       if (url.pathname === "/admin/upstream-accounts") return send({accounts: [account, {...account, status: "unavailable"}]});
       if (url.pathname === "/admin/antigravity-accounts") return failAGY ? send({error: {message: "模拟 Antigravity 加载失败"}}, 503) : send({accounts: [account]});
@@ -159,6 +224,7 @@ async function main() {
       if (url.pathname === "/admin/alerts") return send({alerts: [{Severity: "warning"}]});
       throw new Error(`Unexpected request ${url.pathname}`);
     });
+    await serveDashboardArt(page);
     const load = async path => {
       await page.goto("http://127.0.0.1:8765" + path);
       await page.evaluate((value) => { bindUI(); initializeDateFilters(); renderState(value); setConnection("已连接", "ok"); }, initial);
@@ -166,6 +232,8 @@ async function main() {
     await load("/manage");
     await page.waitForFunction(() => Object.values(overviewSnapshots).filter(Boolean).length === 5);
     assert.equal(await page.locator(".overview-personal-metrics").isVisible(), false);
+    assert.equal(await page.locator(".lake-charts").isVisible(), false);
+    assert.ok(!calls.some(path => path === "/admin/usage/trend" || path === "/admin/usage/models"));
 
     assert.equal(await page.locator("#metric-global-original").textContent(), "≈US$109.43");
     assert.equal(await page.locator("#metric-global-charged").textContent(), "≈US$127.12");
@@ -187,10 +255,27 @@ async function main() {
     assert.match(await page.locator("#overview-cash button").getAttribute("title"), /Guga\u00a0123\.456789123456/);
     assert.equal(await page.locator("#metric-original").textContent(), "US$0.0012");
     assert.equal(await page.locator("#metric-charged").textContent(), "< US$0.0001");
+    // Refreshing a subscription on the billing page must update the bell.
+    await page.evaluate(() => {
+      const soon = new Date(Date.now() + 86400000).toISOString();
+      state.api_keys[0].expires_at = soon;
+      renderBillingDetail({...overviewSnapshots.billing, subscriptions: [
+        {id: "one", enabled: true, expires_at: soon, remaining_usd: "20"},
+        {id: "two", enabled: false, expires_at: soon, remaining_usd: "20"},
+      ]});
+    });
+    await page.click("#lake-bell");
+    assert.match(await page.locator("#lake-reminders a[href='/subscriptions']").innerText(), /1 份订阅/);
+    assert.match(await page.locator("#lake-reminders a[href='/keys']").innerText(), /1 个密钥/);
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#lake-bell").getAttribute("aria-expanded"), "false");
+    await page.evaluate(() => { delete state.api_keys[0].expires_at; return loadOverviewBilling(); });
+    assert.ok(await page.locator("#lake-bell").evaluate(el => el.classList.contains("read")));
+    await checkCharts(page);
     await checkMoneyDialog(page);
     assert.equal(await page.locator("#overview-recent-requests .overview-request-row").count(), 5);
     assert.equal(await page.locator("#onboarding-complete").isVisible(), true);
-    assert.ok((await page.locator(".overview-welcome").boundingBox()).height <= 110);
+    assert.ok((await page.locator("#overview-welcome").boundingBox()).height <= 250);
     assert.equal(await page.locator("#overview-failure").isVisible(), true);
     assert.equal(await page.locator("[data-browser-handoff-open]:visible").count(), 0);
     assert.equal((await page.locator("#metric-charged").boundingBox()).y < (await page.locator("#metric-original").boundingBox()).y, true);
@@ -203,7 +288,8 @@ async function main() {
       await page.setViewportSize({width, height: width === 1440 ? 1080 : 844});
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `overview overflow at ${width}`);
       if (width === 390) {
-        await checkFirstScreen(page, "#metric-requests, #metric-errors", 2);
+        await checkFirstScreen(page, "#lake-stats .lake-stat", 4);
+        assert.ok(await page.locator("#metric-requests").isVisible() && await page.locator("#metric-errors").isVisible());
         assert.ok(await page.locator("[data-overview-billing-refresh], #overview-failure").evaluateAll(buttons =>
           buttons.length === 3 && buttons.every(button => button.offsetHeight >= 44 && button.offsetWidth >= 44)), "usable overview touch targets");
       }
@@ -225,7 +311,7 @@ async function main() {
     assert.equal(await page.evaluate(() => state.user.id), "member", "late 401 cannot invalidate replacement identity");
     assert.equal(await page.locator("#overview-cash").textContent(), "Guga\u00a048.75");
     assert.equal(await page.locator(".overview-management").isVisible(), false);
-    assert.deepEqual(calls.slice(countBeforeMember).sort(), ["/admin/billing/me", "/admin/usage"]);
+    assert.deepEqual(calls.slice(countBeforeMember).sort(), ["/admin/billing/me", "/admin/usage", "/admin/usage/models", "/admin/usage/trend"]);
     await page.setViewportSize({width: 390, height: 844});
     await page.screenshot({path: path.join(screenshots, "overview-member-390.png"), fullPage: true});
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -368,7 +454,7 @@ async function main() {
     await page.click("#overview-refresh");
     await progress(0);
     await page.waitForFunction(() => !document.getElementById("overview-refresh").disabled);
-    assert.deepEqual(calls.slice(beforeRefresh).sort(), ["/admin/billing/me", "/admin/state", "/admin/usage"]);
+    assert.deepEqual(calls.slice(beforeRefresh).sort(), ["/admin/billing/me", "/admin/state", "/admin/usage", "/admin/usage/models", "/admin/usage/trend"]);
     newcomer.api_keys[0].status = "active";
     newcomer.api_keys[0].has_successful_request = true;
     recent = {summary: {requests: 0}, requests: []};

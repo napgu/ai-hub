@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
-const {dashboardAsset} = require("./dashboard-assets.cjs");
+const {dashboardAsset, serveDashboardArt} = require("./dashboard-assets.cjs");
 const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const origin = "http://127.0.0.1:8766";
@@ -56,6 +56,7 @@ async function dashboard(browser, viewport, user, hash, handler) {
     }
     return send({error: {message: "不在本测试夹具中", code: "fixture_missing"}}, 404);
   });
+  await serveDashboardArt(page);
   await page.goto(`${origin}/manage#${hash}`);
   await page.evaluate(value => {window.open = () => null; bindUI(); initializeDateFilters(); renderState(value);},
     {user, recently_verified: true, marketplace: user.role === "member" ? marketplace : {enabled: false}, projects: [], api_keys: [], passkeys: []});

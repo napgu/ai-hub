@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
-const {dashboardAsset} = require("./dashboard-assets.cjs");
+const {dashboardAsset, serveDashboardArt} = require("./dashboard-assets.cjs");
 const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const models = ["gpt-alpha", "gpt-beta", "gpt-gamma"];
@@ -68,6 +68,7 @@ async function main() {
       }
       throw new Error(`Unexpected request: ${request.method()} ${url.pathname}`);
     });
+    await serveDashboardArt(page);
     await page.goto("http://127.0.0.1:8765/manage#model-access");
     await page.evaluate(async (value) => { bindUI(); initializeDateFilters(); renderState(value); await loadModelAccess(); }, initialState);
     const row = (id) => page.locator("#model-access-user-rows tr").filter({has: page.locator(`input[value="${id}"]`)});

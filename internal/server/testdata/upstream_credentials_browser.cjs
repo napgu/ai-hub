@@ -8,11 +8,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const origin = "http://127.0.0.1:8765";
-const {dashboardAsset} = require("./dashboard-assets.cjs");
+const {dashboardAsset, serveDashboardArt} = require("./dashboard-assets.cjs");
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../../docs/screenshots");
 const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
-const csp = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'";
+const csp = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'";
 const node = {id: "11111111-1111-4111-8111-111111111111", name: "测试出口"};
 const oauthState = "a".repeat(32);
 const at = (offset = 0) => new Date(Date.now() + offset).toISOString();
@@ -109,6 +109,7 @@ async function open(browser, viewport, {verified = true} = {}) {
     }
     throw new Error(`Unexpected mocked request: ${request.method()} ${url.pathname}`);
   });
+  await serveDashboardArt(page);
   await page.goto(`${origin}/manage#upstream-accounts`);
   await page.evaluate((value) => { window.open = () => null; bindUI(); initializeDateFilters(); renderState(value); },
     {user: {id: "owner", username: "owner", display_name: "团队管理员", role: "owner", status: "active"}, recently_verified: verified,
@@ -301,6 +302,7 @@ const credentialFile = (name, value) => ({name, mimeType: "application/json", bu
       if (url.pathname.startsWith("/static/")) return route.fulfill({status: 200, contentType: url.pathname.endsWith(".css") ? "text/css" : "application/javascript", body: dashboardAsset(url.pathname.slice(8))});
       return route.fulfill({status: 204});
     });
+    await serveDashboardArt(phone);
     await phone.goto(`${origin}/manage#upstream-accounts`);
     await phone.evaluate(() => bindUI());
     assert.equal(await phone.locator("#upstream-add-details").evaluate((node) => node.open), false, "a phone loads the add section folded");
