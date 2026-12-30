@@ -299,15 +299,15 @@ async function main() {
     for (const width of [1440, 390]) {
       await page.setViewportSize({width, height: width < 600 ? 844 : 1000});
       await checkLogin("water5");
-      assert.equal(await loginCard.locator("#login-intro").innerText(), "请通过吾水阁登陆");
-      assert.ok(await loginCard.getByRole("button", {name: "通过吾水阁登陆", exact: true}).isVisible());
+      assert.equal(await loginCard.locator("#login-intro").innerText(), "登录后即可管理你的模型、密钥与用量。");
+      assert.ok(await loginCard.getByRole("button", {name: "通过吾水阁登录", exact: true}).isVisible());
       await page.screenshot({path: path.join(screenshots, `login-${width}.png`), fullPage: true});
-      await loginCard.getByText("我是老用户，没有绑定吾水阁", {exact: true}).click();
+      await loginCard.getByText("使用本地账号或 Passkey 登录", {exact: true}).click();
       await checkLogin("local");
       assert.ok(await loginCard.locator('input[name="username"]').evaluate((field) => field === document.activeElement));
       const password = loginCard.locator('input[name="password"]');
       await password.fill("synthetic-password");
-      await loginCard.getByText("返回吾水阁登陆", {exact: true}).click();
+      await loginCard.getByText("返回吾水阁登录", {exact: true}).click();
       await checkLogin("water5");
       assert.ok(await loginCard.locator("#oidc-login").evaluate((button) => button === document.activeElement));
       assert.equal(await password.inputValue(), "", "leaving local login clears the password");
@@ -419,7 +419,7 @@ async function main() {
       await goCallback();
       const reads = count("/notices");
       await acceptNotices(page, page.locator("#oidc-register-form"));
-      assert.equal(count("/auth/oidc/register"), creates, "reading and checking alone never creates an account");
+      assert.equal(count("/auth/oidc/register"), creates, "checking the confirmations alone never creates an account");
       assert.equal(count("/notices"), reads + 1, "all documents come from the same snapshot");
       const read = requests.filter((r) => r.path === "/notices").at(-1);
       assert.equal(read.query, "");
