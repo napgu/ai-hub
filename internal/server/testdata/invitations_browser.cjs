@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const {dashboardAsset} = require("./dashboard-assets.cjs");
+const {acceptNotices, notice} = require("./registration_notices_browser.cjs");
 const screenshots = process.env.SCREENSHOT_DIR || path.join(__dirname, "../../../docs/screenshots");
 const source = dashboardAsset("app.js");
 const app = source.slice(0, source.lastIndexOf("\nstart().catch("));
@@ -14,6 +15,32 @@ const member = {...owner, user: {id: "member", username: "alice", display_name: 
 const group = {id: "design", name: "产品设计团队", members: [], period: "month", limit_usd: "100", used_usd: "0", remaining_usd: "100"};
 const base = {kind: "member", group_id: null, group_name: "", created_at: "2026-09-29T12:00:00Z", expires_at: "2099-10-01T12:00:00Z", max_uses: 20, used_count: 3, requires_approval: true};
 const makeApplication = (index) => ({id: `application-${index}`, invitation_id: "invite-member", user_id: `user-${index}`, username: `applicant-${index}`, display_name: `新同事 ${index}`, registered_at: "2026-09-29T13:00:00Z", applied_at: "2026-09-29T13:02:00Z", status: "pending"});
+
+async function checkUnavailableNotices(page) {
+  let release;
+  const held = new Promise((resolve) => {release = resolve;});
+  await page.route("**/notices", async (route) => {
+    await held;
+    await route.fulfill({status: 503, body: "unavailable"});
+  }, {times: 1});
+  const terms = page.locator('#registration-notice [data-notice-doc="terms"]');
+  const dialog = page.locator("#notice-reader");
+  const verifyDisabled = async () => {
+    // Let resize and scroll events run for the short status message.
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await dialog.locator("[data-notice-read]").isDisabled(), true);
+  };
+  await terms.click();
+  await dialog.waitFor();
+  try {await verifyDisabled();} finally {release();}
+  await dialog.getByText(/无法加载/).waitFor();
+  await verifyDisabled();
+  await dialog.locator("[data-notice-close]").click();
+  await terms.click();
+  await dialog.locator("article").waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator("#join-form button[type=submit]").isDisabled(), true);
+}
 
 async function main() {
   fs.mkdirSync(screenshots, {recursive: true});
@@ -36,6 +63,7 @@ async function main() {
       const send = (body, status = 200, contentType = "application/json") => route.fulfill({status, contentType, body: typeof body === "string" ? body : JSON.stringify(body)});
       assert.ok(!url.search.includes("cgi_v1_"), "invitation codes never appear in query parameters");
       if (["/", "/manage", "/join", "/recover"].includes(url.pathname)) return send(dashboardAsset("index.html"), 200, "text/html");
+      if (url.pathname === "/notices") return send(dashboardAsset("notices.html"), 200, "text/html");
       if (url.pathname === "/auth/oidc/config") return send({enabled: true});
       if (url.pathname === "/site/community") return send({community: null});
       if (url.pathname === "/public/gateway-status") return send({enabled: true});
@@ -98,7 +126,14 @@ async function main() {
       if (url.pathname === "/auth/password/login" || url.pathname === "/auth/login/finish") {
         writes.push({path: url.pathname, body: request.postDataJSON()}); authenticated = true; return send({ok: true});
       }
-      if (url.pathname === "/auth/login/begin" || url.pathname === "/auth/register/begin") return send({flow_id: "fake-passkey-flow"});
+      if (url.pathname === "/auth/login/begin" || url.pathname === "/auth/register/begin") {
+        writes.push({path: url.pathname, body: request.postDataJSON()});
+        return send({flow_id: "fake-passkey-flow"});
+      }
+      if (url.pathname === "/auth/password/recovery") {
+        writes.push({path: url.pathname, body: request.postDataJSON()});
+        return send({recovery_codes: ["RECOVERY-FIXTURE"]});
+      }
       if (url.pathname === "/auth/recovery/begin") {
         writes.push({path: url.pathname, body: request.postDataJSON()});
         return send({flow_id: "fake-recovery-flow"});
@@ -266,6 +301,7 @@ async function main() {
       assert.equal(await page.evaluate(() => invitationToken), "group-private-token");
       assert.equal(await page.locator("#join-view").isVisible(), false);
       assert.equal(await page.locator("#login-view").isVisible(), true);
+      assert.equal(await page.locator("#registration-notice").isVisible(), false);
       await page.locator("#show-local-login").click();
       assert.equal(await page.evaluate(() => invitationToken), "group-private-token");
       if (method === "password") {
@@ -303,8 +339,18 @@ async function main() {
         await page.locator('#join-form input[name="password"]').fill("new-password");
         await page.locator('#join-form input[name="password_confirmation"]').fill("new-password");
       }
+      const before = writes.length;
+      await acceptNotices(page, page.locator("#join-form"));
+      assert.equal(writes.length, before, "unread or unchecked notices block registration and Passkey prompts");
       await page.locator('#join-form button[type="submit"]').click();
       await page.locator("#secret-dialog[open]").waitFor();
+      const profile = {username: "new-member", display_name: "新同事", invitation_token: "member-private-token"};
+      assert.deepEqual(writes.slice(before), method === "password" ? [
+        {path: "/auth/password/register", body: {...profile, password: "new-password", notice}},
+      ] : [
+        {path: "/auth/register/begin", body: profile},
+        {path: "/auth/register/finish", body: {flow_id: "fake-passkey-flow", credential: {id: "credential"}, notice}},
+      ]);
       assert.match(await page.locator("#secret-value").textContent(), /SAVE-THIS-RECOVERY-CODE/);
       await page.locator("#save-secret").click();
       await page.waitForFunction(() => byId("secret-value").textContent === "");
@@ -369,7 +415,16 @@ async function main() {
     await join.waitFor();
     assert.equal(inspections.at(-1), code);
     assert.equal(await input.isVisible(), false);
-    assert.equal(await join.locator("button[type=submit]").isEnabled(), true);
+    assert.equal(await join.locator("#registration-notice").isVisible(), true);
+    assert.equal(await join.locator("button[type=submit]").isDisabled(), true);
+    currentKind = "owner_bootstrap";
+    await page.reload();
+    await page.evaluate(() => start());
+    await enterCode(code);
+    await join.waitFor();
+    assert.equal(await join.locator("#registration-notice").isVisible(), true);
+    assert.equal(await join.locator("button[type=submit]").isDisabled(), true);
+    await checkUnavailableNotices(page);
     currentKind = "recovery";
     currentStatus = "full";
     await page.reload();
@@ -384,6 +439,12 @@ async function main() {
     assert.match(await page.locator("#join-title").textContent(), /设置新的登录凭据/);
     assert.equal(await join.locator('[name="username"]').isDisabled(), true);
     assert.equal(await join.locator('[name="password"]').isEnabled(), true);
+    assert.equal(await join.locator("#registration-notice").isVisible(), false);
+    await join.locator('[name="password"]').fill("recovered-password");
+    await join.locator('[name="password_confirmation"]').fill("recovered-password");
+    await join.locator("button[type=submit]").click();
+    await page.locator("#secret-dialog[open]").waitFor();
+    assert.deepEqual(writes.at(-1), {path: "/auth/password/recovery", body: {invitation_token: code, password: "recovered-password"}});
     currentKind = "member";
     await page.reload();
     await page.evaluate(() => start());
@@ -419,12 +480,14 @@ async function main() {
       await method.selectOption("passkey");
       assert.equal(await password.isDisabled(), true);
       assert.equal(await password.inputValue(), "");
+      if (form === join) await acceptNotices(page, form);
       assert.equal(await form.evaluate((target) => target.checkValidity()), true);
       const begin = page.waitForRequest((request) => request.url() === origin + (form === join ? "/auth/register/begin" : "/auth/recovery/begin"));
       await form.locator("button[type=submit]").click();
       const body = (await begin).postDataJSON();
       assert.equal(body.username, "test_user");
       assert.equal("password" in body || "password_confirmation" in body, false);
+      assert.equal("notice" in body, false);
       await page.locator("#secret-dialog[open]").waitFor();
     }
     assert.deepEqual(errors, []);

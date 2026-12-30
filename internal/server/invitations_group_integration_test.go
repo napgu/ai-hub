@@ -15,6 +15,7 @@ func TestInvitationGroupPasswordHTTPPostgresIntegration(t *testing.T) {
 	ctx := context.Background()
 	created := invitationResponse(t, f.send(t, "POST", "/admin/invitations", map[string]any{"kind": "member"}, f.cookie, 201))
 	registered := f.send(t, "POST", "/auth/password/register", map[string]any{
+		"notice":           acceptedNoticeInput(),
 		"invitation_token": created["token"], "username": "group-password", "display_name": "Group Password", "password": "group-password-123",
 	}, "", 201)
 	if len(registered.Result().Cookies()) != 1 {

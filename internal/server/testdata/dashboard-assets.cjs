@@ -5,8 +5,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 function dashboardAsset(name) {
   const parts = {
-    "app.js": ["gallery.js", "app.js"],
-    "style.css": ["style.css", "shell.css", "plan-admin.css", "gallery.css"],
+    "app.js": ["notices.js", "gallery.js", "app.js"],
+    "oidc-callback.js": ["notices.js", "oidc-callback.js"],
+    "style.css": ["style.css", "shell.css", "plan-admin.css", "gallery.css", "notices.css"],
   };
   return (parts[name] || [name]).map(part => fs.readFileSync(path.join(__dirname, "../assets", part), "utf8")).join("\n");
 }

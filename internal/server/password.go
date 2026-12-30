@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -16,16 +17,22 @@ type passwordLoginRequest struct {
 
 func (s *Server) passwordRegister(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		InvitationToken string `json:"invitation_token"`
-		Username        string `json:"username"`
-		DisplayName     string `json:"display_name"`
-		Password        string `json:"password"`
+		InvitationToken string          `json:"invitation_token"`
+		Username        string          `json:"username"`
+		DisplayName     string          `json:"display_name"`
+		Password        string          `json:"password"`
+		Notice          json.RawMessage `json:"notice"`
 	}
 	if err := decodeJSON(w, r, &input, 64<<10); err != nil {
 		badJSON(w, r, err)
 		return
 	}
-	result, err := s.identity.RegisterPassword(r.Context(), input.InvitationToken, input.Username, input.DisplayName, input.Password, httpx.ClientIP(r.Context()), r.UserAgent())
+	notice := currentRegistrationNotice(input.Notice)
+	if notice.Version == "" {
+		registrationNoticeRequired(w, r)
+		return
+	}
+	result, err := s.identity.RegisterPassword(r.Context(), input.InvitationToken, input.Username, input.DisplayName, input.Password, httpx.ClientIP(r.Context()), r.UserAgent(), notice)
 	if err != nil {
 		s.passwordFailure(w, r, "password_registration", err)
 		return

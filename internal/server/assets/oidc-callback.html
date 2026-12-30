@@ -49,13 +49,14 @@
           <p id="oidc-username-help" class="muted">已根据邮箱前缀生成建议用户名，可修改或留空由系统重新生成。3–32 位，以英文字母开头，仅含字母、数字、_ 或 -，不区分大小写且不能重名。</p>
           <label>显示名称<input name="display_name" autocomplete="nickname" maxlength="80" required aria-describedby="oidc-display-help"></label>
           <p id="oidc-display-help" class="muted">去除首尾空白后为 1–80 个字符，支持中文，可以重名。</p>
+          <p id="oidc-registration-expiry" class="muted"></p>
+          <div id="registration-notice"></div>
           <p id="oidc-register-message" class="form-message hidden" role="alert" aria-live="polite"></p>
           <div class="button-row">
-            <button id="oidc-register-submit" type="submit">创建百川阁账号</button>
+            <button id="oidc-register-submit" type="submit" disabled>创建百川阁账号</button>
             <button id="oidc-register-cancel" type="button" class="secondary">取消开通</button>
           </div>
         </form>
-        <p id="oidc-registration-expiry" class="muted"></p>
       </div>
       <div id="oidc-preview" class="hidden">
         <p id="oidc-accounts"></p>

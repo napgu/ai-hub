@@ -4,6 +4,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const {dashboardAsset} = require("./dashboard-assets.cjs");
+const {notice} = require("./registration_notices_browser.cjs");
 const path = require("node:path");
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const assets = path.join(__dirname, "../assets");
@@ -43,6 +44,7 @@ async function fixture(browser, options = {}, {authenticated = false, instrument
     const send = (value, status = 200, contentType = "application/json") => route.fulfill({status, contentType,
       headers: {"Content-Security-Policy": csp}, body: typeof value === "string" ? value : JSON.stringify(value)});
     if (["/", "/recover"].includes(url.pathname)) return send(fs.readFileSync(path.join(assets, "index.html"), "utf8"), 200, "text/html");
+    if (url.pathname === "/notices") return send(dashboardAsset("notices.html"), 200, "text/html");
     if (url.pathname === "/auth/oidc/callback") return send(fs.readFileSync(path.join(assets, "oidc-callback.html"), "utf8"), 200, "text/html");
     const files = {"/static/app.js": ["app.js", "application/javascript"], "/static/theme.js": ["theme.js", "application/javascript"],
       "/static/oidc-callback.js": ["oidc-callback.js", "application/javascript"],
@@ -76,6 +78,26 @@ const currentTheme = (page) => page.locator("html").getAttribute("data-theme");
 const choice = (page, value) => page.locator(`[data-theme-choice="${value}"]:visible`).first();
 const settled = (page) => page.waitForFunction(() => ["overview-subscriptions", "overview-recent-requests"].every((id) => document.getElementById(id).getAttribute("aria-busy") === "false"));
 const noOverflow = async (page, label) => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, label);
+async function checkNotices(page, container) {
+  const [tab] = await Promise.all([
+    page.context().waitForEvent("page"),
+    page.locator(`${container} a[href="/notices"]`).click(),
+  ]);
+  try {
+    await tab.waitForURL(origin + "/notices");
+    await tab.setViewportSize(page.viewportSize());
+    assert.equal(await tab.evaluate(() => window.opener === null), true);
+    assert.equal(await tab.locator("#notices").getAttribute("data-notice-version"), notice.version);
+    assert.equal(await currentTheme(tab), await currentTheme(page));
+    await noOverflow(tab, "notices page fits");
+    for (const id of notice.documents) {
+      const link = tab.locator(`nav a[href="#${id}"]`);
+      await link.click();
+      await tab.waitForURL(`${origin}/notices#${id}`);
+      assert.equal(await tab.locator(`article#${id}:target h2`).innerText(), await link.innerText());
+    }
+  } finally {await tab.close();}
+}
 async function checkBrandImage(page, selector, view) {
   const image = page.locator(selector);
   assert.equal(await image.getAttribute("src"), `/static/favicon.svg#${view}`);
@@ -174,6 +196,7 @@ async function main() {
     assert.equal(await currentTheme(page), "light");
     assert.equal(await choice(page, "system").getAttribute("aria-pressed"), "true");
     assert.equal(await page.evaluate(() => localStorage.length), 0, "system default does not write storage");
+    await checkNotices(page, ".auth-header");
 
     // Follow system updates until the user explicitly chooses a mode.
     await page.emulateMedia({colorScheme: "dark"});
@@ -244,6 +267,7 @@ async function main() {
     await settled(page);
     assert.equal(writes.length, 1);
     assert.equal(await currentTheme(page), "dark");
+    await checkNotices(page, ".overview-welcome");
     assert.match(await page.locator("#sidebar .brand").textContent(), /百川阁\s*众源成流，聚流成渊/);
     assert.match(await page.locator("#overview-cash button").getAttribute("title"), /12\.345678/);
     assert.match(await page.locator("#overview-subscriptions").textContent(), /标准月额度.*165\.25/);

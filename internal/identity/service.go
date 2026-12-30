@@ -32,13 +32,14 @@ const (
 )
 
 var (
-	ErrInvalidCeremony    = errors.New("invalid or expired WebAuthn ceremony")
-	ErrInvalidUsername    = errors.New("invalid username")
-	ErrInvalidDisplayName = errors.New("invalid display name")
-	ErrInvalidNickname    = errors.New("invalid Passkey nickname")
-	ErrRecoveryRejected   = errors.New("recovery credentials rejected")
-	ErrTooManyCeremonies  = errors.New("too many pending WebAuthn ceremonies")
-	ErrInvalidCredentials = errors.New("invalid credentials")
+	ErrInvalidCeremony            = errors.New("invalid or expired WebAuthn ceremony")
+	ErrRegistrationNoticeRequired = errors.New("registration notice is required")
+	ErrInvalidUsername            = errors.New("invalid username")
+	ErrInvalidDisplayName         = errors.New("invalid display name")
+	ErrInvalidNickname            = errors.New("invalid Passkey nickname")
+	ErrRecoveryRejected           = errors.New("recovery credentials rejected")
+	ErrTooManyCeremonies          = errors.New("too many pending WebAuthn ceremonies")
+	ErrInvalidCredentials         = errors.New("invalid credentials")
 )
 
 type Config struct {
@@ -186,8 +187,8 @@ func (s *Service) BeginInvitationRegistration(ctx context.Context, token, userna
 	return Ceremony{FlowID: flowID, Options: options}, nil
 }
 
-func (s *Service) FinishInvitationRegistration(ctx context.Context, flowID string, credentialJSON []byte, sourceIP net.IP, userAgent string) (RegistrationResult, error) {
-	pending, err := s.challenges.take(flowID, pendingInvitation, pendingRecoveryInvitation)
+func (s *Service) FinishInvitationRegistration(ctx context.Context, flowID string, credentialJSON []byte, sourceIP net.IP, userAgent string, notice store.RegistrationNotice) (RegistrationResult, error) {
+	pending, err := s.challenges.takeRegistration(flowID, notice.Complete())
 	if err != nil {
 		return RegistrationResult{}, err
 	}
@@ -213,6 +214,7 @@ func (s *Service) FinishInvitationRegistration(ctx context.Context, flowID strin
 	}
 	user, _, err := s.store.CompleteInvitationRegistration(ctx, store.CompleteInvitationParams{
 		InvitationHash: pending.invitationHash,
+		Notice:         notice,
 		User: store.CreateUserParams{Username: pending.username, DisplayName: pending.displayName,
 			WebAuthnUserID: append([]byte(nil), pending.user.record.WebAuthnUserID...)},
 		Credential:     store.IdentityCredential{WebAuthnCredential: &credentialParams},
@@ -722,11 +724,27 @@ func (s *challengeStore) put(value pendingCeremony) (string, error) {
 }
 
 func (s *challengeStore) take(id string, kinds ...pendingKind) (pendingCeremony, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.takeLocked(id, kinds...)
+}
+
+// Both invitation types use the same finish endpoint. Only a recovery
+// challenge may proceed without a receipt. Reject before consuming the
+// challenge so the browser can resubmit the same attestation.
+func (s *challengeStore) takeRegistration(id string, hasNotice bool) (pendingCeremony, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if flow := s.entries[id]; !hasNotice && flow.kind == pendingInvitation && flow.expiresAt.After(s.now()) {
+		return pendingCeremony{}, ErrRegistrationNoticeRequired
+	}
+	return s.takeLocked(id, pendingInvitation, pendingRecoveryInvitation)
+}
+
+func (s *challengeStore) takeLocked(id string, kinds ...pendingKind) (pendingCeremony, error) {
 	if len(id) != 32 {
 		return pendingCeremony{}, ErrInvalidCeremony
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	value, ok := s.entries[id]
 	delete(s.entries, id)
 	if !ok || !value.expiresAt.After(s.now().UTC()) {

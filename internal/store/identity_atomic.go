@@ -18,6 +18,7 @@ type IdentityCredential struct {
 type CompleteInvitationParams struct {
 	InvitationHash []byte
 	User           CreateUserParams
+	Notice         RegistrationNotice
 	Credential     IdentityCredential
 	RecoveryHashes [][]byte
 	Session        CreateSessionParams
@@ -203,7 +204,14 @@ func (s *Store) CompleteInvitationRegistration(ctx context.Context, params Compl
 				return err
 			}
 		}
-		return recordRegistrationApplicationTx(ctx, tx, invitation, user, now)
+		if err := recordRegistrationApplicationTx(ctx, tx, invitation, user, now); err != nil {
+			return err
+		}
+		method := "password"
+		if params.Credential.WebAuthnCredential != nil {
+			method = "passkey"
+		}
+		return recordRegistrationNoticeTx(ctx, tx, user.ID, method, params.Notice)
 	})
 	return user, session, err
 }

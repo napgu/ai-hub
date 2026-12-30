@@ -40,6 +40,8 @@ class Element {
 }
 function deferred() { let resolve, reject; const promise = new Promise((yes, no) => {resolve = yes; reject = no;}); return {promise, resolve, reject}; }
 const invitation = {id: "invite-one", kind: "member", status: "active", max_uses: 5, used_count: 2, requires_approval: true, expires_at: "2099-10-01T12:00:00Z"};
+const registrationNotice = {version: "1.0", documents: ["terms", "privacy", "providers", "billing"],
+  region_confirmed: true, terms_accepted: true, privacy_acknowledged: true};
 const pending = (id = "app-one") => ({id, invitation_id: invitation.id, user_id: `user-${id}`, username: `name-${id}`, display_name: "申请人", status: "pending", registered_at: "2099-09-01T12:00:00Z", applied_at: "2099-09-01T12:00:00Z"});
 function dashboard(handler = () => ({})) {
   const nodes = new Map(), calls = [], redirects = [], secrets = [];
@@ -48,11 +50,20 @@ function dashboard(handler = () => ({})) {
     for (const name of ["kind", "group_id", "expires_at", "max_uses", "requires_approval"]) node(id).elements[name] = new Element("input");
   }
   node("invitations-filter").elements.include_expired = node("invitation-include-expired");
+  node("join-form").id = "join-form";
   node("join-form").elements.username = new Element("input");
+  let accepted = false;
+  const confirmNotice = (value = true) => {
+    accepted = value;
+    node("registration-notice").listeners.noticechange();
+  };
+  const RegistrationNotice = {mount: () => ({
+    ready: () => accepted, value: () => accepted ? registrationNotice : null, reset: () => confirmNotice(false),
+  })};
   node("invitations-filter").requestSubmit = () => node("invitations-filter").listeners.submit({preventDefault() {}});
   const context = vm.createContext({URL, URLSearchParams, FormData: class {constructor(form) {this.data = form.mockData || [];} [Symbol.iterator]() {return this.data[Symbol.iterator]();}},
     document: {getElementById: node, createElement: (tag) => new Element(tag), querySelectorAll: () => []},
-    window: {confirm: () => true, setTimeout: () => 0, clearTimeout: () => {}},
+    window: {RegistrationNotice, confirm: () => true, setTimeout: () => 0, clearTimeout: () => {}},
     history: {replaceState: (...args) => redirects.push(args.at(-1))}, location: {origin: "https://gateway.test", href: "https://gateway.test/join", assign: (value) => redirects.push(value)},
     request: async (pathname, options, current) => {calls.push({pathname, options, current}); return handler(pathname, options, current);},
     secret: (...args) => secrets.push(args),
@@ -60,13 +71,97 @@ function dashboard(handler = () => ({})) {
   vm.runInContext(application, context);
   const run = (code) => vm.runInContext(code, context);
   run('state = {user: {id: "owner", role: "owner"}, recently_verified: true}; api = request; showSecret = secret;');
-  return {node, run, calls, redirects, secrets, context};
+  return {node, run, calls, redirects, secrets, context, confirmNotice};
 }
+
+test("registration needs current consent even on manual submission and invitation changes", async () => {
+  for (const method of ["password", "passkey"]) {
+    const ui = dashboard(() => invitation);
+    await ui.run('configureInvitationView("first")');
+    const form = ui.node("join-form");
+    form.mockData = [["username", "applicant"], ["login_method", method]];
+    const submit = form.querySelector("button[type=submit]");
+    assert.equal(submit.disabled, true);
+    await assert.rejects(ui.run('register({currentTarget: byId("join-form")})'), /用户须知/);
+    ui.confirmNotice();
+    assert.equal(submit.disabled, false);
+    ui.run('setBusy(byId("join-form"), true)');
+    ui.confirmNotice(false);
+    ui.confirmNotice();
+    assert.equal(submit.disabled, true);
+    ui.confirmNotice(false);
+    ui.run('setBusy(byId("join-form"), false)');
+    assert.equal(submit.disabled, true);
+    ui.confirmNotice();
+    await ui.run('configureInvitationView("second")');
+    assert.equal(submit.disabled, true);
+    await assert.rejects(ui.run('register({currentTarget: byId("join-form")})'), /用户须知/);
+    assert.deepEqual(ui.calls.map((call) => call.pathname), ["/auth/invitations/inspect", "/auth/invitations/inspect"]);
+  }
+});
+
+test("changing method or consent during registration cannot trigger native or duplicate submission", async () => {
+  const pending = deferred();
+  const ui = dashboard((path) => path.endsWith("/inspect") ? invitation : pending.promise);
+  await ui.run('configureInvitationView("first")');
+  const form = ui.node("join-form");
+  form.mockData = [["username", "applicant"], ["login_method", "password"], ["password", "secret-one"], ["password_confirmation", "secret-one"]];
+  ui.run('bindAsync("join-form", "submit", register, "提交中…", invitationRequestCurrent)');
+  ui.confirmNotice();
+  let prevented = 0;
+  const event = {currentTarget: form, preventDefault() { prevented++; }};
+  const first = form.listeners.submit(event);
+  form.mockData = [["username", "applicant"], ["login_method", "passkey"]];
+  ui.run('syncPasswordFields(byId("join-form"), false)');
+  ui.confirmNotice(false);
+  ui.confirmNotice();
+  assert.equal(form.querySelector().disabled, true);
+  await form.listeners.submit(event);
+  assert.equal(prevented, 2);
+  assert.deepEqual(ui.calls.map((call) => call.pathname), ["/auth/invitations/inspect", "/auth/password/register"]);
+  pending.resolve({status: "pending", recovery_codes: ["code"]});
+  await first;
+  assert.equal(ui.secrets.length, 1);
+});
+
+test("missing notices prevent registration and stale notices require a new confirmation", async () => {
+  for (const missing of [true, false]) {
+    const ui = dashboard((pathname) => {
+      if (pathname.endsWith("/inspect")) return invitation;
+      throw Object.assign(new Error(), {status: 400, code: "registration_notice_required"});
+    });
+    if (missing) delete ui.context.window.RegistrationNotice;
+    await ui.run('configureInvitationView("first")');
+    const form = ui.node("join-form");
+    form.mockData = [["username", "applicant"], ["login_method", "password"]];
+    if (missing) assert.match(ui.node("registration-notice").textContent, /加载失败/);
+    else ui.confirmNotice();
+    await assert.rejects(ui.run('register({currentTarget: byId("join-form")})'), missing ? /用户须知/ : /最新版/);
+    assert.equal(form.querySelector().disabled, true);
+    assert.equal(ui.calls.length, missing ? 1 : 2);
+  }
+});
+
+test("Passkey registration rechecks consent before finishing", async () => {
+  const credential = deferred();
+  const ui = dashboard((path) => path.endsWith("/inspect") ? invitation : {flow_id: "flow"});
+  await ui.run('configureInvitationView("first")');
+  ui.node("join-form").mockData = [["username", "applicant"], ["login_method", "passkey"]];
+  ui.confirmNotice();
+  ui.context.createPasskey = () => credential.promise;
+  const work = ui.run('register({currentTarget: byId("join-form")})');
+  ui.confirmNotice(false);
+  credential.resolve({id: "credential"});
+  await assert.rejects(work, /用户须知/);
+  assert.deepEqual(ui.calls.map((call) => call.pathname), ["/auth/invitations/inspect", "/auth/register/begin"]);
+});
 
 test("both registration methods preserve credentials and show codes before awaiting approval", async () => {
   for (const method of ["password", "passkey"]) {
     const ui = dashboard((pathname) => pathname.endsWith("/begin") ? {flow_id: "flow"} : {status: "pending", recovery_codes: ["recovery-code"]});
     ui.run('invitationToken = "private-token"; inspectedInvitation = {status: "active"}; createPasskey = async () => ({id: "credential"});');
+    ui.run("prepareJoinNotice()");
+    ui.confirmNotice();
     ui.node("join-form").mockData = [["username", "applicant"], ["display_name", "Applicant"], ["login_method", method], ["password", "password123"], ["password_confirmation", "password123"]];
     await ui.run('register({currentTarget: byId("join-form")})');
     assert.equal(ui.run("invitationToken"), "");
@@ -81,6 +176,8 @@ test("both registration methods preserve credentials and show codes before await
     assert.equal(body.invitation_token, "private-token");
     assert.equal(body.username, "applicant");
     assert.equal("password_confirmation" in body, false);
+    if (method === "passkey") assert.equal("notice" in body, false);
+    assert.deepEqual(JSON.parse(ui.calls.at(-1).options.body).notice, registrationNotice);
     assert.equal(ui.node("join-form").wasReset, true);
   }
 });
@@ -277,6 +374,11 @@ test("Owner bootstrap and recovery links keep both original credential flows", a
       ui.run('createPasskey = async () => ({id: "credential"});');
       await ui.run("configureInvitationView()");
       assert.equal(ui.run("invitationKind"), kind);
+      assert.equal(ui.node("registration-notice").classList.contains("hidden"), kind === "recovery");
+      if (kind === "owner_bootstrap") {
+        assert.equal(ui.node("join-form").querySelector().disabled, true);
+        ui.confirmNotice();
+      }
       assert.equal(ui.node("join-form").querySelector().disabled, false);
       ui.node("join-form").mockData = [["login_method", method], ["password", "new-password"], ["password_confirmation", "new-password"]];
       if (kind === "owner_bootstrap") ui.node("join-form").mockData.push(["username", "first-owner"], ["display_name", "Owner"]);
@@ -284,6 +386,7 @@ test("Owner bootstrap and recovery links keep both original credential flows", a
       const firstRegistration = ui.calls[1];
       assert.equal(firstRegistration.pathname, method === "passkey" ? "/auth/register/begin" : kind === "recovery" ? "/auth/password/recovery" : "/auth/password/register");
       assert.equal(JSON.parse(firstRegistration.options.body).invitation_token, "legacy-token");
+      assert.deepEqual(JSON.parse(ui.calls.at(-1).options.body).notice, kind === "recovery" ? undefined : registrationNotice);
       ui.secrets[0][3]();
       assert.equal(ui.redirects.at(-1), "/#signed-in");
     }
@@ -357,6 +460,8 @@ test("a stale invitation response cannot overwrite a newer code or reopen regist
 
 test("username rules apply before registration and preserve normalized valid login names", async () => {
   const ui = dashboard(() => ({status: "pending", recovery_codes: []}));
+  ui.run("prepareJoinNotice()");
+  ui.confirmNotice();
   const form = ui.node("join-form");
   for (const name of ["a1", "1test", "test .", "某用户", "aa".repeat(17), "   ", "  Test_01-x  "]) {
     ui.run('invitationToken = "check"; inspectedInvitation = {status: "active"};');

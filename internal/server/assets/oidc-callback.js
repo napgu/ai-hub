@@ -8,7 +8,7 @@ let oidcBusy = false;
 let oidcPageActive = true;
 let oidcFlowKind = "";
 let oidcRegistrationExpiresAt = "";
-let oidcRegistrationEditing = false;
+let oidcNotice = null;
 let oidcCancellationID = oidcParameters.get("state") || "";
 let oidcFinished = false;
 let oidcGroupID = "";
@@ -30,6 +30,7 @@ const oidcRegisterSubmit = document.getElementById("oidc-register-submit");
 window.addEventListener("pagehide", () => {
   oidcPageActive = false;
   oidcFlowID = "";
+  oidcNotice?.reset();
   if (oidcGroupID) {
     // A completed login stays signed in. Only discard the unused invitation.
     fetch("/auth/oidc/group/cancel", {method: "POST", credentials: "same-origin", cache: "no-store", keepalive: true,
@@ -68,12 +69,13 @@ async function oidcPost(path, body) {
 }
 function oidcFail(error) {
   oidcFlowID = "";
+  oidcNotice?.reset();
   oidcPreview.classList.add("hidden");
   oidcRegistration.classList.add("hidden");
   try { sessionStorage.removeItem("cg_oidc_reauth_return"); } catch (_) { /* Navigation metadata is optional. */ }
   if (oidcPageActive) {
     oidcMessage.textContent = error.message || "授权未完成，请返回百川阁重新开始。";
-    oidcGroupReturn.classList.remove("hidden");
+    if (oidcFlowKind !== "registration" || oidcGroupLogin) oidcGroupReturn.classList.remove("hidden");
   }
 }
 
@@ -187,10 +189,21 @@ async function oidcFinish(action) {
     oidcMessage.textContent = action === "confirm" ? "绑定成功。原百川阁账号及业务数据保持不变。" : "已取消绑定。";
   } catch (error) { oidcFail(error); }
 }
+
+function syncOIDCRegistrationSubmit() {
+  oidcRegisterSubmit.disabled = oidcBusy || !oidcPageActive || !oidcFlowID || !oidcNotice?.ready();
+}
+
 async function oidcRegister(action) {
   if (oidcBusy || !oidcFlowID || !oidcPageActive || oidcFlowKind !== "registration") return;
-  if (action === "create" && !oidcRegistrationEditing) return;
-  if (action === "create" && !oidcRegisterForm.reportValidity()) return;
+  const notice = action === "create" ? oidcNotice?.value() : null;
+  if (action === "create") {
+    if (!notice || !oidcRegisterForm.reportValidity()) return;
+    if (!(Date.parse(oidcRegistrationExpiresAt) > Date.now())) {
+      oidcFail(new Error("开通授权已过期，请返回百川阁重新通过吾水阁登录。"));
+      return;
+    }
+  }
   oidcBusy = true;
   oidcRegisterCancel.disabled = oidcRegisterSubmit.disabled = true;
   oidcRegisterMessage.classList.add("hidden");
@@ -198,10 +211,12 @@ async function oidcRegister(action) {
   oidcFlowID = "";
   try {
     const result = action === "create"
-      ? await oidcPost("/auth/oidc/register", {flow_id: flowID, username: oidcRegisterForm.elements.username.value, display_name: oidcRegisterForm.elements.display_name.value})
+      ? await oidcPost("/auth/oidc/register", {flow_id: flowID, username: oidcRegisterForm.elements.username.value,
+        display_name: oidcRegisterForm.elements.display_name.value, notice})
       : await oidcPost("/auth/oidc/cancel", {flow_id: oidcCancellationID});
     if (action === "create" && !["login", "logged_in"].includes(result.status || result.result)) throw new Error("开通结果无效，请重新登录。");
     oidcFinished = true;
+    oidcNotice?.reset();
     oidcRegistration.classList.add("hidden");
     if (action === "create") {
       finishLogin(result);
@@ -211,13 +226,18 @@ async function oidcRegister(action) {
     if (oidcGroupLogin) oidcGroupReturn.classList.remove("hidden");
     document.getElementById("oidc-return").href = "/";
   } catch (error) {
+    if (error.status === 400 && error.code === "registration_notice_required") {
+      oidcFail(new Error("用户须知已更新或确认不完整，请返回百川阁重新登录，阅读最新版并勾选确认。"));
+      return;
+    }
     const retryable = action === "create" && ((error.status === 400 && error.code === "invalid_profile") ||
       (error.status === 409 && error.code === "username_taken"));
     if (oidcPageActive && retryable && typeof error.flowID === "string" && error.flowID && error.flowID !== flowID &&
         error.expiresAt === oidcRegistrationExpiresAt && new Date(error.expiresAt).getTime() > Date.now()) {
       oidcFlowID = error.flowID;
       oidcBusy = false;
-      oidcRegisterCancel.disabled = oidcRegisterSubmit.disabled = false;
+      oidcRegisterCancel.disabled = false;
+      syncOIDCRegistrationSubmit();
       oidcRegisterMessage.textContent = error.message;
       oidcRegisterMessage.classList.remove("hidden");
     } else oidcFail(error);
@@ -263,7 +283,11 @@ oidcRegisterForm.addEventListener("submit", (event) => { event.preventDefault();
     document.getElementById("oidc-registration-account").textContent = `已验证吾水阁账号 ${result.masked_email || "（邮箱未提供）"}。请设置百川阁账号资料。`;
     oidcRegisterForm.elements.username.value = result.suggested_username || "";
     oidcRegisterForm.elements.display_name.value = result.suggested_display_name || "";
-    oidcRegistrationEditing = true;
+    const noticeHost = document.getElementById("registration-notice");
+    oidcNotice = window.RegistrationNotice?.mount(noticeHost);
+    if (oidcNotice) noticeHost.addEventListener("noticechange", syncOIDCRegistrationSubmit);
+    else noticeHost.textContent = "用户须知加载失败，请返回百川阁重新登录。";
+    syncOIDCRegistrationSubmit();
     document.getElementById("oidc-return").href = "/";
     document.getElementById("oidc-registration-expiry").textContent = `请在 ${new Date(result.expires_at).toLocaleTimeString("zh-CN")} 前完成设置，重试不会延长有效期。`;
     oidcRegistration.classList.remove("hidden");

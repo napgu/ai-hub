@@ -31,8 +31,8 @@ func (f oidcHTTPFixture) registrationChoice(t *testing.T) (string, string) {
 	return value["flow_id"].(string), browser
 }
 
-func oidcRegistrationInput(flow string) map[string]string {
-	return map[string]string{"flow_id": flow, "username": "  SSO-Member  ", "display_name": "  新会员  "}
+func oidcRegistrationInput(flow string) map[string]any {
+	return map[string]any{"notice": acceptedNoticeInput(), "flow_id": flow, "username": "  SSO-Member  ", "display_name": "  新会员  "}
 }
 
 func (f oidcHTTPFixture) register(t *testing.T) (store.Session, string) {
@@ -67,7 +67,7 @@ func TestOIDCHTTPPostgresRegistrationChoiceAndDefaults(t *testing.T) {
 		t.Fatal("preview created an account")
 	}
 	oidcAssertTransactionCookieCleared(t, f.request(t, "/auth/oidc/register/cancel", "POST", "", browser, map[string]string{"flow_id": flow}, 200))
-	f.request(t, "/auth/oidc/register", "POST", "", browser, map[string]string{"flow_id": flow}, 400)
+	f.request(t, "/auth/oidc/register", "POST", "", browser, oidcRegistrationInput(flow), 400)
 	if countUsers() != before {
 		t.Fatal("cancel created an account")
 	}
@@ -114,8 +114,11 @@ func TestOIDCHTTPPostgresRegistrationChoiceAndDefaults(t *testing.T) {
 func TestOIDCHTTPPostgresRegistrationGeneratesUsernameWhenBlank(t *testing.T) {
 	f := newOIDCHTTPFixture(t)
 	flow, browser := f.registrationChoice(t)
+	missing := oidcRegistrationInput(flow)
+	delete(missing, "notice")
+	assertRegistrationNoticeRequired(t, f.request(t, "/auth/oidc/register", "POST", "", browser, missing, 400))
 	w := f.request(t, "/auth/oidc/register", "POST", "", browser,
-		map[string]string{"flow_id": flow, "username": "", "display_name": "Alice Example"}, 200)
+		map[string]any{"notice": acceptedNoticeInput(), "flow_id": flow, "username": "", "display_name": "Alice Example"}, 200)
 	if invitationResponse(t, w)["result"] != "login" {
 		t.Fatal("blank username registration did not log in")
 	}
@@ -131,6 +134,7 @@ func TestOIDCHTTPPostgresRegistrationGeneratesUsernameWhenBlank(t *testing.T) {
 	if !generatedUsernameHasPrefix(user.Username, "alice") || user.DisplayName != "Alice Example" {
 		t.Fatalf("generated profile = username %q, display name %q", user.Username, user.DisplayName)
 	}
+	assertStoredRegistrationNotice(t, f.s, user.ID, "oidc")
 }
 
 func generatedUsernameHasPrefix(value, prefix string) bool {
@@ -166,7 +170,7 @@ func TestOIDCHTTPPostgresRegistrationRetainsExchangeTime(t *testing.T) {
 	f.request(t, "/admin/api-keys", "POST", cookie, "", nil, 400)
 	f.enableRecentVerification(t, cookie)
 	f.request(t, "/admin/api-keys", "POST", cookie, "", nil, 403)
-	f.request(t, "/auth/oidc/register", "POST", "", browser, map[string]string{"flow_id": flowID}, 400)
+	f.request(t, "/auth/oidc/register", "POST", "", browser, oidcRegistrationInput(flowID), 400)
 }
 
 func TestOIDCHTTPPostgresRegistrationRejectsRaceAndChangedBrowser(t *testing.T) {
@@ -298,5 +302,5 @@ func TestOIDCHTTPPostgresBindingStorageFailureNeverOffersRegistration(t *testing
 	if err := f.s.store.DB().QueryRowContext(ctx, `SELECT count(*) FROM users`).Scan(&after); err != nil || before != after {
 		t.Fatalf("storage failure created account: %d %d %v", before, after, err)
 	}
-	f.request(t, "/auth/oidc/register", "POST", "", browser, map[string]string{"flow_id": state}, 400)
+	f.request(t, "/auth/oidc/register", "POST", "", browser, oidcRegistrationInput(state), 400)
 }

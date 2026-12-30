@@ -1,5 +1,6 @@
 "use strict";
 const {dashboardAsset} = require("./dashboard-assets.cjs");
+const {acceptNotices, notice} = require("./registration_notices_browser.cjs");
 // Real cross-site HTTPS navigation and Strict cookies, synthetic backend and
 // identities. This checks browser behavior, not a real Supabase integration.
 const assert = require("node:assert/strict");
@@ -67,6 +68,7 @@ async function main() {
         return send(`<a href="${center}/authorize" id="center">前往账号中心</a>`, 200, "text/html");
       }
       if (["/", "/join", "/account", "/manage"].includes(url.pathname)) return file("index.html", "text/html");
+      if (url.pathname === "/notices") return file("notices.html", "text/html");
       if (url.pathname === "/static/app.js") return send(application, 200, "application/javascript");
       if (url.pathname === "/static/style.css") return file("style.css", "text/css");
       if (url.pathname === "/static/theme.js") return file("theme.js", "application/javascript");
@@ -200,6 +202,7 @@ async function main() {
       await page.evaluate(() => {hide("notice"); document.activeElement?.blur(); window.scrollTo(0, 0);});
       await page.screenshot({path: path.join(screenshots, `security-${width}.png`), fullPage: true});
       await goCallback(); await preview();
+      assert.equal(await page.locator("#registration-notice").isVisible(), false);
       const callback = requests.filter((r) => r.path === "/auth/oidc/callback").at(-1);
       const complete = requests.filter((r) => r.path === "/auth/oidc/complete").at(-1);
       assert.equal(callback.cookie, "", "cross-site callback GET omits Strict cookies");
@@ -402,6 +405,7 @@ async function main() {
       assert.equal(await page.locator("#oidc-register-link").count(), 0, "first-login page has no existing-account binding button");
       assert.equal(await page.locator('#oidc-register-form input[name="username"]').inputValue(), "lin_a1b2c3");
       assert.equal(await page.locator('#oidc-register-form input[name="display_name"]').inputValue(), "林同学");
+      assert.equal(await page.locator("#oidc-register-submit").isDisabled(), true);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       await page.screenshot({path: path.join(screenshots, `registration-${width}.png`), fullPage: true});
       const cancels = count("/auth/oidc/cancel");
@@ -410,6 +414,13 @@ async function main() {
       assert.equal(count("/auth/oidc/cancel"), cancels + 1);
       assert.deepEqual(requests.filter((value) => value.path === "/auth/oidc/cancel").at(-1).body, {flow_id: "synthetic-state"});
       await goCallback();
+      const reads = count("/notices");
+      await acceptNotices(page, page.locator("#oidc-register-form"));
+      assert.equal(count("/auth/oidc/register"), creates, "reading and checking alone never creates an account");
+      assert.equal(count("/notices"), reads + 1, "all documents come from the same snapshot");
+      const read = requests.filter((r) => r.path === "/notices").at(-1);
+      assert.equal(read.query, "");
+      assert.equal(read.cookie, "", "the public document does not need authorization cookies");
       await page.locator('#oidc-register-form input[name="display_name"]').fill("");
       await page.locator("#oidc-register-submit").click();
       assert.equal(count("/auth/oidc/register"), creates, "missing required display name does not create an account");
@@ -418,6 +429,7 @@ async function main() {
       registrationConflict = true;
       await page.locator("#oidc-register-submit").click();
       await page.locator("#oidc-register-message").waitFor({state: "visible"});
+      assert.deepEqual(requests.filter((value) => value.path === "/auth/oidc/register").at(-1).body.notice, notice);
       assert.equal(await page.locator('#oidc-register-form input[name="display_name"]').inputValue(), "新会员");
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       await page.screenshot({path: path.join(screenshots, `registration-profile-${width}.png`), fullPage: true});
@@ -425,7 +437,7 @@ async function main() {
       await page.locator("#oidc-register-submit").dblclick();
       await page.waitForURL(`${gateway}/#signed-in`);
       assert.equal(count("/auth/oidc/register"), creates + 2, "rotated creation is single use even on double click");
-      assert.deepEqual(requests.filter((value) => value.path === "/auth/oidc/register").at(-1).body, {flow_id: "synthetic-registration-retry", username: "new_member", display_name: "新会员"});
+      assert.deepEqual(requests.filter((value) => value.path === "/auth/oidc/register").at(-1).body, {flow_id: "synthetic-registration-retry", username: "new_member", display_name: "新会员", notice});
       await initialize();
       assert.equal(await page.locator("#identity-link-unlink").isDisabled(), true, "SSO-only account retains its sole login method");
       assert.equal(await page.locator("#set-password").isEnabled(), true);
@@ -531,9 +543,12 @@ async function main() {
       if (mode === "group-registration") {
         await page.locator('#oidc-register-form input[name="username"]').fill("new_member");
         await page.locator('#oidc-register-form input[name="display_name"]').fill("新会员");
+        await acceptNotices(page, page.locator("#oidc-register-form"));
         await page.locator("#oidc-register-submit").click();
       }
       await page.locator("#oidc-group").waitFor({state: "visible"});
+      assert.equal(await page.locator("#registration-notice").isVisible(), false);
+      if (mode === "group-registration") assert.deepEqual(requests.filter((req) => req.path === "/auth/oidc/register").at(-1).body.notice, notice);
       assert.equal(page.url(), gateway + "/join");
       assert.match(await page.locator("#oidc-group-name").textContent(), /设计协作组/);
       assert.match(await page.locator("#oidc-group-account").textContent(), mode === "group-login" ? /林同学.*lin/ : /新会员.*new_member/);
