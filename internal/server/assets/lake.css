@@ -907,7 +907,7 @@ body[data-workspace="user"] [data-section="resources"] > .grid > .panel { paddin
     border-radius: 3cqi;
     text-align: right;
   }
-  .subscription-art-card .art-saving strong { font-size: 6cqi; }
+  .subscription-art-card .art-saving strong { font-size: 8.5cqi; }
   .subscription-art-card .art-saving span,
   .subscription-art-card .art-saving small { font-size: 3.7cqi; }
   .offer-stage { padding-block: 20px; }

@@ -179,7 +179,8 @@ async function main() {
     await page.locator(".subscription-thumb").waitFor();
     assert.equal(await page.locator(".subscription-thumb").getAttribute("src"), "/static/covers/2.webp");
     assert.equal(await page.locator(".billing-ledger-panel").isVisible(), false);
-    await page.locator(".workspace-header .user-wallet").click();
+    await page.locator("#profile-menu > summary").click();
+    await page.locator('#profile-menu a[href="/balance"]').click();
     await page.waitForURL("**/balance");
     assert.equal(await page.locator(".billing-period-panel").isVisible(), false);
     assert.equal(await page.locator(".billing-ledger-panel").isVisible(), true);

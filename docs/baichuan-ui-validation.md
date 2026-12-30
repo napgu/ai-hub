@@ -25,7 +25,7 @@ TEST_DATABASE_URL="${TEST_DATABASE_URL:?请指定临时数据库}" \
 浏览器回归使用 Playwright 和 Chromium。设置 `PLAYWRIGHT_MODULE` 指向 Playwright 包，并按需设置 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指向本地浏览器。测试脚本拦截 HTTP 请求，便于复现空数据、异常、极小金额和响应乱序。
 
 ```sh
-for suite in overview dashboard_layout shuiyuan_theme browser_handoff; do
+for suite in overview dashboard_layout shuiyuan_theme browser_handoff usage_details subscription_gallery; do
   SCREENSHOT_DIR="/tmp/baichuan-${suite}" node "internal/server/testdata/${suite}_browser.cjs" || exit 1
 done
 ```
@@ -33,6 +33,10 @@ done
 ## 网关联调
 
 使用本地 HTTPS 网关与独立 PostgreSQL 17 实例，注册 Owner 和成员，创建邀请和密钥。为 Owner 写入 1,233 条测试请求和对应账本记录。在同一 30 天范围内，趋势与模型汇总均为 1,233 次请求、27,873,510 个 Token、102.8454 美元。切换至没有请求的成员后，两项统计均为零，成员读取管理员邀请列表返回 403。
+
+在两个浏览器会话中登录同一普通成员。在账号管理中修改密码后，当前会话仍返回 200，另一会话返回 401。使用新密码可重新登录。
+
+使用 Chromium 检查 320 至 1,920 像素宽度的布局。套餐回归覆盖套餐对比、折扣、购买确认、跳转到我的订阅、从账号菜单查看余额和浏览器后退。用量回归检查筛选草稿与已应用条件、CSV 链接、精确金额和失败请求详情。
 
 下列截图来自本地网关和测试账号。测试未使用生产账号，也未向模型供应商发起付费请求。
 
