@@ -218,6 +218,7 @@ func (s *Server) routes() {
 		s.mux.HandleFunc("GET "+path, s.page)
 	}
 	s.mux.HandleFunc("GET /join", s.page)
+	s.mux.HandleFunc("GET /notices", s.notices)
 	s.mux.HandleFunc("GET /connect/authorize", s.page)
 	s.mux.Handle("GET /api/connect/info", httpx.NoStore(s.requireSession(s.withDashboardRuntime("connect", s.connectInfo))))
 	s.browserPOST("/api/connect/confirm", s.requireRecentVerification(s.withDashboardRuntime("connect", s.connectConfirm)))

@@ -85,6 +85,7 @@
           <span><strong>百川阁</strong><small>ai-hub</small></span>
         </a>
         <div class="auth-header-actions">
+          <a class="notices-link" href="/notices" target="_blank" rel="noopener noreferrer">用户须知</a>
           <a id="account-center-link" class="account-center-link hidden" target="_blank" rel="noopener noreferrer">吾水阁账号中心 ↗</a>
           <div class="theme-switcher" role="group" aria-label="显示模式">
             <button type="button" data-theme-choice="light" aria-label="浅色模式" aria-pressed="false">浅色</button>
@@ -203,6 +204,7 @@
               <input name="password_confirmation" type="password" minlength="8" maxlength="512" autocomplete="new-password" disabled>
             </label>
           </div>
+          <div id="registration-notice"></div>
           <p class="form-message hidden" role="alert"></p>
           <button type="submit" disabled>完成注册</button>
         </form>
@@ -431,6 +433,7 @@
                   接入已完成
                 </div>
                 <button id="overview-start" type="button" class="button secondary">查看使用指导</button>
+                <a class="notices-link" href="/notices" target="_blank" rel="noopener noreferrer">用户须知</a>
               </div>
             </div>
             <article id="overview-onboarding" class="panel overview-onboarding hidden" aria-labelledby="onboarding-heading">
@@ -3143,6 +3146,9 @@ cli_auth_credentials_store = "file"</code></pre>
     </div>
   </dialog>
 
-  <footer id="site-footer">仅记录运行与用量元数据，不记录提示词、代码或响应正文。</footer>
+  <footer id="site-footer">
+    <span>本站不向位于中国大陆及港澳台地区的用户开放。模型服务由第三方提供。</span>
+    <a class="notices-link" href="/notices" target="_blank" rel="noopener noreferrer">用户须知与服务协议</a>
+  </footer>
 </body>
 </html>

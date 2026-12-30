@@ -17,6 +17,11 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
+func testRegistrationNotice() RegistrationNotice {
+	return RegistrationNotice{Version: "1.0", Documents: []string{"terms", "privacy", "providers", "billing"},
+		RegionConfirmed: true, TermsAccepted: true, PrivacyAcknowledged: true}
+}
+
 func TestBatchInvitationsPostgresIntegration(t *testing.T) {
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
@@ -40,7 +45,8 @@ func TestBatchInvitationsPostgresIntegration(t *testing.T) {
 		return CreateSessionParams{TokenHash: hash("session-" + label), CSRFSecret: hash("csrf-" + label), CreatedAt: now, IdleExpiresAt: now.Add(time.Hour), AbsoluteExpiresAt: now.Add(24 * time.Hour)}
 	}
 	registration := func(i Invitation, name string, passkey bool) CompleteInvitationParams {
-		params := CompleteInvitationParams{InvitationHash: i.TokenHash, User: CreateUserParams{Username: name + "-" + suffix, DisplayName: name}, Credential: IdentityCredential{EncodedPasswordHash: strings.Repeat("p", 80)}, Session: session(name)}
+		params := CompleteInvitationParams{InvitationHash: i.TokenHash, User: CreateUserParams{Username: name + "-" + suffix, DisplayName: name},
+			Notice: testRegistrationNotice(), Credential: IdentityCredential{EncodedPasswordHash: strings.Repeat("p", 80)}, Session: session(name)}
 		if passkey {
 			params.Credential = IdentityCredential{WebAuthnCredential: &AddWebAuthnCredentialParams{CredentialID: hash("credential-" + name), CredentialJSON: []byte(`{}`)}}
 		}
@@ -89,6 +95,15 @@ func TestBatchInvitationsPostgresIntegration(t *testing.T) {
 	t.Run("concurrent last slot and failed identity rollback", func(t *testing.T) {
 		i := invitation("last-slot", InvitationMember, 1, false, "")
 		bad := registration(i, "rollback", false)
+		bad.Notice.TermsAccepted = false
+		if _, _, err := s.CompleteInvitationRegistration(ctx, bad); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("incomplete notice: %v", err)
+		}
+		if _, err := s.GetUserByUsername(ctx, bad.User.Username); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("incomplete notice left a user: %v", err)
+		}
+		assertCount(i, 0)
+		bad.Notice = testRegistrationNotice()
 		bad.RecoveryHashes[1] = bad.RecoveryHashes[0]
 		if _, _, err := s.CompleteInvitationRegistration(ctx, bad); err == nil {
 			t.Fatal("duplicate recovery hash must fail")
@@ -197,7 +212,7 @@ func TestBatchInvitationsPostgresIntegration(t *testing.T) {
 			t.Fatalf("reject: %d %v", n, err)
 		}
 		var remains int
-		if err := s.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM users WHERE id=$1)+(SELECT count(*) FROM billing_accounts WHERE user_id=$1)+(SELECT count(*) FROM user_model_access WHERE user_id=$1)+(SELECT count(*) FROM recovery_codes WHERE user_id=$1)+(SELECT count(*) FROM password_credentials WHERE user_id=$1)+(SELECT count(*) FROM invitation_applications WHERE user_id=$1)`, u.ID).Scan(&remains); err != nil || remains != 0 {
+		if err := s.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM users WHERE id=$1)+(SELECT count(*) FROM billing_accounts WHERE user_id=$1)+(SELECT count(*) FROM user_model_access WHERE user_id=$1)+(SELECT count(*) FROM recovery_codes WHERE user_id=$1)+(SELECT count(*) FROM password_credentials WHERE user_id=$1)+(SELECT count(*) FROM invitation_applications WHERE user_id=$1)+(SELECT count(*) FROM registration_notices WHERE user_id=$1)`, u.ID).Scan(&remains); err != nil || remains != 0 {
 			t.Fatalf("rejection artifacts = %d: %v", remains, err)
 		}
 		assertCount(i, 0)

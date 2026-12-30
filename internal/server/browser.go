@@ -64,12 +64,20 @@ func (s *Server) beginRegistration(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) finishRegistration(w http.ResponseWriter, r *http.Request) {
-	var input finishCeremonyRequest
+	var input struct {
+		finishCeremonyRequest
+		Notice json.RawMessage `json:"notice"`
+	}
 	if err := decodeJSON(w, r, &input, 2<<20); err != nil {
 		badJSON(w, r, err)
 		return
 	}
-	result, err := s.identity.FinishInvitationRegistration(r.Context(), input.FlowID, input.Credential, httpx.ClientIP(r.Context()), r.UserAgent())
+	notice := currentRegistrationNotice(input.Notice)
+	result, err := s.identity.FinishInvitationRegistration(r.Context(), input.FlowID, input.Credential, httpx.ClientIP(r.Context()), r.UserAgent(), notice)
+	if errors.Is(err, identity.ErrRegistrationNoticeRequired) {
+		registrationNoticeRequired(w, r)
+		return
+	}
 	if err != nil {
 		s.authenticationFailure(w, r, "registration", err)
 		return

@@ -26,7 +26,7 @@ func TestOIDCHTTPPostgresRegistrationProfileRetry(t *testing.T) {
 	f.s.oidcFlows.mu.Lock()
 	original := f.s.oidcFlows.entries[sha256.Sum256([]byte(flowID))]
 	f.s.oidcFlows.mu.Unlock()
-	for index, input := range []map[string]string{
+	for index, input := range []map[string]any{
 		{}, {"username": "new-member"},
 		{"username": "ab", "display_name": "会员"},
 		{"username": "1member", "display_name": "会员"},
@@ -37,8 +37,9 @@ func TestOIDCHTTPPostgresRegistrationProfileRetry(t *testing.T) {
 		{"username": strings.ToUpper(f.owner.Username), "display_name": "会员"},
 	} {
 		input["flow_id"] = flowID
+		input["notice"] = acceptedNoticeInput()
 		status, code := 400, "invalid_profile"
-		if strings.EqualFold(input["username"], f.owner.Username) {
+		if username, _ := input["username"].(string); strings.EqualFold(username, f.owner.Username) {
 			status, code = 409, "username_taken"
 		}
 		w := f.request(t, "/auth/oidc/register", "POST", "", browser, input, status)
@@ -89,7 +90,7 @@ func TestOIDCHTTPPostgresRegistrationRetryCancellationAndExpiry(t *testing.T) {
 				map[string]string{"state": state, "code": "new-account"}, 200))
 			flowID := value["flow_id"].(string)
 			for range 3 {
-				value = invitationResponse(t, f.request(t, "/auth/oidc/register", "POST", "", browser, map[string]string{"flow_id": flowID}, 400))
+				value = invitationResponse(t, f.request(t, "/auth/oidc/register", "POST", "", browser, map[string]any{"flow_id": flowID, "notice": acceptedNoticeInput()}, 400))
 				flowID = value["flow_id"].(string)
 			}
 			if ending == "cancel-original-state" {

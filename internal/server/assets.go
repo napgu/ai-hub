@@ -9,15 +9,16 @@ import (
 //go:embed assets/index.html
 var indexHTML []byte
 
-// Assemble the two dashboard assets at startup. This keeps the production
-// build independent of a bundler, with a single script and style request.
+// Assemble the dashboard and callback assets at startup. This keeps the
+// production build independent of a bundler.
 //
-//go:embed assets/*.css assets/app.js assets/gallery.js assets/covers/*.webp
+//go:embed assets/*.css assets/app.js assets/gallery.js assets/notices.js assets/oidc-callback.js assets/covers/*.webp
 var dashboardFiles embed.FS
 
 var (
-	appJS    = dashboardBundle("gallery.js", "app.js")
-	styleCSS = dashboardBundle("style.css", "shell.css", "plan-admin.css", "gallery.css")
+	appJS          = dashboardBundle("notices.js", "gallery.js", "app.js")
+	styleCSS       = dashboardBundle("style.css", "shell.css", "plan-admin.css", "gallery.css", "notices.css")
+	oidcCallbackJS = dashboardBundle("notices.js", "oidc-callback.js")
 )
 
 func dashboardBundle(names ...string) []byte {
@@ -87,8 +88,17 @@ func (s *Server) favicon(w http.ResponseWriter, _ *http.Request) {
 //go:embed assets/oidc-callback.html
 var oidcCallbackHTML []byte
 
-//go:embed assets/oidc-callback.js
-var oidcCallbackJS []byte
+// Bump the version alongside the public document whenever the terms change.
+const registrationNoticeVersion = "1.0"
+
+//go:embed assets/notices.html
+var noticesHTML []byte
+
+func (s *Server) notices(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(noticesHTML)
+}
 
 // A cross-site GET intentionally does not inspect cookies, redeem codes or
 // mutate identity. The landing page performs a subsequent same-origin POST.

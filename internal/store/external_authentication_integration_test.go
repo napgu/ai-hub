@@ -19,6 +19,7 @@ func externalRegistrationParams(t *testing.T, subject string, at time.Time) Comp
 		t.Fatal(err)
 	}
 	return CompleteExternalRegistrationParams{Issuer: externalIdentityTestIssuer, Subject: subject,
+		Notice:   testRegistrationNotice(),
 		Username: "sso_" + strings.ReplaceAll(id, "-", "")[:24], DisplayName: "新会员",
 		MaskedEmail: "u***@example.test", At: at, VerifiedAt: at, Session: externalIdentityTestSession(t, "", at)}
 }
@@ -75,7 +76,7 @@ func TestExternalRegistrationPostgresIntegration(t *testing.T) {
 	if _, _, err := s.CompleteExternalRegistration(ctx, externalRegistrationParams(t, "first-user", at)); !errors.Is(err, ErrConflict) {
 		t.Fatalf("replayed registration=%v", err)
 	}
-	for _, scenario := range []string{"bad-session", "expired", "future", "missing-proof"} {
+	for _, scenario := range []string{"bad-session", "expired", "future", "missing-proof", "missing-notice"} {
 		t.Run(scenario, func(t *testing.T) {
 			bad := externalRegistrationParams(t, scenario, at)
 			switch scenario {
@@ -87,6 +88,8 @@ func TestExternalRegistrationPostgresIntegration(t *testing.T) {
 				bad.VerifiedAt = at.Add(time.Second)
 			case "missing-proof":
 				bad.VerifiedAt = time.Time{}
+			case "missing-notice":
+				bad.Notice = RegistrationNotice{}
 			}
 			if _, _, err := s.CompleteExternalRegistration(ctx, bad); err == nil {
 				t.Fatal("invalid registration succeeded")

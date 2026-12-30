@@ -107,6 +107,9 @@ func (s *Store) CompleteExternalRegistration(ctx context.Context, params Complet
 		if err := setExternalLoginVerification(ctx, tx, &session, verifiedAt, s.externalIdentityTime(at)); err != nil {
 			return err
 		}
+		if err := recordRegistrationNoticeTx(ctx, tx, user.ID, "oidc", params.Notice); err != nil {
+			return err
+		}
 		// An insert may wait on transaction locks. Roll back every artifact
 		// if the original ceremony expired, even when its proof is still fresh.
 		if !params.ExpiresAt.IsZero() && !params.ExpiresAt.After(s.externalIdentityTime(at)) {

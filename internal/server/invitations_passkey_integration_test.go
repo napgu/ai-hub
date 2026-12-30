@@ -121,7 +121,10 @@ func TestInvitationPasskeyHTTPPostgresIntegration(t *testing.T) {
 		"invitation_token": token, "username": "pending-passkey", "display_name": "Pending Passkey",
 	}, "", 200))
 	authenticator, credential := newInvitationTestAuthenticator(t, ceremony)
-	registered := f.send(t, "POST", "/auth/register/finish", map[string]any{"flow_id": ceremony["flow_id"], "credential": credential}, "", 201)
+	input := map[string]any{"flow_id": ceremony["flow_id"], "credential": credential}
+	assertRegistrationNoticeRequired(t, f.send(t, "POST", "/auth/register/finish", input, "", 400))
+	input["notice"] = acceptedNoticeInput()
+	registered := f.send(t, "POST", "/auth/register/finish", input, "", 201)
 	result := invitationResponse(t, registered)
 	if result["status"] != "pending" || result["requires_approval"] != true || len(registered.Result().Cookies()) != 0 || len(result["recovery_codes"].([]any)) == 0 {
 		t.Fatalf("pending Passkey registration response: %s", registered.Body)
@@ -130,6 +133,7 @@ func TestInvitationPasskeyHTTPPostgresIntegration(t *testing.T) {
 	if err != nil || user.Status != store.StatusPending {
 		t.Fatalf("pending Passkey account: %+v %v", user, err)
 	}
+	assertStoredRegistrationNotice(t, f.s, user.ID, "passkey")
 	if w := authenticator.login(t, f, 400); len(w.Result().Cookies()) != 0 {
 		t.Fatal("pending Passkey login issued a cookie")
 	}
@@ -157,7 +161,7 @@ func TestInvitationPasskeyHTTPPostgresIntegration(t *testing.T) {
 	groupCreated := invitationResponse(t, f.send(t, "POST", "/admin/invitations", map[string]any{"kind": "group", "group_id": group.ID, "max_uses": 2, "requires_approval": true}, f.cookie, 201))
 	groupToken, groupInvitationID := groupCreated["token"].(string), groupCreated["id"].(string)
 	f.send(t, "POST", "/auth/register/begin", map[string]any{"invitation_token": groupToken, "username": "group-cannot-register", "display_name": "Invalid Registration"}, "", 400)
-	f.send(t, "POST", "/auth/password/register", map[string]any{"invitation_token": groupToken, "username": "group-cannot-register", "display_name": "Invalid Registration", "password": "test-password-123"}, "", 400)
+	f.send(t, "POST", "/auth/password/register", map[string]any{"notice": acceptedNoticeInput(), "invitation_token": groupToken, "username": "group-cannot-register", "display_name": "Invalid Registration", "password": "test-password-123"}, "", 400)
 	f.send(t, "POST", "/auth/invitations/join", map[string]any{"invitation_token": groupToken}, "", 401)
 	joined := invitationResponse(t, f.send(t, "POST", "/auth/invitations/join", map[string]any{"invitation_token": groupToken}, memberCookie, 200))
 	if joined["status"] != "pending" {

@@ -15,7 +15,7 @@ import (
 // #nosec G101 -- Public timing-only dummy; PasswordLogin rejects users without usable stored credentials.
 const dummyPasswordHash = "$argon2id$v=19$m=65536,t=3,p=2$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 
-func (s *Service) RegisterPassword(ctx context.Context, invitationToken, username, displayName, password string, sourceIP net.IP, userAgent string) (RegistrationResult, error) {
+func (s *Service) RegisterPassword(ctx context.Context, invitationToken, username, displayName, password string, sourceIP net.IP, userAgent string, notice store.RegistrationNotice) (RegistrationResult, error) {
 	username, displayName, err := validateNames(username, displayName)
 	if err != nil {
 		return RegistrationResult{}, err
@@ -51,6 +51,7 @@ func (s *Service) RegisterPassword(ctx context.Context, invitationToken, usernam
 	}
 	user, _, err := s.store.CompleteInvitationRegistration(ctx, store.CompleteInvitationParams{
 		InvitationHash: digest[:],
+		Notice:         notice,
 		User:           store.CreateUserParams{Username: username, DisplayName: displayName, WebAuthnUserID: handle},
 		Credential:     store.IdentityCredential{EncodedPasswordHash: encoded},
 		RecoveryHashes: hashes, Session: session,

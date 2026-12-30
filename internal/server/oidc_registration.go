@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
@@ -32,12 +33,18 @@ func (s *Server) registerOIDC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		FlowID      string `json:"flow_id"`
-		Username    string `json:"username"`
-		DisplayName string `json:"display_name"`
+		FlowID      string          `json:"flow_id"`
+		Username    string          `json:"username"`
+		DisplayName string          `json:"display_name"`
+		Notice      json.RawMessage `json:"notice"`
 	}
 	if err := decodeJSON(w, r, &input, 4<<10); err != nil {
 		badJSON(w, r, err)
+		return
+	}
+	notice := currentRegistrationNotice(input.Notice)
+	if notice.Version == "" {
+		registrationNoticeRequired(w, r)
 		return
 	}
 	flow, ok := s.oidcFlows.take(input.FlowID, oidcBrowser(r), time.Now())
@@ -54,7 +61,7 @@ func (s *Server) registerOIDC(w http.ResponseWriter, r *http.Request) {
 	if !s.oidcRequireLoggedOut(w, r) {
 		return
 	}
-	result, err := s.identity.RegisterExternal(r.Context(), flow.Identity, input.Username, input.DisplayName, flow.VerifiedAt, flow.Expires, httpx.ClientIP(r.Context()), r.UserAgent())
+	result, err := s.identity.RegisterExternal(r.Context(), flow.Identity, input.Username, input.DisplayName, flow.VerifiedAt, flow.Expires, httpx.ClientIP(r.Context()), r.UserAgent(), notice)
 	if errors.Is(err, identity.ErrInvalidUsername) || errors.Is(err, identity.ErrInvalidDisplayName) {
 		s.retryOIDCRegistration(w, r, flow, http.StatusBadRequest, "invalid_profile", "用户名或显示名称格式无效")
 		return

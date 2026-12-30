@@ -32,6 +32,33 @@ func TestChallengeKindCannotBeSwapped(t *testing.T) {
 	}
 }
 
+func TestRegistrationChallengeOnlyRequiresNoticeForNewAccounts(t *testing.T) {
+	challenges := newChallengeStore(time.Minute)
+	id, err := challenges.put(pendingCeremony{kind: pendingInvitation})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := challenges.takeRegistration(id, false); !errors.Is(err, ErrRegistrationNoticeRequired) {
+		t.Fatalf("registration without notice: %v", err)
+	}
+	if _, err := challenges.takeRegistration(id, true); err != nil {
+		t.Fatalf("retry after acknowledgement: %v", err)
+	}
+	if _, err := challenges.takeRegistration(id, true); !errors.Is(err, ErrInvalidCeremony) {
+		t.Fatalf("registration replay: %v", err)
+	}
+	if _, err := challenges.takeRegistration(id, false); !errors.Is(err, ErrInvalidCeremony) {
+		t.Fatalf("registration replay without notice: %v", err)
+	}
+	recovery, err := challenges.put(pendingCeremony{kind: pendingRecoveryInvitation})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := challenges.takeRegistration(recovery, false); err != nil {
+		t.Fatalf("recovery without notice: %v", err)
+	}
+}
+
 func TestValidateNames(t *testing.T) {
 	if _, _, err := validateNames("alice-01", "Alice"); err != nil {
 		t.Fatal(err)

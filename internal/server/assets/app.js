@@ -121,6 +121,7 @@ let invitationToken = "";
 let invitationKind = "member";
 let invitationContextSequence = 0;
 let inspectedInvitation = null;
+let joinNotice = null;
 let groupInvitationUser = null;
 let checkingInvitationSession = false;
 let state = null;
@@ -1638,6 +1639,7 @@ function setBusy(host, busy, label = "处理中…") {
   if (host.closest?.("#groups, #group-detail") || host.id === "groups-refresh" || host.id === "groups-list-refresh") syncGroupControls();
   if (host.closest?.('[data-section="information"]')) syncInformationControls();
   if (host.id === "model-identification-form") syncModelIdentificationControls();
+  if (host.id === "join-form") syncJoinSubmit();
   if (host.id === "oidc-login") byId("show-local-login").disabled = busy;
   if (host.id === "password-login-form" || host.id === "login") {
     byId("show-oidc-login").disabled = Boolean(byId("local-login-panel").querySelector('[aria-busy="true"]'));
@@ -1649,9 +1651,9 @@ function bindAsync(id, eventName, handler, busyLabel = "处理中…", requestCu
   const host = byId(id);
   if (!host) return;
   host.addEventListener(eventName, async (event) => {
+    if (eventName === "submit") event.preventDefault();
     if (host.dataset.busy === "true") return;
     const current = requestCurrent?.();
-    if (eventName === "submit") event.preventDefault();
     host.actionFeedback?.remove();
     setLocalMessage(host);
     setBusy(host, true, busyLabel);
@@ -2505,6 +2507,43 @@ function checkJoinUsername(input) {
   byId("join-username-error").textContent = error;
 }
 
+function syncJoinSubmit() {
+  const form = byId("join-form");
+  form.querySelector("button[type=submit]").disabled = form.dataset.busy === "true" ||
+    !invitationToken || inspectedInvitation?.status !== "active" || invitationKind === "group" ||
+    (invitationKind !== "recovery" && !joinNotice?.ready());
+}
+
+function prepareJoinNotice() {
+  const host = byId("registration-notice");
+  host.classList.toggle("hidden", invitationKind === "recovery");
+  if (invitationKind === "recovery" || joinNotice) return;
+  joinNotice = window.RegistrationNotice?.mount(host);
+  if (joinNotice) host.addEventListener("noticechange", syncJoinSubmit);
+  else host.textContent = "用户须知加载失败，请重新打开邀请链接后再试。";
+}
+
+function joinNoticeValue() {
+  if (invitationKind === "recovery") return;
+  const value = joinNotice?.value();
+  if (!value) throw new Error("请先阅读用户须知并勾选确认。");
+  return value;
+}
+
+async function submitRegistration(path, data, current) {
+  try {
+    const result = await api(path, {method: "POST", body: JSON.stringify({...data, notice: joinNoticeValue()})}, current);
+    requireCurrentRequest(current);
+    finishWithRecoveryCodes(result.recovery_codes, result.status);
+  } catch (error) {
+    if (current() && error.status === 400 && error.code === "registration_notice_required") {
+      joinNotice?.reset();
+      throw new Error("用户须知已更新或确认不完整。请重新阅读最新版并逐项勾选后再提交。");
+    }
+    throw error;
+  }
+}
+
 async function register(event) {
   if (!invitationToken) throw new Error("邀请链接缺少令牌，或链接已被浏览器清理。");
   if (invitationKind === "group") throw new Error("群组邀请仅供已有账号申请入群。");
@@ -2528,22 +2567,17 @@ async function register(event) {
       finishWithRecoveryCodes(result.recovery_codes);
       return;
     }
-    const result = await api("/auth/password/register", {method: "POST", body: JSON.stringify(data)}, current);
-    requireCurrentRequest(current);
-    finishWithRecoveryCodes(result.recovery_codes, result.status);
-    return;
+    return submitRegistration("/auth/password/register", data, current);
   }
+  // Do not start a Passkey prompt before consent. Check again when it returns.
+  joinNoticeValue();
   delete data.login_method;
   delete data.password;
   delete data.password_confirmation;
   const ceremony = await api("/auth/register/begin", {method: "POST", body: JSON.stringify(data)}, current);
   const credential = await createPasskey(ceremony);
   requireCurrentRequest(current);
-  const result = await api("/auth/register/finish", {
-    method: "POST", body: JSON.stringify({flow_id: ceremony.flow_id, credential}),
-  }, current);
-  requireCurrentRequest(current);
-  finishWithRecoveryCodes(result.recovery_codes, result.status);
+  return submitRegistration("/auth/register/finish", {flow_id: ceremony.flow_id, credential}, current);
 }
 
 async function recover(event) {
@@ -4920,6 +4954,7 @@ function clearInvitationContext() {
   invitationContextSequence++;
   invitationToken = "";
   inspectedInvitation = null;
+  joinNotice?.reset();
   groupInvitationUser = null;
 }
 
@@ -20812,8 +20847,9 @@ async function configureInvitationView(token = invitationFragmentToken(location.
     form.querySelector("button[type=submit]").textContent = "恢复账号";
   }
   if (invitationKind === "member" && inspectedInvitation.requires_approval) byId("join-help").textContent = "设置资料与登录凭证后提交申请。请保存恢复码，等待 Owner 批准后再登录。";
+  prepareJoinNotice();
   show(form);
-  submit.disabled = false;
+  syncJoinSubmit();
 }
 
 function applyWebAuthnSupport() {
@@ -21944,7 +21980,10 @@ function bindUI() {
     if (!reauthReject) return;
     cancelReauthentication();
   });
-  window.addEventListener("pagehide", () => { byId("invitation-input").value = ""; });
+  window.addEventListener("pagehide", () => {
+    byId("invitation-input").value = "";
+    joinNotice?.reset();
+  });
   const joinUsername = byId("join-form").elements.username;
   joinUsername.addEventListener("input", (event) => {
     if (!event.isComposing) checkJoinUsername(joinUsername);

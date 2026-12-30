@@ -156,6 +156,7 @@ func TestInvitationListExpiryPostgresIntegration(t *testing.T) {
 			f.send(t, "POST", "/admin/invitations/"+id+"/revoke", nil, f.cookie, 200)
 		} else if expiresAt.Before(now) {
 			f.send(t, "POST", "/auth/password/register", map[string]any{
+				"notice":           acceptedNoticeInput(),
 				"invitation_token": created["token"], "username": "before-expiry", "display_name": "Pending", "password": "test-password-123",
 			}, "", 201)
 		}
@@ -200,6 +201,7 @@ func TestInvitationPendingQueuePostgresIntegration(t *testing.T) {
 	id := created["id"].(string)
 	for _, username := range []string{"early-one", "early-two"} {
 		f.send(t, "POST", "/auth/password/register", map[string]any{
+			"notice":           acceptedNoticeInput(),
 			"invitation_token": created["token"], "username": username, "display_name": "Early", "password": "test-password-123",
 		}, "", 201)
 	}
@@ -259,6 +261,18 @@ func TestInvitationPendingQueuePostgresIntegration(t *testing.T) {
 	}
 }
 
+func assertStoredRegistrationNotice(t *testing.T, s *Server, userID, method string) {
+	t.Helper()
+	var recorded bool
+	if err := s.store.DB().QueryRowContext(context.Background(), `SELECT EXISTS (
+		SELECT 1 FROM registration_notices WHERE user_id=$1 AND method=$2 AND version=$3
+		AND accepted_at IS NOT NULL AND region_confirmed AND terms_accepted AND privacy_acknowledged
+		AND cardinality(documents)=4 AND documents @> ARRAY['terms','privacy','providers','billing']
+	)`, userID, method, registrationNoticeVersion).Scan(&recorded); err != nil || !recorded {
+		t.Fatalf("missing %s notice receipt for %s: %v", method, userID, err)
+	}
+}
+
 func TestInvitationPasswordHTTPPostgresIntegration(t *testing.T) {
 	f := newInvitationHTTPFixture(t)
 	ctx := context.Background()
@@ -279,6 +293,7 @@ func TestInvitationPasswordHTTPPostgresIntegration(t *testing.T) {
 	register := func(username string) (store.User, []any) {
 		t.Helper()
 		w := f.send(t, "POST", "/auth/password/register", map[string]any{
+			"notice":           acceptedNoticeInput(),
 			"invitation_token": token, "username": username, "display_name": "Pending " + username, "password": "test-password-123",
 		}, "", 201)
 		result := invitationResponse(t, w)
@@ -289,6 +304,7 @@ func TestInvitationPasswordHTTPPostgresIntegration(t *testing.T) {
 		if err != nil || user.Status != store.StatusPending {
 			t.Fatalf("pending user: %+v %v", user, err)
 		}
+		assertStoredRegistrationNotice(t, f.s, user.ID, "password")
 		return user, result["recovery_codes"].([]any)
 	}
 	first, codes := register("approval-first")
@@ -297,7 +313,7 @@ func TestInvitationPasswordHTTPPostgresIntegration(t *testing.T) {
 	f.send(t, "POST", "/auth/password/recovery", map[string]any{"username": first.Username, "recovery_code": codes[0], "password": "new-password-123"}, "", 400)
 	f.send(t, "POST", "/auth/recovery/begin", map[string]any{"username": first.Username, "recovery_code": codes[0]}, "", 400)
 	f.send(t, "POST", "/admin/invitations", map[string]any{"kind": "recovery", "target_username": first.Username}, f.cookie, 400)
-	f.send(t, "POST", "/auth/password/register", map[string]any{"invitation_token": token, "username": "over-capacity", "display_name": "Full", "password": "test-password-123"}, "", 400)
+	f.send(t, "POST", "/auth/password/register", map[string]any{"notice": acceptedNoticeInput(), "invitation_token": token, "username": "over-capacity", "display_name": "Full", "password": "test-password-123"}, "", 400)
 	applications, err := f.s.store.ListInvitationApplications(ctx, id, 50, 0)
 	if err != nil || len(applications) != 2 {
 		t.Fatalf("applications: %+v %v", applications, err)
@@ -335,6 +351,7 @@ func TestInvitationPasswordHTTPPostgresIntegration(t *testing.T) {
 	f.send(t, "POST", "/admin/invitations/"+id+"/revoke", nil, f.cookie, 200)
 	review(ids[first.Username], "approve", 200)
 	review(ids[first.Username], "approve", 200)
+	assertStoredRegistrationNotice(t, f.s, first.ID, "password")
 	login := f.send(t, "POST", "/auth/password/login", map[string]any{"username": first.Username, "password": "test-password-123"}, "", 200)
 	if len(login.Result().Cookies()) != 1 {
 		t.Fatal("approved original password did not establish a session")
@@ -353,9 +370,12 @@ func TestInvitationGroupHTTPPostgresIntegration(t *testing.T) {
 	if memberInvite["max_uses"] != float64(1) || memberInvite["requires_approval"] != false {
 		t.Fatalf("legacy defaults changed: %+v", memberInvite)
 	}
-	registered := f.send(t, "POST", "/auth/password/register", map[string]any{
+	input := map[string]any{
 		"invitation_token": memberInvite["token"], "username": "group-member", "display_name": "Group Member", "password": "test-password-123",
-	}, "", 201)
+	}
+	assertRegistrationNoticeRequired(t, f.send(t, "POST", "/auth/password/register", input, "", 400))
+	input["notice"] = acceptedNoticeInput()
+	registered := f.send(t, "POST", "/auth/password/register", input, "", 201)
 	if result := invitationResponse(t, registered); result["status"] != "approved" || len(registered.Result().Cookies()) != 1 {
 		t.Fatalf("legacy registration failed: %s", registered.Body)
 	}
@@ -364,6 +384,7 @@ func TestInvitationGroupHTTPPostgresIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	assertStoredRegistrationNotice(t, f.s, member.ID, "password")
 	group, err := f.s.store.PutGroup(ctx, store.PutGroupParams{
 		BillingWriteParams: store.BillingWriteParams{ActorUserID: f.owner.ID, OperationID: uuid.NewString(), Reason: "Invitation test group"},
 		Name:               "Invited Group", LimitUSD: "10", Period: "month",
@@ -383,6 +404,7 @@ func TestInvitationGroupHTTPPostgresIntegration(t *testing.T) {
 		body := map[string]any{"invitation_token": token, "username": "wrong-purpose", "display_name": "Wrong Purpose"}
 		if strings.Contains(path, "password") {
 			body["password"] = "test-password-123"
+			body["notice"] = acceptedNoticeInput()
 		}
 		f.send(t, "POST", path, body, "", 400)
 	}

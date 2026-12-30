@@ -47,6 +47,7 @@ type CompleteExternalLoginParams struct {
 type CompleteExternalRegistrationParams struct {
 	Issuer, Subject, MaskedEmail string
 	Username, DisplayName        string
+	Notice                       RegistrationNotice
 	Session                      CreateSessionParams
 	At, VerifiedAt               time.Time
 	// ExpiresAt is the original authorization deadline, independent of the

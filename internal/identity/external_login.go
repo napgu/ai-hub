@@ -34,7 +34,7 @@ func (s *Service) LoginExternalAt(ctx context.Context, external OIDCIdentity, ve
 	return ExternalLoginResult{LoginResult: LoginResult{User: user, SessionToken: token}, SessionID: session.ID}, nil
 }
 
-func (s *Service) RegisterExternal(ctx context.Context, external OIDCIdentity, username, displayName string, verifiedAt, expiresAt time.Time, sourceIP net.IP, userAgent string) (ExternalLoginResult, error) {
+func (s *Service) RegisterExternal(ctx context.Context, external OIDCIdentity, username, displayName string, verifiedAt, expiresAt time.Time, sourceIP net.IP, userAgent string, notice store.RegistrationNotice) (ExternalLoginResult, error) {
 	if strings.TrimSpace(username) == "" {
 		prefix := usernamePrefixFromSuggestion(external.SuggestedUsername)
 		for range 8 {
@@ -42,7 +42,7 @@ func (s *Service) RegisterExternal(ctx context.Context, external OIDCIdentity, u
 			if err != nil {
 				return ExternalLoginResult{}, err
 			}
-			result, err := s.registerExternalWithUsername(ctx, external, candidate, displayName, verifiedAt, expiresAt, sourceIP, userAgent)
+			result, err := s.registerExternalWithUsername(ctx, external, candidate, displayName, verifiedAt, expiresAt, sourceIP, userAgent, notice)
 			if errors.Is(err, store.ErrUsernameTaken) {
 				continue
 			}
@@ -50,10 +50,10 @@ func (s *Service) RegisterExternal(ctx context.Context, external OIDCIdentity, u
 		}
 		return ExternalLoginResult{}, store.ErrUsernameTaken
 	}
-	return s.registerExternalWithUsername(ctx, external, username, displayName, verifiedAt, expiresAt, sourceIP, userAgent)
+	return s.registerExternalWithUsername(ctx, external, username, displayName, verifiedAt, expiresAt, sourceIP, userAgent, notice)
 }
 
-func (s *Service) registerExternalWithUsername(ctx context.Context, external OIDCIdentity, username, displayName string, verifiedAt, expiresAt time.Time, sourceIP net.IP, userAgent string) (ExternalLoginResult, error) {
+func (s *Service) registerExternalWithUsername(ctx context.Context, external OIDCIdentity, username, displayName string, verifiedAt, expiresAt time.Time, sourceIP net.IP, userAgent string, notice store.RegistrationNotice) (ExternalLoginResult, error) {
 	username, displayName, err := validateNames(username, displayName)
 	if err != nil {
 		return ExternalLoginResult{}, err
@@ -65,7 +65,7 @@ func (s *Service) registerExternalWithUsername(ctx context.Context, external OID
 	}
 	user, session, err := s.store.CompleteExternalRegistration(ctx, store.CompleteExternalRegistrationParams{
 		Issuer: external.Issuer, Subject: external.Subject, MaskedEmail: external.MaskedEmail,
-		Username: username, DisplayName: displayName,
+		Username: username, DisplayName: displayName, Notice: notice,
 		Session: params, At: now, VerifiedAt: verifiedAt, ExpiresAt: expiresAt,
 	})
 	if err != nil {

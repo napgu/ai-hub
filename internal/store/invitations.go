@@ -516,8 +516,8 @@ func deletePendingInvitationUserTx(ctx context.Context, tx *sql.Tx, user User) e
 	if user.Status != StatusPending || user.Role != UserRoleMember {
 		return ErrConflict
 	}
-	// Registration creates only credentials, recovery codes, default model
-	// permissions and an empty account. Foreign keys fail closed if unexpected
+	// Registration creates only credentials, recovery codes, a notice receipt,
+	// default model permissions and an empty account. Foreign keys fail closed if unexpected
 	// business data exists; the whole rejection (including its slot) rolls back.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM user_model_access WHERE user_id=$1`, user.ID); err != nil {
 		return mapDBError("delete pending model defaults", err)
