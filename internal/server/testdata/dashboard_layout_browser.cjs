@@ -522,8 +522,8 @@ async function main() {
       const box = dialog.getBoundingClientRect();
       return box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth;
     }));
-    for (const field of ["#key-filter", '#key-form input[name="name"]']) {
-      assert.ok(await page.locator(field).evaluate(n => parseFloat(getComputedStyle(n).fontSize) >= 16));
+    for (const field of ["#lake-find-key", "#key-filter", '#key-form input[name="name"]']) {
+      assert.ok(await page.locator(field).evaluate(n => parseFloat(getComputedStyle(n).fontSize) >= 16), field);
     }
     await page.click("#key-form [data-close]");
     await page.setViewportSize({width: 390, height: 844});

@@ -1139,7 +1139,7 @@ body[data-workspace="user"] [data-section="resources"] > .grid > .panel { paddin
   #projects { gap: 8px; }
   #resources-keys .button-group { flex-wrap: wrap; align-items: center; }
   #lake-find-key { width: 100%; flex: 1 1 100%; font-size: 16px; }
-  #resources-keys .button-group #key-filter { width: auto; flex: 1; }
+  #resources-keys .button-group #key-filter { width: auto; flex: 1; font-size: 16px; }
   #resources-keys .button-group #new-key { width: auto; flex: 1; }
   .key-card .list-actions { gap: 6px; }
   #keys .key-card { gap: 6px; }
