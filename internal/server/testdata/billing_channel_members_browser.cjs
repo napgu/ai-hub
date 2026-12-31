@@ -52,6 +52,20 @@ async function main() {
         reads++;
         return route.fulfill({json: {users, models, channels, accounts: []}});
       }
+      if (url.pathname.startsWith(channelPath + "/preview/")) {
+        const id = path.basename(url.pathname);
+        const visible = channels.filter((c) => c.visibility === "public" || c.member_ids.includes(id));
+        const selected = visible.find((c) => c.default_user_ids.includes(id)) || visible.find((c) => c.is_default);
+        return route.fulfill({json: {channels: visible.map((c) => {
+          const families = {...c.families};
+          if (id === "lin" && c.id === "standard") {
+            families.gpt = {enabled: true, multiplier: "0.8", public_multiplier: "1.5"};
+            families.claude = {enabled: true, multiplier: "0.7", public_multiplier: "2",
+              rate_card: {regular_multiplier: "1.2", multiplier: "0.7", ends_at: "2099-02-03T04:05:06Z", applied: true}};
+          }
+          return {...c, is_default: c === selected, families};
+        })}});
+      }
       if (url.pathname.startsWith(channelPath)) {
         const body = request.postDataJSON();
         writes.push(body);
@@ -153,7 +167,9 @@ async function main() {
     await lookup.fill("小林");
     await lookup.press("ArrowDown");
     await lookup.press("Enter");
+    await preview.locator(".channel-option").first().waitFor();
     assert.equal(await preview.locator(".channel-option").count(), 3);
+    assert.match(await preview.innerText(), /Claude 倍率卡有效至 2099/);
     assert.match(await preview.locator('[data-visibility="selected"]').innerText(), /研发专线.*新 Key 默认/s);
     assert.match(await preview.locator(".channel-option").filter({hasText: "标准渠道"}).innerText(), /1\.5×.*0\.8×/s);
     await lookup.blur();
@@ -161,6 +177,7 @@ async function main() {
     await lookup.fill("小周");
     assert.equal(await preview.locator(".channel-option").count(), 0);
     await page.locator("#billing-channel-user-results [role=option]").first().click();
+    await preview.locator(".channel-option").first().waitFor();
     assert.equal(await preview.locator(".channel-option").count(), 2);
     assert.doesNotMatch(await preview.innerText(), /研发专线/);
 

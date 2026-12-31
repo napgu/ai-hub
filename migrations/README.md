@@ -205,6 +205,8 @@ Current migrations:
 - `internal/store/migrations/0087_retention_policies.sql` splits automatic retention into runtime (30 days), settled consumption (60 days), summaries (180 days) and finance (180 days). All four are enabled at the next 04:00 Asia/Shanghai. Existing jobs retain their confirmed scope.
 - `internal/store/migrations/0088_retention_usage.sql` adds daily usage totals for accounts and sellers. The cleanup worker writes them atomically with charge removal. Previously purged history cannot be recovered.
 - `internal/store/migrations/0089_registration_notices.sql` records the notice version, documents, acknowledgements, method and time atomically with each new account. It does not backfill consent. Deleting the user, including rejection of a pending application, removes its receipt.
+- `internal/store/migrations/0090_redemption_cards.sql` adds immutable batch terms, per-copy delivery and prepaid allocations, one-time code digests, user cards, operation identities and single-use receipts. Existing balances and subscriptions are unchanged.
+- `internal/store/migrations/0091_card_rates.sql` adds time-limited channel rate grants by user and model family. Existing channel multipliers, personal settings and in-flight funding snapshots remain valid.
 
 Run migrations through `store.Migrate`; do not execute copied, out-of-band SQL.
 The runner verifies the SHA-256 checksum of every migration that has already

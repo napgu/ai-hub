@@ -5,6 +5,7 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -52,7 +53,7 @@ func TestAPIKeyChannelsHTTP(t *testing.T) {
 	assertJSONKeys(t, options, "channels")
 	for _, item := range options["channels"].([]any) {
 		c := item.(map[string]any)
-		assertJSONKeys(t, c, "id", "name", "is_default", "families", "model_ids", "visibility")
+		assertJSONKeys(t, c, "id", "name", "is_default", "families", "model_ids", "visibility", "revision")
 		if len(c["model_ids"].([]any)) != 1 {
 			t.Fatal("model change did not reach key picker")
 		}
@@ -144,6 +145,12 @@ func TestMemberChannelHTTPVisibilityPricesAndRevocation(t *testing.T) {
 	created := invitationResponse(t, f.send(t, "POST", admin, private, f.cookie, 200))["channel"].(map[string]any)
 	id := created["id"].(string)
 	offers := view(keys+"/channels", alice)["channels"].([]any)
+	preview := admin + "/preview/" + a.ID
+	f.send(t, "GET", preview, nil, bob, 403)
+	f.send(t, "GET", admin+"/preview/bad-user", nil, f.cookie, 400)
+	if got := view(preview, f.cookie)["channels"]; !reflect.DeepEqual(got, offers) {
+		t.Fatalf("owner preview differs from member catalog: %+v", got)
+	}
 	if len(offers) != 2 || offers[0].(map[string]any)["visibility"] != "selected" || offers[0].(map[string]any)["is_default"] != true || offers[1].(map[string]any)["is_default"] != false {
 		t.Fatalf("wrong selected channels: %+v", offers)
 	}

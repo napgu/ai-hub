@@ -27,6 +27,7 @@
 | ⚖️ **账号调度** | 多账号按权重分流，自动避开额度不足的账号，每个账号可走[独立出口](docs/account-egress.md) |
 | 🔑 **身份与密钥** | Passkey、密码或 [SSO](docs/oidc.md) 登录，每个 API Key 可单独设置模型范围、限额和有效期 |
 | 💰 **额度与计费** | 余额、[订阅套餐](docs/subscription-center.md)和群组额度混合支付，逐笔入账 |
+| 🎁 **[兑换码与卡包](docs/redemption-cards.md)** | Owner 可批量制码或直发，成员在卡包中确认使用余额赠送卡、充值卡、订阅卡和渠道倍率卡 |
 | 📊 **用量统计** | 按用户、Key、模型查看费用、Token、延迟和错误率，可导出 CSV |
 | 🗓️ **[数据维护](docs/operations.md#数据维护)** | Owner 可按类别设置全站保留期限、预览清理范围、暂停或恢复任务。删除用户需单独核对名单 |
 | 🏪 **套餐商城** | 默认关闭。开启后，成员可从头像菜单进入卖家中心，用自己的额度[发布套餐](docs/marketplace.md)，也可[接入供应商](docs/tenant-providers.md) |

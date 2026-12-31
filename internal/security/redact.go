@@ -30,6 +30,7 @@ var sensitiveHeaders = map[string]struct{}{
 var (
 	apiKeyPattern              = regexp.MustCompile(`cgk_v1_[A-Za-z0-9_-]{16}_[A-Za-z0-9_-]+`)
 	opaquePattern              = regexp.MustCompile(`cg[isrbc]_v1_[A-Za-z0-9_-]+`)
+	redemptionPattern          = regexp.MustCompile(`(?i)\b(?:GIFT|TOPUP|SUB|RATE)(?:[- －]*[0-9A-HJKMNP-TV-Z]){26}\b`)
 	recoveryCodePattern        = regexp.MustCompile(`\b[0-9A-HJKMNP-TV-Z]{4}(?:-[0-9A-HJKMNP-TV-Z]{4}){5}\b`)
 	passwordPHCPattern         = regexp.MustCompile(`\$argon2id\$v=\d+\$m=\d+,t=\d+,p=\d+\$[A-Za-z0-9+/=_-]+\$[A-Za-z0-9+/=_-]+`)
 	authSchemePattern          = regexp.MustCompile(`(?i)\b(?:Bearer|Basic)\s+[^\s,;]+`)
@@ -81,6 +82,7 @@ func RedactText(value string) string {
 	value = sensitiveHeaderLinePattern.ReplaceAllString(value, "${1}"+RedactedValue)
 	value = apiKeyPattern.ReplaceAllString(value, RedactedValue)
 	value = opaquePattern.ReplaceAllString(value, RedactedValue)
+	value = redemptionPattern.ReplaceAllString(value, RedactedValue)
 	value = recoveryCodePattern.ReplaceAllString(value, RedactedValue)
 	value = passwordPHCPattern.ReplaceAllString(value, RedactedValue)
 	value = authSchemePattern.ReplaceAllString(value, RedactedValue)

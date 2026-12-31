@@ -162,7 +162,7 @@ func (s *Store) billingPromotions(ctx context.Context, userID string) (BillingPr
 			value.OfficialDiscount = &discount
 		}
 		if userID != "" {
-			channel, err := newKeyPromotionChannelTx(ctx, tx, userID)
+			channel, err := newKeyPromotionChannelTx(ctx, tx, userID, s.now().UTC())
 			if err != nil {
 				return mapDBError("read default user channel", err)
 			}

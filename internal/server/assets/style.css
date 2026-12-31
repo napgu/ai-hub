@@ -2506,7 +2506,16 @@ code {
   font-weight: 400;
 }
 .channel-rate + .channel-rate { border-inline-start: 1px solid var(--line); }
-.channel-family { flex-basis: 100%; }
+.channel-family, .channel-price-source { flex-basis: 100%; }
+.channel-card-expiry {
+  display: block;
+  grid-column: 1 / -1;
+  color: var(--accent-text);
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  font-size: .8rem;
+  font-variant-numeric: tabular-nums;
+}
 .channel-rate del { font-size: .85em; }
 .channel-rate strong { color: var(--text); font-size: 1.15em; }
 .channel-rate[data-change="lower"] strong { color: var(--success); }

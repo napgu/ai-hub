@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math/big"
 	"slices"
+	"time"
 
 	decimal "github.com/wsw/codex-gateway/internal/billing"
 	"github.com/wsw/codex-gateway/internal/config"
@@ -21,7 +22,7 @@ type billingChannelCharge struct {
 // Each hop resolves its own channel. Only the trusted seller-quota identity
 // may operate without a live Key. A deleted or unknown Key must never inherit
 // the default channel. Historical schema replays predate Key channels.
-func requestBillingChannelTx(ctx context.Context, tx *sql.Tx, userID, keyID string) (*BillingChannel, bool, error) {
+func requestBillingChannelTx(ctx context.Context, tx *sql.Tx, userID, keyID string, at time.Time) (*BillingChannel, bool, error) {
 	var migrated bool
 	if err := tx.QueryRowContext(ctx, `SELECT `+billingKeyChannelSchemaSQL).Scan(&migrated); err != nil {
 		return nil, false, mapDBError("check key channel schema", err)
@@ -42,7 +43,7 @@ func requestBillingChannelTx(ctx context.Context, tx *sql.Tx, userID, keyID stri
 			return nil, false, mapDBError("resolve API key channel", err)
 		}
 	}
-	c, err := requestUserChannelTx(ctx, tx, userID, channelID)
+	c, err := requestUserChannelTx(ctx, tx, userID, channelID, at)
 	if err != nil {
 		return nil, false, err
 	}
@@ -72,7 +73,12 @@ func fundingChannelSnapshot(c *BillingChannel, model string, layers []fundingLay
 		case layer.tenant:
 			channels["member"] = fundingChannel{ID: "member", Name: "成员渠道", Multiplier: "1"}
 		default:
-			channels["platform"] = fundingChannel{ID: c.ID, Name: c.Name, Multiplier: c.Families[config.ModelFamilyOf(model)].Multiplier}
+			family := c.Families[config.ModelFamilyOf(model)]
+			price := fundingChannel{ID: c.ID, Name: c.Name, Multiplier: family.Multiplier}
+			if family.RateCard != nil && family.RateCard.Applied {
+				price.RateGrantID = family.RateCard.grantID
+			}
+			channels["platform"] = price
 		}
 	}
 	return channels

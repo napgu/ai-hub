@@ -611,7 +611,7 @@ func reserveBillingTx(ctx context.Context, tx *sql.Tx, params BillingReservation
 	).Scan(&balance, &nextSequence, &disabled.Day, &disabled.Week, &disabled.Month, &disabled.Cash, &cashPriority, &debtSchema); err != nil {
 		return BillingReservation{}, mapDBError("lock billing account", err)
 	}
-	channel, allowMember, err := requestBillingChannelTx(ctx, tx, params.UserID, params.APIKeyID)
+	channel, allowMember, err := requestBillingChannelTx(ctx, tx, params.UserID, params.APIKeyID, params.Now)
 	if err != nil {
 		return BillingReservation{}, err
 	}
@@ -1541,27 +1541,8 @@ func (s *Store) RechargeUser(ctx context.Context, params RechargeUserParams) (Bi
 				return fmt.Errorf("%w: converted recharge amount out of range", ErrInvalid)
 			}
 		}
-		balance, sequence, lotRemaining, err := creditBillingCashTx(ctx, tx, params.UserID, credit, params.At)
+		entry, err = applyBillingRechargeTx(ctx, tx, params, credit, cny, rate, nil)
 		if err != nil {
-			return err
-		}
-		entry, err = scanBillingLedgerEntry(tx.QueryRowContext(ctx, `
-			INSERT INTO billing_ledger_entries
-				(user_id, operation_id, entry_type, amount_usd, cash_delta_usd,
-				 balance_after_usd, cny_amount, usd_per_cny_snapshot, reason,
-				 actor_user_id, created_at)
-			VALUES ($1,$2,'recharge',$3::numeric,$3::numeric,$4::numeric,
-				$5::numeric,$6::numeric,$7,$8,$9)
-			RETURNING `+billingLedgerColumns,
-			params.UserID, params.OperationID, credit, balance, valueOrNil(cny), valueOrNil(rate),
-			params.Reason, params.ActorUserID, params.At))
-		if err != nil {
-			return mapDBError("record recharge ledger", err)
-		}
-		if err := insertBillingCashLotTx(ctx, tx, params.UserID, sequence, entry.ID, credit, lotRemaining, params.At); err != nil {
-			return err
-		}
-		if err := finishBillingOperationTx(ctx, tx, params.OperationID, entry.ID); err != nil {
 			return err
 		}
 		metadata := map[string]any{"operation_id": params.OperationID, "usd_amount": entry.AmountUSD}
@@ -1574,6 +1555,37 @@ func (s *Store) RechargeUser(ctx context.Context, params RechargeUserParams) (Bi
 			"billing.recharged", "user", params.UserID, metadata)
 	})
 	return entry, err
+}
+
+// applyBillingRechargeTx credits a locked account, recording the matching
+// immutable ledger entry and the spendable lot in the caller's transaction.
+// The caller claims the billing operation and audits its source.
+func applyBillingRechargeTx(ctx context.Context, tx *sql.Tx, params RechargeUserParams, credit, cny, rate string, snapshot []byte) (BillingLedgerEntry, error) {
+	var entry BillingLedgerEntry
+	balance, sequence, lotRemaining, err := creditBillingCashTx(ctx, tx, params.UserID, credit, params.At)
+	if err != nil {
+		return entry, err
+	}
+	entry, err = scanBillingLedgerEntry(tx.QueryRowContext(ctx, `
+			INSERT INTO billing_ledger_entries
+				(user_id, operation_id, entry_type, amount_usd, cash_delta_usd,
+				 balance_after_usd, cny_amount, usd_per_cny_snapshot, reason,
+				 actor_user_id, created_at, transaction_snapshot)
+			VALUES ($1,$2,'recharge',$3::numeric,$3::numeric,$4::numeric,
+				$5::numeric,$6::numeric,$7,$8,$9,$10)
+			RETURNING `+billingLedgerColumns,
+		params.UserID, params.OperationID, credit, balance, valueOrNil(cny), valueOrNil(rate),
+		params.Reason, params.ActorUserID, params.At, snapshot))
+	if err != nil {
+		return entry, mapDBError("record recharge ledger", err)
+	}
+	if err := insertBillingCashLotTx(ctx, tx, params.UserID, sequence, entry.ID, credit, lotRemaining, params.At); err != nil {
+		return entry, err
+	}
+	if err := finishBillingOperationTx(ctx, tx, params.OperationID, entry.ID); err != nil {
+		return entry, err
+	}
+	return entry, nil
 }
 
 func (s *Store) AdjustUserBalance(ctx context.Context, params AdjustUserBalanceParams) (BillingLedgerEntry, error) {
@@ -1811,25 +1823,9 @@ func (s *Store) PutSubscription(ctx context.Context, params PutSubscriptionParam
 			state, err = subscriptionOperationStateTx(ctx, tx, entry, true)
 			return err
 		}
-		state, err = reopenBillingSubscriptionTx(ctx, tx, params, allowance, nil)
+		var entry BillingLedgerEntry
+		state, entry, err = applyBillingSubscriptionSetTx(ctx, tx, params, allowance, billingTransactionSnapshot{})
 		if err != nil {
-			return err
-		}
-		snapshot, err := json.Marshal(billingTransactionSnapshot{Subscription: &state})
-		if err != nil {
-			return err
-		}
-		entry, err := scanBillingLedgerEntry(tx.QueryRowContext(ctx, `
-			INSERT INTO billing_ledger_entries
-				(user_id,operation_id,entry_type,amount_usd,subscription_tier,
-				 subscription_period_id,reason,actor_user_id,created_at,transaction_snapshot)
-			VALUES ($1,$2,'subscription_set',$3::numeric,$4,$5,$6,$7,$8,$9)
-			RETURNING `+billingLedgerColumns, params.UserID, params.OperationID,
-			allowance, params.Tier, state.PeriodID, params.Reason, params.ActorUserID, params.At, snapshot))
-		if err != nil {
-			return mapDBError("record subscription ledger", err)
-		}
-		if err := finishBillingOperationTx(ctx, tx, params.OperationID, entry.ID); err != nil {
 			return err
 		}
 		if err := appendBillingAuditTx(ctx, tx, params.BillingWriteParams,
@@ -1842,6 +1838,35 @@ func (s *Store) PutSubscription(ctx context.Context, params PutSubscriptionParam
 		return err
 	})
 	return state, err
+}
+
+// applyBillingSubscriptionSetTx shares the gift-subscription path with
+// manual grants. Membership purchases and renewals have separate accounting.
+func applyBillingSubscriptionSetTx(ctx context.Context, tx *sql.Tx, params PutSubscriptionParams, allowance string, details billingTransactionSnapshot) (BillingSubscriptionState, BillingLedgerEntry, error) {
+	var entry BillingLedgerEntry
+	state, err := reopenBillingSubscriptionTx(ctx, tx, params, allowance, nil)
+	if err != nil {
+		return state, entry, err
+	}
+	details.Subscription = &state
+	snapshot, err := json.Marshal(details)
+	if err != nil {
+		return state, entry, err
+	}
+	entry, err = scanBillingLedgerEntry(tx.QueryRowContext(ctx, `
+			INSERT INTO billing_ledger_entries
+				(user_id,operation_id,entry_type,amount_usd,subscription_tier,
+				 subscription_period_id,reason,actor_user_id,created_at,transaction_snapshot)
+			VALUES ($1,$2,'subscription_set',$3::numeric,$4,$5,$6,$7,$8,$9)
+			RETURNING `+billingLedgerColumns, params.UserID, params.OperationID,
+		allowance, params.Tier, state.PeriodID, params.Reason, params.ActorUserID, params.At, snapshot))
+	if err != nil {
+		return state, entry, mapDBError("record subscription ledger", err)
+	}
+	if err := finishBillingOperationTx(ctx, tx, params.OperationID, entry.ID); err != nil {
+		return state, entry, err
+	}
+	return state, entry, nil
 }
 
 func (s *Store) DeleteSubscription(ctx context.Context, params DeleteSubscriptionParams) (BillingSubscriptionState, error) {

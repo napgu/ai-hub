@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // ErrChannelRevoked is only for a credential already bound to a channel.
@@ -56,16 +57,20 @@ func selectKeyChannelTx(ctx context.Context, tx *sql.Tx, userID, channelID strin
 
 // Read grants, models, rates and overrides in the same statement. Use text
 // throughout to preserve the full NUMERIC scale in the admission snapshot.
-const pricedUserChannelSQL = `, c.visibility,p.gpt::text,p.gemini::text,p.claude::text` +
+const pricedUserChannelSQL = `, c.visibility,p.gpt::text,p.gemini::text,p.claude::text,
+    (SELECT jsonb_object_agg(g.family, jsonb_build_object(
+        'id',g.id,'multiplier',g.multiplier::text,'ends_at',g.ends_at))
+     FROM channel_rate_grants g
+     WHERE g.user_id=k.user_id AND g.channel_id=c.id AND g.starts_at<=$2 AND g.ends_at>$2)` +
 	userChannelFromSQL + `LEFT JOIN billing_channel_user_multipliers p
 	ON c.visibility='public' AND p.channel_id=c.id AND p.user_id=k.user_id
 	WHERE ` + visibleBillingChannelSQL
 
 func scanUserBillingChannel(row rowScanner) (BillingChannel, error) {
 	var channel BillingChannel
-	var body []byte
+	var body, grants []byte
 	var prices [3]sql.NullString
-	if err := row.Scan(&body, &channel.Visibility, &prices[0], &prices[1], &prices[2]); err != nil {
+	if err := row.Scan(&body, &channel.Visibility, &prices[0], &prices[1], &prices[2], &grants); err != nil {
 		return BillingChannel{}, err
 	}
 	if err := json.Unmarshal(body, &channel); err != nil {
@@ -78,7 +83,47 @@ func scanUserBillingChannel(row rowScanner) (BillingChannel, error) {
 			channel.Families[family] = setting
 		}
 	}
+	if len(grants) != 0 {
+		if err := channel.applyCardRates(grants); err != nil {
+			return BillingChannel{}, err
+		}
+	}
 	return channel, nil
+}
+
+// ChannelCardPrice is the member-visible price detail. The grant ID is
+// internal to admission and settlement and never sent to a Key picker.
+type ChannelCardPrice struct {
+	Multiplier        string    `json:"multiplier"`
+	RegularMultiplier string    `json:"regular_multiplier"`
+	EndsAt            time.Time `json:"ends_at"`
+	Applied           bool      `json:"applied"`
+	grantID           string
+}
+
+func (channel *BillingChannel) applyCardRates(raw []byte) error {
+	var active map[string]struct {
+		ID         string    `json:"id"`
+		Multiplier string    `json:"multiplier"`
+		EndsAt     time.Time `json:"ends_at"`
+	}
+	if err := json.Unmarshal(raw, &active); err != nil {
+		return err
+	}
+	for family, grant := range active {
+		price := channel.Families[family]
+		effective, applied, err := rateWithCard(price.Multiplier, grant.Multiplier)
+		if err != nil {
+			return err
+		}
+		price.RateCard = &ChannelCardPrice{
+			Multiplier: grant.Multiplier, RegularMultiplier: price.Multiplier,
+			EndsAt: grant.EndsAt.UTC(), Applied: applied, grantID: grant.ID,
+		}
+		price.Multiplier = effective
+		channel.Families[family] = price
+	}
+	return nil
 }
 
 // The member projection deliberately omits supplier IDs and all other users'
@@ -90,7 +135,7 @@ func (s *Store) ListUserBillingChannels(ctx context.Context, userID string) ([]B
 	if !validUUIDText(userID) {
 		return nil, ErrInvalid
 	}
-	rows, err := s.db.QueryContext(ctx, listUserBillingChannelsSQL+` ORDER BY c.visibility='selected' DESC,c.name,c.id`, userID)
+	rows, err := s.db.QueryContext(ctx, listUserBillingChannelsSQL+` ORDER BY c.visibility='selected' DESC,c.name,c.id`, userID, s.now().UTC())
 	if err != nil {
 		return nil, mapDBError("list user channels", err)
 	}
@@ -106,15 +151,15 @@ func (s *Store) ListUserBillingChannels(ctx context.Context, userID string) ([]B
 	return channels, mapDBError("iterate user channels", rows.Err())
 }
 
-func newKeyPromotionChannelTx(ctx context.Context, tx *sql.Tx, userID string) (BillingChannel, error) {
-	return scanUserBillingChannel(tx.QueryRowContext(ctx, listUserBillingChannelsSQL+` AND c.id=`+newKeyDefaultChannelSQL, userID))
+func newKeyPromotionChannelTx(ctx context.Context, tx *sql.Tx, userID string, at time.Time) (BillingChannel, error) {
+	return scanUserBillingChannel(tx.QueryRowContext(ctx, listUserBillingChannelsSQL+` AND c.id=`+newKeyDefaultChannelSQL, userID, at))
 }
 
 // An internal seller-quota hop has no physical Key. It always takes the
 // site-wide default with the seller's own price, never their new-Key default.
-func requestUserChannelTx(ctx context.Context, tx *sql.Tx, userID, channelID string) (BillingChannel, error) {
+func requestUserChannelTx(ctx context.Context, tx *sql.Tx, userID, channelID string, at time.Time) (BillingChannel, error) {
 	channel, err := scanUserBillingChannel(tx.QueryRowContext(ctx, `SELECT `+billingChannelDetailsJSON+
-		pricedUserChannelSQL+` AND c.id=COALESCE($2::uuid,default_billing_channel_id())`, userID, valueOrNil(channelID)))
+		pricedUserChannelSQL+` AND c.id=COALESCE($3::uuid,default_billing_channel_id())`, userID, at, valueOrNil(channelID)))
 	if errors.Is(err, sql.ErrNoRows) && channelID != "" {
 		return BillingChannel{}, ErrChannelRevoked
 	}

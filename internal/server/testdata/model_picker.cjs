@@ -419,3 +419,81 @@ test("pending models are exactly unpriced models that CPA still excludes", () =>
     assert.equal(pricedModels.includes(id), false, `${id} now has a price; remove it from modelsPendingPricing`);
   }
 });
+
+test("member prices identify the winning source, share card expiry and preserve the default banner", async () => {
+  const ui = dashboard();
+  ui.context.previewChannel = {
+    id: "public", name: "标准", is_default: true, revision: 5,
+    model_ids: ["gpt-example", "claude-example", "gemini-example"],
+    families: {
+      gpt: {enabled: true, multiplier: "0.7", public_multiplier: "1.5",
+        rate_card: {regular_multiplier: "0.8", multiplier: "0.7", applied: true, ends_at: "2099-01-01T00:00:00Z"}},
+      claude: {enabled: true, multiplier: "0.5", public_multiplier: "1.5",
+        rate_card: {regular_multiplier: "0.5", multiplier: "0.6", applied: false, ends_at: "2099-01-01T00:00:00Z"}},
+      gemini: {enabled: true, multiplier: "1.2",
+        rate_card: {regular_multiplier: "1.4", multiplier: "1.2", applied: true, ends_at: "2099-01-01T00:00:00Z"}},
+    },
+  };
+  const card = ui.run("memberChannelSummary(previewChannel)");
+  assert.match(card.textContent, /常规倍率 0\.8× 你的倍率 0\.7× 倍率卡/);
+  assert.match(card.textContent, /你的倍率 0\.5× 个人倍率/);
+  assert.match(card.textContent, /卡面 0\.6×/);
+  assert.equal(descendants(card).filter((node) => node.className === "channel-card-expiry").length, 1);
+  ui.run("adoptDefaultChannel(previewChannel); renderPromotionBanner()");
+  assert.match(ui.node("promotion-banner").textContent, /倍率卡有效至 20/);
+  assert.match(ui.node("promotion-banner").textContent, /Gemini 1\.2×/);
+  assert.doesNotMatch(ui.node("promotion-banner").textContent, /12 折/);
+  assert.match(ui.run("outstandingChannelCards({codes: 1, cards: 2, pending: 3, active: 4})"), /1 个可兑换码.*2 张待使用.*4 张权益生效中.*3 张待发放/);
+});
+
+test("Owner channel preview uses server prices and ignores a late response for a previous selection", async () => {
+  const ui = dashboard();
+  ui.context.location = {pathname: "/manage"};
+  const reads = [];
+  ui.context.request = (path) => new Promise((resolve) => {reads.push({path, resolve});});
+  ui.run('api = request; let selectedMember = "alice"; billingChannelUserSearch = {selectedID: () => selectedMember}');
+  const first = ui.run("renderBillingChannelPreview()");
+  const next = ui.run('selectedMember = "bob"; renderBillingChannelPreview()');
+  assert.deepEqual(reads.map((item) => item.path), ["/admin/billing/channels/preview/alice", "/admin/billing/channels/preview/bob"]);
+  reads[1].resolve({channels: [{name: "乙渠道"}]}); await next;
+  reads[0].resolve({channels: [{name: "甲渠道"}]}); await first;
+  assert.match(ui.node("billing-channel-preview").textContent, /乙渠道/);
+  assert.doesNotMatch(ui.node("billing-channel-preview").textContent, /甲渠道/);
+});
+
+test("card expiry refreshes prices from the server and keeps the Key picker selection", async () => {
+  const ui = dashboard();
+  const scheduled = new Map();
+  let timerID = 0;
+  ui.context.window = {
+    clearTimeout: (id) => scheduled.delete(id),
+    setTimeout: (callback, delay) => {scheduled.set(++timerID, {callback, delay}); return timerID;},
+  };
+  const normal = structuredClone(keyChannels);
+  const standard = normal.channels.find((c) => c.is_default);
+  standard.revision = 5;
+  const discount = structuredClone(normal);
+  const gpt = discount.channels.find((c) => c.is_default).families.gpt;
+  gpt.multiplier = "0.7";
+  gpt.rate_card = {applied: true, regular_multiplier: "1", multiplier: "0.7",
+    ends_at: new Date(Date.now() + 120000).toISOString()};
+  let currentPrices = discount;
+  ui.context.request = async () => currentPrices;
+  ui.run("api = request");
+  await ui.run('loadKeyChannelPicker("key-channel")');
+  const host = ui.node("key-channel");
+  host.getClientRects = () => [{}];
+  assert.match(host.textContent, /倍率卡有效至/);
+  assert.match(ui.node("promotion-banner").textContent, /倍率卡有效至/);
+  host.keyChannel.radios.forEach((radio) => {radio.checked = radio.value === "light";});
+  host.keyChannel.member.checked = false;
+  currentPrices = normal;
+  const expiry = scheduled.get(host.rateExpiryTimer);
+  assert.ok(expiry.delay > 0 && expiry.delay < 121000);
+  expiry.callback();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.doesNotMatch(ui.node("promotion-banner").textContent, /倍率卡/);
+  assert.doesNotMatch(host.textContent, /倍率卡有效至/);
+  assert.deepEqual(JSON.parse(ui.run('JSON.stringify(keyChannelPayload("key-channel"))')),
+    {channel_id: "light", allow_member_channel: false});
+});

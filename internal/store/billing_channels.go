@@ -16,6 +16,7 @@ import (
 
 type BillingChannel struct {
 	BillingChannelAccess
+	CardUsage    *ChannelCardUsage               `json:"card_usage,omitempty"`
 	KeyCounts    map[string]int                  `json:"key_counts,omitzero"`
 	ProviderMode string                          `json:"provider_mode,omitzero"`
 	AccountIDs   []string                        `json:"account_ids,omitzero"`
@@ -28,9 +29,10 @@ type BillingChannel struct {
 }
 
 type BillingChannelFamily struct {
-	PublicMultiplier string `json:"public_multiplier,omitempty"`
-	Enabled          bool   `json:"enabled"`
-	Multiplier       string `json:"multiplier"`
+	PublicMultiplier string            `json:"public_multiplier,omitempty"`
+	RateCard         *ChannelCardPrice `json:"rate_card,omitempty"`
+	Enabled          bool              `json:"enabled"`
+	Multiplier       string            `json:"multiplier"`
 }
 
 type BillingChannelWriteParams struct {
@@ -106,7 +108,8 @@ func scanBillingChannel(row rowScanner) (BillingChannel, error) {
 }
 
 func (s *Store) ListBillingChannels(ctx context.Context) ([]BillingChannel, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+adminChannelJSON+` || `+channelKeyCountsJSON+` FROM billing_channels c ORDER BY c.is_default DESC,c.name,c.id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+adminChannelJSON+` || `+channelKeyCountsJSON+
+		` || jsonb_build_object('card_usage',`+channelCardUsageSQL+`) FROM billing_channels c ORDER BY c.is_default DESC,c.name,c.id`, s.now().UTC())
 	if err != nil {
 		return nil, mapDBError("list billing channels", err)
 	}
@@ -299,6 +302,9 @@ func (s *Store) writeBillingChannel(ctx context.Context, params BillingChannelWr
 				claude_enabled=$6,claude_multiplier=$7::numeric,provider_mode=$8,is_default=$9,visibility=$11,revision=revision+1
 				WHERE id=$10`, params.Name, gpt.Enabled, gpt.Multiplier, gemini.Enabled, gemini.Multiplier, claude.Enabled, claude.Multiplier, mode, params.IsDefault || previous.IsDefault, params.ChannelID, visibility)
 		case "delete":
+			if err := checkChannelCardUsageTx(ctx, tx, params.ChannelID, params.At); err != nil {
+				return err
+			}
 			var referenced bool
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM api_keys WHERE channel_id=$1)`, params.ChannelID).Scan(&referenced); err != nil {
 				return mapDBError("check billing channel references", err)

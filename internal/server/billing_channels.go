@@ -37,6 +37,7 @@ func (s *Server) billingChannelRoutes() {
 	s.mux.Handle("GET /admin/api-keys/channels", s.requireSession(http.HandlerFunc(s.apiKeyChannels)))
 	s.mux.Handle("PUT /admin/api-keys/{id}/channel", s.browserOrigin(s.requireRecentVerification(http.HandlerFunc(s.setAPIKeyChannel))))
 	s.mux.Handle("PUT /admin/billing/channels/models", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.setModelChannels)))))
+	s.mux.Handle("GET /admin/billing/channels/preview/{user_id}", s.requireSession(s.ownerOnly(http.HandlerFunc(s.previewMemberChannels))))
 	s.mux.Handle("GET /admin/billing/channels", s.requireSession(s.ownerOnly(http.HandlerFunc(s.billingChannels))))
 	s.mux.Handle("POST /admin/billing/channels", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.writeBillingChannel)))))
 	s.mux.Handle("PUT /admin/billing/channels/{channel_id}", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.writeBillingChannel)))))
@@ -71,7 +72,7 @@ func (s *Server) billingChannels(w http.ResponseWriter, r *http.Request) {
 	for _, u := range directory {
 		users = append(users, map[string]string{"id": u.UserID, "username": u.Username, "display_name": u.DisplayName})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"channels": channels, "accounts": accounts, "models": models, "users": users})
+	writeJSON(w, http.StatusOK, map[string]any{"channels": channels, "accounts": accounts, "models": models, "users": users, "promotions": s.promotionsState(r.Context())})
 }
 
 func decodeBillingChannelFamilies(raw json.RawMessage) (map[string]store.BillingChannelFamily, error) {
@@ -224,6 +225,8 @@ func (s *Server) billingChannelError(w http.ResponseWriter, r *http.Request, ope
 		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "channel_revocations_changed", "受影响的 Key 数量已变化，请关闭窗口并刷新渠道，重新确认撤权范围。")
 	case errors.Is(err, store.ErrDefaultBillingChannel):
 		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "default_billing_channel", "全站默认渠道须保持公共。请先将其他公共渠道设为默认，再更改可见范围或删除。")
+	case errors.Is(err, store.ErrChannelCardsInUse):
+		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "billing_channel_cards_in_use", "此渠道仍有关联的倍率卡、兑换码或生效中的权益，无法删除。请刷新渠道查看数量。")
 	case errors.Is(err, store.ErrBillingChannelInUse):
 		httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "billing_channel_in_use", "仍有 API Key 或模型使用此渠道，无法删除")
 	case errors.Is(err, store.ErrConflict):
@@ -240,14 +243,22 @@ func (s *Server) billingChannelError(w http.ResponseWriter, r *http.Request, ope
 // A member can see rates and model coverage, but never the underlying
 // upstream account grants, internal labels or ownership details.
 func (s *Server) apiKeyChannels(w http.ResponseWriter, r *http.Request) {
-	channels, err := s.billingChannelStorage().ListUserBillingChannels(r.Context(), userFrom(r.Context()).ID)
+	s.writeMemberChannels(w, r, userFrom(r.Context()).ID)
+}
+
+func (s *Server) previewMemberChannels(w http.ResponseWriter, r *http.Request) {
+	s.writeMemberChannels(w, r, r.PathValue("user_id"))
+}
+
+func (s *Server) writeMemberChannels(w http.ResponseWriter, r *http.Request, userID string) {
+	channels, err := s.billingChannelStorage().ListUserBillingChannels(r.Context(), userID)
 	if err != nil {
 		s.billingChannelError(w, r, "list API key channels", err)
 		return
 	}
 	options := make([]map[string]any, 0, len(channels))
 	for _, c := range channels {
-		options = append(options, map[string]any{"id": c.ID, "name": c.Name, "visibility": c.Visibility, "is_default": c.IsDefault, "families": c.Families, "model_ids": c.ModelIDs})
+		options = append(options, map[string]any{"id": c.ID, "name": c.Name, "visibility": c.Visibility, "is_default": c.IsDefault, "revision": c.Revision, "families": c.Families, "model_ids": c.ModelIDs})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"channels": options})
 }

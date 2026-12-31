@@ -60,6 +60,9 @@ const informationUserBlockers = `array_remove(ARRAY[
 	CASE WHEN u.role <> 'member' THEN 'owner' END,
 	CASE WHEN u.status = 'pending' THEN 'pending_approval' END,
 	CASE WHEN EXISTS(SELECT 1 FROM billing_accounts a WHERE a.user_id=u.id AND a.balance_usd<>0) THEN 'balance' END,
+	CASE WHEN EXISTS(SELECT 1 FROM redemption_items i WHERE i.user_id=u.id)
+		OR EXISTS(SELECT 1 FROM redemption_batches b WHERE b.actor_user_id=u.id)
+		OR EXISTS(SELECT 1 FROM redemption_operations o WHERE o.actor_user_id=u.id) THEN 'cards' END,
 	CASE WHEN EXISTS(SELECT 1 FROM billing_subscriptions s WHERE s.user_id=u.id) THEN 'subscriptions' END,
 	CASE WHEN EXISTS(SELECT 1 FROM billing_subscription_entitlements e WHERE e.user_id=u.id) THEN 'subscription_entitlements' END,
 	CASE WHEN EXISTS(SELECT 1 FROM usage_requests r WHERE r.user_id=u.id) THEN 'requests' END,

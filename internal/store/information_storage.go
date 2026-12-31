@@ -46,6 +46,14 @@ const informationStorageSQL = `WITH inventory(category,n,bytes,oldest) AS (
  UNION ALL SELECT 'finance',count(*),pg_total_relation_size('billing_subscription_operation_snapshots'),NULL FROM billing_subscription_operation_snapshots
  UNION ALL SELECT 'finance',count(*),pg_total_relation_size('marketplace_sales'),min(created_at) FROM marketplace_sales
  UNION ALL SELECT 'finance',count(*),pg_total_relation_size('billing_subscription_refunds'),min(created_at) FROM billing_subscription_refunds
+ UNION ALL SELECT 'finance',count(*),pg_total_relation_size('redemption_batches'),min(created_at) FROM redemption_batches
+ UNION ALL SELECT 'finance',count(*),pg_total_relation_size('redemption_items'),NULL FROM redemption_items
+ UNION ALL SELECT 'finance',count(*),pg_total_relation_size('recharge_allocations'),NULL FROM recharge_allocations
+ UNION ALL SELECT 'finance',count(*),pg_total_relation_size('redemption_codes'),min(created_at) FROM redemption_codes
+ UNION ALL SELECT 'finance',count(*),pg_total_relation_size('redemption_operations'),min(created_at) FROM redemption_operations
+ UNION ALL SELECT 'finance',count(*),pg_total_relation_size('user_cards'),min(received_at) FROM user_cards
+ UNION ALL SELECT 'finance',count(*),pg_total_relation_size('card_uses'),min(used_at) FROM card_uses
+ UNION ALL SELECT 'finance',count(*),pg_total_relation_size('channel_rate_grants'),min(starts_at) FROM channel_rate_grants
 ) SELECT category,sum(n)::bigint,sum(bytes)::bigint,min(oldest) FROM inventory GROUP BY category`
 
 func (s *Store) InformationStorageOverview(ctx context.Context, settings InformationSettings, estimate bool) ([]InformationStorage, error) {
