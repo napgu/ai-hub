@@ -16,8 +16,8 @@ var indexHTML []byte
 var dashboardFiles embed.FS
 
 var (
-	appJS          = dashboardBundle("notices.js", "gallery.js", "icons.js", "overview-charts.js", "cards.js", "app.js")
-	styleCSS       = dashboardBundle("style.css", "shell.css", "plan-admin.css", "gallery.css", "notices.css", "lake.css", "cards.css")
+	appJS          = dashboardBundle("notices.js", "gallery.js", "icons.js", "overview-charts.js", "cards.js", "card-draw.js", "card-draw-admin.js", "app.js")
+	styleCSS       = dashboardBundle("style.css", "shell.css", "plan-admin.css", "gallery.css", "notices.css", "lake.css", "cards.css", "card-draw.css", "card-draw-admin.css")
 	oidcCallbackJS = dashboardBundle("notices.js", "oidc-callback.js")
 )
 
@@ -47,7 +47,7 @@ func (s *Server) subscriptionCover(w http.ResponseWriter, r *http.Request) {
 func (s *Server) dashboardArt(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	switch name {
-	case "day.webp", "night.webp", "cards.webp":
+	case "day.webp", "night.webp", "cards.webp", "draw-lake.webp", "draw-back.webp":
 		w.Header().Set("Content-Type", "image/webp")
 	case "inter.woff2":
 		w.Header().Set("Content-Type", "font/woff2")

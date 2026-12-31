@@ -13,16 +13,23 @@ import (
 	decimal "github.com/wsw/codex-gateway/internal/billing"
 )
 
+func validateCardBenefitFields(b CardBenefit) error {
+	sub := b.Name != "" || b.PeriodDays != 0 || b.PeriodCount != 0 || b.AllowanceUSD != "" || b.ModelIDs != nil
+	rate := b.ChannelID != "" || b.Rates != nil || b.DurationDays != 0
+	if b.GugaPerCNY != "" || b.ChannelName != "" || (b.Kind != "GIFT" && b.GugaAmount != "") ||
+		(b.Kind != "TOPUP" && b.CNYAmount != "") || (b.Kind != "SUB" && sub) || (b.Kind != "RATE" && rate) {
+		return fmt.Errorf("%w: unexpected fields for card kind", ErrInvalid)
+	}
+	return nil
+}
+
 // normalizeCardBenefitTx takes Owner input only. Calculated amounts, exchange
 // rates and channel names come from the locked configuration at issuance.
 // Never normalize a stored TOPUP against the current rate when using the card.
 func normalizeCardBenefitTx(ctx context.Context, tx *sql.Tx, b CardBenefit) (CardBenefit, error) {
 	var empty CardBenefit
-	sub := b.Name != "" || b.PeriodDays != 0 || b.PeriodCount != 0 || b.AllowanceUSD != "" || b.ModelIDs != nil
-	rate := b.ChannelID != "" || b.Rates != nil || b.DurationDays != 0
-	if b.GugaPerCNY != "" || b.ChannelName != "" || (b.Kind != "GIFT" && b.GugaAmount != "") ||
-		(b.Kind != "TOPUP" && b.CNYAmount != "") || (b.Kind != "SUB" && sub) || (b.Kind != "RATE" && rate) {
-		return empty, fmt.Errorf("%w: unexpected fields for card kind", ErrInvalid)
+	if err := validateCardBenefitFields(b); err != nil {
+		return empty, err
 	}
 
 	var err error

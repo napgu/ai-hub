@@ -54,6 +54,9 @@ const informationStorageSQL = `WITH inventory(category,n,bytes,oldest) AS (
  UNION ALL SELECT 'finance',count(*),pg_total_relation_size('user_cards'),min(received_at) FROM user_cards
  UNION ALL SELECT 'finance',count(*),pg_total_relation_size('card_uses'),min(used_at) FROM card_uses
  UNION ALL SELECT 'finance',count(*),pg_total_relation_size('channel_rate_grants'),min(starts_at) FROM channel_rate_grants
+ UNION ALL SELECT 'finance',count(*),pg_total_relation_size('card_draw_versions'),min(created_at) FROM card_draw_versions
+ UNION ALL SELECT 'finance',count(*),pg_total_relation_size('card_draw_orders'),min(created_at) FROM card_draw_orders
+ UNION ALL SELECT 'finance',count(*),pg_total_relation_size('card_draw_items'),NULL FROM card_draw_items
 ) SELECT category,sum(n)::bigint,sum(bytes)::bigint,min(oldest) FROM inventory GROUP BY category`
 
 func (s *Store) InformationStorageOverview(ctx context.Context, settings InformationSettings, estimate bool) ([]InformationStorage, error) {

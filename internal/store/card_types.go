@@ -22,7 +22,7 @@ type UserCard struct {
 	ID         string      `json:"id"`
 	ItemID     string      `json:"-"`
 	UserID     string      `json:"-"`
-	Source     string      `json:"source"` // code, direct
+	Source     string      `json:"source"` // code, direct, draw
 	Benefit    CardBenefit `json:"benefit"`
 	ReceivedAt time.Time   `json:"received_at"`
 	ExpiresAt  *time.Time  `json:"expires_at"`

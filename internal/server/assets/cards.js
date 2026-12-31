@@ -111,6 +111,7 @@ function createCardUI() {
     fieldInput(text, name, {value, min, max, step: 1, inputmode: "numeric"}, "number");
   const option = (text, value) => element("option", {text, attributes: {value}});
   const personal = () => section === "cards";
+  const drawUI = createCardDrawUI({personal, loadCards, benefitRows, facts, hint, note, button, stack, pager});
   const active = () => {
     const workspace = section, identity = personal() ? modelSelectionIdentityCurrent() : billingOwnerCurrent();
     return () => identity() && section === workspace;
@@ -226,7 +227,7 @@ function createCardUI() {
   function cardDetails(card) {
     return [cardArtwork(card.benefit), facts([
       ...benefitRows(card.benefit),
-      ["领取方式", card.source === "code" ? "兑换码领取" : "管理员直发"],
+      ["领取方式", card.source === "draw" ? "抽卡获得" : card.source === "code" ? "兑换码领取" : "管理员直发"],
       ["入包时间", formatDataTime(card.received_at)],
       ["用卡截止", formatDataTime(card.expires_at, "永久可用")],
     ])];
@@ -304,6 +305,7 @@ function createCardUI() {
         if (result.card?.id !== card.id || !result.card.used_at) throw new Error("无法确认用卡结果，请在已使用列表核对。");
         showReceipt(result.card, "使用成功");
         loadCards("available");
+        drawUI.refresh();
         loadBillingDetail(state.user.id, 0).catch(() => notice("权益已生效，账务刷新失败，请稍后刷新。", "error"));
         if (b.kind === "RATE") loadMyChannels();
       });
@@ -520,15 +522,15 @@ function createCardUI() {
     return terms;
   }
 
-  function draftBenefit(validate) {
-    const fields = form().elements, kind = fields.kind.value;
+  function draftBenefit(validate, fields = form().elements, picker = "rc-models") {
+    const kind = fields.kind.value;
     const amount = name => validate ? billingBatchAmount(fields[name].value) : fields[name].value.trim();
     if (kind === "GIFT") return {kind, guga_amount: amount("guga_amount")};
     if (kind === "TOPUP") return {kind, cny_amount: amount("cny_amount")};
     if (kind === "SUB") return {
       kind, name: fields.namedItem("name").value.trim(), allowance_usd: amount("allowance_usd"),
       period_days: Number(fields.period_days.value), period_count: Number(fields.period_count.value),
-      model_ids: validate ? selectedPickerModels("rc-models") : byId("rc-models").modelPicker?.values() || [],
+      model_ids: validate ? selectedPickerModels(picker) : byId(picker).modelPicker?.values() || [],
     };
     const rates = {};
     for (const key of Object.keys(cardFamilyNames)) {
@@ -797,7 +799,13 @@ function createCardUI() {
     }, loadHistory);
   }
 
+  const drawAdmin = createCardDrawAdmin({
+    button, hint, note, facts, row, stack, fieldInput, whole, option, pager,
+    popup, closeDialog, confirmForm, write, draftBenefit,
+  });
+
   function showRecords(records = true) {
+    drawAdmin.reset();
     ++draftVersion;
     ++listVersion;
     byId("rc-new").setAttribute("aria-pressed", String(!records));
@@ -827,10 +835,12 @@ function createCardUI() {
 
   function reset() {
     if (!section) return;
+    drawAdmin.reset();
     ++listVersion;
     ++catalogVersion;
     ++draftVersion;
     clearTimeout(expiryTimer);
+    drawUI.reset();
     if (modal()?.open) closeDialog(true);
     section = "";
     walletStatus = "available";
@@ -854,6 +864,7 @@ function createCardUI() {
     if (page === "cards" && !isManagePage()) {
       section = page;
       loadCards();
+      drawUI.refresh();
     }
     if (page === "redemption-codes" && isManagementOwner()) {
       section = page;
@@ -862,15 +873,28 @@ function createCardUI() {
   }
 
   function bind() {
+    drawUI.bind();
     byId("cards-redeem").addEventListener("click", redeem);
-    byId("cards-refresh").addEventListener("click", () => loadCards(walletStatus, walletOffset));
+    byId("cards-refresh").addEventListener("click", () => {
+      loadCards(walletStatus, walletOffset);
+      drawUI.refresh();
+    });
     for (const tab of all("#cards-filters [data-status]")) tab.addEventListener("click", () => loadCards(tab.dataset.status));
     byId("rc-close").addEventListener("click", () => closeDialog());
     modal().addEventListener("cancel", event => { event.preventDefault(); closeDialog(); });
     modal().addEventListener("close", () => { if (!modal().open) clearDialog(); });
     confirmForm().addEventListener("submit", runDialog);
-    byId("rc-new").addEventListener("click", () => { if (byId("rc-editor").classList.contains("hidden")) startDraft(); });
-    byId("rc-history").addEventListener("click", () => showHistory());
+    byId("rc-new").addEventListener("click", () => {
+      if (byId("rc-editor").classList.contains("hidden") && drawAdmin.canDiscard()) startDraft();
+    });
+    byId("rc-history").addEventListener("click", () => { if (drawAdmin.canDiscard()) showHistory(); });
+    byId("rc-pool").addEventListener("click", () => {
+      if (section !== "redemption-codes" || !isManagementOwner() || !byId("rc-pool-editor").classList.contains("hidden")) return;
+      showRecords();
+      byId("rc-history").setAttribute("aria-pressed", "false");
+      byId("rc-records").classList.add("hidden");
+      drawAdmin.show();
+    });
     byId("rc-lookup").addEventListener("submit", event => { event.preventDefault(); loadHistory(); });
     for (const tab of all("#rc-delivery button")) tab.addEventListener("click", () => {
       if (tab.dataset.mode !== delivery) setDelivery(tab.dataset.mode);
@@ -892,9 +916,15 @@ function createCardUI() {
     });
     byId("rc-clear-hidden").addEventListener("click", () => { removeHiddenUsers(selected, matches()); drawUsers(); });
     byId("rc-clear").addEventListener("click", () => { selected.clear(); drawUsers(); });
-    window.addEventListener("pagehide", () => { if (modal().open) closeDialog(true); });
+    window.addEventListener("pagehide", () => {
+      drawUI.reset();
+      if (modal().open) closeDialog(true);
+    });
     window.addEventListener("pageshow", event => {
-      if (event.persisted && personal()) loadCards(walletStatus, walletOffset);
+      if (event.persisted && personal()) {
+        loadCards(walletStatus, walletOffset);
+        drawUI.refresh();
+      }
     });
   }
 
