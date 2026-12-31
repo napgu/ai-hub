@@ -1078,6 +1078,7 @@ cli_auth_credentials_store = "file"</code></pre>
               </div>
               <button type="button" id="cards-redeem"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-plus"/></svg>兑换领卡</button>
             </div>
+            <div id="card-draw" hidden></div>
             <div class="rc-tabs" id="cards-filters" role="group" aria-label="卡片状态">
               <button type="button" data-status="available" aria-pressed="true">待使用<span></span></button>
               <button type="button" data-status="used" aria-pressed="false">已使用<span></span></button>
@@ -1088,11 +1089,13 @@ cli_auth_credentials_store = "file"</code></pre>
           </section>
 
           <section class="view owner-only hidden" data-section="redemption-codes" aria-labelledby="rc-title">
-            <div class="section-head"><div><h2 id="rc-title">批量发卡</h2><p>直接送卡给指定成员，或生成兑换码供成员自行领取。用卡后权益才会生效。</p></div></div>
+            <div class="section-head"><div><h2 id="rc-title">批量发卡</h2><p>直接发卡、生成兑换码或配置抽卡奖池。用卡后权益才会生效。</p></div></div>
             <div class="rc-tabs" role="group" aria-label="批量发卡">
               <button type="button" id="rc-new" aria-pressed="true">发放新卡</button>
               <button type="button" id="rc-history" aria-pressed="false">批次记录</button>
+              <button type="button" id="rc-pool" aria-pressed="false">抽卡奖池</button>
             </div>
+            <div id="rc-pool-editor" class="hidden"></div>
             <div id="rc-editor">
               <form id="rc-form" class="panel rc-stack" autocomplete="off">
                 <div class="rc-stack">
@@ -2653,6 +2656,7 @@ cli_auth_credentials_store = "file"</code></pre>
     </section>
   </main>
 
+  <dialog id="draw-dialog" aria-labelledby="draw-title"></dialog>
   <dialog id="rc-dialog" aria-labelledby="rc-dialog-title">
     <div class="rc-row"><h2 id="rc-dialog-title" tabindex="-1"></h2>
       <button type="button" id="rc-close" class="quiet" aria-label="关闭"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-x"/></svg></button>

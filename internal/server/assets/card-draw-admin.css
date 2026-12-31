@@ -1,0 +1,74 @@
+/* Keep both probabilities adjacent to each prize, including on narrow screens. */
+#rc-pool-editor {
+  container-type: inline-size;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+#rc-pool-editor .rc-row > .rc-stack { gap: 2px; flex: 1 1 260px; }
+#rc-pool-editor strong { font-weight: 650; }
+#rc-pool-editor h3 { margin: 0; font-size: 18px; }
+#rc-pool-editor label { font-size: 13px; }
+#rc-pool-editor :is(select, input) {
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 7px 10px;
+  font-size: 14px;
+  min-height: 38px;
+  color: var(--text);
+}
+.da-ok { color: var(--success); }
+.da-editor[aria-busy="true"] { opacity: .65; cursor: wait; }
+.da-editor label, .da-settings { display: grid; gap: 6px; }
+.da-settings { grid-template-columns: 1.35fr 1fr 1fr .9fr 1.2fr; gap: 14px; }
+.da-settings label { align-content: start; }
+.da-settings strong { display: flex; align-items: center; min-height: 38px; font-size: 14px; color: var(--accent-text); }
+.da-tier { border: 1px solid var(--line-strong); border-radius: 12px; overflow: hidden; }
+.da-tier > .rc-row { padding: 6px 16px; }
+.da-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.da-rank, .da-card, .da-card label, .da-rank label, .da-search {
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr);
+  align-items: center;
+  gap: 8px;
+}
+.da-search { grid-template-columns: minmax(0,1fr) auto; }
+.da-search input { margin: 0; }
+.da-rank, .da-card { gap: 16px; padding: 11px 16px; border-bottom: 1px solid var(--line); }
+.da-rank { background: var(--surface-soft); grid-template-columns: auto minmax(85px,1fr) 157px 168px auto; }
+.da-rank-no { width: 25px; text-align: center; background: var(--surface-strong); color: var(--accent-text); font-weight: 700; border-radius: 7px; }
+.da-card { grid-template-columns: minmax(0,1fr) 100px 128px 120px auto; }
+.da-card strong { color: var(--text); font-size: 14px; }
+.da-card label + label strong { color: var(--accent-text); }
+.da-card :first-child .rc-hint { margin-top: 2px; }
+.da-tier button { min-height: 32px; font-size: 13px; }
+.da-remove { color: var(--danger); }
+.da-percent { position: relative; }
+#rc-pool-editor .da-percent input { padding-right: 23px; }
+.da-percent::after { content: "%"; position: absolute; right: 9px; top: 50%; transform: translateY(-50%); font-size: 13px; color: var(--muted); }
+.da-review, .da-order { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 14px; }
+.da-review .rc-hint, .da-order .rc-hint { margin-top: 4px; }
+.da-order summary { cursor: pointer; }
+#da-models { max-width: 100%; min-width: 0; padding: 0; border: 0; }
+@container (max-width: 840px) {
+  .da-settings { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .da-card { grid-template-columns: minmax(0,1fr) auto auto; }
+  .da-card > :first-child { grid-column: span 2; }
+  .da-card label { grid-template-columns: auto minmax(0,90px); justify-content: start; }
+  .da-rank { grid-template-columns: auto minmax(0,1fr) 155px; }
+  .da-rank label:last-of-type { grid-column: span 2; }
+  .da-card, .da-rank { gap: 8px; }
+  .da-tier .da-actions { justify-content: flex-end; }
+}
+@container (max-width: 565px) {
+  .da-settings { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+  .da-settings label:first-child, .da-rank label, .da-actions, .da-card > :first-child { grid-column: 1 / -1; }
+  .da-rank { grid-template-columns: auto minmax(0,1fr); }
+  .da-rank label { grid-template-columns: 62px minmax(0,1fr); }
+  .da-card { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .da-card > p { grid-column: 1 / -1; }
+  .da-card label { display: grid; grid-template-columns: minmax(0,1fr); gap: 2px; }
+  .da-tier .da-actions { gap: 16px; }
+  .da-tier button { min-height: 36px; }
+  .da-tier > .rc-row, .da-card, .da-rank { padding-inline: 10px; }
+}

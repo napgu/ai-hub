@@ -23,6 +23,16 @@ func (s *Server) redemptionRoutes() {
 	}
 	ownerGet := func(path string, f http.HandlerFunc) { get(path, s.ownerOnly(f).ServeHTTP) }
 	ownerPost := func(path string, f http.HandlerFunc) { write(path, s.ownerOnly(f).ServeHTTP) }
+	const pool = base + "card-draw"
+	const draws = base + "me/card-draw"
+	get(draws, s.memberDrawPool)
+	write(draws, s.drawCards)
+	get(draws+"/orders", s.drawOrders(false))
+	ownerGet(pool, s.adminDrawPool)
+	ownerGet(pool+"/orders", s.drawOrders(true))
+	for _, action := range []string{"preview", "save", "publish", "pause", "resume"} {
+		ownerPost(pool+"/"+action, s.changeDrawPool(action))
+	}
 	get(wallet, s.myCards)
 	write(wallet+"/redeem", s.redeemCard)
 	get(wallet+"/{card_id}/preview", s.previewCard)
@@ -76,6 +86,11 @@ func validateCardObject(raw []byte, depth int) error {
 	for key, v := range fields {
 		if key != strings.ToLower(key) || (string(v) == "null" && key != "card_expires_at" && key != "code_expires_at") {
 			return store.ErrInvalid
+		}
+		if key == "pool" && depth == 0 {
+			if err := validateDrawFields(v, "pool"); err != nil {
+				return err
+			}
 		}
 		if key == "benefit" || key == "rates" {
 			if err := validateCardObject(v, depth+1); err != nil {

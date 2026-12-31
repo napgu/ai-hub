@@ -246,6 +246,8 @@ func (s *Store) cardOperation(ctx context.Context, p BillingWriteParams, action 
 		subject := "redemption_batch"
 		if action == "redeem" {
 			subject = "user_card"
+		} else if strings.HasPrefix(action, "draw_pool_") {
+			subject = "card_draw_pool"
 		}
 		return appendBillingAuditTx(ctx, tx, p, "billing.card_"+action, subject, id, map[string]any{"operation_id": p.OperationID})
 	})

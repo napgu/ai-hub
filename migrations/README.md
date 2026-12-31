@@ -207,6 +207,8 @@ Current migrations:
 - `internal/store/migrations/0089_registration_notices.sql` records the notice version, documents, acknowledgements, method and time atomically with each new account. It does not backfill consent. Deleting the user, including rejection of a pending application, removes its receipt.
 - `internal/store/migrations/0090_redemption_cards.sql` adds immutable batch terms, per-copy delivery and prepaid allocations, one-time code digests, user cards, operation identities and single-use receipts. Existing balances and subscriptions are unchanged.
 - `internal/store/migrations/0091_card_rates.sql` adds time-limited channel rate grants by user and model family. Existing channel multipliers, personal settings and in-flight funding snapshots remain valid.
+- `internal/store/migrations/0092_card_draw_pools.sql` adds versioned prize pools and dedicated inventory for optional wallet draws. No pool is published by default.
+- `internal/store/migrations/0093_card_draw_orders.sql` records draw debits, immutable results and issuance receipts for retries and history.
 
 Run migrations through `store.Migrate`; do not execute copied, out-of-band SQL.
 The runner verifies the SHA-256 checksum of every migration that has already

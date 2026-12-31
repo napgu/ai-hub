@@ -18,7 +18,7 @@ func (s *Store) DeliverPendingCards(ctx context.Context, batchID string) error {
 		return ErrInvalid
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT batch_id,user_id,attempt FROM redemption_items
- WHERE status='pending' AND ($1::uuid IS NULL OR batch_id=$1) ORDER BY batch_id,user_id LIMIT 1000`, valueOrNil(batchID))
+ WHERE status='pending' AND user_id IS NOT NULL AND ($1::uuid IS NULL OR batch_id=$1) ORDER BY batch_id,user_id LIMIT 1000`, valueOrNil(batchID))
 	if err != nil {
 		return mapDBError("find pending card deliveries", err)
 	}
@@ -277,7 +277,7 @@ func (s *Store) ReissueCard(ctx context.Context, p BillingWriteParams, target st
 			return batch, s.deliverToUserTx(ctx, tx, batch, user, attempt, &terms)
 		}
 		err := tx.QueryRowContext(ctx, `SELECT i.batch_id,c.id FROM redemption_items i JOIN user_cards c ON c.item_id=i.id
- WHERE i.id=$1 AND c.id=$3 AND c.used_at IS NULL AND c.replaced_at IS NULL AND c.expires_at<=$2 AND c.benefit->>'kind'='TOPUP'
+ WHERE i.id=$1 AND c.id=$3 AND c.source<>'draw' AND c.used_at IS NULL AND c.replaced_at IS NULL AND c.expires_at<=$2 AND c.benefit->>'kind'='TOPUP'
  FOR UPDATE OF i,c`, target, at, expectedCardID).Scan(&batch, &oldID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", ErrConflict

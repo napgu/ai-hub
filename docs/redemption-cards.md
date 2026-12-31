@@ -2,6 +2,8 @@
 
 成员在「订阅与账务 → 我的卡包」打开 `/cards`。选择「兑换领卡」输入完整兑换码。管理员直发的卡会自动出现在卡包里。**领卡后，确认使用才会生效。** 可以稍后再用，也可以立即查看预览并确认。卡片绑定领取账号，每张只能使用一次。
 
+Owner 发布奖池后，成员还可以在卡包中用 Guga 单抽或十连。详见[余额抽卡与十连保底](card-draw.md)。
+
 ![百川阁卡包中的四种卡片](screenshots/cards-wallet.jpg)
 
 [深色主题](screenshots/cards-wallet-dark.jpg) · [手机卡包](screenshots/cards-mobile.jpg) · [批量直发](screenshots/cards-direct.jpg)。截图采用测试数据。

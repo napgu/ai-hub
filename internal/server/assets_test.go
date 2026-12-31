@@ -115,7 +115,7 @@ func TestDashboardAssetsRemainDependencyFreeAndCSPCompatible(t *testing.T) {
 	}
 	stylesheet = strings.Replace(stylesheet, gugaClip, "", 1)
 	// Allow only these exact same-origin artwork and font references.
-	for _, path := range []string{"/static/art/inter.woff2", "/static/art/day.webp", "/static/art/night.webp", "/static/art/cards.webp", "/static/favicon.svg#night"} {
+	for _, path := range []string{"/static/art/inter.woff2", "/static/art/day.webp", "/static/art/night.webp", "/static/art/cards.webp", "/static/art/draw-lake.webp", "/static/art/draw-back.webp", "/static/favicon.svg#night"} {
 		ref := `url("` + path + `")`
 		if strings.Count(stylesheet, ref) != 1 {
 			t.Fatalf("dashboard stylesheet must reference %s once", path)
@@ -143,6 +143,8 @@ func TestDashboardArtRoutes(t *testing.T) {
 		{"day.webp", "image/webp", "RIFF"},
 		{"night.webp", "image/webp", "RIFF"},
 		{"cards.webp", "image/webp", "RIFF"},
+		{"draw-lake.webp", "image/webp", "RIFF"},
+		{"draw-back.webp", "image/webp", "RIFF"},
 		{"inter.woff2", "font/woff2", "wOF2"},
 		{"index.html", "", ""},
 		{"app.js", "", ""},
@@ -171,7 +173,7 @@ func TestCardDashboardUI(t *testing.T) {
 	if err != nil {
 		t.Skip("Node.js is required for executable dashboard behavior tests")
 	}
-	command := exec.Command(node, "--test", "testdata/cards_ui_test.cjs")
+	command := exec.Command(node, "--test", "testdata/cards_ui_test.cjs", "testdata/card_draw_ui_test.cjs", "testdata/card_draw_admin_ui_test.cjs")
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("card UI regression tests: %v\n%s", err, output)
 	}

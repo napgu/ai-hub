@@ -177,7 +177,7 @@ func scanCardBatch(row rowScanner) (RedemptionBatch, error) {
 }
 
 func (s *Store) redemptionBatch(ctx context.Context, id string) (RedemptionBatch, error) {
-	return scanCardBatch(s.db.QueryRowContext(ctx, batchSelect+` WHERE b.id=$2`, s.now().UTC(), id))
+	return scanCardBatch(s.db.QueryRowContext(ctx, batchSelect+` WHERE b.id=$2 AND b.delivery_mode<>'draw'`, s.now().UTC(), id))
 }
 
 func (s *Store) ListRedemptionBatches(ctx context.Context, op string, limit, offset int) (RedemptionBatchList, error) {
@@ -185,10 +185,10 @@ func (s *Store) ListRedemptionBatches(ctx context.Context, op string, limit, off
 	if (op != "" && !validUUIDText(op)) || !validCardPage(limit, offset) {
 		return out, ErrInvalid
 	}
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM redemption_batches WHERE $1::uuid IS NULL OR operation_id=$1`, valueOrNil(op)).Scan(&out.Total); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM redemption_batches WHERE delivery_mode<>'draw' AND ($1::uuid IS NULL OR operation_id=$1)`, valueOrNil(op)).Scan(&out.Total); err != nil {
 		return out, err
 	}
-	rows, err := s.db.QueryContext(ctx, batchSelect+` WHERE $2::uuid IS NULL OR b.operation_id=$2 ORDER BY b.created_at DESC,b.id LIMIT $3 OFFSET $4`, s.now().UTC(), valueOrNil(op), limit, offset)
+	rows, err := s.db.QueryContext(ctx, batchSelect+` WHERE b.delivery_mode<>'draw' AND ($2::uuid IS NULL OR b.operation_id=$2) ORDER BY b.created_at DESC,b.id LIMIT $3 OFFSET $4`, s.now().UTC(), valueOrNil(op), limit, offset)
 	if err != nil {
 		return out, mapDBError("list redemption batches", err)
 	}
@@ -210,7 +210,7 @@ func (s *Store) ListRedemptionItems(ctx context.Context, id string, limit, offse
 	}
 	at := s.now().UTC()
 	err := s.withTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead}, func(tx *sql.Tx) error {
-		b, err := scanCardBatch(tx.QueryRowContext(ctx, batchSelect+` WHERE b.id=$2`, at, id))
+		b, err := scanCardBatch(tx.QueryRowContext(ctx, batchSelect+` WHERE b.id=$2 AND b.delivery_mode<>'draw'`, at, id))
 		if err != nil {
 			return err
 		}

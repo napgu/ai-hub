@@ -5451,6 +5451,7 @@ function billingTypeLabel(type, cardKind) {
     subscription_set: "订阅重开",
     subscription_purchase: "购买订阅",
     plan_purchase: "购买订阅",
+    card_draw: "余额抽卡",
     plan_renewal: "套餐续费",
     plan_sale_income: "套餐销售收入",
     plan_refund: "订阅退款",
@@ -5565,7 +5566,7 @@ function usageChargeSummaryRow(summary) {
 // also carries a USD allowance even though its cash delta is zero.
 function ledgerAmount(entry, type, amount) {
   if (type === "usage" || type === "usage_charge") return formatUSD(entry.charged_usd);
-  if (["plan_purchase", "plan_renewal", "plan_sale_refund", "subscription_purchase"].includes(type)) {
+  if (["plan_purchase", "plan_renewal", "plan_sale_refund", "subscription_purchase", "card_draw"].includes(type)) {
     return formatGuga(entry.cash_delta_guga ?? entry.cash_delta_usd ?? (decimalUnits(amount) > 0n ? `-${amount}` : amount));
   }
   if (["recharge", "cash_recharge", "adjustment", "cash_adjustment", "plan_refund", "plan_sale_income"].includes(type)) {
