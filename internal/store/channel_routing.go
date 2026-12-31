@@ -74,7 +74,7 @@ func memberModelScopesTx(ctx context.Context, tx *sql.Tx, user string, at time.T
 // their channel in the same transaction as quota admission. Counting still
 // needs a scoped dispatch even though there's no billing reservation.
 func unbilledAccessTx(ctx context.Context, tx *sql.Tx, quota ReserveQuotaParams, provider, model string, catalog bool) (*ModelCatalogAccess, []UpstreamAllocationGroup, error) {
-	channel, allowMember, err := requestBillingChannelTx(ctx, tx, quota.UserID, quota.APIKeyID)
+	channel, allowMember, err := requestBillingChannelTx(ctx, tx, quota.UserID, quota.APIKeyID, quota.Now)
 	if err != nil {
 		return nil, nil, err
 	}

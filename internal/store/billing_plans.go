@@ -143,6 +143,8 @@ type BillingPlanTransaction struct {
 // This is stored alongside the ledger so replay never consults mutable plans,
 // balances, subscriptions, or spent period snapshots.
 type billingTransactionSnapshot struct {
+	CardID                  string                     `json:"card_id,omitempty"`
+	CardKind                string                     `json:"card_kind,omitempty"`
 	Quantity                int                        `json:"quantity,omitempty"`
 	AdditionalSubscriptions []BillingSubscriptionState `json:"additional_subscriptions,omitempty"`
 	Plan                    *BillingPlan               `json:"plan,omitempty"`

@@ -215,7 +215,7 @@ func (s *Server) routes() {
 	s.cpaAdminRoutes()
 	s.tenantProviderRoutes()
 	s.mux.HandleFunc("GET /", s.page)
-	for _, path := range []string{"/manage", "/purchase", "/balance", "/subscriptions", "/keys", "/channels", "/usage", "/guide", "/account"} {
+	for _, path := range []string{"/manage", "/purchase", "/balance", "/subscriptions", "/cards", "/keys", "/channels", "/usage", "/guide", "/account"} {
 		s.mux.HandleFunc("GET "+path, s.page)
 	}
 	s.mux.HandleFunc("GET /join", s.page)
@@ -311,6 +311,7 @@ func (s *Server) routes() {
 	s.mux.Handle("PUT /admin/market/settings", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.setMarketplaceSettings)))))
 	s.mux.Handle("GET /admin/billing/me", s.requireSession(http.HandlerFunc(s.billingMe)))
 	s.billingChannelRoutes()
+	s.redemptionRoutes()
 	s.officialDiscountRoutes()
 	s.mux.Handle("GET /admin/billing/plans", s.requireSession(http.HandlerFunc(s.billingPlans)))
 	s.mux.Handle("POST /admin/billing/plans", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.createBillingPlan)))))

@@ -18,6 +18,12 @@
       <clipPath id="guga-drop" clipPathUnits="objectBoundingBox">
         <path transform="scale(.025)" d="M19.98 0C23.5 4.47 30.82 9.27 34.42 15.59L28.97 19.06Q26.01 14.51 20.01 9.39C15.09 13.94 10.53 18.33 10.53 23.82C10.53 29.64 14.71 33.46 20.03 33.46Q27.03 33.46 29.11 27.57H17.15L20.04 21.57H36.08Q36.32 22.74 36.32 24.05C36.32 33.24 29.18 39.79 20 39.79C10.71 39.79 3.59 33.08 3.59 24.01C3.59 13.95 14.32 6.81 19.98 0Z"/>
       </clipPath>
+      <symbol id="icon-cards" viewBox="0 0 24 24"><path d="M7 3h10M5 6h14M4 9h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2ZM2 13h20M6 17h3"/></symbol>
+      <symbol id="icon-card-GIFT" viewBox="0 0 24 24"><path d="M4 10v11h16V10M2 6.8h20v4H2zM12 7v14M12 7C2 8 4-2 9.2 3L12 7c10 1 8-9 2.8-4Z"/></symbol>
+      <symbol id="icon-card-RATE" viewBox="0 0 24 24"><path d="M4 20 20 4M9 6a3 3 0 1 1-6 0 3 3 0 1 1 6 0m12 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></symbol>
+      <symbol id="icon-card-star" viewBox="0 0 24 24"><path d="M12 0Q13 11 24 12Q13 13 12 24Q11 13 0 12Q11 11 12 0"/></symbol>
+      <symbol id="icon-card-clock" viewBox="0 0 24 24"><path d="M22 12A10 10 0 1 1 2 12a10 10 0 1 1 20 0M12 6v6l4 2"/></symbol>
+      <symbol id="icon-card-infinity" viewBox="0 0 24 24"><path d="M12 12C5-1-2 12 4 16c5 3 8-7 12-8 6-2 8 8 2 8-3 0-4-2-6-4Z"/></symbol>
       <!-- Lucide icons, distributed under the licenses in THIRD_PARTY_NOTICES. -->
       <symbol id="icon-layout-dashboard" viewBox="0 0 24 24"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></symbol>
       <symbol id="icon-key-round" viewBox="0 0 24 24"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></symbol>
@@ -280,6 +286,8 @@
                 <a href="#usage" data-view="usage"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3v18h17M8 16v-4m5 4V7m5 9V4"/></svg>使用统计</a>
                 <a href="#billing" data-view="billing"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 9h18m-5 6h2"/></svg>账户余额</a>
                 <a href="/subscriptions" data-view="subscriptions"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v16l-6-3-6 3zM9 8h6m-6 4h4"/></svg>我的订阅</a>
+                <a href="/cards" data-view="cards"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-cards"/></svg>我的卡包</a>
+                <a href="#redemption-codes" data-view="redemption-codes" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-cards"/></svg>批量发卡</a>
                 <a href="#official-plans" data-view="official-plans" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 17-1-11 5 5 4-8 4 8 5-5-1 11zM5 21h14"/></svg>官方订阅</a>
                 <a href="#plans" data-view="plans"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 9h16M9 9v11"/></svg>套餐</a>
               </div>
@@ -359,6 +367,7 @@
             <a href="/purchase" data-view="plans" aria-label="选购套餐" title="选购套餐"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-store"/></svg><span>选购套餐</span></a>
             <a href="/subscriptions" data-view="subscriptions" aria-label="我的订阅" title="我的订阅"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-layers"/></svg><span>我的订阅</span></a>
             <a href="/balance" data-view="billing" aria-label="账户余额" title="账户余额"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-wallet"/></svg><span>账户余额</span></a>
+            <a href="/cards" data-view="cards" aria-label="我的卡包" title="我的卡包"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-cards"/></svg><span>我的卡包</span></a>
           </div>
           <div class="lake-links">
             <div class="lake-group">更多</div>
@@ -601,7 +610,7 @@
                 <a href="/keys" class="button">管理 API Keys</a>
               </div>
             </div>
-            <p class="channel-rate-help">划线为当前公共倍率，粗体为你的生效倍率。实际可用模型还受账号、Key 和额度来源限制。</p>
+            <p class="channel-rate-help">粗体为当前生效倍率。划线显示公共倍率，使用倍率卡时显示原常规倍率。实际可用模型还受账号、Key 和额度来源限制。</p>
             <div id="my-channels" aria-live="polite" aria-busy="false"></div>
             <div class="member-channel-note"><strong>成员渠道</strong><span>全模型固定 1×</span><small>仅用于已购成员套餐，可在每把 Key 上单独开启或关闭。</small></div>
           </section>
@@ -1060,6 +1069,75 @@ cli_auth_credentials_store = "file"</code></pre>
                 </div>
               </div>
             </article>
+          </section>
+
+          <section class="view hidden" data-section="cards" aria-labelledby="cards-title">
+            <div class="section-head">
+              <div><i class="lake-section-icon"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-cards"/></svg></i>
+                <h2 id="cards-title">我的卡包</h2><p>领卡后，确认使用才会生效。</p>
+              </div>
+              <button type="button" id="cards-redeem"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-plus"/></svg>兑换领卡</button>
+            </div>
+            <div class="rc-tabs" id="cards-filters" role="group" aria-label="卡片状态">
+              <button type="button" data-status="available" aria-pressed="true">待使用<span></span></button>
+              <button type="button" data-status="used" aria-pressed="false">已使用<span></span></button>
+              <button type="button" data-status="expired" aria-pressed="false">已过期<span></span></button>
+              <button type="button" id="cards-refresh">刷新</button>
+            </div>
+            <div id="cards-list" aria-live="polite"></div>
+          </section>
+
+          <section class="view owner-only hidden" data-section="redemption-codes" aria-labelledby="rc-title">
+            <div class="section-head"><div><h2 id="rc-title">批量发卡</h2><p>直接送卡给指定成员，或生成兑换码供成员自行领取。用卡后权益才会生效。</p></div></div>
+            <div class="rc-tabs" role="group" aria-label="批量发卡">
+              <button type="button" id="rc-new" aria-pressed="true">发放新卡</button>
+              <button type="button" id="rc-history" aria-pressed="false">批次记录</button>
+            </div>
+            <div id="rc-editor">
+              <form id="rc-form" class="panel rc-stack" autocomplete="off">
+                <div class="rc-stack">
+                  <strong>发放方式</strong>
+                  <div id="rc-delivery" role="group" aria-label="发放方式">
+                    <button type="button" data-mode="direct" aria-pressed="true">直接发到卡包</button>
+                    <button type="button" data-mode="code" aria-pressed="false">批量生成兑换码</button>
+                  </div>
+                </div>
+                <label>卡片权益<select name="kind">
+                  <option value="GIFT">余额赠送卡</option><option value="TOPUP">余额充值卡</option>
+                  <option value="SUB">订阅卡</option><option value="RATE">渠道倍率卡</option>
+                </select></label>
+                <div id="rc-benefit" class="rc-stack"></div>
+                <div id="rc-users" class="rc-stack">
+                  <label>选择成员<input type="search" id="rc-search" placeholder="搜索用户名或显示名称" aria-controls="rc-matches"></label>
+                  <div class="rc-row">
+                    <label class="rc-check"><input id="rc-all" type="checkbox">全选搜索结果</label>
+                    <button id="rc-clear" type="button" class="text-button">清空</button>
+                    <button id="rc-clear-hidden" type="button" class="text-button hidden">取消隐藏项选择</button>
+                  </div>
+                  <div id="rc-matches" class="rc-scroller"></div>
+                  <span id="rc-selected-count" class="rc-hint" role="status">已选 0 人</span>
+                  <details id="rc-selected" class="user-selection-review hidden">
+                    <summary>核对已选名单</summary><ul id="rc-selected-users" tabindex="0" aria-label="已选成员"></ul>
+                  </details>
+                </div>
+                <label><span id="rc-qty-label">每人张数</span><input name="quantity" type="number" step="1" value="1" min="1" max="100" inputmode="numeric" required></label>
+                <div id="rc-validity" class="rc-stack"></div>
+                <label>发放原因<input name="reason" required maxlength="200" placeholder="例如，活动奖励"></label>
+                <p class="form-message hidden" role="alert"></p>
+                <button type="submit">核对发放清单</button>
+              </form>
+              <div class="panel rc-stack" id="rc-preview">
+                <h3>卡面预览</h3><div id="rc-art"></div>
+                <div id="rc-totals" aria-live="polite"></div>
+                <p class="rc-hint">每批最多 1,000 张，直发每人最多 100 张。所有期限按本地时间显示，每天按 24 小时计算。</p>
+              </div>
+            </div>
+            <div id="rc-records" class="rc-stack hidden">
+              <form id="rc-lookup" class="rc-row" autocomplete="off"><label>创建操作 ID<input type="search" id="rc-query" maxlength="36" placeholder="留空查看全部批次"></label>
+                <button type="submit">查询</button>
+              </form>
+              <div id="rc-results" aria-live="polite"></div>
+            </div>
           </section>
 
           <section class="view hidden" data-section="plans" aria-labelledby="plans-title">
@@ -2574,6 +2652,17 @@ cli_auth_credentials_store = "file"</code></pre>
       </div>
     </section>
   </main>
+
+  <dialog id="rc-dialog" aria-labelledby="rc-dialog-title">
+    <div class="rc-row"><h2 id="rc-dialog-title" tabindex="-1"></h2>
+      <button type="button" id="rc-close" class="quiet" aria-label="关闭"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-x"/></svg></button>
+    </div>
+    <form autocomplete="off" method="dialog" id="rc-confirm">
+      <div id="rc-content" class="rc-stack"></div>
+      <p class="form-message hidden" role="alert"></p>
+      <div id="rc-actions" class="actions"></div>
+    </form>
+  </dialog>
 
   <dialog id="egress-dialog" class="egress-dialog" aria-labelledby="egress-dialog-title">
     <form id="egress-form" autocomplete="off">

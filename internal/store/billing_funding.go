@@ -26,9 +26,10 @@ type BillingFundingSource struct {
 
 // fundingChannel preserves the actual channel identity and rate at admission.
 type fundingChannel struct {
-	ID         string `json:"channel_id"`
-	Name       string `json:"channel_name"`
-	Multiplier string `json:"multiplier"`
+	ID          string `json:"channel_id"`
+	Name        string `json:"channel_name"`
+	Multiplier  string `json:"multiplier"`
+	RateGrantID string `json:"rate_grant_id,omitempty"`
 }
 
 func sortBillingFundingSources(sources []BillingFundingSource) error {

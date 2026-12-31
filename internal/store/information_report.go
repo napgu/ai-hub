@@ -14,7 +14,8 @@ const expiredQuotaCounters = `quota_day < $1::date AND NOT EXISTS
     AND ((c.scope_type='user' AND r.user_id=c.scope_id) OR (c.scope_type='key' AND r.api_key_id=c.scope_id)))`
 
 const expiredBillingAudit = `a.occurred_at < $1 AND a.severity='info' AND a.success AND a.event_type IN ` + informationBillingAuditKinds + `
-    AND EXISTS (SELECT 1 FROM billing_operations o JOIN info_ledger l ON l.id=o.result_ledger_entry_id WHERE a.metadata->>'operation_id'=o.operation_id::text)`
+    AND EXISTS (SELECT 1 FROM billing_operations o JOIN info_ledger l ON l.id=o.result_ledger_entry_id WHERE a.metadata->>'operation_id'=o.operation_id::text
+        AND (a.event_type<>'billing.card_used' OR a.metadata->>'ledger_id'=l.id::text))`
 
 func informationReportTx(ctx context.Context, tx *sql.Tx, cutoff time.Time, report *InformationCleanupReport, category string, preview bool) error {
 	deleteQueries := map[string]string{}
@@ -85,6 +86,10 @@ func informationReportTx(ctx context.Context, tx *sql.Tx, cutoff time.Time, repo
 		retained["billing_operations"] = `SELECT count(*) FROM billing_operations WHERE created_at < $1 AND (result_ledger_entry_id IS NULL OR result_ledger_entry_id NOT IN (SELECT id FROM info_ledger))`
 		retained["billing_subscription_operation_snapshots"] = `SELECT count(*) FROM billing_subscription_operation_snapshots o JOIN billing_ledger_entries l ON l.id=o.ledger_entry_id WHERE l.created_at < $1 AND l.id NOT IN (SELECT id FROM info_ledger)`
 		retained["audit_events"] = `SELECT count(*) FROM audit_events a WHERE a.occurred_at < $1 AND NOT (` + expiredBillingAudit + `)`
+		// Card receipts and their issuance items are durable, even after the
+		// corresponding financial operation and ledger row have been retired.
+		retained["card_history"] = `SELECT count(*) FROM user_cards WHERE received_at < $1`
+		reasons["card_history"] = retained["card_history"]
 		retained["marketplace_sales"] = `SELECT count(*) FROM marketplace_sales WHERE created_at < $1 AND id NOT IN (SELECT id FROM info_sales)`
 		retained["billing_subscription_refunds"] = `SELECT count(*) FROM billing_subscription_refunds WHERE created_at < $1 AND (operation_id,entitlement_id) NOT IN (SELECT operation_id,entitlement_id FROM info_refunds)`
 		reasons["available_cash"] = `SELECT count(*) FROM billing_cash_credit_lots WHERE created_at < $1 AND remaining_usd > 0`

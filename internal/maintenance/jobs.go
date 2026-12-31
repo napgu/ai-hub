@@ -33,6 +33,7 @@ func (r Runner) withDefaults() Runner {
 
 func (r Runner) Run(ctx context.Context) {
 	r = r.withDefaults()
+	r.resumeCardDeliveries(ctx)
 	r.runOnce(ctx)
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
@@ -47,6 +48,7 @@ func (r Runner) Run(ctx context.Context) {
 		case <-ticker.C:
 			r.runOnce(ctx)
 		case <-diagnosticTicker.C:
+			r.resumeCardDeliveries(ctx)
 			r.cleanModelIdentifications(ctx)
 		case <-cleanupTicker.C:
 			r.runInformationBatch(ctx)
@@ -121,5 +123,11 @@ func (r Runner) cleanModelIdentifications(ctx context.Context) {
 	}
 	if _, err := r.Store.PurgeExpiredModelIdentifications(ctx); err != nil {
 		r.Logger.Warn("model identification expiry cleanup failed")
+	}
+}
+
+func (r Runner) resumeCardDeliveries(ctx context.Context) {
+	if err := r.Store.DeliverPendingCards(ctx, ""); err != nil && ctx.Err() == nil {
+		r.Logger.Warn("unable to resume pending card deliveries")
 	}
 }

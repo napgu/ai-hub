@@ -24,7 +24,7 @@ func TestEmbeddedMigrationsCoverRequiredSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EmbeddedMigrations: %v", err)
 	}
-	const wantMigrations = 90
+	const wantMigrations = 92
 	if len(migrations) != wantMigrations {
 		t.Fatalf("migration count = %d, want %d", len(migrations), wantMigrations)
 	}
@@ -34,6 +34,8 @@ func TestEmbeddedMigrationsCoverRequiredSchema(t *testing.T) {
 	}
 	for _, table := range []string{
 		"users", "invitations", "invitation_applications", "registration_notices", "webauthn_credentials", "recovery_codes",
+		"redemption_batches", "redemption_items", "redemption_codes", "user_cards", "card_uses",
+		"recharge_allocations", "redemption_operations", "channel_rate_grants",
 		"sessions", "external_identities", "projects", "api_keys", "api_key_history", "one_time_codes", "usage_requests",
 		"usage_daily", "audit_events", "alerts", "quota_locks",
 		"usage_monthly", "upstream_accounts", "model_identifications", "model_suppliers",

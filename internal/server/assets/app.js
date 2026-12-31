@@ -10,6 +10,8 @@ const sectionTitles = {
   guide: "使用指导",
   billing: "账户余额",
   subscriptions: "我的订阅",
+  cards: "我的卡包",
+  "redemption-codes": "批量发卡",
   "official-plans": "官方订阅",
   plans: "选购套餐",
   "billing-channels": "渠道管理",
@@ -47,6 +49,7 @@ ownerOnlySections.add("anthropic-accounts");
 ownerOnlySections.add("model-access");
 ownerOnlySections.add("user-upstream-access");
 ownerOnlySections.add("billing-channels");
+ownerOnlySections.add("redemption-codes");
 ownerOnlySections.add("model-multipliers");
 ownerOnlySections.add("model-pricing");
 ownerOnlySections.add("model-identification");
@@ -64,7 +67,7 @@ const memberMarketSections = new Set(["providers", "egress-servers", "my-plans"]
 // role is not a workspace: only /manage may present the Owner's admin tools.
 const userRoutes = {
   overview: "/", plans: "/purchase", subscriptions: "/subscriptions", billing: "/balance",
-  resources: "/keys", channels: "/channels", usage: "/usage", guide: "/guide", security: "/account",
+  resources: "/keys", channels: "/channels", cards: "/cards", usage: "/usage", guide: "/guide", security: "/account",
 };
 const userSections = new Map(Object.entries(userRoutes).map(([section, path]) => [path, section]));
 const managementNames = {
@@ -175,6 +178,7 @@ let billingChannels = [];
 let billingChannelCatalog = null;
 let modelChannelEditor = null;
 let billingChannelSequence = 0;
+let channelPreviewSequence = 0;
 let billingChannelsLoading = false;
 let billingChannelEdit = null;
 let billingChannelMemberDraft = null;
@@ -1700,6 +1704,7 @@ async function copyText(value) {
 }
 
 function clearSensitiveDOM() {
+  cardUI?.reset();
   resetMySellerPlans();
   resetVersions();
   resetCPAErrors();
@@ -3937,6 +3942,7 @@ function renderState(value, {deferPlanLoad = false} = {}) {
   if (!previousUser && navigationMedia) resolveWorkspace();
   const owner = isManagementOwner();
   if (previousUser && (previousUser.id !== state.user.id || previousUser.role !== state.user.role)) {
+    cardUI?.reset();
     resetSiteSettings();
     resetGatewaySettings();
     resetVersions();
@@ -4076,26 +4082,47 @@ function channelFamilyRate({family, models}) {
     return cell;
   }
   const actual = decimalUnits(family.multiplier);
-  const base = family.public_multiplier == null ? null : decimalUnits(family.public_multiplier);
+  const card = family.rate_card;
+  const comparison = card?.applied ? card.regular_multiplier : family.public_multiplier;
+  const base = comparison == null ? null : decimalUnits(comparison);
   if (base != null && base !== actual) {
     cell.dataset.change = actual < base ? "lower" : "higher";
-    cell.append(element("span", {className: "sr-only", text: "公共倍率"}),
-      element("del", {text: billingChannelRate({enabled: true, multiplier: family.public_multiplier})}));
+    cell.append(element("span", {className: "sr-only", text: card?.applied ? "常规倍率" : "公共倍率"}),
+      element("del", {text: billingChannelRate({enabled: true, multiplier: comparison})}));
   }
   cell.append(element("span", {className: "sr-only", text: "你的倍率"}),
     element("strong", {text: billingChannelRate(family)}));
+  if (card) cell.append(element("small", {className: "channel-price-source",
+    text: card.applied ? "倍率卡" : family.public_multiplier ? "个人倍率" : "渠道倍率"}));
   return cell;
+}
+
+// Keep timestamps out of the three narrow price columns. Families covered
+// by the same card share one expiry line, even if their prices differ.
+function channelCardDetails(families) {
+  const byExpiry = new Map();
+  for (const family of families) {
+    const card = family.rate_card;
+    if (!card?.ends_at) continue;
+    if (!byExpiry.has(card.ends_at)) byExpiry.set(card.ends_at, []);
+    byExpiry.get(card.ends_at).push(card.applied ? family.group :
+      `${family.group}（卡面 ${displayModelMultiplier(card.multiplier)}×，当前常规价更优或持平）`);
+  }
+  return Array.from(byExpiry, ([endsAt, groups]) =>
+    element("small", {className: "channel-card-expiry", text: `${groups.join("、")} 倍率卡有效至 ${formatDataTime(endsAt)}`}));
 }
 
 // Use the same effective values in the catalog, Key pickers and Owner preview.
 function memberChannelSummary(channel) {
   const exclusive = channel.visibility === "selected";
+  const rows = channelModelRows(channel);
   return element("span", {className: "channel-summary"},
     element("span", {className: "channel-heading"},
       element("strong", {text: ordinaryChannelName(channel)}),
       element("span", {className: "channel-kind", text: exclusive ? "专属" : "公共"}),
       channel.is_default && element("span", {className: "channel-default", text: "新 Key 默认"})),
-    element("span", {className: "key-channel-rates"}, ...channelModelRows(channel).map(channelFamilyRate)));
+    element("span", {className: "key-channel-rates"}, ...rows.map(channelFamilyRate)),
+    ...channelCardDetails(rows.filter(({models}) => models.length).map(({family}) => family)));
 }
 
 function keyChannelDetails(channel) {
@@ -4108,9 +4135,37 @@ function keyChannelDetails(channel) {
       : element("small", {className: "channel-alert", text: "该渠道目前未开放任何模型，无法使用官方额度。"}));
 }
 
+function cancelRateExpiry(host) {
+  if (host?.rateExpiryTimer != null) {
+    window.clearTimeout(host.rateExpiryTimer);
+    host.rateExpiryTimer = null;
+  }
+}
+
+// Use the client clock only to schedule a fresh read. The server decides
+// when a card expires and which price replaces it, even after a policy edit.
+function refreshOnRateExpiry(host, channels, current, refresh) {
+  if (typeof window === "undefined" || !window.setTimeout) return;
+  cancelRateExpiry(host);
+  let deadline = Infinity;
+  for (const channel of channels) {
+    for (const family of Object.values(channel?.families || {})) {
+      const until = Date.parse(family.rate_card?.ends_at);
+      if (Number.isFinite(until)) deadline = Math.min(deadline, until);
+    }
+  }
+  if (!Number.isFinite(deadline)) return;
+  const delay = deadline - Date.now();
+  // A fast browser clock must not cause immediate repeated requests.
+  host.rateExpiryTimer = window.setTimeout(() => {
+    if (current()) refresh();
+  }, delay < 0 ? 60000 : Math.min(delay + 250, 2147483647));
+}
+
 async function loadMemberChannels(current) {
   const {channels} = await api("/admin/api-keys/channels", {}, current);
   if (!Array.isArray(channels) || !channels.length) throw new Error("暂无可选渠道，请联系管理员。");
+  if (current() && adoptDefaultChannel(channels.find((channel) => channel.is_default))) renderPromotionBanner();
   // Keep server order within each visibility group, including the user's default.
   return channels.sort((a, b) => Number(b.visibility === "selected") - Number(a.visibility === "selected"));
 }
@@ -4129,6 +4184,7 @@ async function loadMyChannels() {
   try {
     const channels = await loadMemberChannels(current);
     if (!current()) return;
+    refreshOnRateExpiry(list, channels, current, loadMyChannels);
     list.replaceChildren(...channels.map((channel) =>
       element("article", {className: "channel-option", dataset: {visibility: channel.visibility || "public"},
         attributes: {"aria-label": ordinaryChannelName(channel)}}, memberChannelSummary(channel), keyChannelDetails(channel))));
@@ -4173,11 +4229,16 @@ async function loadKeyChannelPicker(id, key = null) {
     const member = element("input", {type: "checkbox", attributes: {name: "allow_member_channel"}});
     member.checked = key?.allow_member_channel !== false;
     host.replaceChildren(element("span", {className: "channel-picker-title", text: "普通渠道 · 使用官方额度"}),
-      element("small", {className: "muted", text: "划线为当前公共倍率，粗体为你的生效倍率。"}),
+      element("small", {className: "muted", text: "粗体为当前生效倍率。划线显示公共倍率，使用倍率卡时显示原常规倍率。"}),
       element("div", {className: "channel-choices"}, ...options), preview,
       element("label", {className: "check-label"}, member, element("span", {text: "允许使用成员渠道"})),
       element("small", {className: "muted", text: "成员渠道仅使用已购成员套餐，全模型固定 1.0×。实际可用模型仍受账号权限、Key 和额度来源限制。"}));
     Object.assign(picker, {radios, member, channels, current});
+    refreshOnRateExpiry(host, channels, current, () => {
+      if (!host.getClientRects().length) return;
+      const chosen = radios.find((radio) => radio.checked);
+      loadKeyChannelPicker(id, chosen ? {channel_id: chosen.value, allow_member_channel: member.checked} : key);
+    });
   } catch (error) {
     if (!current()) return;
     const retry = element("button", {type: "button", className: "secondary", text: "重新加载渠道"});
@@ -5369,10 +5430,14 @@ function billingEntries(detail = billingDetail) {
   return Array.isArray(entries) ? entries : [];
 }
 
-function billingTypeLabel(type) {
+function billingTypeLabel(type, cardKind) {
+  if (cardKind === "GIFT") return "赠送卡入账";
+  if (cardKind === "TOPUP") return "充值卡入账";
+  if (cardKind === "SUB") return "订阅卡开通";
   return ({
     recharge: "充值",
     cash_recharge: "充值",
+    "billing.card_used": "使用卡片",
     adjustment: "余额调整",
     cash_adjustment: "余额调整",
     usage: "用量扣费",
@@ -5566,7 +5631,7 @@ function renderBillingLedger(detail) {
         description.append(element("small", {moneyText: `实收 ${formatMoney(cnyAmount, "CNY")}${rateText}`}));
       } else if (rate != null) {
         description.append(element("small", {moneyText: `充值比例：¥1.00 = ${formatGuga(rate)}`}));
-      } else if (type === "recharge") {
+      } else if (type === "recharge" && !entry.transaction_snapshot?.card_kind) {
         description.append(element("small", {text: "管理员发放咕嘎币"}));
       }
       const subscriptionTier = field(entry, "subscription_tier");
@@ -5645,7 +5710,7 @@ function renderBillingLedger(detail) {
       if (fallback) pricingParts.push(`兜底 ${fallback === "missing_cache_write_ttl" ? "缓存 TTL 分项缺失，按快照较高写入价结算" : String(fallback)}`);
       if (fixedPrice == null && pricingParts.length) request.append(element("small", {text: pricingParts.join(" · ")}));
 
-      const label = billingTypeLabel(type);
+      const label = billingTypeLabel(type, entry.transaction_snapshot?.card_kind);
       const typeCell = element("td", {className: "money-cell"}, element("span", {text: label}));
       if (type && label !== type) typeCell.append(element("small", {className: "record-secondary", text: type}));
       const row = element("tr", {},
@@ -6873,6 +6938,8 @@ function billingChannelMessage(message = "", kind = "error") {
 
 function resetBillingChannels() {
   myChannelsSequence++;
+  cancelRateExpiry(byId("my-channels"));
+  cancelRateExpiry(byId("billing-channel-preview"));
   byId("my-channels")?.replaceChildren?.();
   byId("my-channels")?.setAttribute("aria-busy", "false");
   if (byId("my-channels-refresh")) byId("my-channels-refresh").disabled = false;
@@ -6894,7 +6961,7 @@ function resetBillingChannels() {
   }
   for (const id of ["key-channel", "key-channel-edit", "connect-channel", "browser-handoff-channel"]) {
     const host = byId(id);
-    if (host) { host.keyChannel = null; host.replaceChildren?.(); }
+    if (host) { cancelRateExpiry(host); host.keyChannel = null; host.replaceChildren?.(); }
   }
   for (const id of ["model-channel-options", "billing-channel-accounts", "billing-channel-models", "billing-channel-families"]) {
     byId(id)?.replaceChildren?.();
@@ -6923,6 +6990,12 @@ function syncBillingChannelControls() {
   byId("billing-channel-save").disabled = busy;
 }
 
+function outstandingChannelCards(usage) {
+  if (!usage || !(usage.codes || usage.cards || usage.pending || usage.active)) return "";
+  return `倍率卡 · ${usage.codes} 个可兑换码 · ${usage.cards} 张待使用 · ${usage.active} 张权益生效中` +
+    (usage.pending ? ` · ${usage.pending} 张待发放` : "");
+}
+
 function renderBillingChannels() {
   const list = byId("billing-channels-list");
   const cards = billingChannels.map((channel) => {
@@ -6935,11 +7008,13 @@ function renderBillingChannels() {
       actions.append(remove);
     }
     const selected = channel.visibility === "selected";
+    const outstanding = outstandingChannelCards(channel.card_usage);
     const scope = selected ? `专属 · 授权 ${channel.member_ids?.length || 0} 人` : `公共 · 个人倍率 ${channel.member_multipliers?.length || 0} 人`;
     return element("article", {className: "billing-plan-card billing-channel-card", dataset: {channelId: channel.id, visibility: channel.visibility || "public"}},
       element("header", {}, element("h3", {text: ordinaryChannelName(channel)}),
         channel.is_default ? element("span", {className: "status-badge", text: "全站默认", dataset: {status: "active"}}) : null),
       element("small", {className: "channel-access-caption", text: `${scope} · 个人默认 ${channel.default_user_ids?.length || 0} 人`}),
+      outstanding ? element("small", {className: "channel-access-caption", text: outstanding}) : null,
       billingChannelRates(channel), billingChannelScopeSummary(channel), actions);
   });
   list.replaceChildren(...(cards.length ? cards : [emptyState("暂无渠道。")]));
@@ -6986,8 +7061,7 @@ async function loadBillingChannels(success = "") {
     byId("billing-channel-lookup").classList.toggle("hidden", !users.length);
     billingChannelUserSearch.setUsers(users);
     renderBillingChannelPreview();
-    const ownerDefault = billingChannelsForUser(state.user.id).find((item) => item.is_default);
-    if (adoptDefaultChannel(ownerDefault)) renderPromotionBanner();
+    adoptPromotions(catalog.promotions);
     renderBillingChannels();
     billingChannelMessage(success, "ok");
   } catch (error) {
@@ -7010,30 +7084,30 @@ async function loadBillingChannels(success = "") {
   }
 }
 
-// Reconstruct the member view only from the Owner catalog. Do not reuse a
-// member's session or expose provider assignments in the preview.
-function billingChannelsForUser(userID) {
-  const available = billingChannels.filter((c) => c.visibility !== "selected" || c.member_ids?.includes(userID));
-  const preferred = available.find((c) => c.default_user_ids?.includes(userID)) || available.find((c) => c.is_default);
-  return available.map((c) => {
-    const rates = c.member_multipliers?.find((row) => row.user_id === userID);
-    const families = {...c.families};
-    for (const id of Object.keys(families)) {
-      if (rates?.[id]) families[id] = {...families[id], public_multiplier: families[id].multiplier, multiplier: rates[id]};
-    }
-    return {id: c.id, name: c.name, revision: c.revision, model_ids: c.model_ids, visibility: c.visibility,
-      is_default: c === preferred, families};
-  }).sort((a, b) => Number(b.visibility === "selected") - Number(a.visibility === "selected"));
-}
-
-function renderBillingChannelPreview() {
+// Only the server can resolve time-bound rates, authorization and personal
+// overrides together. Recheck the viewer and selection after every read.
+async function renderBillingChannelPreview() {
   const host = byId("billing-channel-preview");
   const id = billingChannelUserSearch.selectedID();
+  const sequence = ++channelPreviewSequence;
+  const catalog = billingChannelCatalog;
+  const identity = billingOwnerCurrent();
+  const current = () => identity() && sequence === channelPreviewSequence && catalog === billingChannelCatalog &&
+    billingChannelUserSearch.selectedID() === id;
+  cancelRateExpiry(host);
   host.replaceChildren();
-  if (!id) return;
-  const channels = billingChannelsForUser(id);
-  host.append(element("small", {className: "muted", text: "划线为当前公共倍率，粗体为该成员的生效倍率。"}),
-    ...channels.map((c) => element("div", {className: "channel-option", dataset: {visibility: c.visibility || "public"}}, memberChannelSummary(c))));
+  if (!id || !current()) return;
+  host.append(element("small", {className: "muted", text: "正在读取成员倍率…"}));
+  try {
+    const {channels} = await api(`${billingChannelsPath}/preview/${encodeURIComponent(id)}`, {}, current);
+    if (!current()) return;
+    if (!Array.isArray(channels)) throw new Error("渠道预览不完整，请刷新后重试。");
+    refreshOnRateExpiry(host, channels, current, renderBillingChannelPreview);
+    host.replaceChildren(element("small", {className: "muted", text: "粗体为该成员的生效倍率。划线显示公共倍率，使用倍率卡时显示原常规倍率。"}),
+      ...channels.map((c) => element("div", {className: "channel-option", dataset: {visibility: c.visibility || "public"}}, memberChannelSummary(c))));
+  } catch (error) {
+    if (current()) host.replaceChildren(element("small", {className: "channel-alert", text: friendlyError(error)}));
+  }
 }
 
 function channelMemberRates(channel) {
@@ -7390,6 +7464,8 @@ async function mutateBillingChannel(channel, method, payload, form = null) {
 
 function deleteBillingChannel(channel) {
   if (channel.is_default || loggingOut || !isManagementOwner() || billingChannelOperation) return;
+  const outstanding = outstandingChannelCards(channel.card_usage);
+  if (outstanding) return billingChannelMessage(`「${channel.name}」还有未结束的权益，暂时无法删除。${outstanding}。如状态已变化，请刷新渠道。`);
   if (window.confirm(`确认删除「${channel.name}」？`)) {
     return mutateBillingChannel(channel, "DELETE", {revision: channel.revision}).catch((error) => billingChannelMessage(friendlyError(error)));
   }
@@ -9087,9 +9163,9 @@ function adoptDefaultChannel(value) {
   if (!value || typeof value !== "object" || !value.families || typeof value.families !== "object" || !Number.isSafeInteger(value.revision)) return false;
   if (defaultChannelView && defaultChannelView.id === value.id && value.revision < defaultChannelView.revision) return false;
   const next = {id: value.id, name: value.name, revision: value.revision, families: value.families, model_ids: value.model_ids};
-  const changed = JSON.stringify(next) !== JSON.stringify(defaultChannelView);
+  if (JSON.stringify(next) === JSON.stringify(defaultChannelView)) return false;
   defaultChannelView = next;
-  return changed;
+  return true;
 }
 
 // Applies the promotions /admin/state carried; a missing key keeps the last
@@ -9115,6 +9191,7 @@ function resetPromotions() {
   officialDiscountRetry = null;
   officialDiscountOperation = null;
   const banner = byId("promotion-banner");
+  cancelRateExpiry(banner);
   banner?.replaceChildren?.();
   banner?.classList?.toggle?.("hidden", true);
   byId("official-discount-form")?.reset?.();
@@ -9129,7 +9206,7 @@ function resetPromotions() {
 
 function defaultChannelReductions() {
   if (!defaultChannelView) return [];
-  return billingChannelFamilyRows(defaultChannelView).filter((family) => family.enabled === true && decimalBelowOne(family.multiplier) &&
+  return billingChannelFamilyRows(defaultChannelView).filter((family) => family.enabled === true && (decimalBelowOne(family.multiplier) || family.rate_card?.applied) &&
     (!Array.isArray(defaultChannelView.model_ids) || channelModels(defaultChannelView, family.group).length));
 }
 
@@ -9138,7 +9215,7 @@ function promotionBannerSignature() {
   const reduced = defaultChannelReductions();
   if (!discount && !reduced.length) return "";
   return JSON.stringify([discount ? [discount.enabled, discount.ratio, discount.revision] : null,
-    reduced.length ? [defaultChannelView.id, defaultChannelView.revision, reduced.map(({id, multiplier}) => [id, multiplier])] : null]);
+    reduced.length ? [defaultChannelView.id, defaultChannelView.revision, reduced.map(({id, multiplier, rate_card}) => [id, multiplier, rate_card])] : null]);
 }
 
 // Rebuilt from the views on every call; hidden while nothing is on offer or
@@ -9146,6 +9223,19 @@ function promotionBannerSignature() {
 function renderPromotionBanner() {
   const host = byId("promotion-banner");
   if (!host) return;
+  const snapshot = defaultChannelView;
+  const identity = modelSelectionIdentityCurrent();
+  const current = () => identity() && snapshot === defaultChannelView;
+  refreshOnRateExpiry(host, [snapshot], current, () => {
+    loadMemberChannels(current).then(() => {
+      if (current()) renderPromotionBanner();
+    }).catch(() => {
+      if (current()) {
+        defaultChannelView = null;
+        renderPromotionBanner();
+      }
+    });
+  });
   const signature = state && !loggingOut ? promotionBannerSignature() : "";
   const visible = Boolean(signature) && signature !== promotionBannerDismissed;
   host.classList?.toggle?.("hidden", !visible);
@@ -9167,13 +9257,14 @@ function renderPromotionBanner() {
     // Each family's rate wraps as one unit on a narrow screen.
     const rates = reduced.flatMap((family, index) => {
       const shown = displayModelMultiplier(family.multiplier);
-      const zhe = (shown.split(".")[1] || "").length <= 3 ? `（${discountZheText(shown)}）` : "";
+      const zhe = decimalBelowOne(shown) && (shown.split(".")[1] || "").length <= 3 ? `（${discountZheText(shown)}）` : "";
       return [index ? element("span", {text: "、"}) : null, element("span", {className: "promotion-rate", text: `${family.group} ${shown}×${zhe}`})];
     });
     items.push(element("p", {className: "promotion-item", dataset: {promotion: "default-channel"}},
       element("span", {className: "status-badge", text: "渠道降价", dataset: {status: "discount"}}),
       element("span", {className: "promotion-text"}, element("span", {text: "默认渠道降价："}), ...rates,
-        element("span", {text: `。API Key 选择「${ordinaryChannelName(defaultChannelView)}」后，对应模型消耗的官方额度更少。`}))));
+        element("span", {text: `。API Key 选择「${ordinaryChannelName(defaultChannelView)}」后，对应模型消耗的官方额度更少。`}),
+        ...channelCardDetails(reduced))));
   }
   const close = element("button", {type: "button", className: "promotion-banner-close", text: "×", attributes: {"aria-label": "关闭优惠提示", title: "关闭优惠提示"}});
   close.addEventListener("click", () => {
@@ -18674,6 +18765,7 @@ async function loadUpstreamAccounts(query, {afterOperation = false} = {}) {
 }
 
 const informationCountLabels = {
+  card_history: "卡片记录",
   archived_usage: "历史消费汇总", billing_reservation_sources: "资金预留来源", billing_reservation_layers: "预留扣费顺序",
   quota_counters: "额度计数", quota_rate_windows: "限流窗口",
   usage_requests: "请求明细", billing_reservations: "资金预留", quota_reservations: "额度预留",
@@ -18683,6 +18775,7 @@ const informationCountLabels = {
   billing_subscription_operation_snapshots: "订阅操作快照", marketplace_sales: "商城成交", billing_subscription_refunds: "订阅退款",
 };
 const informationReasonLabels = {
+  cards: "仍有卡片记录", card_history: "保留用于防重复发放的卡片记录",
   pending_approval: "等待审批", active: "账号仍在启用", reservation_history: "仍有历史预留", archived_usage: "仍有历史消费汇总",
   current_balance: "支撑当前余额", active_subscription: "有效订阅", active_subscriptions: "有效订阅",
   active_request: "请求仍在运行", in_progress: "请求仍在运行", unsettled_request: "请求尚未结算",
@@ -18700,6 +18793,7 @@ const informationReasonLabels = {
 
 // What the Owner does about each reason a user cannot be deleted.
 const informationReasonRemedies = {
+  cards: "卡片与发放记录需要保留以防重复入账，暂时无法删除该账号。",
   active: "请先停用用户，或勾选“也显示启用中的用户”后核对。",
   reservation_history: "请求已结束，达到保留期限后清理相关运行数据和消费明细。",
   archived_usage: "达到保留期限后清理用量与消费汇总。",
@@ -20675,6 +20769,7 @@ function routeFromHash(focusContent = true, {deferPlanLoad = false} = {}) {
   const target = manage ? (route === "overview" ? "/manage" : "/manage#" + route) : userRoutes[route];
   if (navigating || location.pathname + location.hash !== target) history.replaceState({dashboardEntry}, "", target);
   document.body.dataset.page = route;
+  cardUI?.visit(route);
   byId("profile-menu").open = false;
   if (navigationMedia) closeReminders();
   if (section === "billing") renderBillingPage(route);
@@ -21766,7 +21861,10 @@ function bindMarketplaceUI() {
   bindAsync("market-settings-form", "submit", saveMarketSettings, "保存中…", marketAdminCurrent);
 }
 
+const cardUI = typeof createCardUI === "function" ? createCardUI() : null;
+
 function bindUI() {
+  cardUI?.bind();
   bindAsync("egress-refresh", "click", () => loadEgressServers(), "刷新中…", egressIdentityCurrent);
   byId("egress-create").addEventListener("click", () => openEgressEditor());
   bindAsync("egress-test-all", "click", testAllEgressServers, "测试中…", egressIdentityCurrent);
