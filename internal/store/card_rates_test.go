@@ -58,3 +58,28 @@ func TestRateCardSnapshotIsPlatformOnly(t *testing.T) {
 		t.Fatalf("charged self-use: %+v", got)
 	}
 }
+
+func TestCardSelectionDiscountScopes(t *testing.T) {
+	preview := func(channel, family, price string) CardPreview {
+		return CardPreview{Card: UserCard{Benefit: CardBenefit{ChannelID: channel}}, Rates: map[string]string{family: price}}
+	}
+	list := []CardPreview{
+		preview("one", "gpt", "0.800000000002"),
+		preview("two", "gpt", "0.1"),
+		preview("one", "gemini", "0.2"),
+		preview("one", "gpt", "0.800000000001"),
+		preview("one", "gpt", "0.3"),
+	}
+	list[4].Blocked = "expired"
+	if err := combineSelectedRates(list); err != nil {
+		t.Fatal(err)
+	}
+	for _, index := range []int{0, 3} {
+		if list[index].Rates["gpt"] != "0.800000000001" || len(list[index].Warnings) == 0 {
+			t.Fatalf("missing best rate or warning %+v", list[index])
+		}
+	}
+	if list[1].Rates["gpt"] != "0.1" || list[2].Rates["gemini"] != "0.2" || len(list[1].Warnings)+len(list[2].Warnings)+len(list[4].Warnings) != 0 {
+		t.Fatalf("crossed channel or family %+v", list)
+	}
+}

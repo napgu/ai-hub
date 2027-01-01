@@ -150,7 +150,7 @@ func (runtime *supplierRuntime) bind(key, id string, now time.Time) {
 func (p preparedAPIRequest) acceptsSupplier(value store.ModelSupplier) bool {
 	p.features.GeminiFormat = p.geminiRequestFormat()
 	if !value.Enabled || value.OAuth || (value.CombinationID != "" && !value.CombinationEnabled) ||
-		!value.Rule.AllowsModel(p.model) || !value.Rule.AllowsEndpoint(p.features) {
+		!value.Rule.AllowsRequest(p.model, p.features, false) {
 		return false
 	}
 	if p.socket != nil && (!value.ResponsesWSEnabled || value.OwnQuota || value.Provider != store.UpstreamProviderCodex) {
@@ -160,7 +160,7 @@ func (p preparedAPIRequest) acceptsSupplier(value store.ModelSupplier) bool {
 	// Codex API Key suppliers that explicitly opt in through their feature rule.
 	// A seller-quota loopback is not an external supplier capability.
 	if p.upstreamPath == "/v1/responses/compact" &&
-		(value.OwnQuota || value.Provider != store.UpstreamProviderCodex || !slices.Contains(value.Rule.Only, "responses_compact")) {
+		(value.OwnQuota || value.Provider != store.UpstreamProviderCodex || !p.features.Present["responses_compact"]) {
 		return false
 	}
 	if gatewayproxy.IsImagesPath(p.upstreamPath) &&
@@ -473,11 +473,8 @@ func (s *Server) providerSupplierCatalog(ctx context.Context, user, provider str
 			}
 			if len(wanted) > 0 {
 				for id, rule := range s.catalogOAuthRules(ctx, provider, seller.UserID, next, official()) {
-					if hopFormat != "" && !rule.AllowsGeminiFormat(hopFormat, true) {
-						continue
-					}
 					for model := range wanted {
-						if next.Allows(id, model) && oauthOffersModel(provider, model, rule) {
+						if next.Allows(id, model) && oauthOffersFormat(provider, model, rule, hopFormat) {
 							models = append(models, model)
 							delete(wanted, model)
 						}
@@ -514,30 +511,38 @@ func (s *Server) directSupplierCatalog(ctx context.Context, user, provider strin
 		if value.OAuth || !value.Enabled || value.CombinationID != "" && !value.CombinationEnabled {
 			continue
 		}
-		if socket && (!value.ResponsesWSEnabled || !s.supplierWebSocketAvailable(value) || slices.Contains(value.Rule.Exclude, "stream")) {
+		if socket && (!value.ResponsesWSEnabled || !s.supplierWebSocketAvailable(value)) {
 			continue
 		}
 		id := supplierAllocationID(value)
-		responses := value.Rule.OffersGeneration(provider)
 		if value.OwnQuota {
-			if responses && slices.Contains(reachable, value.ID) {
+			if value.Rule.OffersGeneration(provider) && slices.Contains(reachable, value.ID) {
 				quotaIDs = append(quotaIDs, value.ID)
 			}
 			continue
 		}
-		images := offersImages(value.Rule)
-		for _, model := range value.Models {
-			if modelProvider(model) != provider || !access.Allows(id, model) || !value.Rule.AllowsModel(model) {
+		// Test generation eligibility once per alternative, not once per
+		// supplier. A search-only model cannot borrow another route's chat.
+		for _, route := range value.Rule.Rules() {
+			if socket && slices.Contains(route.Exclude, "stream") {
 				continue
 			}
-			if config.IsImageModel(model) {
-				if !images {
+			responses, images := route.OffersGeneration(provider), offersImages(route)
+			for _, model := range value.Models {
+				if modelProvider(model) != provider || !access.Allows(id, model) || !route.AllowsModel(model) {
 					continue
 				}
-			} else if !responses || provider == store.UpstreamProviderAntigravity && !offersGeminiModel(value, model, geminiFormat) {
-				continue
+				if config.IsImageModel(model) {
+					if !images {
+						continue
+					}
+				} else if !responses || provider == store.UpstreamProviderAntigravity && !geminiRouteSupports(value, route, model, geminiFormat) {
+					continue
+				}
+				if !slices.Contains(byID[id], model) {
+					byID[id] = append(byID[id], model)
+				}
 			}
-			byID[id] = append(byID[id], model)
 		}
 	}
 	for id := range byID {
@@ -573,8 +578,17 @@ func (s *Server) directSupplierCatalog(ctx context.Context, user, provider strin
 // The shared model directory includes both Gemini interfaces. An alias
 // found only on a disabled interface cannot make its canonical ID available.
 func offersGeminiModel(value store.ModelSupplier, model, requiredFormat string) bool {
-	for _, format := range supplierGeminiFormats(value.Rule) {
-		if (requiredFormat == "" || requiredFormat == format) && supplierSupportsModel(value, model, format) {
+	for _, route := range value.Rule.Rules() {
+		if route.AllowsModel(model) && route.OffersGeneration(store.UpstreamProviderAntigravity) && geminiRouteSupports(value, route, model, requiredFormat) {
+			return true
+		}
+	}
+	return false
+}
+
+func geminiRouteSupports(value store.ModelSupplier, route feature.Rule, model, requiredFormat string) bool {
+	for _, format := range []string{feature.GeminiNative, feature.GeminiResponses} {
+		if (requiredFormat == "" || requiredFormat == format) && route.AllowsGeminiFormat(format, false) && supplierSupportsModel(value, model, format) {
 			return true
 		}
 	}
@@ -631,11 +645,14 @@ func (prepared *preparedAPIRequest) routingCandidates(ctx context.Context, repo 
 			// Legacy keys never entered the Responses pool. Keep explicit
 			// format restrictions for the authorized layer to evaluate, so a
 			// coverage gap fails there instead of falling through to CPA.
-			if format == feature.GeminiResponses && value.Rule.GeminiFormats == nil {
+			routes := value.Rule.Rules()
+			if format == feature.GeminiResponses && !slices.ContainsFunc(routes, func(route feature.Rule) bool { return route.GeminiFormats != nil }) {
 				continue
 			}
 			if !slices.Contains(value.Models, prepared.model) ||
-				(!value.Enabled && value.CombinationID == "" && value.Rule.Policy != "strict" && value.Rule.Policy != "fallback") {
+				(!value.Enabled && value.CombinationID == "" && !slices.ContainsFunc(routes, func(route feature.Rule) bool {
+					return route.Policy == "strict" || route.Policy == "fallback"
+				})) {
 				continue
 			}
 		}

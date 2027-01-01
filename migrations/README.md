@@ -209,6 +209,7 @@ Current migrations:
 - `internal/store/migrations/0091_card_rates.sql` adds time-limited channel rate grants by user and model family. Existing channel multipliers, personal settings and in-flight funding snapshots remain valid.
 - `internal/store/migrations/0092_card_draw_pools.sql` adds versioned prize pools and dedicated inventory for optional wallet draws. No pool is published by default.
 - `internal/store/migrations/0093_card_draw_orders.sql` records draw debits, immutable results and issuance receipts for retries and history.
+- `internal/store/migrations/0094_card_wallet.sql` hides deleted expired cards from the wallet and links individual use receipts to their batch operation.
 
 Run migrations through `store.Migrate`; do not execute copied, out-of-band SQL.
 The runner verifies the SHA-256 checksum of every migration that has already

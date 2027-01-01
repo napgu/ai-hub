@@ -92,12 +92,28 @@ async function exercise(browser) {
   await member.locator("#cards-list .rc-RATE").waitFor();
   assert.equal(await cards.count(), 4);
   assert(await member.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  for (const [kind, detail] of [["GIFT", "入账后余额"], ["TOPUP", "入账后余额"], ["SUB", "订阅编号"], ["RATE", "启用时倍率"]]) {
-    await cards.filter({has: member.locator(".rc-" + kind)}).first().getByRole("button").click();
-    await press(member, "确认使用");
-    await receipt(member, detail);
-    await member.click("#rc-close");
-  }
+  await cards.filter({has: member.locator(".rc-GIFT")}).first().getByRole("button").click();
+  await press(member, "确认使用");
+  await receipt(member, "入账后余额");
+  await member.click("#rc-close");
+  await member.waitForFunction(() => document.querySelectorAll("#cards-list article").length === 3);
+  await member.selectOption("#cards-kind", "RATE");
+  await member.waitForFunction(() => document.querySelectorAll("#cards-list article").length === 1);
+  await member.check("#cards-page");
+  await member.selectOption("#cards-kind", "");
+  await member.waitForFunction(() => document.querySelectorAll("#cards-list article").length === 3);
+  await member.selectOption("#cards-sort", "duration-asc");
+  await member.locator('#cards-list[aria-busy="false"]').waitFor();
+  assert.equal(await cards.last().locator(".rc-TOPUP").count(), 1);
+  assert(await member.locator("#cards-list article").filter({has: member.locator(".rc-RATE")}).getByRole("checkbox").isChecked());
+  await member.check("#cards-page");
+  await member.click("#cards-review");
+  await receipt(member, /不会顺延/);
+  await receipt(member, /最低倍率/);
+  assert.equal(await member.locator("#rc-dialog .rc-batch-item").count(), 3);
+  await press(member, "确认激活");
+  for (const text of ["入账后余额", "订阅编号", "启用时倍率"]) await receipt(member, text);
+  await member.click("#rc-close");
   await member.reload();
   await member.click('#cards-filters [data-status="used"]');
   await member.locator("#cards-list .rc-RATE").waitFor();
@@ -105,6 +121,7 @@ async function exercise(browser) {
   const used = await read(member, "me/cards?status=used");
   assert.equal(used.total, 4);
   assert(used.cards.every(c => c.used_at && c.result));
+  assert.equal(new Set(used.cards.filter(c => c.benefit.kind !== "GIFT").map(c => c.used_at)).size, 1);
   assert.equal(Number(used.cards.find(c => c.benefit.kind === "RATE").result.rates.gpt), 0.7);
   const batches = await read(owner, "redemption-batches");
   assert.equal(batches.total, 4);

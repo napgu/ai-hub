@@ -67,6 +67,7 @@ func (s *Server) cpaAdminRoutes() {
 	s.mux.Handle("PUT /admin/cpa/api/{provider}/supplier-combinations/{id}", write(s.supplierCombination))
 	s.mux.Handle("DELETE /admin/cpa/api/{provider}/supplier-combinations/{id}", write(s.supplierCombination))
 	supplierRules, oauthRules := ruleHandler{s, false}, ruleHandler{s, true}
+	s.mux.Handle("POST /admin/cpa/api/{provider}/supplier-combinations/coverage", s.browserOrigin(read(supplierRules.coverage)))
 	s.mux.Handle("GET /admin/cpa/api/{provider}/suppliers/rules", read(supplierRules.list))
 	s.mux.Handle("PUT /admin/cpa/api/{provider}/suppliers/{id}/rule", write(supplierRules.save))
 	s.mux.Handle("PUT /admin/cpa/api/{provider}/suppliers/{id}/websocket", write(s.setSupplierWebSocket))

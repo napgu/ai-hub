@@ -11,6 +11,9 @@ import (
 	"github.com/wsw/codex-gateway/internal/store"
 )
 
+// Preserve the original per-rule allowance when saving the whole set.
+const supplierRuleBodyLimit int64 = (64 << 10) * feature.MaxRoutes
+
 // The credential type is fixed at route registration, never supplied by the
 // browser. OAuth management stays available with API Key suppliers disabled.
 type ruleHandler struct {
@@ -126,7 +129,7 @@ func (h ruleHandler) save(w http.ResponseWriter, r *http.Request) {
 		Rule     *feature.Rule `json:"rule"`
 		Revision int64         `json:"revision"`
 	}
-	if !cpaJSON(w, r, &input, 64<<10, "revision", "rule") {
+	if !cpaJSON(w, r, &input, supplierRuleBodyLimit, "revision", "rule") {
 		return
 	}
 	// Clearing a rule requires an explicit {}. A partial or malformed request

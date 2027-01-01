@@ -35,10 +35,21 @@ func geminiResponsesBase(base *url.URL) {
 }
 
 func supplierGeminiFormats(rule feature.Rule) []string {
-	if len(rule.GeminiFormats) == 0 {
-		return []string{feature.GeminiNative}
+	// Discover each enabled interface once. Per-model eligibility is still
+	// checked against one complete route in the catalog and at dispatch.
+	var formats []string
+	for _, route := range rule.Rules() {
+		enabled := route.GeminiFormats
+		if enabled == nil {
+			enabled = []string{feature.GeminiNative}
+		}
+		for _, format := range enabled {
+			if !slices.Contains(formats, format) {
+				formats = append(formats, format)
+			}
+		}
 	}
-	return rule.GeminiFormats
+	return formats
 }
 
 func geminiAliasOptions(allowed []string) map[string][]string {
@@ -111,7 +122,8 @@ func discoverSupplierCatalog(ctx context.Context, client *http.Client, base *url
 func prepareGeminiSupplier(base *url.URL, incoming *http.Request, p preparedAPIRequest, value store.ModelSupplier) (string, bool) {
 	format := p.geminiRequestFormat()
 	name, ok := value.GeminiModel(format, p.model)
-	if !ok || !value.Rule.AllowsGeminiFormat(format, false) || config.ResolveGeminiModel(name) != p.model {
+	p.features.GeminiFormat = format
+	if !ok || !value.Rule.AllowsRequest(p.model, p.features, false) || config.ResolveGeminiModel(name) != p.model {
 		return "", false
 	}
 	switch format {

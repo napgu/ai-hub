@@ -59,6 +59,31 @@ func TestRuleEndpointOptIn(t *testing.T) {
 	}
 }
 
+func TestRuleOverlapAlternatives(t *testing.T) {
+	const astra = "gpt-6.3-astra"
+	a := Rule{Routes: []Rule{
+		{Only: []string{"alpha_search"}},
+		{Exclude: []string{"alpha_search"}, ExcludeModels: []string{astra}},
+	}}
+	b := Rule{Routes: []Rule{
+		{Only: []string{"responses"}, OnlyModels: []string{astra}},
+		{Only: []string{"responses_compact"}},
+	}}
+	if _, ok := Overlap("codex", a, b); ok {
+		t.Fatal("combined a model and endpoint from different routes")
+	}
+	b.Routes[1] = Rule{Only: []string{"responses"}, OnlyModels: []string{"gpt-6-astra"}}
+	f, ok := Overlap("codex", a, b)
+	i, j, model := OverlapSources(a, b, f)
+	if !ok || i != 2 || j != 2 || model != "gpt-6-astra" || !f.Present["responses"] {
+		t.Fatalf("wrong conflict: %d, %d, model %s, %+v", i, j, model, f)
+	}
+	a.Routes = a.Routes[:1]
+	if a.OffersGeneration("codex") {
+		t.Fatal("advertised a search-only route for conversation")
+	}
+}
+
 func TestRuleOverlap(t *testing.T) {
 	only := func(ids ...string) Rule { return Rule{Only: ids} }
 	deny := func(ids ...string) Rule { return Rule{Exclude: ids} }

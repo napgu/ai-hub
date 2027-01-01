@@ -45,3 +45,20 @@ func TestCardPreviewWindow(t *testing.T) {
 		}
 	}
 }
+
+func TestWalletSelectionValidation(t *testing.T) {
+	id := "22dca5fd-89cc-432f-82b4-b05e48bfb7ff"
+	if !validCardSelection([]string{id}) {
+		t.Fatal("valid selection rejected")
+	}
+	for _, ids := range [][]string{nil, {""}, {"invalid"}, {id, id}, make([]string, 101)} {
+		if validCardSelection(ids) {
+			t.Fatalf("invalid selection accepted %v", ids)
+		}
+	}
+	for _, filter := range []CardFilter{{Sort: "received desc"}, {Order: "desc nulls first"}} {
+		if _, err := filter.orderBy(); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("unsupported sort %+v: %v", filter, err)
+		}
+	}
+}

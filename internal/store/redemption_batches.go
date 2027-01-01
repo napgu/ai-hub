@@ -214,7 +214,7 @@ func (s *Store) cardOperation(ctx context.Context, p BillingWriteParams, action 
 	var id string
 	var replay bool
 	err = s.withTx(ctx, nil, func(tx *sql.Tx) error {
-		if action != "redeem" {
+		if action != "redeem" && action != "delete_expired" && action != "batch_use" {
 			if err := cardOwnerTx(ctx, tx, p.ActorUserID); err != nil {
 				return err
 			}
@@ -244,8 +244,10 @@ func (s *Store) cardOperation(ctx context.Context, p BillingWriteParams, action 
 			return mapDBError("save card operation", err)
 		}
 		subject := "redemption_batch"
-		if action == "redeem" {
+		if action == "redeem" || action == "delete_expired" {
 			subject = "user_card"
+		} else if action == "batch_use" {
+			subject = "card_use_batch"
 		} else if strings.HasPrefix(action, "draw_pool_") {
 			subject = "card_draw_pool"
 		}

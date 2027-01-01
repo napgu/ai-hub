@@ -17,14 +17,20 @@ test("personal wallet and owner-only batch pages are isolated by workspace and r
   vm.runInContext('state = {user: {id: "owner", role: "owner"}}', ctx);
   assert.equal(ctx.currentSection(), "cards");
   assert(ctx.sectionAllowed("cards"));
+  ctx.location.pathname = "/card-draw";
+  assert.equal(ctx.currentSection(), "card-draw");
+  assert(ctx.sectionAllowed("card-draw"));
   assert(!ctx.sectionAllowed("redemption-codes"));
   ctx.location.pathname = "/manage";
   assert(!ctx.sectionAllowed("cards"));
+  assert(!ctx.sectionAllowed("card-draw"));
   assert(ctx.sectionAllowed("redemption-codes"));
   vm.runInContext('state.user.role = "member"', ctx);
   assert(!ctx.sectionAllowed("redemption-codes"));
+  assert(!ctx.sectionAllowed("card-draw"));
   ctx.location.pathname = "/cards";
   assert(ctx.sectionAllowed("cards"));
+  assert(ctx.sectionAllowed("card-draw"));
 });
 
 test("Guga, CNY and allowance sums, ledger labels and rate precision", () => {

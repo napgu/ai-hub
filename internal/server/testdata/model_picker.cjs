@@ -487,10 +487,21 @@ test("card expiry refreshes prices from the server and keeps the Key picker sele
   assert.match(ui.node("promotion-banner").textContent, /倍率卡有效至/);
   host.keyChannel.radios.forEach((radio) => {radio.checked = radio.value === "light";});
   host.keyChannel.member.checked = false;
-  currentPrices = normal;
+  // When the lowest grant expires, another overlapping grant may remain.
+  currentPrices = structuredClone(discount);
+  const next = currentPrices.channels.find(c => c.is_default).families.gpt;
+  next.multiplier = next.rate_card.multiplier = "0.8";
+  next.rate_card.ends_at = new Date(Date.now() + 240000).toISOString();
   const expiry = scheduled.get(host.rateExpiryTimer);
   assert.ok(expiry.delay > 0 && expiry.delay < 121000);
   expiry.callback();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(host.textContent, /你的倍率 0\.8× 倍率卡/);
+  assert.match(ui.node("promotion-banner").textContent, /GPT 0\.8×/);
+  currentPrices = normal;
+  const finalExpiry = scheduled.get(host.rateExpiryTimer);
+  assert.ok(finalExpiry.delay > expiry.delay && finalExpiry.delay < 241000);
+  finalExpiry.callback();
   await new Promise(resolve => setImmediate(resolve));
   assert.doesNotMatch(ui.node("promotion-banner").textContent, /倍率卡/);
   assert.doesNotMatch(host.textContent, /倍率卡有效至/);

@@ -344,7 +344,10 @@ func selfUsePoolTx(ctx context.Context, tx *sql.Tx, userID, provider string) ([]
 		WHERE a.owner_user_id=$1::uuid AND ($2='' OR a.provider=$2) AND a.credential_kind<>'plan_quota' AND a.combination_id IS NULL AND NOT a.admin_suspended AND a.credential_removed_at IS NULL
 		  AND COALESCE((SELECT b.self_use_enabled FROM billing_accounts b WHERE b.user_id=$1::uuid), false)
 		  AND (a.credential_kind<>'supplier' OR a.status='available' OR EXISTS(
-			SELECT 1 FROM model_suppliers m WHERE m.account_id=a.id AND m.feature_rule->>'policy' IN ('strict','fallback')))
+			SELECT 1 FROM model_suppliers m WHERE m.account_id=a.id AND (
+				m.feature_rule->>'policy' IN ('strict','fallback')
+				OR m.feature_rule @> '{"routes":[{"policy":"strict"}]}'::jsonb
+				OR m.feature_rule @> '{"routes":[{"policy":"fallback"}]}'::jsonb)))
 		ORDER BY a.id`, userID, provider)
 }
 

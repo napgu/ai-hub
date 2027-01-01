@@ -246,6 +246,17 @@ func TestSupplierFeatureRoutingPostgresIntegration(t *testing.T) {
 			video = `{"model":"alias","input":"hello","tools":[{"type":"video_read","execution":"client"}]}`
 		)
 		const compactRequest = `{"model":"alias","input":[{"role":"user","content":"context"}]}`
+		// The alias resolves to searchTestModel. The second alternative must
+		// neither permit nor reserve dialogue for that target. The third
+		// alternative still supports audio and video on the same credential.
+		alternatives := feature.Rule{Routes: []feature.Rule{
+			{Only: []string{"alpha_search"}, Policy: "strict"},
+			{Only: []string{"responses"}, ExcludeModels: []string{searchTestModel}, Policy: "strict"},
+			{Only: []string{"video_read", "input_audio"}, Policy: "strict"},
+		}}
+		if err := repo.ReplaceModelSupplierRule(ctx, special, 1, alternatives, actor); err != nil {
+			t.Fatal(err)
+		}
 		send(compactRequest, "responses_compact", "preferred", 200, compact)
 		send(plain, "responses", "supplier", 200, basic)
 		send(audio, "input_audio", "strict", 200, special)
@@ -284,7 +295,7 @@ func TestSupplierFeatureRoutingPostgresIntegration(t *testing.T) {
 		send(searchTestRequest, "alpha_search", "unavailable", 503)
 
 		rule.Policy = "fallback"
-		if err := repo.ReplaceModelSupplierRule(ctx, special, 1, rule, actor); err != nil {
+		if err := repo.ReplaceModelSupplierRule(ctx, special, 2, rule, actor); err != nil {
 			t.Fatal(err)
 		}
 		send(audio, "input_audio", "fallback", 200, oauth)
@@ -315,7 +326,7 @@ func TestSupplierFeatureRoutingPostgresIntegration(t *testing.T) {
 
 		// Turning off all supplier rules must not send a supplier's old
 		// response ID to the remaining OAuth account.
-		for id, revision := range map[string]int64{basic: 1, special: 2, compact: 2, images: 1} {
+		for id, revision := range map[string]int64{basic: 1, special: 3, compact: 2, images: 1} {
 			if err := repo.ReplaceModelSupplierRule(ctx, id, revision, feature.Rule{}, actor); err != nil {
 				t.Fatal(err)
 			}
