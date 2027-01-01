@@ -9,9 +9,13 @@ import (
 )
 
 // OffersGeneration checks whether any ordinary generation request can
-// satisfy this rule. Check model access separately, just as at dispatch.
+// satisfy this rule. To check a particular model, call it on the same
+// alternative as AllowsModel, just as at dispatch.
 // Compact, search, token counting and Images have independent endpoints.
 func (r Rule) OffersGeneration(provider string) bool {
+	if r.Routes != nil {
+		return slices.ContainsFunc(r.Routes, func(route Rule) bool { return route.OffersGeneration(provider) })
+	}
 	switch provider {
 	case "codex":
 		return r.offers(provider, "responses")
@@ -46,22 +50,27 @@ func (r Rule) offers(provider, endpoint string) bool {
 }
 
 // Overlap returns a reproducible conflict between two validated API Key
-// rules. Ignore discovered model lists and transient capacity: either may
-// change without the administrator changing the rules.
-//
+// suppliers. Alternatives on one credential may overlap. Different members
+// must be disjoint across every pair of alternatives, regardless of current
+// model discovery or transient availability.
+func Overlap(provider string, a, b Rule) (Facts, bool) {
+	for _, left := range a.Rules() {
+		for _, right := range b.Rules() {
+			if f, ok := overlap(provider, left, right); ok {
+				return f, true
+			}
+		}
+	}
+	return Facts{}, false
+}
+
 // Only is a disjunction and exclusions are monotone. For each endpoint it
 // suffices to take one positive trigger from each rule (none for an empty
 // Only), close their implications and check the joint request. There is no
 // need to enumerate subsets of the catalog or guess common request shapes.
-func Overlap(provider string, a, b Rule) (Facts, bool) {
-	var endpoints []string
+func overlap(provider string, a, b Rule) (Facts, bool) {
 	var format string
-	switch provider {
-	case "codex":
-		endpoints = []string{"responses", "responses_compact", "alpha_search", "images_generations", "images_edits"}
-	case "anthropic":
-		endpoints = []string{"messages", "count_tokens"}
-	case "antigravity":
+	if provider == "antigravity" {
 		// The two formats share the same normalized generation features.
 		// A single common format suffices for a conflict witness.
 		for _, candidate := range []string{GeminiNative, GeminiResponses} {
@@ -73,9 +82,8 @@ func Overlap(provider string, a, b Rule) (Facts, bool) {
 		if format == "" {
 			return Facts{}, false
 		}
-		endpoints = []string{"generate_content", "stream_generate_content"}
 	}
-	for _, endpoint := range endpoints {
+	for _, endpoint := range Endpoints(provider) {
 		base := Facts{GeminiFormat: format, Present: map[string]bool{endpoint: true}, Declared: map[string]bool{}}
 		base.Expand(provider)
 		if _, ok := commonModel(a, b, base); !ok || a.Excludes(base) || b.Excludes(base) {
@@ -117,8 +125,24 @@ var imageModelNames = (config.UsagePricing{SchemaVersion: config.PricingSchemaV2
 // OverlapModel is empty when the conflict can occur on arbitrary non-image
 // models outside the two deny lists.
 func OverlapModel(a, b Rule, f Facts) string {
-	model, _ := commonModel(a, b, f)
+	_, _, model := OverlapSources(a, b, f)
 	return model
+}
+
+// OverlapSources identifies one-based rule numbers and a model witnessing
+// the conflict. Always check the endpoint and the model on the same pair.
+func OverlapSources(a, b Rule, f Facts) (int, int, string) {
+	for i, left := range a.Rules() {
+		if !left.AllowsEndpoint(f) {
+			continue
+		}
+		for j, right := range b.Rules() {
+			if model, ok := commonModel(left, right, f); ok && right.AllowsEndpoint(f) {
+				return i + 1, j + 1, model
+			}
+		}
+	}
+	return 0, 0, ""
 }
 
 func commonModel(a, b Rule, f Facts) (string, bool) {

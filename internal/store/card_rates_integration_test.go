@@ -55,6 +55,18 @@ func TestRateCardAdmissionAndSettlement(t *testing.T) {
 	if err != nil || used.Result == nil || used.Result.EndsAt == nil || !used.Result.EndsAt.Equal(activation.Add(7*24*time.Hour)) {
 		t.Fatalf("activate %+v: %v", used, err)
 	}
+	// Neither a shorter tie nor a later, more expensive offer should
+	// replace the original grant in the price display or admission snapshot.
+	for _, rate := range []string{"0.7", "0.75"} {
+		extra := directBenefitCard(t, f, CardBenefit{Kind: "RATE", ChannelID: f.key.ChannelID, DurationDays: 2, Rates: map[string]string{"gpt": rate}}, 1)
+		extraQuote := benefitQuote(t, f, extra)
+		if len(extraQuote.Warnings) == 0 || extraQuote.Rates["gpt"] != "0.700000000000" {
+			t.Fatalf("missing overlap warning or lower price %+v", extraQuote)
+		}
+		if _, err := s.UseCard(ctx, billingIntegrationWrite(t, f.user.ID, "overlap", f.now), extra.ID, extraQuote.QuoteToken); err != nil {
+			t.Fatal(err)
+		}
+	}
 	checkPrice(f.user.ID, "0.700000000000", true, true)
 	checkPrice(f.actor.ID, "1.500000000000", false, false)
 	f.now = activation.Add(-time.Microsecond)
@@ -65,6 +77,7 @@ func TestRateCardAdmissionAndSettlement(t *testing.T) {
 	if err != nil || snapshot["platform"].Multiplier != "0.700000000000" || snapshot["platform"].RateGrantID == "" {
 		t.Fatalf("price snapshot %+v: %v", snapshot, err)
 	}
+	retentionCount(t, f, 1, `SELECT count(*) FROM channel_rate_grants WHERE id=$1 AND card_id=$2 AND family='gpt'`, snapshot["platform"].RateGrantID, card.ID)
 	if _, err := s.db.ExecContext(ctx, `UPDATE billing_channel_user_multipliers SET gpt=0.6,claude=1 WHERE user_id=$1`, f.user.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -233,25 +246,34 @@ func TestRateCardConcurrentWindows(t *testing.T) {
 		t.Fatal(err)
 	}
 	card := list.Cards[0]
-	blocked, err := s.PreviewCard(ctx, f.user.ID, card.ID)
-	if err != nil || blocked.Blocked == "" || blocked.ConflictUntil == nil || !blocked.ConflictUntil.Equal(f.now.Add(72*time.Hour)) {
-		t.Fatalf("missing overlap end %+v: %v", blocked, err)
+	// A concurrent activation changed the original quote. Confirming the
+	// new overlap warning must allow immediate use of the remaining card.
+	overlap := benefitQuote(t, f, card)
+	if len(overlap.Warnings) == 0 || overlap.ConflictUntil == nil || !overlap.ConflictUntil.Equal(f.now.Add(72*time.Hour)) {
+		t.Fatalf("missing overlap warning %+v", overlap)
 	}
-	f.now = *blocked.ConflictUntil
+	if _, err := s.UseCard(ctx, billingIntegrationWrite(t, f.user.ID, "confirm overlap", f.now), card.ID, overlap.QuoteToken); err != nil {
+		t.Fatal(err)
+	}
+	retentionCount(t, f, 2, `SELECT count(*) FROM channel_rate_grants WHERE user_id=$1 AND family='gpt' AND starts_at=$2`, f.user.ID, f.now)
+	f.now = *overlap.ConflictUntil
 	if _, err := s.db.ExecContext(ctx, `UPDATE billing_channels SET gpt_multiplier=0.7 WHERE is_default`); err != nil {
 		t.Fatal(err)
 	}
-	blocked, err = s.PreviewCard(ctx, f.user.ID, card.ID)
-	if err != nil || blocked.Blocked == "" || blocked.ConflictUntil != nil || blocked.QuoteToken != "" {
-		t.Fatalf("card without savings %+v: %v", blocked, err)
+	card = directBenefitCard(t, f, b, 0)
+	next := benefitQuote(t, f, card)
+	if len(next.Warnings) == 0 || next.ConflictUntil != nil || next.Rates["gpt"] != "0.700000000000" {
+		t.Fatalf("expected confirmation without immediate savings %+v", next)
+	}
+	if _, err := s.UseCard(ctx, billingIntegrationWrite(t, f.user.ID, "no immediate savings", f.now), card.ID, next.QuoteToken); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := s.db.ExecContext(ctx, `UPDATE billing_channels SET gpt_multiplier=1 WHERE is_default`); err != nil {
 		t.Fatal(err)
 	}
-	next := benefitQuote(t, f, card)
-	if _, err := s.UseCard(ctx, billingIntegrationWrite(t, f.user.ID, "next window", f.now), card.ID, next.QuoteToken); err != nil {
-		t.Fatal(err)
+	channels, err := s.ListUserBillingChannels(ctx, f.user.ID)
+	if err != nil || len(channels) != 1 || channels[0].Families["gpt"].Multiplier != "0.800000000000" {
+		t.Fatalf("grant missing after base price increase %+v: %v", channels, err)
 	}
-	retentionCount(t, f, 2, `SELECT count(*) FROM channel_rate_grants WHERE user_id=$1 AND family='gpt'`, f.user.ID)
 	retentionCount(t, f, 2, `SELECT count(*) FROM channel_rate_grants WHERE user_id=$1 AND starts_at<=$2 AND ends_at>$2`, f.user.ID, f.now)
 }

@@ -137,6 +137,13 @@ func TestDrawCardsAtomicAndDurable(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.now = f.now.AddDate(0, 0, 200)
+	remove := billingIntegrationWrite(t, f.user.ID, "delete expired draw card", f.now)
+	if err := s.DeleteExpiredCard(ctx, remove, order.Results[1].Card.ID); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := s.ListUserCards(ctx, f.user.ID, "expired", 10, 0); err != nil || list.Total != 8 {
+		t.Fatalf("removed draw card still present %+v: %v", list, err)
+	}
 	drainUsageArchiveJob(t, f, InformationFinance, 180)
 	retentionCount(t, f, 0, `SELECT count(*) FROM billing_ledger_entries WHERE entry_type='card_draw'`)
 	retentionCount(t, f, 1, `SELECT count(*) FROM billing_operation_tombstones WHERE operation_id=$1`, p.OperationID)
@@ -328,10 +335,15 @@ func TestDrawCardsEligibilityAndActivation(t *testing.T) {
 	if _, err := s.UseCard(ctx, write(f.user.ID), c.ID, benefitQuote(t, f, c).QuoteToken); err != nil {
 		t.Fatal(err)
 	}
-	if q, err := s.PreviewCard(ctx, f.user.ID, order.Results[1].Card.ID); err != nil || q.ConflictUntil == nil || q.Blocked == "" {
-		t.Fatalf("overlap: %+v, %v", q, err)
+	second := order.Results[1].Card
+	q := benefitQuote(t, f, second)
+	if q.ConflictUntil == nil || len(q.Warnings) == 0 {
+		t.Fatalf("missing overlap warning: %+v", q)
 	}
-	retentionCount(t, f, 1, `SELECT count(*) FROM channel_rate_grants WHERE user_id=$1 AND channel_id=$2`, f.user.ID, private.ID)
+	if _, err := s.UseCard(ctx, write(f.user.ID), second.ID, q.QuoteToken); err != nil {
+		t.Fatalf("confirm overlapping draw reward: %v", err)
+	}
+	retentionCount(t, f, 2, `SELECT count(*) FROM channel_rate_grants WHERE user_id=$1 AND channel_id=$2`, f.user.ID, private.ID)
 
 	pool = drawOrderPool(DrawPrize{Benefit: CardBenefit{Kind: "SUB", Name: "体验订阅", ModelIDs: []string{"billing-priced-model"}, PeriodDays: 7, PeriodCount: 1, AllowanceUSD: "5"},
 		Stock: 10, Expiry: "forever"})

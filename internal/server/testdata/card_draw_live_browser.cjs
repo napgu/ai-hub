@@ -72,6 +72,8 @@ async function run(browser) {
 
   const owner = await open("owner"), member = await open("member");
   try {
+    await member.goto(origin + "/card-draw");
+    await member.getByText("当前暂无开放的奖池").waitFor();
     await owner.goto(origin + "/manage#redemption-codes");
     await configure(owner);
     if (process.env.DRAW_SCREENSHOTS) {
@@ -80,8 +82,15 @@ async function run(browser) {
       await owner.evaluate(() => window.scrollTo(0, 0));
       await shot(owner, "draw-pool");
     }
+    let drawReads = 0;
+    member.on("request", req => { if (req.url().endsWith("/me/card-draw")) drawReads++; });
     await member.goto(origin + "/cards");
+    await member.locator('#cards-list[aria-busy="false"]').waitFor();
+    assert.equal(drawReads, 0, "the wallet does not load the draw offer");
+    await member.locator('a[data-view="card-draw"]:visible').first().click();
     await member.waitForSelector("#draw-ten:enabled");
+    assert.equal(member.url(), origin + "/card-draw");
+    assert.equal(await member.locator('#cards-list:visible').count(), 0);
     await shot(member, "draw-wallet");
     await member.click("#draw-odds");
     assert.match(await member.locator("#draw-dialog").innerText(), /38\.74%/);
@@ -107,6 +116,10 @@ async function run(browser) {
     await member.click("#draw-replay");
     await member.click("#draw-skip");
     await member.click("#draw-wallet");
+    await member.waitForURL(origin + "/cards");
+    await member.waitForFunction(() => document.querySelectorAll("#cards-list article").length === 10);
+    await member.goBack();
+    await member.waitForURL(origin + "/card-draw");
     await member.setViewportSize({width: 390, height: 844});
     await member.emulateMedia({reducedMotion: "reduce", colorScheme: "dark"});
     await member.click("#draw-history");
@@ -121,9 +134,15 @@ async function run(browser) {
     await member.waitForSelector("#draw-wallet:visible");
     assert.equal(await cards.count(), 1);
     await member.click("#draw-wallet");
+    await member.waitForURL(origin + "/cards");
     await member.reload();
-    await member.waitForSelector("#draw-ten:disabled");
     await member.waitForFunction(() => document.querySelectorAll("#cards-list article").length === 11);
+    await member.goBack();
+    await member.waitForSelector("#draw-ten:disabled");
+    await member.goForward();
+    await member.waitForSelector("#cards-list article");
+    await member.goBack();
+    await member.waitForSelector("#draw-ten:disabled");
     const editor = owner.locator("#rc-pool-editor");
     await editor.getByRole("button", {name: "抽卡记录"}).click();
     const summary = owner.locator("#rc-confirm");

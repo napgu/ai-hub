@@ -173,6 +173,7 @@ func (s *Server) tenantProviderRoutes() {
 	s.mux.Handle("PUT /admin/me/providers/{provider}/supplier-combinations/{id}", suppliers(s.supplierCombination))
 	s.mux.Handle("DELETE /admin/me/providers/{provider}/supplier-combinations/{id}", suppliers(s.supplierCombination))
 	supplierRules, oauthRules := ruleHandler{s, false}, ruleHandler{s, true}
+	s.mux.Handle("POST /admin/me/providers/{provider}/supplier-combinations/coverage", s.browserOrigin(read(supplierAction("combination-coverage", 60, supplierRules.coverage))))
 	s.mux.Handle("GET /admin/me/providers/{provider}/suppliers/rules", read(supplierAction("supplier-rules", 30, supplierRules.list)))
 	s.mux.Handle("PUT /admin/me/providers/{provider}/suppliers/{id}/rule", suppliers(supplierRules.save))
 	s.mux.Handle("PUT /admin/me/providers/{provider}/suppliers/{id}/websocket", suppliers(s.setSupplierWebSocket))

@@ -9,6 +9,64 @@ import (
 	"testing"
 )
 
+func TestRouteAlternativesWireFormat(t *testing.T) {
+	for _, raw := range []string{
+		`{}`, `{"only":["alpha_search"]}`,
+		`{"routes":[{"only":["alpha_search"]},{"exclude":["alpha_search"],"exclude_models":["gpt-6.3-astra"]}]}`,
+	} {
+		var r Rule
+		if err := json.Unmarshal([]byte(raw), &r); err != nil || r.Validate("codex") != nil || r.Configured() != (raw != "{}") {
+			t.Fatalf("bad config for %s: %+v, %v", raw, r, err)
+		}
+		if got, err := json.Marshal(r); err != nil || string(got) != raw {
+			t.Fatalf("failed to preserve shape: %s -> %s: %v", raw, got, err)
+		}
+		if r.Routes == nil && len(r.Rules()) != 1 {
+			t.Fatal("legacy rule must give one complete alternative")
+		}
+	}
+	for _, raw := range []string{
+		`{"routes":null}`, `{"routes":[]}`, `{"routes":{}}`, `{"routes":[null]}`,
+		`{"routes":[{}],"only":[]}`, `{"routes":[{}],"policy":"mixed"}`, `{"routes":[{"routes":[{}]}]}`,
+		`{"routes":[{},{"only":null}]}`, `{"routes":[{},{"onyl":["responses"]}]}`,
+		`{"routes":[{},{"only":["messages"]}]}`, `{"routes":[{},{"policy":"strict"}]}`,
+		`{"routes":[{"only":[],"only":["responses"]}]}`,
+		`{"routes":[` + strings.Repeat("{},", MaxRoutes) + `{}]}`,
+	} {
+		var r Rule
+		if json.Unmarshal([]byte(raw), &r) == nil && r.Validate("codex") == nil {
+			t.Errorf("bad alternative accepted: %s", raw)
+		}
+	}
+	if err := (Rule{Routes: make([]Rule, MaxRoutes)}).Validate("codex"); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []Rule{
+		{Routes: []Rule{}}, {Routes: []Rule{{Routes: []Rule{{}}}}}, {Routes: []Rule{{}}, Match: "used"},
+		{Routes: make([]Rule, MaxRoutes+1)},
+	} {
+		if r.Validate("codex") == nil {
+			t.Errorf("invalid programmatic rule accepted: %+v", r)
+		}
+	}
+}
+
+func TestRouteAlternativesRequireCompleteRequest(t *testing.T) {
+	limited := Rule{Routes: []Rule{
+		{Only: []string{"responses_compact", "images_edits"}, OnlyModels: []string{"gpt-6-astra", "gpt-image-2"}},
+		{Only: []string{"stream", "input_image"}},
+	}}
+	compact := Facts{Present: map[string]bool{"responses_compact": true, "input_image": true}}
+	edit := ImagesFacts("images.edits", true)
+	if !limited.AllowsRequest("gpt-6-astra", compact, false) || limited.AllowsRequest("gpt-6.3-astra", compact, false) ||
+		!limited.AllowsRequest("gpt-image-2", edit, false) || limited.AllowsRequest("gpt-image-1", edit, false) {
+		t.Fatal("borrowed explicit endpoint or model access across routes")
+	}
+	if !limited.AllowsRequest("gpt-6.3-astra", compact, true) || !limited.AllowsRequest("gpt-image-1", edit, true) {
+		t.Fatal("OAuth inherited API key endpoint gating")
+	}
+}
+
 func TestRuleComplementarySuppliers(t *testing.T) {
 	features := []string{"video_read", "input_audio", "alpha_search"}
 	basic, special := Rule{Exclude: features}, Rule{Only: features, Policy: "strict"}

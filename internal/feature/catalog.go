@@ -15,6 +15,20 @@ type Definition struct {
 	Declared bool   `json:"declared"`
 }
 
+// Endpoints lists the mutually exclusive native interfaces normalized by
+// the request parser. Transports such as WebSocket use their HTTP facts.
+func Endpoints(provider string) []string {
+	switch provider {
+	case "codex":
+		return []string{"responses", "responses_compact", "alpha_search", "images_generations", "images_edits"}
+	case "anthropic":
+		return []string{"messages", "count_tokens"}
+	case "antigravity":
+		return []string{"generate_content", "stream_generate_content"}
+	}
+	return nil
+}
+
 // These lists describe the native supplier routes, independent of the larger
 // set of endpoints implemented by CPA. Labels can change without changing IDs.
 var catalogs = map[string][]Definition{

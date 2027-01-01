@@ -287,6 +287,7 @@
                 <a href="#billing" data-view="billing"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 9h18m-5 6h2"/></svg>账户余额</a>
                 <a href="/subscriptions" data-view="subscriptions"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v16l-6-3-6 3zM9 8h6m-6 4h4"/></svg>我的订阅</a>
                 <a href="/cards" data-view="cards"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-cards"/></svg>我的卡包</a>
+                <a href="/card-draw" data-view="card-draw"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-card-star"/></svg>抽卡</a>
                 <a href="#redemption-codes" data-view="redemption-codes" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-cards"/></svg>批量发卡</a>
                 <a href="#official-plans" data-view="official-plans" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 17-1-11 5 5 4-8 4 8 5-5-1 11zM5 21h14"/></svg>官方订阅</a>
                 <a href="#plans" data-view="plans"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 9h16M9 9v11"/></svg>套餐</a>
@@ -368,6 +369,7 @@
             <a href="/subscriptions" data-view="subscriptions" aria-label="我的订阅" title="我的订阅"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-layers"/></svg><span>我的订阅</span></a>
             <a href="/balance" data-view="billing" aria-label="账户余额" title="账户余额"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-wallet"/></svg><span>账户余额</span></a>
             <a href="/cards" data-view="cards" aria-label="我的卡包" title="我的卡包"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-cards"/></svg><span>我的卡包</span></a>
+            <a href="/card-draw" data-view="card-draw" aria-label="抽卡" title="抽卡"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-card-star"/></svg><span>抽卡</span></a>
           </div>
           <div class="lake-links">
             <div class="lake-group">更多</div>
@@ -1078,14 +1080,46 @@ cli_auth_credentials_store = "file"</code></pre>
               </div>
               <button type="button" id="cards-redeem"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-plus"/></svg>兑换领卡</button>
             </div>
-            <div id="card-draw" hidden></div>
             <div class="rc-tabs" id="cards-filters" role="group" aria-label="卡片状态">
               <button type="button" data-status="available" aria-pressed="true">待使用<span></span></button>
               <button type="button" data-status="used" aria-pressed="false">已使用<span></span></button>
               <button type="button" data-status="expired" aria-pressed="false">已过期<span></span></button>
               <button type="button" id="cards-refresh">刷新</button>
             </div>
+            <div class="rc-toolbar">
+              <div class="rc-selects">
+                <select id="cards-kind" aria-label="按功能筛选">
+                  <option value="">全部功能</option>
+                  <option value="GIFT">余额赠送</option><option value="TOPUP">余额充值</option>
+                  <option value="SUB">订阅</option><option value="RATE">渠道倍率</option>
+                </select>
+                <select id="cards-sort" aria-label="卡片排序">
+                  <option value="">默认排序</option>
+                  <option value="amount-desc">额度从高到低</option><option value="amount-asc">额度从低到高</option>
+                  <option value="duration-asc">周期从短到长</option><option value="duration-desc">周期从长到短</option>
+                  <option value="expiry-asc">有效期剩余最短</option><option value="expiry-desc">有效期剩余最长</option>
+                  <option value="received-desc">最近入包</option><option value="received-asc">最早入包</option>
+                </select>
+              </div>
+              <div id="cards-selection" class="rc-row">
+                <label class="rc-check"><input type="checkbox" id="cards-page" disabled>全选本页</label>
+                <button type="button" id="cards-clear" class="text-button" hidden>清空</button>
+                <button type="button" id="cards-review" disabled>批量激活</button>
+              </div>
+            </div>
+            <p class="rc-hint" id="cards-sort-help" hidden></p>
+            <p class="rc-hint" id="cards-selection-info" aria-live="polite"></p>
             <div id="cards-list" aria-live="polite"></div>
+          </section>
+
+          <section class="view hidden" data-section="card-draw" aria-labelledby="card-draw-title">
+            <div class="section-head">
+              <div><i class="lake-section-icon"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-card-star"/></svg></i>
+                <h2 id="card-draw-title">抽卡</h2><p>用 Guga 余额抽卡，奖品放入「我的卡包」后可自行激活。</p>
+              </div>
+              <button type="button" class="secondary" id="draw-refresh">刷新奖池</button>
+            </div>
+            <div id="card-draw" aria-live="polite" hidden></div>
           </section>
 
           <section class="view owner-only hidden" data-section="redemption-codes" aria-labelledby="rc-title">
@@ -2727,6 +2761,7 @@ cli_auth_credentials_store = "file"</code></pre>
   <dialog id="provider-supplier-dialog" aria-labelledby="provider-supplier-title">
     <form id="provider-supplier-form" autocomplete="off">
       <div class="dialog-heading"><h2 id="provider-supplier-title">添加 API Key 供应商</h2><p id="provider-supplier-intro">填写兼容所选协议的 HTTPS Base URL 与 API Key。Key 加密保存，不会回显。</p></div>
+      <label id="provider-supplier-alias">供应商名称（选填）<input name="alias" type="text" maxlength="40" autocomplete="off" placeholder="例如，日常对话 · 主账号"></label>
       <label id="provider-supplier-url">Base URL<input name="url" type="url" required maxlength="2048" spellcheck="false" placeholder="https://api.example.com/v1"></label>
       <label>API Key<input name="api_key" type="password" required maxlength="4096" autocomplete="new-password"></label>
       <div class="supplier-draft" id="provider-supplier-draft">
@@ -2778,6 +2813,19 @@ cli_auth_credentials_store = "file"</code></pre>
         <input type="search" id="combination-search" placeholder="搜索别名、账号 ID 或模型" aria-label="筛选组合成员" autocomplete="off">
         <div id="combination-candidates"></div>
         <p id="combination-empty" class="muted"></p>
+        <details id="combination-coverage">
+          <summary>功能覆盖 <small id="combination-overview"></small></summary>
+          <div id="combination-controls" class="combination-settings">
+            <label>目标模型<select id="combination-model"></select></label>
+            <label id="combination-format-label">请求格式<select id="combination-format">
+              <option value="native">Gemini 原生</option><option value="responses">OpenAI 兼容格式（Responses）</option>
+            </select></label>
+            <label>接口<select id="combination-endpoint"></select></label>
+          </div>
+          <div id="combination-filters" role="group" aria-label="筛选覆盖结果"></div>
+          <p class="muted" id="combination-scope" role="status"></p>
+          <div id="combination-results"></div>
+        </details>
       </div>
       <div id="combination-impact" class="callout" aria-live="polite"></div>
     </fieldset>
@@ -2798,6 +2846,16 @@ cli_auth_credentials_store = "file"</code></pre>
     </header>
     <fieldset id="supplier-rule-fields" class="hidden" aria-label="功能选择">
       <div id="supplier-rule-editor">
+        <div class="supplier-route-set">
+          <div class="supplier-rule-inline">
+            <select id="supplier-rule-route" aria-label="正在编辑的路由"></select>
+            <button type="button" class="secondary" id="supplier-rule-new">新增路由</button>
+            <button type="button" class="secondary" id="supplier-rule-duplicate">复制本条</button>
+            <button type="button" class="secondary danger" id="supplier-rule-remove">删除本条</button>
+          </div>
+          <small class="muted">满足任一条完整规则即可参与调度。同一账号只参与一次。切换路由会保留草稿。</small>
+          <small class="hidden" id="supplier-rule-unrestricted"></small>
+        </div>
         <div class="hidden" id="supplier-rule-gemini" role="group" aria-label="接收的 Gemini 请求格式">
           <div class="supplier-rule-options">
             <label class="switch-control">
@@ -2811,7 +2869,7 @@ cli_auth_credentials_store = "file"</code></pre>
           </div>
           <p class="muted" id="supplier-rule-format-note"></p>
         </div>
-        <p>勾选「仅接受」后，请求须命中其中至少一项。命中任一「排除」项时，跳过此账号。<span id="supplier-rule-endpoints">Codex API Key 供应商要接收 Images 文生图、图片编辑或上下文压缩请求，须在「仅接受」中分别勾选对应接口。</span></p>
+        <p>勾选「仅接受」后，请求须命中其中至少一项。命中任一「排除」项时，跳过本条路由。<span id="supplier-rule-endpoints">Codex API Key 供应商要接收 Images 文生图、图片编辑或上下文压缩请求，须在「仅接受」中分别勾选对应接口。</span></p>
         <div class="supplier-rule-models">
           <label>模型范围<select id="supplier-rule-model-mode">
             <option value="all">不限制</option>
@@ -2833,7 +2891,7 @@ cli_auth_credentials_store = "file"</code></pre>
             <button type="button" class="secondary" id="supplier-rule-clone">复制</button>
             <button type="button" class="secondary" id="supplier-rule-invert">反向复制</button>
           </div>
-          <small class="muted">复制会替换当前草稿。反向复制会同时交换功能的仅接受与排除、模型的允许与禁止，调度策略恢复为共同调度。<span class="hidden" id="supplier-rule-copy-format">反向复制保留当前账号的请求格式。</span></small>
+          <small class="muted">复制只替换当前这一条路由。反向复制会同时交换功能的仅接受与排除、模型的允许与禁止，调度策略恢复为共同调度。<span class="hidden" id="supplier-rule-copy-format">反向复制保留本条路由的请求格式。</span></small>
         </details>
       </div>
       <div id="supplier-rule-simulator" class="hidden">

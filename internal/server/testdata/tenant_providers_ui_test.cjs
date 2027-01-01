@@ -797,3 +797,111 @@ test("Images simulator selects one dedicated endpoint and clears incompatible to
   select("features", "responses");
   assert.equal(ui.run("view.request.features.join()"), "stream,responses");
 });
+
+for (const role of ["member", "owner"]) test(role + " creates, edits and simulates independent supplier routes", async () => {
+  const ui = supplierRulesUI(role);
+  const id = listing.accounts[0].id;
+  const astra = "gpt-6.3-astra";
+  const node = key => ui.node("supplier-rule-" + key);
+  const original = {only: ["alpha_search"]};
+  ui.responses.push({catalog: featureCatalog, models: [astra], suppliers: [{id, rule: original, revision: 3}]});
+  await ui.run(`openSupplierRules("${role}", "codex", "${id}")`);
+  ui.button("duplicate");
+  assert.equal(node("route").children.length, 2);
+  ui.button("remove");
+  assert.equal(node("remove").disabled, true);
+  ui.button("new");
+  ui.run('setSupplierRuleFeature(supplierRuleView, "exclude", "alpha_search", true)');
+  changeControl(node("model-mode"), "exclude_models");
+  changeControl(node("route"), "0");
+  await ui.button("apply");
+  assert.equal(ui.calls.length, 1);
+  assert.equal(node("route").value, "1", "locate invalid route before saving");
+  ui.run('supplierRuleView.rule.exclude_models = ["gpt-6.3-astra"]');
+  changeControl(node("route"), "0");
+  ui.button("preview");
+  node("model").value = astra;
+  ui.responses.push({results: [{id, eligible: true, reason: "匹配", matched_rule: 1}]});
+  await ui.button("apply");
+  assert.match(node("results").textContent, /路由 1/);
+  const simulated = ui.calls.at(-1).body.rule;
+  assert.deepEqual(simulated.routes.map(r => [r.only, r.exclude, r.exclude_models]), [
+    [["alpha_search"], [], undefined], [[], ["alpha_search"], [astra]],
+  ]);
+  ui.button("preview");
+  ui.responses.push({status:"ok", account_id:id, revision:4});
+  await ui.button("apply");
+  assert.deepEqual(ui.calls.at(-1).body, {revision:3, rule:simulated});
+  assert.deepEqual(original, {only: ["alpha_search"]});
+  ui.responses.push({catalog: featureCatalog, models: [astra], suppliers: [{id, rule:simulated, revision:4}]});
+  await ui.run(`openSupplierRules("${role}", "codex", "${id}")`);
+  changeControl(node("route"), "1");
+  assert.equal(node("model-mode").value, "exclude_models");
+  ui.button("remove");
+  ui.responses.push({status:"ok", account_id:id, revision:5});
+  await ui.button("apply");
+  assert.deepEqual(ui.calls.at(-1).body.rule, simulated.routes[0]);
+});
+
+test("returning from a coverage simulation edits the matched route", async () => {
+  const ui = supplierRulesUI("owner");
+  const id = listing.accounts[0].id;
+  const rule = {routes:[{only:["alpha_search"]}, {only:["responses"]}]};
+  ui.responses.push({catalog:featureCatalog, models:["gpt-test"], suppliers:[{id, rule, revision:3}]},
+    {results:[{id, eligible:true, reason:"匹配", matched_rule:2}]});
+  await ui.run(`openSupplierRules("owner", "codex", "${id}", {simulation:{model:"gpt-test", features:["responses"], matched_rule:2}})`);
+  ui.button("preview");
+  assert.equal(ui.node("supplier-rule-route").value, "1");
+});
+
+test("coverage selects from live Gemini models even if a saved mapping is no longer enabled", async () => {
+  const ui = combinationFixture("owner", "antigravity");
+  ui.choose(0);
+  ui.choose(1);
+  ui.node("coverage").open = true;
+  ui.responses.push({model:"gemini-4-carbon", models:["gemini-4-carbon"], labels:{generate_content:"生成内容"},
+    rows:[{endpoint:"generate_content", features:["generate_content"], eligible:false, reason:"未覆盖"}]});
+  await ui.run("refreshCombinationCoverage(combinationView)");
+  assert.equal(ui.calls.at(-1).body.model, "");
+  assert.equal(ui.node("model").value, "gemini-4-carbon");
+  assert.equal(ui.node("model").children.length, 1);
+});
+
+test("combination coverage follows the draft, filters gaps and clears stale results", async () => {
+  const ui = combinationFixture("owner");
+  const {node} = ui;
+  ui.choose(0);
+  ui.choose(1);
+  node("coverage").open = true;
+  const report = {model:"gpt-test", models:["gpt-test"], labels:{responses:"对话", input_audio:"音频输入", video_read:"视频读取"}, rows:[
+    {endpoint:"responses", features:["responses"], eligible:true, matched_id:ui.suppliers[0].id, matched_rule:2},
+    {endpoint:"responses", features:["responses","input_audio","video_read"], eligible:false, reason:"没有匹配"},
+  ]};
+  ui.responses.push(report);
+  ui.run('combinationView.drafts.set(entries[0].id, {routes:[{only:["responses"]}, {only:["alpha_search"]}]})');
+  await ui.run("refreshCombinationCoverage(combinationView)");
+  assert.match(ui.calls.at(-1).path, /supplier-combinations\/coverage$/);
+  assert.equal(ui.calls.at(-1).body.rules[0].rule.routes.length, 2);
+  assert.match(node("results").textContent, /路由 2/);
+  node("filters").children[2].listeners.click();
+  assert.equal(node("results").children.length, 1);
+  assert.match(node("results").textContent, /音频输入 ＋ 视频读取/);
+  ui.responses.push(() => { ui.choose(1); return report; });
+  await ui.run("refreshCombinationCoverage(combinationView)");
+  assert.equal(node("results").textContent, "");
+});
+
+test("supplier creation retains a trimmed alias during manual model selection", async () => {
+  const ui = supplierRulesUI("member");
+  ui.form("provider-add-form", {provider:"codex", egress_server_id:""});
+  const form = ui.form("provider-supplier-form", {url:"https://api.example.com/v1", api_key:"fake", alias:"  独立搜索  "});
+  ui.context.event = {currentTarget:form};
+  ui.run('openDialog = () => {}; openProviderSupplier("member")');
+  ui.responses.push({status:"models_required", models:["gpt-test"]});
+  await ui.run("submitProviderSupplier(event)");
+  assert.equal(ui.calls.at(-1).body.alias, "独立搜索");
+  assert.equal(form.elements.alias.value, "  独立搜索  ");
+  form.elements.alias.value = "invalid@name";
+  await assert.rejects(ui.run("submitProviderSupplier(event)"), /供应商名称/);
+  assert.equal(ui.calls.length, 1);
+});

@@ -113,6 +113,36 @@ func TestRedemptionHTTP(t *testing.T) {
 	if available["total"] != float64(3) || len(available["cards"].([]any)) != 2 {
 		t.Fatal("invalid pagination")
 	}
+	for _, query := range []string{"?kind=other", "?kind=SUB&kind=TOPUP", "?sort=invalid", "?order=invalid"} {
+		f.send(t, "GET", wallet+query, nil, member, 400)
+	}
+	filtered := call("GET", wallet+"?kind=SUB&sort=duration&order=desc&limit=2", nil, member)
+	if filtered["total"] != float64(3) || filtered["counts"].(map[string]any)["used"] != float64(0) {
+		t.Fatalf("filtered wallet %+v", filtered)
+	}
+	var ids []string
+	for _, raw := range filtered["cards"].([]any) {
+		ids = append(ids, raw.(map[string]any)["id"].(string))
+	}
+	f.send(t, "POST", wallet+"/batch-preview", map[string]any{"card_ids": []string{ids[0], ids[0]}}, member, 400)
+	selection := map[string]any{"card_ids": ids}
+	batchQuote := call("POST", wallet+"/batch-preview", selection, member)
+	if len(batchQuote["previews"].([]any)) != 2 || batchQuote["quote_token"] == nil {
+		t.Fatalf("missing preview %+v", batchQuote)
+	}
+	selection["operation_id"] = uuid.NewString()
+	selection["quote_token"] = batchQuote["quote_token"]
+	f.send(t, "POST", wallet+"/batch-use", selection, other, 409)
+	for range 2 {
+		applied := call("POST", wallet+"/batch-use", selection, member)["cards"].([]any)
+		if len(applied) != 2 || applied[0].(map[string]any)["used_at"] != applied[1].(map[string]any)["used_at"] {
+			t.Fatalf("batch receipt %+v", applied)
+		}
+	}
+	remove := map[string]any{"operation_id": uuid.NewString()}
+	f.send(t, "POST", wallet+"/"+ids[0]+"/delete", remove, other, 404)
+	f.send(t, "POST", wallet+"/"+ids[0]+"/delete", remove, member, 409)
+
 	// The limiter uses wall-clock minutes. Allow a rollover during the test.
 	for range 31 {
 		r := httptest.NewRequest("POST", wallet+"/redeem", strings.NewReader(`{"code":"invalid"}`))

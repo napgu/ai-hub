@@ -25,6 +25,7 @@ import (
 const supplierResponseHeaderTimeout = 90 * time.Second
 
 type supplierInput struct {
+	Alias        string             `json:"alias"`
 	Rule         feature.Rule       `json:"rule"`
 	GeminiModels store.GeminiModels `json:"gemini_models"`
 	URL          string             `json:"url"`
@@ -197,10 +198,12 @@ func (s *Server) saveModelSupplier(w http.ResponseWriter, r *http.Request) {
 	if provider == store.UpstreamProviderAntigravity {
 		fields = append(fields, "gemini_models")
 	}
+	limit := int64(64 << 10)
 	if id == "" {
-		fields = append(fields, "rule")
+		fields = append(fields, "rule", "alias")
+		limit = supplierRuleBodyLimit
 	}
-	if !cpaJSON(w, r, &input, 64<<10, fields...) {
+	if !cpaJSON(w, r, &input, limit, fields...) {
 		return
 	}
 	if input.Rule.Validate(provider) != nil {
@@ -217,6 +220,11 @@ func (s *Server) saveModelSupplier(w http.ResponseWriter, r *http.Request) {
 	value := store.ModelSupplier{Provider: provider, Rule: input.Rule}
 	var err error
 	if id == "" {
+		value.Alias, err = store.NormalizeUpstreamAccountAlias(input.Alias)
+		if err != nil {
+			httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid_upstream_account_alias", "供应商名称最多 40 个字符，不能包含 @、换行或控制字符")
+			return
+		}
 		if !s.tenantAccountSlotAvailable(w, r) {
 			return
 		}

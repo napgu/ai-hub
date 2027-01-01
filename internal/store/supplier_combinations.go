@@ -43,9 +43,10 @@ type SupplierCombination struct {
 }
 
 type SupplierOverlapError struct {
-	First, Second string
-	Facts         feature.Facts
-	Model         string
+	First, Second         string
+	FirstRule, SecondRule int
+	Facts                 feature.Facts
+	Model                 string
 }
 
 func (e *SupplierOverlapError) Error() string { return "supplier routing rules overlap" }
@@ -56,8 +57,9 @@ func (e *SupplierOverlapError) Unwrap() error { return ErrConflict }
 func checkMemberRules(provider string, members []SupplierMember) error {
 	for i, a := range members {
 		for _, b := range members[:i] {
-			if facts, ok := feature.Overlap(provider, *a.Rule, *b.Rule); ok {
-				return &SupplierOverlapError{First: b.ID, Second: a.ID, Facts: facts, Model: feature.OverlapModel(*a.Rule, *b.Rule, facts)}
+			if facts, ok := feature.Overlap(provider, *b.Rule, *a.Rule); ok {
+				left, right, model := feature.OverlapSources(*b.Rule, *a.Rule, facts)
+				return &SupplierOverlapError{First: b.ID, Second: a.ID, FirstRule: left, SecondRule: right, Facts: facts, Model: model}
 			}
 		}
 	}

@@ -79,38 +79,52 @@ func normalizeCardBenefitTx(ctx context.Context, tx *sql.Tx, b CardBenefit) (Car
 	return b, nil
 }
 
-// Match the lock order of channel and model editors, then account, user,
-// issuance item and card. The initial lookup reads only immutable card data.
-func lockBenefitCardTx(ctx context.Context, tx *sql.Tx, userID, cardID string) (UserCard, error) {
-	var empty UserCard
-	if !validUUIDText(userID) || !validUUIDText(cardID) {
-		return empty, ErrInvalid
+// Match the lock order of the draw and channel editors, then account,
+// user, issuance items and cards. The first lookup only reads immutable
+// card kinds to avoid blocking unrelated catalog edits.
+func lockBenefitCardsTx(ctx context.Context, tx *sql.Tx, userID string, ids []string) (map[string]UserCard, error) {
+	if !validUUIDText(userID) || !validCardSelection(ids) {
+		return nil, ErrInvalid
 	}
-	var kind string
-	if err := tx.QueryRowContext(ctx, `SELECT benefit->>'kind' FROM user_cards WHERE id=$1 AND user_id=$2`, cardID, userID).Scan(&kind); err != nil {
-		return empty, mapDBError("find card", err)
+	var rate, sub bool
+	if err := tx.QueryRowContext(ctx, `SELECT
+		coalesce(bool_or(benefit->>'kind'='RATE'),false),
+		coalesce(bool_or(benefit->>'kind'='SUB'),false)
+        FROM user_cards WHERE id=ANY($1::uuid[]) AND user_id=$2`, ids, userID).Scan(&rate, &sub); err != nil {
+		return nil, mapDBError("find cards", err)
 	}
-	switch kind {
-	case "RATE":
+	if rate {
 		if err := lockCardChannelsTx(ctx, tx); err != nil {
-			return empty, err
+			return nil, err
 		}
-	case "SUB":
+	}
+	if sub {
 		if _, err := tx.ExecContext(ctx, `LOCK TABLE model_access_defaults IN SHARE MODE`); err != nil {
-			return empty, mapDBError("lock subscription card models", err)
+			return nil, mapDBError("lock subscription card models", err)
 		}
 	}
 	if err := lockBillingAccountTx(ctx, tx, userID); err != nil {
-		return empty, err
+		return nil, err
 	}
 	var active bool
 	if err := tx.QueryRowContext(ctx, `SELECT status='active' FROM users WHERE id=$1`, userID).Scan(&active); err != nil {
-		return empty, mapDBError("check card owner", err)
+		return nil, mapDBError("check card owner", err)
 	}
 	if !active {
-		return empty, ErrConflict
+		return nil, ErrConflict
 	}
-	return readUserCardTx(ctx, tx, userID, cardID, true)
+	return lockUserCardsTx(ctx, tx, userID, ids)
+}
+
+func lockBenefitCardTx(ctx context.Context, tx *sql.Tx, userID, cardID string) (UserCard, error) {
+	cards, err := lockBenefitCardsTx(ctx, tx, userID, []string{cardID})
+	if err != nil {
+		return UserCard{}, err
+	}
+	if len(cards) == 0 {
+		return UserCard{}, ErrNotFound
+	}
+	return cards[cardID], nil
 }
 
 func (s *Store) PreviewCard(ctx context.Context, userID, cardID string) (CardPreview, error) {
@@ -209,7 +223,7 @@ func (s *Store) UseCard(ctx context.Context, p BillingWriteParams, cardID, quote
 		if card.UsedAt != nil {
 			var replay bool
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM card_uses
-				WHERE card_id=$1 AND user_id=$2 AND operation_id=$3 AND quote_token=$4)`,
+				WHERE card_id=$1 AND user_id=$2 AND operation_id=$3 AND quote_token=$4 AND batch_operation_id IS NULL)`,
 				card.ID, p.ActorUserID, p.OperationID, quoteToken).Scan(&replay); err != nil {
 				return mapDBError("check card use replay", err)
 			}
@@ -231,7 +245,7 @@ func (s *Store) UseCard(ctx context.Context, p BillingWriteParams, cardID, quote
 		if err != nil {
 			return err
 		}
-		if err := recordCardUseTx(ctx, tx, p, q, result); err != nil {
+		if err := recordCardUseTx(ctx, tx, p, q, result, ""); err != nil {
 			return err
 		}
 		card.UsedAt, card.Result = &p.At, &result
@@ -303,13 +317,13 @@ func applyCardBenefitTx(ctx context.Context, tx *sql.Tx, p BillingWriteParams, q
 	return CardResult{LedgerID: entry.ID, BalanceAfter: *entry.BalanceAfterUSD}, nil
 }
 
-func recordCardUseTx(ctx context.Context, tx *sql.Tx, p BillingWriteParams, q CardPreview, result CardResult) error {
+func recordCardUseTx(ctx context.Context, tx *sql.Tx, p BillingWriteParams, q CardPreview, result CardResult, batchOperationID string) error {
 	c := q.Card
 	body, err := json.Marshal(result)
 	if err != nil {
 		return err
 	}
-	r, err := tx.ExecContext(ctx, `UPDATE user_cards SET used_at=$3 WHERE id=$1 AND user_id=$2 AND used_at IS NULL AND replaced_at IS NULL
+	r, err := tx.ExecContext(ctx, `UPDATE user_cards SET used_at=$3 WHERE id=$1 AND user_id=$2 AND used_at IS NULL AND replaced_at IS NULL AND wallet_deleted_at IS NULL
 		AND (expires_at IS NULL OR expires_at>$3)`, c.ID, c.UserID, p.At)
 	if err != nil {
 		return mapDBError("mark card used", err)
@@ -317,12 +331,15 @@ func recordCardUseTx(ctx context.Context, tx *sql.Tx, p BillingWriteParams, q Ca
 	if err := requireAffectedAs("consume card", r, ErrConflict); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO card_uses(card_id,item_id,operation_id,user_id,result,used_at,quote_token)
-		VALUES ($1,$2,$3,$4,$5,$6,$7)`, c.ID, c.ItemID, p.OperationID, c.UserID, body, p.At, q.QuoteToken)
+	_, err = tx.ExecContext(ctx, `INSERT INTO card_uses(card_id,item_id,operation_id,user_id,result,used_at,quote_token,batch_operation_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, c.ID, c.ItemID, p.OperationID, c.UserID, body, p.At, q.QuoteToken, valueOrNil(batchOperationID))
 	if err != nil {
 		return mapDBError("record card use", err)
 	}
 	metadata := map[string]any{"operation_id": p.OperationID, "item_id": c.ItemID, "kind": c.Benefit.Kind, "source": c.Source}
+	if batchOperationID != "" {
+		metadata["batch_operation_id"] = batchOperationID
+	}
 	if result.LedgerID != 0 {
 		metadata["ledger_id"] = result.LedgerID
 	}

@@ -32,7 +32,8 @@ const cards = [
 ];
 const wallet = "/admin/billing/me/cards", batches = "/admin/billing/redemption-batches";
 const fixtures = [], writes = [], errors = [];
-let blocked = true, stale = true, lost = false;
+let overlap = true, stale = true, lost = false, batchRetry;
+const listRequests = [];
 const code = "GIFT-TEST-SECRET";
 const cardStatus = card => card.used_at ? "used" : Date.parse(card.expires_at) < Date.now() ? "expired" : "available";
 
@@ -55,8 +56,37 @@ async function routeRequest(route) {
   if (pathname === "/admin/billing/settings") return send({settings: {usd_per_cny: "2"}});
   if (req.method() === "POST") {
     const body = req.postDataJSON();
+    if (pathname === wallet + "/batch-preview") {
+      assert.deepEqual(Object.keys(body), ["card_ids"]);
+      const previews = body.card_ids.map(id => {
+        const card = cards.find(c => c.id === id);
+        if (id === "removed") return {card: {id, benefit: {kind: ""}}, blocked: "卡片已失效，请移除后重试。"};
+        if (id === "rate") return {card, current_rates: {gpt: "0.6"}, rates: {gpt: "0.6"},
+          warnings: ["GPT 已有倍率卡，重叠期间只取最低倍率。使用后不会立即降价，仍会消耗有效期。"]};
+        return {card};
+      });
+      return send({previews, ...(!previews.some(q => q.blocked) && {quote_token: "batch-token"})});
+    }
     assert.match(body.operation_id, /^[a-f0-9-]{36}$/);
     writes.push({pathname, body});
+    if (pathname === wallet + "/batch-use") {
+      assert.deepEqual(body.card_ids, ["extra-0", "extra-11"]);
+      assert.equal(body.quote_token, "batch-token");
+      if (!batchRetry) {
+        batchRetry = body;
+        return route.abort("failed");
+      }
+      assert.deepEqual(body, batchRetry);
+      const used_at = instant(0);
+      return send({cards: body.card_ids.map(id => Object.assign(cards.find(card => card.id === id),
+        {used_at, result: {balance_after: "40"}}))});
+    }
+    if (pathname === wallet + "/expired/delete") {
+      const index = cards.findIndex(c => c.id === "expired");
+      assert(index >= 0 && cardStatus(cards[index]) === "expired");
+      cards.splice(index, 1);
+      return send({deleted: true});
+    }
     if (pathname === wallet + "/redeem") {
       assert.deepEqual(Object.keys(body).sort(), ["code", "operation_id"]);
       if (body.code !== code || cards.some(c => c.id === "new")) return send({error: {message: "兑换码不可用"}}, 400);
@@ -101,13 +131,16 @@ async function routeRequest(route) {
     return send({batch});
   }
   if (pathname === wallet) {
-    const status = url.searchParams.get("status"), available = cards.filter(c => cardStatus(c) === status);
-    const counts = Object.fromEntries(["available", "used", "expired"].map(s => [s, cards.filter(c => cardStatus(c) === s).length]));
-    return send({cards: available, total: available.length, counts});
+    const query = Object.fromEntries(url.searchParams);
+    listRequests.push(query);
+    const filtered = cards.filter(c => !query.kind || c.benefit.kind === query.kind);
+    const available = filtered.filter(c => cardStatus(c) === query.status);
+    const counts = Object.fromEntries(["available", "used", "expired"].map(s => [s, filtered.filter(c => cardStatus(c) === s).length]));
+    return send({cards: available.slice(+query.offset, +query.offset + +query.limit), total: available.length, counts});
   }
   if (pathname.endsWith("/preview")) {
     const card = cards.find(c => c.id === pathname.split("/").at(-2));
-    if (card.id === "rate") return send(blocked ? {card, blocked: "已有同类权益", conflict_until: instant(4)} :
+    if (card.id === "rate") return send(overlap ? {card, quote_token: "preview-rate", warnings: ["已有同类权益，使用后不会立即降价。"]} :
       {card, quote_token: "preview-rate", current_rates: {gpt: "1.0"}, rates: {gpt: "0.7"}});
     return send({card, quote_token: "preview-" + card.id, balance_before: card.id === "topup" ? "15" : "-5",
       balance_after: card.id === "topup" ? "55" : "15"});
@@ -177,18 +210,39 @@ async function main() {
     assert.equal(await page.locator(".rc-GIFT .rc-value").textContent(), "20.00Guga");
     assert.equal(await page.locator("#cards-list article").count(), 4);
     await page.waitForLoadState("networkidle");
+    await page.check('.rc-pick input[value="subscription"]');
+    await page.check('.rc-pick input[value="rate"]');
     await shot("wallet");
+    await page.click("#cards-review");
+    await find("使用后不会立即降价");
+    await find("不会顺延");
+    assert.equal(await submit.count(), 1);
+    await page.screenshot({path: path.join(output, "cards-activate.jpg"), quality: 87, animations: "disabled"});
+    await close();
     await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
     await shot("wallet-dark");
     await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
     await checkWidth(390);
     await shot("mobile");
     await checkWidth(320);
+    await page.selectOption("#cards-kind", "GIFT");
+    await page.getByText(/其中 2 张不在当前页/).waitFor();
+    await page.waitForFunction(() => document.querySelectorAll("#cards-list article").length === 1);
+    assert.equal(await page.locator("#cards-filters [data-status=available] span").innerText(), "1");
+    await page.click("#cards-clear");
+    await page.selectOption("#cards-kind", "");
+    for (const choice of ["amount-desc", "duration-asc", "expiry-desc", "received-asc", ""]) {
+      await page.selectOption("#cards-sort", choice);
+      await page.locator('#cards-list[aria-busy="false"]').waitFor();
+      const [sort, order] = choice.split("-");
+      assert.equal(listRequests.at(-1).sort, sort || undefined);
+      assert.equal(listRequests.at(-1).order, order);
+    }
     await tag("RATE").click();
     await find("已有同类权益");
-    assert.equal(await submit.count(), 0);
+    assert.equal(await submit.count(), 1);
     await close();
-    blocked = false;
+    overlap = false;
     await tag("RATE").click();
     await find("1× → 0.7×");
     await find("工作凭证");
@@ -224,6 +278,11 @@ async function main() {
     await tag("SUB").click();
     await find("这张卡未使用");
     await close();
+    assert(await tag("SUB").isVisible());
+    await tag("SUB").click();
+    await confirm("确认删除");
+    await page.waitForFunction(() => document.querySelector("#cards-filters [data-status=expired] span").textContent === "0");
+    assert.equal(await page.locator("#cards-list article").count(), 0);
     await page.click('#cards-filters [data-status="available"]');
     for (const [kind, label] of [["TOPUP", "55.00"], ["SUB", "new-sub"], ["RATE", "启用时倍率"]]) {
       await tag(kind).click();
@@ -232,6 +291,23 @@ async function main() {
       await close();
     }
     assert.equal(cards.filter(c => c.used_at).length, 5);
+    cards.push(...Array.from({length: 12}, (_, i) => ({id: "extra-" + i, benefit: gift, received_at: instant(0)})),
+      {id: "removed", benefit: sub, received_at: instant(0)});
+    await page.click("#cards-refresh");
+    await page.check('.rc-pick input[value="extra-0"]');
+    await page.getByRole("button", {name: "下一页"}).click();
+    await page.check("#cards-page");
+    await page.getByText(/其中 1 张不在当前页/).waitFor();
+    await page.click("#cards-review");
+    await find("卡片已失效");
+    assert.equal(await submit.count(), 0);
+    await page.locator(".rc-batch-item").filter({hasText: "卡片已失效"}).getByRole("button", {name: "移除"}).click();
+    await confirm("确认激活");
+    await dlg.getByText(/结果尚未核实/).waitFor();
+    await confirm("确认激活");
+    await dlg.getByText("已激活 2 张卡").waitFor();
+    await close();
+    assert(await page.locator("#cards-review").isDisabled());
     await page.evaluate(() => {
       const host = document.getElementById("cards-list");
       host.replaceChildren(...[

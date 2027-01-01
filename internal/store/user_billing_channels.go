@@ -57,11 +57,16 @@ func selectKeyChannelTx(ctx context.Context, tx *sql.Tx, userID, channelID strin
 
 // Read grants, models, rates and overrides in the same statement. Use text
 // throughout to preserve the full NUMERIC scale in the admission snapshot.
+// Choose one grant per family before aggregation. Among equal prices the
+// longest surviving grant gives the member the correct discount deadline.
 const pricedUserChannelSQL = `, c.visibility,p.gpt::text,p.gemini::text,p.claude::text,
     (SELECT jsonb_object_agg(g.family, jsonb_build_object(
         'id',g.id,'multiplier',g.multiplier::text,'ends_at',g.ends_at))
-     FROM channel_rate_grants g
-     WHERE g.user_id=k.user_id AND g.channel_id=c.id AND g.starts_at<=$2 AND g.ends_at>$2)` +
+     FROM (
+       SELECT DISTINCT ON (family) family,id,multiplier,ends_at FROM channel_rate_grants
+       WHERE user_id=k.user_id AND channel_id=c.id AND starts_at<=$2 AND ends_at>$2
+       ORDER BY family,multiplier,ends_at DESC,id
+     ) g)` +
 	userChannelFromSQL + `LEFT JOIN billing_channel_user_multipliers p
 	ON c.visibility='public' AND p.channel_id=c.id AND p.user_id=k.user_id
 	WHERE ` + visibleBillingChannelSQL

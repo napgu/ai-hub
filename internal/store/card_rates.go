@@ -118,6 +118,7 @@ func previewRateBenefitTx(ctx context.Context, tx *sql.Tx, userID string, previe
 	currentRates := make(map[string]string, len(benefit.Rates))
 	offeredRates := make(map[string]string, len(benefit.Rates))
 	var families []string
+	groups := make(map[string]string)
 	improved := false
 	for _, f := range config.ModelFamilies() {
 		offer, ok := benefit.Rates[f.ID]
@@ -136,28 +137,93 @@ func previewRateBenefitTx(ctx context.Context, tx *sql.Tx, userID string, previe
 		currentRates[f.ID], offeredRates[f.ID] = current, effective
 		improved = improved || lower
 		families = append(families, f.ID)
+		groups[f.ID] = f.Group
 	}
 	preview.CurrentRates, preview.Rates = currentRates, offeredRates
 	endsAt := at.UTC().AddDate(0, 0, benefit.DurationDays)
-	var conflict sql.NullTime
-	if err := tx.QueryRowContext(ctx, `SELECT max(ends_at) FROM channel_rate_grants
+	rows, err := tx.QueryContext(ctx, `SELECT family,max(ends_at) FROM channel_rate_grants
         WHERE user_id=$1 AND channel_id=$2 AND family=ANY($3::text[])
-        AND ends_at>$4 AND starts_at<$5`, userID, benefit.ChannelID, families, at, endsAt).Scan(&conflict); err != nil {
+        AND ends_at>$4 AND starts_at<$5 GROUP BY family ORDER BY family`, userID, benefit.ChannelID, families, at, endsAt)
+	if err != nil {
 		return mapDBError("check overlapping channel rates", err)
 	}
-	if conflict.Valid {
-		until := conflict.Time.UTC()
-		preview.ConflictUntil = &until
-		preview.Blocked = "已有倍率卡覆盖所选模型，请在现有权益到期后再使用。"
-	} else if !improved {
-		preview.Blocked = "当前倍率已等于或低于卡面倍率，建议保留此卡。"
+	defer rows.Close()
+	for rows.Next() {
+		var family string
+		var ends time.Time
+		if err := rows.Scan(&family, &ends); err != nil {
+			return mapDBError("read overlapping channel rates", err)
+		}
+		until := ends.UTC()
+		if preview.ConflictUntil == nil || until.After(*preview.ConflictUntil) {
+			preview.ConflictUntil = &until
+		}
+		preview.Warnings = append(preview.Warnings, fmt.Sprintf("%s 已有倍率卡，最晚于 %s 到期。新卡立即计时，重叠期间只取最低倍率。",
+			groups[family], until.Format("2006-01-02 15:04:05 UTC")))
+	}
+	if !improved {
+		preview.Warnings = append(preview.Warnings, "当前倍率已等于或低于卡面倍率。使用后不会立即降价，仍会消耗有效期。")
+	}
+	return mapDBError("iterate overlapping channel rates", rows.Err())
+}
+
+// For each channel and family, every selected card sees the final price
+// after the entire batch. Each grant still stores its own promised rate.
+func combineSelectedRates(previews []CardPreview) error {
+	type scope struct{ channel, family string }
+	type discount struct {
+		count int
+		best  string
+	}
+	selected := make(map[scope]discount)
+	for _, q := range previews {
+		if q.Blocked != "" {
+			continue
+		}
+		for family, rate := range q.Rates {
+			key := scope{q.Card.Benefit.ChannelID, family}
+			d := selected[key]
+			if d.count == 0 {
+				d.best = rate
+			} else {
+				var err error
+				d.best, _, err = rateWithCard(d.best, rate)
+				if err != nil {
+					return err
+				}
+			}
+			d.count++
+			selected[key] = d
+		}
+	}
+	for i := range previews {
+		q := &previews[i]
+		if q.Blocked != "" || len(q.Rates) == 0 {
+			continue
+		}
+		for _, f := range config.ModelFamilies() {
+			rate, ok := q.Rates[f.ID]
+			if !ok {
+				continue
+			}
+			d := selected[scope{q.Card.Benefit.ChannelID, f.ID}]
+			if d.count < 2 {
+				continue
+			}
+			q.Rates[f.ID] = d.best
+			warning := fmt.Sprintf("本批有 %d 张同渠道 %s 倍率卡，同时计时，按最低倍率计费。", d.count, f.Group)
+			if rate != d.best {
+				warning += "本卡暂不额外降价。"
+			}
+			q.Warnings = append(q.Warnings, warning)
+		}
 	}
 	return nil
 }
 
 func applyRateBenefitTx(ctx context.Context, tx *sql.Tx, userID string, preview CardPreview, at time.Time) (CardResult, error) {
 	benefit := preview.Card.Benefit
-	if preview.Blocked != "" || preview.ConflictUntil != nil || len(preview.Rates) == 0 || len(preview.Rates) != len(benefit.Rates) {
+	if preview.Blocked != "" || len(preview.Rates) == 0 || len(preview.Rates) != len(benefit.Rates) {
 		return CardResult{}, ErrConflict
 	}
 	endsAt := at.UTC().AddDate(0, 0, benefit.DurationDays)
