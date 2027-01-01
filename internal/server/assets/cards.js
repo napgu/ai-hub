@@ -25,11 +25,17 @@ function cardSummary(b) {
 
 function cardArtwork(b) {
   const icons = {GIFT: "card-GIFT", TOPUP: "wallet", SUB: "layers", RATE: "card-RATE"};
-  let value, unit, caption;
+  let value, unit, caption, amount;
   if (b.kind === "SUB") {
-    value = b.period_days || "—";
-    unit = "天 / 期";
-    caption = `${b.period_count ? "独立订阅 · " + b.period_count + " 期" : "无限期"} · ${formatUSD(b.allowance_usd)}`;
+    value = formatUSD(b.allowance_usd);
+    const prefix = currencyPrefix("USD");
+    if (value.startsWith(prefix)) {
+      // Keep the exact amount and allow long values to wrap at thousands separators.
+      const groups = value.slice(prefix.length).split(",");
+      amount = [element("span", {className: "rc-currency", text: prefix}),
+        ...groups.flatMap((group, i) => i ? [",", element("wbr"), group] : [group])];
+    }
+    caption = `每期 ${b.period_days || "—"} 天 · ${b.period_count ? "共 " + b.period_count + " 期" : "无限期"}`;
   } else if (b.kind === "RATE") {
     const rates = new Set(Object.values(b.rates || {}).map(cardNumber));
     value = rates.size > 1 ? "分家族倍率" : rates.size ? [...rates][0] + "×" : "—";
@@ -47,7 +53,9 @@ function cardArtwork(b) {
     element("div", {className: "rc-copy"},
       element("div", {className: "rc-type"}, lakeIcon(icons[b.kind]), cardTitles[b.kind]),
       element("div", {},
-        element("div", {className: "rc-value", dataset: {size}}, String(value), unit ? element("small", {text: unit}) : null),
+        b.kind === "SUB" && element("div", {className: "rc-allowance-label", text: "每期额度"}),
+        element("div", {className: "rc-value", dataset: {size}},
+          ...(amount || [String(value)]), unit ? element("small", {text: unit}) : null),
         element("div", {className: "rc-caption", text: caption})),
       element("div", {className: "rc-prefix"}, lakeIcon("card-star"), b.kind)));
 }
