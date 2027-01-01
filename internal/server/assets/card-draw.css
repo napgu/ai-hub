@@ -307,10 +307,14 @@
 .draw-front .rc-copy { padding: 7cqi 0 6cqi 6cqi; text-align: left; font-weight: 600; }
 .draw-front .rc-type { font-size: 6.3cqi; }
 .draw-front .rc-type .li, .draw-front .rc-prefix { display: none; }
+.draw-front .rc-allowance-label { font-size: 4cqi; color: inherit; }
+.draw-stage[data-count="10"] .rc-allowance-label { display: none; }
 .draw-front .rc-value { margin-bottom: 5cqi; font-size: 12.7cqi; max-width: 73cqi; white-space: nowrap; }
 .draw-front .rc-value small { font-size: 5cqi; }
 .draw-front .rc-value[data-size="medium"] { font-size: 8.6cqi; }
 .draw-front .rc-value[data-size="long"] { font-size: 4cqi; overflow: hidden; text-overflow: ellipsis; }
+.draw-front .rc-SUB .rc-value { font-size: 11cqi; margin-bottom: 2.5cqi; }
+.draw-front .rc-SUB .rc-value[data-size="long"] { font-size: 6cqi; max-width: 59cqi; white-space: normal; text-wrap: balance; }
 .draw-front .rc-caption { font-size: 4.65cqi; max-width: 80cqi; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .draw-card .draw-tag { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; display: block; font-size: clamp(11px,1.26cqw,16px); padding: .22em .85em; }
 .draw-card .draw-tag::before { margin-right: .4em; }

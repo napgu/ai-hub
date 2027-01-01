@@ -41,6 +41,11 @@
 .rc-value[data-size="long"] { font-size: 4.9cqi; }
 .rc-value[data-size="long"] small { font-size: 3.4cqi; }
 .rc-caption { font-size: clamp(11px,3.1cqi,17px); margin-top: 1.65cqi; font-weight: 570; max-width: 54cqi; }
+.rc-allowance-label { font-size: clamp(11px,3.1cqi,17px); font-weight: 610; color: var(--tone); margin-bottom: .7cqi; }
+.rc-currency { font-size: max(3.3cqi,.48em); letter-spacing: -.04em; font-weight: 700; margin-right: .9cqi; }
+.rc-SUB .rc-copy { background: radial-gradient(ellipse 32% 42% at 37% 53%,rgb(var(--tint)/.7) 42%,transparent); }
+.rc-SUB .rc-value[data-size="medium"] { font-size: 7.7cqi; }
+.rc-SUB .rc-value[data-size="long"] { font-size: 5.35cqi; overflow-wrap: anywhere; text-wrap: balance; }
 .rc-prefix { font-size: clamp(10px,2.5cqi,14px); letter-spacing: .17em; gap: 1.9cqi; color: var(--tone); font-weight: 700; }
 .rc-prefix::after { content: ""; width: 14cqi; height: 1px; background: linear-gradient(90deg,currentColor,transparent); opacity: .65; }
 .rc-prefix .li { width: 3cqi; height: 3cqi; fill: currentColor; stroke-width: 0; }

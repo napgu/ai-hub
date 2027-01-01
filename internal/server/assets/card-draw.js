@@ -343,11 +343,8 @@ function createCardDrawUI({personal, benefitRows, facts, hint, note, button, sta
 
   function face(card) {
     const b = card.benefit, front = cardArtwork(b);
-    const value = front.querySelector(".rc-value"), caption = front.querySelector(".rc-caption");
-    if (b.kind === "SUB") {
-      value.replaceChildren(String(b.period_days), element("small", {text: "天 / 期"}));
-      caption.textContent = (b.period_count ? b.period_count + " 期" : "无限期") + " · " + formatUSD(b.allowance_usd);
-    } else if (b.kind === "GIFT" || b.kind === "TOPUP") {
+    if (b.kind === "GIFT" || b.kind === "TOPUP") {
+      const value = front.querySelector(".rc-value"), caption = front.querySelector(".rc-caption");
       value.replaceChildren(cardNumber(b.guga_amount), element("small", {text: "Guga"}));
       caption.textContent = card.expires_at ? formatDate(card.expires_at) + " 前使用" : "永久可用";
     }

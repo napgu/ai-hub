@@ -208,6 +208,8 @@ async function main() {
     await go("/cards");
     await tag("RATE").waitFor();
     assert.equal(await page.locator(".rc-GIFT .rc-value").textContent(), "20.00Guga");
+    assert.equal(await page.locator(".rc-SUB .rc-value").textContent(), "US$100.00");
+    assert.equal(await page.locator(".rc-SUB .rc-caption").textContent(), "每期 28 天 · 共 1 期");
     assert.equal(await page.locator("#cards-list article").count(), 4);
     await page.waitForLoadState("networkidle");
     await page.check('.rc-pick input[value="subscription"]');
@@ -318,6 +320,7 @@ async function main() {
     });
     await checkWidth(320);
     assert.match(await page.locator(".rc-GIFT .rc-value").textContent(), /123,456,789,012,345,678\.123456789123/);
+    assert.equal(await page.locator(".rc-SUB .rc-value").textContent(), "US$123,456,789,012,345,678.123456");
     await checkWidth(768);
 
     await checkWidth(1440, 1100);
@@ -352,9 +355,11 @@ async function main() {
     await page.click("#rc-new");
     await page.click("[data-mode=code]");
     await choose("SUB");
+    assert.equal(await page.locator("#rc-art .rc-value").textContent(), "—");
     await fill("name", "云帆月卡");
     await fill("allowance_usd", "100");
     await fill("period_count", "0");
+    assert.match(await page.locator("#rc-art .rc-caption").textContent(), /无限期/);
     await page.locator("#rc-models input[type=checkbox]").first().check();
     await fill("reason", "订阅体验");
     await review();
