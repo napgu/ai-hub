@@ -33,49 +33,106 @@ func scanUserCard(row rowScanner) (UserCard, error) {
 	return c, nil
 }
 
-// Lock the original allocation first, as in reissue. A separate subsequent
-// statement reads any use receipt committed while the lock was pending.
-func readUserCardTx(ctx context.Context, tx *sql.Tx, userID, cardID string, lock bool) (UserCard, error) {
-	if lock {
-		var id string
-		err := tx.QueryRowContext(ctx, `SELECT i.id FROM redemption_items i JOIN user_cards c ON c.item_id=i.id
- WHERE c.id=$1 AND c.user_id=$2 FOR UPDATE OF i`, cardID, userID).Scan(&id)
+// Lock allocations in deterministic order before the cards, matching
+// reissue. A subsequent statement sees any newly committed receipts.
+func lockUserCardsTx(ctx context.Context, tx *sql.Tx, userID string, ids []string) (map[string]UserCard, error) {
+	if _, err := tx.ExecContext(ctx, `SELECT i.id FROM redemption_items i JOIN user_cards c ON c.item_id=i.id
+ WHERE c.id=ANY($1::uuid[]) AND c.user_id=$2 ORDER BY i.id FOR UPDATE OF i`, ids, userID); err != nil {
+		return nil, mapDBError("lock card items", err)
+	}
+	rows, err := tx.QueryContext(ctx, userCardSelect+`WHERE c.id=ANY($1::uuid[]) AND c.user_id=$2
+ AND c.replaced_at IS NULL AND c.wallet_deleted_at IS NULL ORDER BY c.id FOR UPDATE OF c`, ids, userID)
+	if err != nil {
+		return nil, mapDBError("lock cards", err)
+	}
+	defer rows.Close()
+	cards := make(map[string]UserCard, len(ids))
+	for rows.Next() {
+		c, err := scanUserCard(rows)
 		if err != nil {
-			return UserCard{}, mapDBError("lock card item", err)
+			return nil, err
 		}
+		cards[c.ID] = c
 	}
-	q := userCardSelect + ` WHERE c.id=$1 AND c.user_id=$2 AND c.replaced_at IS NULL`
-	if lock {
-		q += " FOR UPDATE OF c"
-	}
-	return scanUserCard(tx.QueryRowContext(ctx, q, cardID, userID))
+	return cards, mapDBError("read locked cards", rows.Err())
 }
 
 func validCardPage(limit, offset int) bool { return limit >= 1 && limit <= 100 && offset >= 0 }
 
-func (s *Store) ListUserCards(ctx context.Context, userID, status string, limit, offset int) (UserCardList, error) {
-	out := UserCardList{Cards: []UserCard{}, Counts: map[string]int{"available": 0, "used": 0, "expired": 0}}
-	if status == "" {
-		status = "available"
+type CardFilter struct {
+	Status string
+	Kind   string
+	Sort   string
+	Order  string
+}
+
+// Always use fixed expressions and directions. Money is numeric within a
+// currency and incomparable values (including permanent terms) sort last.
+func (f CardFilter) orderBy() (string, error) {
+	direction := " ASC NULLS LAST"
+	switch f.Order {
+	case "", "asc":
+	case "desc":
+		direction = " DESC NULLS LAST"
+	default:
+		return "", ErrInvalid
 	}
-	if _, ok := out.Counts[status]; !ok || !validUUIDText(userID) || !validCardPage(limit, offset) {
+	var expr string
+	switch f.Sort {
+	case "":
+		return `CASE WHEN $4='available' THEN c.expires_at END ASC NULLS LAST,
+ CASE WHEN $4='expired' THEN c.expires_at END DESC, c.used_at DESC,c.received_at DESC,c.id`, nil
+	case "amount":
+		expr = `CASE WHEN c.benefit ? 'guga_amount' THEN 0 WHEN c.benefit ? 'allowance_usd' THEN 1 ELSE 2 END,
+ COALESCE(c.benefit->>'guga_amount', c.benefit->>'allowance_usd')::numeric`
+	case "duration":
+		expr = `COALESCE(c.benefit->>'period_days', c.benefit->>'duration_days')::integer`
+	case "expiry":
+		expr = `CASE WHEN c.used_at IS NULL THEN c.expires_at ELSE (u.result->>'ends_at')::timestamptz END`
+	case "received":
+		expr = "c.received_at"
+	default:
+		return "", ErrInvalid
+	}
+	return expr + direction + ", c.id", nil
+}
+
+func (s *Store) ListUserCards(ctx context.Context, userID, status string, limit, offset int) (UserCardList, error) {
+	return s.FilterUserCards(ctx, userID, CardFilter{Status: status}, limit, offset)
+}
+
+func (s *Store) FilterUserCards(ctx context.Context, userID string, filter CardFilter, limit, offset int) (UserCardList, error) {
+	out := UserCardList{Cards: []UserCard{}, Counts: map[string]int{"available": 0, "used": 0, "expired": 0}}
+	if filter.Status == "" {
+		filter.Status = "available"
+	}
+	if _, ok := out.Counts[filter.Status]; !ok || !validUUIDText(userID) || !validCardPage(limit, offset) {
 		return out, ErrInvalid
 	}
-	const where = ` WHERE c.user_id=$1 AND c.replaced_at IS NULL `
+	switch filter.Kind {
+	case "", "GIFT", "TOPUP", "SUB", "RATE":
+	default:
+		return out, ErrInvalid
+	}
+	order, err := filter.orderBy()
+	if err != nil {
+		return out, err
+	}
+	const where = ` WHERE c.user_id=$1 AND c.replaced_at IS NULL AND c.wallet_deleted_at IS NULL
+ AND ($3='' OR c.benefit->>'kind'=$3) `
 	const state = ` CASE WHEN c.used_at IS NOT NULL THEN 'used' WHEN c.expires_at<=$2 THEN 'expired' ELSE 'available' END `
 	now := s.now().UTC()
-	err := s.withTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead}, func(tx *sql.Tx) error {
+	err = s.withTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead}, func(tx *sql.Tx) error {
 		var available, used, expired int
 		err := tx.QueryRowContext(ctx, `SELECT count(*) FILTER(WHERE state='available'),count(*) FILTER(WHERE state='used'),count(*) FILTER(WHERE state='expired')
- FROM (SELECT `+state+` AS state FROM user_cards c `+where+`) AS counts`, userID, now).Scan(&available, &used, &expired)
+ FROM (SELECT `+state+` AS state FROM user_cards c `+where+`) AS counts`, userID, now, filter.Kind).Scan(&available, &used, &expired)
 		if err != nil {
 			return mapDBError("count user cards", err)
 		}
 		out.Counts["available"], out.Counts["used"], out.Counts["expired"] = available, used, expired
-		out.Total = out.Counts[status]
-		rows, err := tx.QueryContext(ctx, userCardSelect+where+`AND `+state+`=$3
- ORDER BY CASE WHEN $3='available' THEN c.expires_at END ASC NULLS LAST,
- CASE WHEN $3='expired' THEN c.expires_at END DESC, c.used_at DESC,c.received_at DESC,c.id LIMIT $4 OFFSET $5`, userID, now, status, limit, offset)
+		out.Total = out.Counts[filter.Status]
+		rows, err := tx.QueryContext(ctx, userCardSelect+where+`AND `+state+`=$4
+ ORDER BY `+order+` LIMIT $5 OFFSET $6`, userID, now, filter.Kind, filter.Status, limit, offset)
 		if err != nil {
 			return mapDBError("list user cards", err)
 		}

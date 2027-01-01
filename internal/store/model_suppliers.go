@@ -13,6 +13,7 @@ import (
 const modelSupplierDefaultConcurrentLimit = 10000
 
 type ModelSupplier struct {
+	Alias               string       `json:"-"` // Initial dashboard name, never part of routing.
 	CombinationID       string       `json:"-"`
 	CombinationName     string       `json:"-"`
 	CombinationRevision int64        `json:"-"`
@@ -55,6 +56,10 @@ func (s *Store) CreateModelSupplier(ctx context.Context, value ModelSupplier, no
 	if value.Rule.Validate(s.upstreamProviderName()) != nil {
 		return ErrInvalid
 	}
+	alias, err := NormalizeUpstreamAccountAlias(value.Alias)
+	if err != nil {
+		return err
+	}
 	rule, err := json.Marshal(value.Rule)
 	if err != nil {
 		return err
@@ -81,8 +86,8 @@ func (s *Store) CreateModelSupplier(ctx context.Context, value ModelSupplier, no
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO upstream_accounts(id, provider, display_name, masked_email, plan, status, created_at, updated_at, last_synced_at, credential_kind, owner_user_id, concurrent_limit)
-			VALUES($1,$2,$3,'','unknown','available',now(),now(),now(),'supplier',$4::uuid,$5)`, value.ID, s.upstreamProviderName(), "supplier-"+value.ID, s.upstreamOwnerArg(), modelSupplierDefaultConcurrentLimit); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO upstream_accounts(id, provider, display_name, masked_email, plan, status, created_at, updated_at, last_synced_at, credential_kind, owner_user_id, concurrent_limit, alias)
+			VALUES($1,$2,$3,'','unknown','available',now(),now(),now(),'supplier',$4::uuid,$5,$6)`, value.ID, s.upstreamProviderName(), "supplier-"+value.ID, s.upstreamOwnerArg(), modelSupplierDefaultConcurrentLimit, alias); err != nil {
 			return mapDBError("create model supplier account", err)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO model_suppliers(account_id, base_url, key_ciphertext, models, feature_rule, gemini_models)
@@ -171,10 +176,18 @@ func (s *Store) ReplaceModelSupplierRule(ctx context.Context, id string, revisio
 
 // The audit record intentionally omits custom tool names and the credential.
 func auditSupplierRule(ctx context.Context, tx *sql.Tx, actor EgressActor, provider, id string, revision int64, rule feature.Rule) error {
+	routes := rule.Rules()
+	var only, exclude, onlyModels, excludeModels int
+	for _, route := range routes {
+		only += len(route.Only)
+		exclude += len(route.Exclude)
+		onlyModels += len(route.OnlyModels)
+		excludeModels += len(route.ExcludeModels)
+	}
 	return auditSupplierChange(ctx, tx, actor, id, "upstream_account.supplier_rule_updated", map[string]any{
 		"provider": provider, "revision": revision, "match": rule.Match, "policy": rule.Policy,
-		"only_count": len(rule.Only), "exclude_count": len(rule.Exclude),
-		"only_model_count": len(rule.OnlyModels), "exclude_model_count": len(rule.ExcludeModels),
+		"route_count": len(routes), "only_count": only, "exclude_count": exclude,
+		"only_model_count": onlyModels, "exclude_model_count": excludeModels,
 	})
 }
 

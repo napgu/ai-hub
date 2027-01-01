@@ -141,14 +141,7 @@ func (p *preparedAPIRequest) mixedSelection(eligible []store.UpstreamLayerEligib
 		var policy featurePolicy
 		for _, item := range layer.Accounts {
 			for _, value := range members[item.ID] {
-				if !value.Rule.AllowsModel(p.model) || !supplierSupportsModel(value, p.model, p.features.GeminiFormat) {
-					continue
-				}
-				if value.OAuth {
-					policy.includeOAuth(value.Rule, p.features)
-				} else {
-					policy.include(value.Rule, p.features)
-				}
+				policy.includeSupplier(value, p.model, p.features)
 			}
 		}
 		var primary, fallback []mixedChoice
@@ -167,11 +160,7 @@ func (p *preparedAPIRequest) mixedSelection(eligible []store.UpstreamLayerEligib
 				if !ok || slices.Contains(chain, value.ID) {
 					continue
 				}
-				if value.OAuth {
-					reason = policy.oauth(value.Rule, p.features)
-				} else {
-					reason = policy.decision(value.Rule, p.features)
-				}
+				reason, _ = policy.selectRoute(value, p.model, p.features)
 				if reason != "" {
 					out.executors[item.ID] = value
 				}
@@ -210,14 +199,11 @@ func (p *preparedAPIRequest) mixedSelection(eligible []store.UpstreamLayerEligib
 // A stale combination must be re-admitted under its new membership.
 func (p *preparedAPIRequest) matchSupplier(values []store.ModelSupplier) (match store.ModelSupplier, ok, conflict bool) {
 	for _, value := range values {
-		if !value.Rule.AllowsModel(p.model) || !supplierSupportsModel(value, p.model, p.features.GeminiFormat) {
+		if !supplierSupportsModel(value, p.model, p.features.GeminiFormat) || !value.Rule.AllowsRequest(p.model, p.features, value.OAuth) {
 			continue
 		}
 		if value.OAuth {
-			return value, value.Enabled && value.Rule.AllowsOAuth(p.features), false
-		}
-		if !value.Rule.AllowsEndpoint(p.features) {
-			continue
+			return value, value.Enabled, false
 		}
 		if match.ID != "" {
 			return store.ModelSupplier{}, false, true

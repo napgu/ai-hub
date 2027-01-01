@@ -10,8 +10,9 @@ const {dashboardAsset: read, serveDashboardArt} = require("./dashboard-assets.cj
 const origin = "http://127.0.0.1:8771";
 const source = read("app.js");
 const script = source.slice(0, source.lastIndexOf("\nstart().catch("));
-const catalog = [{id: "responses", label: "对话", group: "接口"}, {id: "video_read", label: "视频读取", group: "工具", declared: true}];
-const models = ["gpt-5.4", "gpt-5.4-mini"];
+const catalog = [{id: "responses", label: "对话", group: "接口"}, {id: "alpha_search", label: "独立联网搜索", group: "接口"},
+  {id: "responses_compact", label: "上下文压缩", group: "接口"}, {id: "video_read", label: "视频读取", group: "工具", declared: true}];
+const models = ["gpt-5.4", "gpt-5.4-mini", "gpt-6.3-astra"];
 const common = {provider: "codex", status: "available", can_manage: true, cliproxy_status: "active",
   gateway_manual_status: "enabled", gateway_quota_status: "available", allocation_weight: 1, concurrent_limit: 4};
 
@@ -44,7 +45,7 @@ async function exercise(browser, role, viewport) {
     if (target === "/static/favicon.svg") return route.fulfill({body: read("favicon.svg"), contentType: "image/svg+xml"});
     if (target === (owner ? "/admin/upstream-accounts" : "/admin/me/providers")) {
       const accounts = [oauth, ...(suppliersEnabled ? combination ? [combination] : suppliers : [])];
-      return send({all: true, providers: ["codex"], account_count: 3, max_accounts_per_user: 3, accounts,
+      return send({all: true, providers: ["codex"], account_count: 3, max_accounts_per_user: 4, accounts,
         member_suppliers: suppliersEnabled, suppliers_enabled: suppliersEnabled});
     }
     if (target === prefix + "/oauth-accounts/rules") return send({catalog, models, suppliers: [{id: oauth.id, revision: 1, rule: oauth.supplier_rule}]});
@@ -59,7 +60,21 @@ async function exercise(browser, role, viewport) {
       return send({status: "ok", account_id: oauth.id, revision: 2});
     }
     if (target === prefix + "/suppliers/simulate") {
+      if (data.features.includes("responses_compact")) return send({results: [{id, eligible: false, reason: "组合中没有同时支持该模型和请求功能的成员"}]});
       return send({results: [{id: "", matched_id: suppliers[0].id, eligible: true, reason: "命中规则"}]});
+    }
+    if (target === groups + "/coverage") {
+      assert.equal(data.combination_id, id);
+      assert.deepEqual(data.member_ids, suppliers.map((item) => item.id));
+      const model = data.model || models[0];
+      const hit = {matched_id: suppliers[model === models[0] ? 0 : 1].id, eligible:true, matched_rule:1, reason:"符合规则，可参与常规调度"};
+      return send({model, models, labels:{responses:"Responses 对话", alpha_search:"Alpha Search 独立联网搜索", responses_compact:"Responses 上下文压缩", responses_ws:"Responses WebSocket"}, rows:[
+        {...hit, endpoint:"responses", features:["responses"]},
+        {endpoint:"responses_compact", features:["responses_compact"], eligible:false, reason:"组合中没有同时支持该模型和请求功能的成员",
+          details:[{id:suppliers[0].id, reason:"未在仅接受中选择上下文压缩"}, {id:suppliers[1].id, reason:"模型不符合路由规则"}]},
+        {...hit, endpoint:"alpha_search", features:["alpha_search"]},
+        {...hit, endpoint:"responses_ws", features:["responses", "stream"]},
+      ]});
     }
     if (target === `${prefix}/suppliers/${suppliers[0].id}/websocket`) {
       suppliers[0].responses_ws_enabled = data.enabled;
@@ -115,6 +130,22 @@ async function exercise(browser, role, viewport) {
     await page.locator("#upstream-add-details > summary").click();
   }
   await open.waitFor();
+  await page.locator(owner ? "#upstream-supplier-open" : "#provider-supplier-open").click();
+  const supplierForm = page.locator("#provider-supplier-form");
+  await supplierForm.locator("input[name=alias]").fill("搜索与对话");
+  await supplierForm.locator("#provider-supplier-rule").click();
+  await rule("dialog").getByLabel(/仅接受 独立联网搜索/).check();
+  await rule("new").click();
+  await rule("dialog").getByLabel(/排除 独立联网搜索/).check();
+  await rule("model-mode").selectOption("exclude_models");
+  await rule("model-list").locator('input[value="gpt-6.3-astra"]').check();
+  await rule("fields").evaluate(el => el.scrollTop = 0);
+  await fits(rule("fields"));
+  await shot("routes");
+  await rule("apply").click();
+  await supplierForm.getByText(/2 条路由/).waitFor();
+  assert.equal(await supplierForm.locator("input[name=alias]").inputValue(), "搜索与对话");
+  await supplierForm.locator("[data-close]").click();
   assert.deepEqual(writes[0], [`${prefix}/oauth-accounts/${oauth.id}/rule`, "PUT", {
     revision: 1, rule: {only: [], exclude: [], exclude_models: [models[0]], policy: "mixed", match: "declared"},
   }]);
@@ -168,6 +199,22 @@ async function exercise(browser, role, viewport) {
   assert.match(await members.last().innerText(), /20 次请求/);
   assert.equal(await members.locator(".upstream-access-button, .upstream-allocation-input, input[name=concurrent_limit]").count(), 0);
   assert.equal(await groupCard.locator(".upstream-access-button").count(), owner ? 1 : 0);
+  await groupCard.locator(".combination-inspect").click();
+  await group("filters").getByText("未覆盖 1").waitFor();
+  const gap = group("results").locator('[data-state="gap"]');
+  await gap.locator("summary").click();
+  await group("coverage").evaluate(el => el.scrollIntoView({block:"start"}));
+  assert.doesNotMatch(await group("impact").innerText(), /null/);
+  await fits(group("fields"));
+  await shot("coverage");
+  await group("filters").getByText("未覆盖 1").click();
+  assert.equal(await group("results").locator("details").count(), 1);
+  await gap.locator("summary").click();
+  await gap.getByText("带入模拟器").click();
+  await rule("results").getByText(/没有同时支持/).waitFor();
+  assert.deepEqual(writes.at(-1)[2].features, ["responses_compact"]);
+  await rule("cancel").click();
+  await group("cancel").click();
   for (const supplier of suppliers) assert.equal(await card(supplier.id).count(), 0);
   await members.first().locator("summary").click();
   await members.first().locator(".supplier-rule-open").waitFor();

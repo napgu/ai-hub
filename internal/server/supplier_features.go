@@ -1,8 +1,10 @@
 package server
 
 import (
+	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/wsw/codex-gateway/internal/config"
 	"github.com/wsw/codex-gateway/internal/feature"
@@ -17,6 +19,56 @@ import (
 type featurePolicy struct {
 	required map[string]bool
 	strict   bool
+}
+
+// Reservations are collected across all applicable rules, even on disabled
+// accounts. The executor must satisfy the entire reservation in one rule.
+func (p *featurePolicy) includeSupplier(v store.ModelSupplier, model string, f feature.Facts) {
+	if !supplierSupportsModel(v, model, f.GeminiFormat) {
+		return
+	}
+	for _, route := range v.Rule.Rules() {
+		if !route.AllowsModel(model) {
+			continue
+		}
+		if v.OAuth {
+			p.includeOAuth(route, f)
+		} else {
+			p.include(route, f)
+		}
+	}
+}
+
+// selectRoute returns a single scheduling decision per account and the
+// one-based route number for display. A matching primary always outranks
+// an OAuth fallback from another alternative on the same account.
+func (p featurePolicy) selectRoute(v store.ModelSupplier, model string, f feature.Facts) (string, int) {
+	fallback := 0
+	for i, route := range v.Rule.Rules() {
+		if !route.AllowsModel(model) {
+			continue
+		}
+		var reason string
+		if v.OAuth {
+			reason = p.oauth(route, f)
+		} else {
+			reason = p.decision(route, f)
+		}
+		switch reason {
+		case "":
+			continue
+		case "fallback":
+			if fallback == 0 {
+				fallback = i + 1
+			}
+		default:
+			return reason, i + 1
+		}
+	}
+	if fallback != 0 {
+		return "fallback", fallback
+	}
+	return "", 0
 }
 
 func (p *featurePolicy) include(rule feature.Rule, facts feature.Facts) {
@@ -128,10 +180,12 @@ type simulateSupplierInput struct {
 }
 
 type supplierPreview struct {
-	MatchedID string `json:"matched_id,omitempty"`
-	ID        string `json:"id"`
-	Eligible  bool   `json:"eligible"`
-	Reason    string `json:"reason"`
+	Conflict    bool   `json:"conflict,omitempty"`
+	MatchedID   string `json:"matched_id,omitempty"`
+	MatchedRule int    `json:"matched_rule,omitempty"`
+	ID          string `json:"id"`
+	Eligible    bool   `json:"eligible"`
+	Reason      string `json:"reason"`
 }
 
 func (in simulateSupplierInput) facts(provider string) (feature.Facts, bool) {
@@ -315,13 +369,8 @@ func (s *Server) previewSuppliers(model string, f feature.Facts, values []store.
 			order = append(order, id)
 		}
 		accounts[id] = append(accounts[id], v)
-		if !v.Rule.AllowsModel(model) || !slices.Contains(v.Models, model) || !supplierSupportsModel(v, model, f.GeminiFormat) {
-			continue
-		}
-		if v.OAuth {
-			policy.includeOAuth(v.Rule, f)
-		} else {
-			policy.include(v.Rule, f)
+		if slices.Contains(v.Models, model) {
+			policy.includeSupplier(v, model, f)
 		}
 	}
 	results := make([]supplierPreview, 0, len(order))
@@ -337,6 +386,7 @@ func (s *Server) previewSuppliers(model string, f feature.Facts, values []store.
 			match, _, conflict := p.matchSupplier(members)
 			switch {
 			case conflict:
+				entry.Conflict = true
 				entry.Reason = "组合中有多个成员匹配，请调整规则"
 			case !v.CombinationEnabled:
 				entry.Reason = "组合已停用"
@@ -348,7 +398,7 @@ func (s *Server) previewSuppliers(model string, f feature.Facts, values []store.
 			}
 		}
 		if entry.Reason == "" {
-			entry.Eligible, entry.Reason = policy.preview(v, model, f)
+			entry.Eligible, entry.Reason, entry.MatchedRule = policy.preview(v, model, f)
 		}
 		// An unavailable transport cannot erase strict reservations or
 		// resolve an ambiguous combination by eliminating a member early.
@@ -365,45 +415,56 @@ func (s *Server) previewSuppliers(model string, f feature.Facts, values []store.
 	return results
 }
 
-func (p featurePolicy) preview(v store.ModelSupplier, model string, f feature.Facts) (bool, string) {
+func (p featurePolicy) preview(v store.ModelSupplier, model string, f feature.Facts) (bool, string, int) {
 	switch {
 	case !v.Enabled:
-		return false, "账号已停用"
+		return false, "账号已停用", 0
 	case v.OAuth && config.IsGeminiSupplierOnly(model):
-		return false, "此模型仅支持 API Key 供应商"
-	case f.GeminiFormat != "" && !v.Rule.AllowsGeminiFormat(f.GeminiFormat, v.OAuth):
-		return false, "未开启所选 Gemini 请求格式"
+		return false, "此模型仅支持 API Key 供应商", 0
 	case !slices.Contains(v.Models, model):
-		return false, "模型不在账号范围内"
+		return false, "模型不在账号范围内", 0
 	case !supplierSupportsModel(v, model, f.GeminiFormat):
-		return false, "所选 Gemini 请求格式不支持该模型"
-	case !v.Rule.AllowsModel(model):
-		return false, "模型不符合路由规则"
-	case v.Rule.Excludes(f):
-		return false, "命中排除功能"
-	case !v.OAuth && f.ImagesEndpoint() != "" && !slices.Contains(v.Rule.Only, f.ImagesEndpoint()):
-		return false, "未在仅接受中选择该 Images 接口"
-	case !v.OAuth && f.Present["responses_compact"] && !slices.Contains(v.Rule.Only, "responses_compact"):
-		return false, "未在仅接受中选择上下文压缩"
-	case !v.Rule.AllowsOAuth(f):
-		return false, "未命中仅接受的功能"
+		return false, "所选 Gemini 请求格式不支持该模型", 0
 	}
-	reason := p.decision(v.Rule, f)
-	if v.OAuth {
-		reason = p.oauth(v.Rule, f)
-	}
+	reason, index := p.selectRoute(v, model, f)
 	switch reason {
 	case "strict":
-		return true, "符合严格分流规则"
+		return true, "符合严格分流规则", index
 	case "preferred":
-		return true, "优先使用，官方账号可兜底"
+		return true, "优先使用，官方账号可兜底", index
 	case "fallback":
-		return true, "仅在优先账号不可用时兜底"
+		return true, "仅在优先账号不可用时兜底", index
 	case "matched":
-		return true, "命中仅接受的功能"
+		return true, "命中仅接受的功能", index
 	case "supplier", "official":
-		return true, "符合规则，可参与常规调度"
+		return true, "符合规则，可参与常规调度", index
+	}
+	routes := v.Rule.Rules()
+	if len(routes) == 1 {
+		return false, routeRejection(routes[0], v.OAuth, model, f), 0
+	}
+	reasons := make([]string, len(routes))
+	for i, route := range routes {
+		reasons[i] = fmt.Sprintf("规则 %d %s", i+1, routeRejection(route, v.OAuth, model, f))
+	}
+	return false, strings.Join(reasons, "；"), 0
+}
+
+func routeRejection(route feature.Rule, oauth bool, model string, f feature.Facts) string {
+	switch {
+	case f.GeminiFormat != "" && !route.AllowsGeminiFormat(f.GeminiFormat, oauth):
+		return "未开启所选 Gemini 请求格式"
+	case !route.AllowsModel(model):
+		return "模型不符合路由规则"
+	case route.Excludes(f):
+		return "命中排除功能"
+	case !oauth && f.ImagesEndpoint() != "" && !slices.Contains(route.Only, f.ImagesEndpoint()):
+		return "未在仅接受中选择该 Images 接口"
+	case !oauth && f.Present["responses_compact"] && !slices.Contains(route.Only, "responses_compact"):
+		return "未在仅接受中选择上下文压缩"
+	case !route.AllowsOAuth(f):
+		return "未命中仅接受的功能"
 	default:
-		return false, "未明确接受全部指定功能"
+		return "未明确接受全部指定功能"
 	}
 }

@@ -30,7 +30,7 @@ function drawCost(offer, count) {
   const price = decimalUnits(pool.price), cost = decimalUnits(total), funds = decimalUnits(balance);
   let blocked = count === 1 ? offer.single_blocked : offer.ten_blocked;
   if (!pool.version || !(price > 0n) || ![1, 10].includes(count) || cost !== price * BigInt(count) ||
-      balance == null || funds == null || !Number.isInteger(remaining)) blocked = "无法核对价格或余额，请刷新卡包。";
+      balance == null || funds == null || !Number.isInteger(remaining)) blocked = "无法核对价格或余额，请刷新奖池。";
   else if (remaining < count) blocked ||= "今日剩余抽数不足";
   else if (cost > funds) blocked ||= "余额不足，还差 " + formatGuga(decimalString(cost - funds));
   return {total, blocked, after: blocked ? null : decimalString(funds - cost)};
@@ -63,7 +63,7 @@ function drawTone(index) {
   return ["#66ffd9", "#85caff", "#d7a1ff", "#ffd470", "#ff9ab3", "#78edff", "#eac2ff", "#ffad80"][index] || "#ffd470";
 }
 
-function createCardDrawUI({personal, loadCards, benefitRows, facts, hint, note, button, stack, pager}) {
+function createCardDrawUI({personal, benefitRows, facts, hint, note, button, stack, pager}) {
   const path = "/admin/billing/me/card-draw";
   const dialog = () => byId("draw-dialog");
   const entry = () => byId("card-draw");
@@ -146,6 +146,17 @@ function createCardDrawUI({personal, loadCards, benefitRows, facts, hint, note, 
         blocked && element("p", {className: "draw-blocked", text: blocked})));
   }
 
+  function prizeGallery(pool) {
+    const rates = drawOdds(pool);
+    const tiers = pool.tiers.map((tier, i) => tier.prizes.map((prize, j) => {
+      const b = prize.benefit;
+      return element("article", {className: "draw-sample"},
+        line("rc-row", tag(tier.name, i), hint("单抽概率 " + drawPercent(rates.tiers[i].prizes[j].single))),
+        cardArtwork(b), hint((b.kind === "SUB" ? b.name + " · " : "") + expiry(prize)));
+    }));
+    return line("draw-gallery", element("h3", {text: "本期奖品"}), line("draw-samples", ...tiers.reverse().flat()));
+  }
+
   async function refresh() {
     if (!personal()) return;
     const sameUser = modelSelectionIdentityCurrent(), version = ++catalogVersion;
@@ -160,9 +171,9 @@ function createCardDrawUI({personal, loadCards, benefitRows, facts, hint, note, 
     try {
       const offer = await api(path, {}, current);
       if (!current()) return;
-      host.hidden = !offer.pool && !offer.has_history;
-      host.replaceChildren(...(host.hidden ? [] : [offer.pool ? offerPanel(offer) :
-        line("draw-compact", hint("当前暂无开放的奖池"), historyButton())]));
+      host.hidden = false;
+      if (offer.pool) host.replaceChildren(offerPanel(offer), prizeGallery(offer.pool));
+      else host.replaceChildren(line("draw-compact", hint("当前暂无开放的奖池"), offer.has_history && historyButton()));
     } catch (error) {
       if (!current()) return;
       host.hidden = false;
@@ -197,7 +208,7 @@ function createCardDrawUI({personal, loadCards, benefitRows, facts, hint, note, 
         ["十连达标", "100%"]].map(([label, value]) => line("", hint(label), element("strong", {text: value})))),
       hint(`第 10 张综合达标概率约 ${drawPercent(rates.tenth, 2)}。每人每天最多 ${pool.daily_limit} 抽，北京时间 0 时重置。`),
       ...tiers.reverse(),
-      hint("先抽档次，再抽档内奖品。单抽概率为两者相乘，页面舍入不影响实际概率。卡片需确认使用，订阅及倍率权益从使用时起算。同渠道同家族的倍率优惠不可重叠。"),
+      hint("先抽档次，再抽档内奖品。单抽概率为两者相乘，页面舍入不影响实际概率。订阅和倍率卡从激活时独立计时。同渠道同模型家族按常规倍率和有效卡中的最低倍率计费。"),
       hint("奖池版本 " + pool.version),
       action("", back ? "返回确认" : "知道了", back || close)));
   }
@@ -220,7 +231,6 @@ function createCardDrawUI({personal, loadCards, benefitRows, facts, hint, note, 
   function accept(order) {
     pending = null;
     refresh();
-    loadCards("available");
     loadBillingDetail(state.user.id, 0).catch(() => notice("卡片已入包，账务信息暂时无法刷新。", "error"));
     reveal(order, true);
   }
@@ -254,7 +264,7 @@ function createCardDrawUI({personal, loadCards, benefitRows, facts, hint, note, 
       pending = null;
       refresh();
       return showScreen("请重新核对", "confirm", stack(note(friendlyError(error), true),
-        hint("已重新加载奖池，请确认当前价格、余额和奖品后再操作。"), action("", "返回卡包", close)));
+        hint("已重新加载奖池，请确认当前价格、余额和奖品后再操作。"), action("", "返回奖池", close)));
     }
     accept(order);
   }
@@ -316,10 +326,7 @@ function createCardDrawUI({personal, loadCards, benefitRows, facts, hint, note, 
 
   function wallet() {
     close();
-    loadCards("available");
-    const tab = byId("cards-filters").querySelector("[data-status=available]");
-    tab.focus({preventScroll: true});
-    tab.scrollIntoView({block: "nearest"});
+    location.hash = "cards";
   }
 
   function detail(order, item, offset) {
@@ -433,6 +440,7 @@ function createCardDrawUI({personal, loadCards, benefitRows, facts, hint, note, 
   }
 
   function bind() {
+    byId("draw-refresh").addEventListener("click", refresh);
     dialog().addEventListener("cancel", event => {
       event.preventDefault();
       if (!busy && stopAnimation) byId("draw-skip").click();

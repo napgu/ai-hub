@@ -48,6 +48,36 @@ func TestCombinationManagementPostgresIntegration(t *testing.T) {
 			}
 		}
 		create := map[string]any{"name": "日常对话", "members": members}
+		coverage := map[string]any{"member_ids": []string{members[0].ID, members[1].ID}}
+		if tc.owner == "" {
+			f.send(t, "POST", tenant+"/coverage", coverage, cookie, 404)
+			f.send(t, "POST", admin+"/coverage", coverage, cookie, 403)
+		}
+		checkCoverage := func() coverageReport {
+			t.Helper()
+			res := f.send(t, "POST", tc.path+"/coverage", coverage, tc.session, 200)
+			var report coverageReport
+			if err := json.Unmarshal(res.Body.Bytes(), &report); err != nil || len(report.Rows) == 0 || strings.Contains(res.Body.String(), "private") {
+				t.Fatalf("invalid coverage report: %v", err)
+			}
+			return report
+		}
+		initial := checkCoverage()
+		if initial.Model != "gpt-test" {
+			t.Fatalf("wrong default model: %q", initial.Model)
+		}
+		coverage["model"] = initial.Model
+		if got := initial.Rows[0]; !got.Conflict || len(got.Details) != 2 {
+			t.Fatalf("missing conflicting members: %+v", got)
+		}
+		coverage["rules"] = []supplierDraft{
+			{members[0].ID, &feature.Rule{Routes: []feature.Rule{{Only: []string{"alpha_search"}}, {Only: []string{"responses"}, Exclude: []string{"input_audio"}}}}},
+			{members[1].ID, &feature.Rule{Only: []string{"input_audio"}, Exclude: []string{"video_read"}}},
+		}
+		if got := checkCoverage().Rows[0]; !got.Eligible || got.MatchedID != members[0].ID || got.MatchedRule != 2 {
+			t.Fatalf("draft rules not applied: %+v", got)
+		}
+		delete(coverage, "rules")
 		for _, field := range []string{"access_mode", "rule"} {
 			invalid := map[string]any{"id": members[0].ID, "revision": 1, field: nil}
 			f.send(t, "POST", tc.path+"/preview", map[string]any{"name": "无效配置", "members": []any{invalid, members[1]}}, tc.session, 400)
@@ -66,6 +96,10 @@ func TestCombinationManagementPostgresIntegration(t *testing.T) {
 		f.send(t, "POST", tc.path+"/preview", create, tc.session, 200)
 		response := invitationResponse(t, f.send(t, "POST", tc.path, create, tc.session, 200))
 		id := response["id"].(string)
+		coverage["combination_id"] = id
+		if got := checkCoverage().Rows[0]; !got.Eligible || got.MatchedID != members[0].ID {
+			t.Fatalf("saved coverage: %+v", got)
+		}
 		path := tc.path + "/" + id
 		list := f.send(t, "GET", tc.list, nil, tc.session, 200)
 		if strings.Contains(list.Body.String(), "private.example") {

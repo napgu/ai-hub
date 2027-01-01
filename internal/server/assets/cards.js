@@ -94,6 +94,8 @@ function createCardUI() {
   const wallet = "/admin/billing/me/cards", batches = "/admin/billing/redemption-batches";
   const pageSize = 12, day = 86400000;
   let section = "", walletStatus = "available", walletOffset = 0, recordOffset = 0;
+  const chosenCards = new Map(), maxCards = 100;
+  let visibleCards = [];
   let delivery = "direct", users = [], channels = [], selected = new Set();
   let listVersion = 0, dialogVersion = 0, catalogVersion = 0, draftVersion = 0;
   let modalAction = null, busy = false, hasCodes = false, expiryTimer;
@@ -119,7 +121,7 @@ function createCardUI() {
     fieldInput(text, name, {value, min, max, step: 1, inputmode: "numeric"}, "number");
   const option = (text, value) => element("option", {text, attributes: {value}});
   const personal = () => section === "cards";
-  const drawUI = createCardDrawUI({personal, loadCards, benefitRows, facts, hint, note, button, stack, pager});
+  const drawUI = createCardDrawUI({personal: () => section === "card-draw", benefitRows, facts, hint, note, button, stack, pager});
   const active = () => {
     const workspace = section, identity = personal() ? modelSelectionIdentityCurrent() : billingOwnerCurrent();
     return () => identity() && section === workspace;
@@ -150,7 +152,10 @@ function createCardUI() {
     } catch (error) {
       if (current()) host.replaceChildren(emptyState(friendlyError(error), "重新加载", () => retry(offset)));
     } finally {
-      if (current()) host.setAttribute("aria-busy", "false");
+      if (current()) {
+        host.setAttribute("aria-busy", "false");
+        if (personal()) syncCards();
+      }
     }
   }
 
@@ -244,81 +249,142 @@ function createCardUI() {
   function usedSummary(card) {
     if (["GIFT", "TOPUP"].includes(card.benefit.kind)) return "已到账 " + formatGuga(card.benefit.guga_amount);
     if (card.result?.ends_at && new Date(card.result.ends_at).getTime() <= Date.now()) return "权益已结束";
-    return card.benefit.kind === "SUB" ? "订阅已开通" : "专属倍率生效中";
+    return card.benefit.kind === "SUB" ? "订阅已开通" : "倍率卡计时中";
   }
 
-  function showReceipt(card, title = "使用详情") {
-    const b = card.benefit, result = card.result || {};
-    const destination = b.kind === "RATE" ? ["查看我的渠道", "/channels"] :
-      b.kind === "SUB" ? ["查看我的订阅", "/subscriptions"] : ["查看账户余额", "/balance"];
-    popup(title, [...cardDetails(card), facts([
+  function receiptFacts(card) {
+    const result = card.result || {};
+    return facts([
       ["使用时间", formatDataTime(card.used_at)], ["使用结果", usedSummary(card)],
       result.balance_after != null && ["入账后余额", formatGuga(result.balance_after)],
       result.ledger_id && ["流水编号", result.ledger_id],
       result.subscription_id && ["订阅编号", result.subscription_id],
       result.rates && ["启用时倍率", cardRateLines(result.rates)],
       result.ends_at && ["权益截止", formatDataTime(result.ends_at)],
-    ]), link(...destination)]);
+    ]);
+  }
+
+  function showReceipt(card, title = "使用详情") {
+    const destination = card.benefit.kind === "RATE" ? ["查看我的渠道", "/channels"] :
+      card.benefit.kind === "SUB" ? ["查看我的订阅", "/subscriptions"] : ["查看账户余额", "/balance"];
+    popup(title, [...cardDetails(card), receiptFacts(card), link(...destination)]);
   }
 
   function inspectCard(card, status) {
     if (card.used_at) return showReceipt(card);
     if (status === "expired") {
-      popup("卡片已过期", [...cardDetails(card), note("这张卡未使用，未发放权益。")]);
+      const operation = {operation_id: crypto.randomUUID()};
+      popup("卡片已过期", [...cardDetails(card), note("这张卡未使用，未发放权益。删除后将从卡包移除，发卡和抽卡记录仍会保留。")],
+        "确认删除", async current => {
+          const result = await write(wallet + "/" + encodeURIComponent(card.id) + "/delete", operation, current);
+          if (!current()) return;
+          if (!result.deleted) throw new Error("删除结果未确认，请刷新卡包。");
+          chosenCards.delete(card.id);
+          closeDialog(true);
+          loadCards(walletStatus, walletOffset);
+          notice("已删除过期卡片。", "ok");
+        });
       return;
     }
-    previewCard(card);
+    previewCards([card]);
   }
 
-  async function previewCard(card) {
-    popup("确认使用", [...cardDetails(card), hint("正在核对权益…")]);
+  function previewItem(q, card, batch, index) {
+    // A removed or replaced card may now have only its ID and a refusal reason.
+    const b = card.benefit;
+    const nodes = batch ? [row(
+      element("strong", {text: `${index + 1}. ${cardTitles[b.kind]} · ${cardSummary(b)}`}),
+      button("移除", () => {
+        chosenCards.delete(card.id);
+        syncCards();
+        if (chosenCards.size) reviewCards();
+        else closeDialog();
+      }, "text-button")),
+      b.kind === "SUB" && hint("适用模型 " + billingModelText(b.model_ids)),
+      hint("用卡截止 " + formatDataTime(card.expires_at, "永久可用"))] : cardDetails(card);
+    if (b.kind === "RATE") {
+      if (q.current_rates && q.rates) nodes.push(facts(Object.keys(b.rates).map(key => [
+        cardFamilyNames[key] + " 计费倍率", `${cardNumber(q.current_rates[key])}× → ${cardNumber(q.rates[key])}×`,
+      ])));
+      const keys = usableAPIKeys().filter(key => key.channel_id === b.channel_id);
+      nodes.push(facts([["已绑定的密钥", keys.map(key => key.name || key.key_prefix).join("、") || "暂无"]]));
+    }
+    for (const message of q.warnings || []) nodes.push(note(message, true));
+    if (q.blocked) nodes.push(note(q.blocked, true));
+    return batch ? element("div", {className: "rc-batch-item rc-stack"}, ...nodes) : stack(...nodes);
+  }
+
+  function reviewCards() {
+    if (chosenCards.size) return previewCards([...chosenCards.values()], true);
+  }
+
+  async function previewCards(cards, batch = false) {
+    const title = batch ? `确认激活 ${cards.length} 张卡` : "确认使用";
+    popup(title, [hint("正在核对权益…")]);
     const version = dialogVersion, identity = active();
     const current = () => identity() && version === dialogVersion;
-    const path = wallet + "/" + encodeURIComponent(card.id);
+    const ids = cards.map(card => card.id);
+    const path = batch ? wallet + "/batch-" : wallet + "/" + encodeURIComponent(ids[0]) + "/";
+    const retry = () => previewCards(cards, batch);
     try {
-      const q = await api(path + "/preview", {}, current);
+      const data = await api(path + "preview", batch ? {method: "POST", body: JSON.stringify({card_ids: ids})} : {}, current);
       if (!current()) return;
-      if (q.card?.id !== card.id || (!q.blocked && !q.quote_token)) throw new Error("无法核对卡片，请刷新后重试。");
-      const b = q.card.benefit;
-      const nodes = cardDetails(q.card);
-      if (b.kind === "RATE") {
-        const keys = usableAPIKeys().filter(key => key.channel_id === b.channel_id);
-        if (q.current_rates && q.rates) nodes.push(facts(Object.keys(b.rates).map(key => [
-          cardFamilyNames[key], `${cardNumber(q.current_rates[key])}× → ${cardNumber(q.rates[key])}×`,
-        ])));
-        nodes.push(note("使用后立即计时，按常规倍率与卡片倍率中的较低值计费。不会自动改绑密钥或授予渠道权限。"),
-          facts([["已绑定的密钥", keys.map(key => key.name || key.key_prefix).join("、") || "暂无"]]), link("查看密钥绑定", "/keys"));
-      } else if (b.kind === "SUB") {
-        nodes.push(note("立即开通一份独立订阅，保留原订阅和扣费偏好。无需支付，不自动扣款续费。"));
-      } else if (q.balance_before != null && q.balance_after != null) {
-        nodes.push(facts([["账户余额", `${formatGuga(q.balance_before)} → ${formatGuga(q.balance_after)}`]]));
+      const previews = batch ? data.previews : [data];
+      if (!Array.isArray(previews) || previews.length !== ids.length ||
+          previews.some((q, i) => q?.card?.id !== ids[i] || (!q.blocked && q.card.benefit?.kind !== cards[i].benefit.kind))) {
+        throw new Error("无法核对卡片，请刷新后重试。");
       }
-      if (q.blocked) {
-        return popup("暂时无法使用", [...nodes, note(q.blocked, true),
-          q.conflict_until && facts([["已有权益截止", formatDataTime(q.conflict_until)]])]);
+      const blocked = previews.some(q => q.blocked);
+      if (!blocked && !data.quote_token) throw new Error("无法核对卡片，请刷新后重试。");
+      const nodes = [];
+      const hasRate = cards.some(card => card.benefit.kind === "RATE");
+      if (blocked && batch) nodes.push(note("有卡片无法激活，整批尚未生效。请移除下方标注的卡片后再确认。", true));
+      if (data.balance_before != null && data.balance_after != null) {
+        nodes.push(facts([["账户余额", `${formatGuga(data.balance_before)} → ${formatGuga(data.balance_after)}`]]));
       }
-      const payload = {operation_id: crypto.randomUUID(), quote_token: q.quote_token};
-      popup("确认使用", nodes, "确认使用", async valid => {
+      if (cards.some(card => card.benefit.kind === "SUB")) {
+        nodes.push(note("确认后，本次所有订阅同时开始，独立计时，不会顺延到已有订阅结束后。保留扣费偏好，不自动扣款续费。"));
+      }
+      if (hasRate) {
+        const warnings = previews.filter(q => q.warnings?.length).length;
+        const alert = warnings ? `有 ${warnings} 张倍率卡与其他优惠重叠或暂不降价。` : "";
+        nodes.push(note(alert + "确认后，倍率卡同时开始计时，即使暂未降价也会消耗有效期。同渠道同模型家族的优惠不叠加，按常规倍率和有效卡中的最低倍率计费。不会改绑密钥或授予渠道权限。", warnings > 0));
+      }
+      const items = previews.map((q, i) => previewItem(q, q.card.benefit?.kind ? q.card : cards[i], batch, i));
+      nodes.push(batch ? element("div", {className: "rc-batch-list"}, ...items) : items[0]);
+      if (hasRate) nodes.push(link("查看密钥绑定", "/keys"));
+      if (blocked) return popup("暂时无法使用", nodes);
+      const payload = {operation_id: crypto.randomUUID(), quote_token: data.quote_token};
+      if (batch) payload.card_ids = ids;
+      popup(title, nodes, batch ? "确认激活" : "确认使用", async valid => {
         let result;
         try {
-          result = await write(path + "/use", payload, valid);
+          result = await write(path + "use", payload, valid);
         } catch (error) {
           if (valid() && error.status === 409) {
             loadCards(walletStatus, walletOffset);
-            return popup("请重新确认", [note(friendlyError(error), true)], "重新核对", () => previewCard(q.card));
+            return popup("请重新确认", [note(friendlyError(error), true)], "重新核对", retry);
           }
           throw error;
         }
         if (!valid()) return;
-        if (result.card?.id !== card.id || !result.card.used_at) throw new Error("无法确认用卡结果，请在已使用列表核对。");
-        showReceipt(result.card, "使用成功");
+        const used = batch ? result.cards : [result.card];
+        if (!Array.isArray(used) || used.length !== ids.length || used.some((card, i) => card?.id !== ids[i] || !card.used_at)) {
+          throw new Error("无法确认用卡结果，请在已使用列表核对。");
+        }
+        for (const id of ids) chosenCards.delete(id);
+        if (batch) {
+          popup(`已激活 ${used.length} 张卡`, [element("div", {className: "rc-batch-list"},
+            ...used.map((card, i) => element("div", {className: "rc-batch-item rc-stack"},
+              element("strong", {text: `${i + 1}. ${cardTitles[card.benefit.kind]} · ${cardSummary(card.benefit)}`}),
+              receiptFacts(card))))]);
+        } else showReceipt(used[0], "使用成功");
         loadCards("available");
-        drawUI.refresh();
         loadBillingDetail(state.user.id, 0).catch(() => notice("权益已生效，账务刷新失败，请稍后刷新。", "error"));
-        if (b.kind === "RATE") loadMyChannels();
+        if (hasRate) loadMyChannels();
       });
     } catch (error) {
-      if (current()) popup("暂时无法核对", [note(friendlyError(error), true)], "重新核对", () => previewCard(card));
+      if (current()) popup("暂时无法核对", [note(friendlyError(error), true)], "重新核对", retry);
     }
   }
 
@@ -339,35 +405,98 @@ function createCardUI() {
       if (!current()) return;
       if (!card?.id) throw new Error("无法确认领取结果，请刷新卡包核对。");
       input.value = "";
+      byId("cards-kind").value = "";
       loadCards("available");
       if (card.used_at) return showReceipt(card);
-      popup("已放入卡包", cardDetails(card), "立即使用", () => previewCard(card), "稍后使用");
+      popup("已放入卡包", cardDetails(card), "立即使用", () => previewCards([card]), "稍后使用");
     });
     input.focus();
   }
 
+  function selectCards(cards, checked) {
+    const added = cards.filter(card => !chosenCards.has(card.id)).length;
+    if (checked && chosenCards.size + added > maxCards) {
+      notice(`每次最多激活 ${maxCards} 张卡，请减少选择。`, "error");
+    } else {
+      for (const card of cards) {
+        if (checked) chosenCards.set(card.id, card);
+        else chosenCards.delete(card.id);
+      }
+    }
+    syncCards();
+  }
+
+  function syncCards() {
+    const size = chosenCards.size, available = walletStatus === "available";
+    const page = byId("cards-page");
+    const count = visibleCards.filter(card => chosenCards.has(card.id)).length;
+    page.checked = count > 0 && count === visibleCards.length;
+    page.indeterminate = count > 0 && count < visibleCards.length;
+    page.disabled = visibleCards.length === 0;
+    byId("cards-selection").hidden = !available;
+    byId("cards-clear").hidden = !size;
+    byId("cards-review").disabled = !size;
+    byId("cards-review").textContent = size ? `批量激活 (${size})` : "批量激活";
+    byId("cards-selection-info").textContent = available && size > count ?
+      `已选 ${size} 张，其中 ${size - count} 张不在当前页。确认前可逐张查看或移除。` : "";
+    for (const input of all("#cards-list .rc-pick input")) {
+      input.checked = chosenCards.has(input.value);
+      input.closest("article").classList.toggle("rc-chosen", input.checked);
+    }
+  }
+
   function tile(card, status) {
+    const deadline = status === "used" ? card.result?.ends_at : card.expires_at;
     const remaining = Date.parse(card.expires_at) - Date.now();
     const soon = status === "available" && remaining > 0 && remaining <= day * 3;
-    const text = status === "used" ? usedSummary(card) : status === "expired" ? "已过期" :
+    const text = status === "used" ? usedSummary(card) : status === "expired" ? formatDateTime(deadline) + " 已过期" :
       !card.expires_at ? "永久可用" : soon ? `剩余 ${Math.ceil(remaining / day)} 天可用` : formatDateTime(card.expires_at) + " 前使用";
-    const action = button(status === "available" ? "去使用" : "查看详情", () => inspectCard(card, status), "");
-    action.setAttribute("aria-label", (status === "available" ? "使用" : "查看") + cardTitles[card.benefit.kind]);
-    return element("article", {className: "rc-tile lake-card", dataset: {status}}, cardArtwork(card.benefit),
-      row(element("span", {className: "rc-status" + (soon ? " rc-soon" : ""), attributes: {title: formatDataTime(card.expires_at, "永久可用")}},
-        lakeIcon(!card.expires_at && status === "available" ? "card-infinity" : "card-clock"), text), action));
+    const action = button(status === "available" ? "去使用" : status === "expired" ? "删除" : "查看详情", () => inspectCard(card, status), "");
+    action.setAttribute("aria-label", (status === "available" ? "使用" : status === "expired" ? "删除" : "查看") + cardTitles[card.benefit.kind]);
+    let pick;
+    if (status === "available") {
+      const input = element("input", {type: "checkbox", attributes: {value: card.id,
+        "aria-label": `选择${cardTitles[card.benefit.kind]}，${cardSummary(card.benefit)}`}});
+      input.addEventListener("change", () => selectCards([card], input.checked));
+      pick = element("label", {className: "rc-pick"}, input);
+    }
+    return element("article", {className: "rc-tile lake-card", dataset: {status}}, cardArtwork(card.benefit), pick,
+      row(element("span", {className: "rc-status" + (soon ? " rc-soon" : ""), attributes: {title: deadline && formatDataTime(deadline)}},
+        lakeIcon(!deadline && status === "available" ? "card-infinity" : "card-clock"),
+        element("span", {}, text, status === "used" && deadline && element("small", {text: "权益截止 " + formatDateTime(deadline)}))), action));
   }
 
   function loadCards(status = walletStatus, offset = 0) {
     clearTimeout(expiryTimer);
     walletStatus = status;
     walletOffset = offset;
+    visibleCards = [];
+    syncCards();
+    const kind = byId("cards-kind").value, sortControl = byId("cards-sort");
+    const [sort, order] = sortControl.value.split("-");
+    const params = new URLSearchParams({status});
+    if (kind) params.set("kind", kind);
+    if (sort) {
+      params.set("sort", sort);
+      params.set("order", order);
+    }
+    sortControl.querySelector('[value="expiry-asc"]').textContent = status === "expired" ? "最早过期" : "有效期剩余最短";
+    sortControl.querySelector('[value="expiry-desc"]').textContent = status === "expired" ? "最近过期" : "有效期剩余最长";
+    const help = byId("cards-sort-help");
+    help.textContent = ({
+      amount: "按余额到账 Guga、订阅每期 USD 分组排序，倍率卡排在最后。",
+      duration: "订阅按每期天数、倍率卡按优惠天数排序，余额卡排在最后。",
+      expiry: status === "used" ? "按权益截止时间排序，无截止时间的卡排在最后。" :
+        status === "available" ? "按用卡截止时间排序，永久可用的卡排在最后。" : "",
+    })[sort] || "";
+    help.hidden = !help.textContent;
     const tabs = all("#cards-filters [data-status]");
     for (const tab of tabs) tab.setAttribute("aria-pressed", String(tab.dataset.status === status));
-    return loadList(wallet + "?status=" + status, offset, result => {
+    return loadList(wallet + "?" + params, offset, result => {
       for (const tab of tabs) tab.querySelector("span").textContent = result.counts[tab.dataset.status] || 0;
       const cards = result.cards || [];
-      if (!cards.length) return emptyState(status === "available" ? "暂无待使用的卡片。可输入兑换码领取，或由管理员直接发到卡包。" : "暂无此类卡片。");
+      if (status === "available") visibleCards = cards;
+      if (!cards.length) return emptyState(!kind && status === "available" ? "暂无待使用的卡片。可输入兑换码领取，或由管理员直接发到卡包。" : "暂无此类卡片。");
       const deadlines = cards.map(c => Date.parse(status === "used" ? c.result?.ends_at : c.expires_at) - Date.now()).filter(ms => ms > 0);
       if (deadlines.length) expiryTimer = setTimeout(() => loadCards(status, offset), Math.min(day, ...deadlines) + 500);
       return element("div", {className: "rc-grid"}, ...cards.map(card => tile(card, status)));
@@ -853,6 +982,10 @@ function createCardUI() {
     section = "";
     walletStatus = "available";
     walletOffset = recordOffset = 0;
+    chosenCards.clear();
+    visibleCards = [];
+    byId("cards-kind").value = byId("cards-sort").value = "";
+    syncCards();
     users = [];
     channels = [];
     selected.clear();
@@ -872,6 +1005,9 @@ function createCardUI() {
     if (page === "cards" && !isManagePage()) {
       section = page;
       loadCards();
+    }
+    if (page === "card-draw" && !isManagePage()) {
+      section = page;
       drawUI.refresh();
     }
     if (page === "redemption-codes" && isManagementOwner()) {
@@ -883,10 +1019,14 @@ function createCardUI() {
   function bind() {
     drawUI.bind();
     byId("cards-redeem").addEventListener("click", redeem);
-    byId("cards-refresh").addEventListener("click", () => {
-      loadCards(walletStatus, walletOffset);
-      drawUI.refresh();
+    byId("cards-refresh").addEventListener("click", () => loadCards(walletStatus, walletOffset));
+    for (const id of ["cards-kind", "cards-sort"]) byId(id).addEventListener("change", () => loadCards());
+    byId("cards-page").addEventListener("change", event => selectCards(visibleCards, event.target.checked));
+    byId("cards-clear").addEventListener("click", () => {
+      chosenCards.clear();
+      syncCards();
     });
+    byId("cards-review").addEventListener("click", reviewCards);
     for (const tab of all("#cards-filters [data-status]")) tab.addEventListener("click", () => loadCards(tab.dataset.status));
     byId("rc-close").addEventListener("click", () => closeDialog());
     modal().addEventListener("cancel", event => { event.preventDefault(); closeDialog(); });
@@ -929,10 +1069,8 @@ function createCardUI() {
       if (modal().open) closeDialog(true);
     });
     window.addEventListener("pageshow", event => {
-      if (event.persisted && personal()) {
-        loadCards(walletStatus, walletOffset);
-        drawUI.refresh();
-      }
+      if (event.persisted && personal()) loadCards(walletStatus, walletOffset);
+      if (event.persisted && section === "card-draw") drawUI.refresh();
     });
   }
 
