@@ -1,5 +1,5 @@
-/* The card draw keeps the signed-in wallet visible. Artwork only loads for
-   an open pool or a receipt replay. */
+/* Artwork only loads for an open pool or a receipt replay. */
+[data-section="card-draw"] { max-width: 1100px; margin-inline: auto; }
 #card-draw, #draw-dialog {
   --lake: url("/static/art/draw-lake.webp");
   --reverse: url("/static/art/draw-back.webp");
@@ -8,6 +8,11 @@
   --title: "Songti SC", "Noto Serif CJK SC", "STSong", serif;
 }
 #card-draw { container: draw-offer / inline-size; margin-bottom: 20px; }
+.draw-gallery h3 { font-size: 17px; margin: 26px 0 16px; }
+.draw-samples { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,270px),1fr)); gap: 16px; }
+.draw-sample { padding: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); }
+.draw-sample .rc-hint { overflow-wrap: anywhere; line-height: 1.5; }
+.draw-sample .rc-face { margin-block: 12px 9px; }
 .draw-banner {
   display: grid;
   grid-template-columns: minmax(0,1fr) 24% minmax(310px,36%);
@@ -15,7 +20,7 @@
   isolation: isolate;
   position: relative;
   overflow: hidden;
-  padding: 23px clamp(20px,3.1cqi,34px);
+  padding: clamp(25px,4.5cqi,54px) clamp(20px,3.1cqi,34px);
   border-radius: var(--radius-lg);
   color: #e5f3ff;
   background: linear-gradient(90deg,#060d27e8 0%,#08123650 38%,transparent 52%,#081433c9 68%,#050d2afa),

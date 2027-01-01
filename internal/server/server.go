@@ -215,7 +215,7 @@ func (s *Server) routes() {
 	s.cpaAdminRoutes()
 	s.tenantProviderRoutes()
 	s.mux.HandleFunc("GET /", s.page)
-	for _, path := range []string{"/manage", "/purchase", "/balance", "/subscriptions", "/cards", "/keys", "/channels", "/usage", "/guide", "/account"} {
+	for _, path := range []string{"/manage", "/purchase", "/balance", "/subscriptions", "/cards", "/card-draw", "/keys", "/channels", "/usage", "/guide", "/account"} {
 		s.mux.HandleFunc("GET "+path, s.page)
 	}
 	s.mux.HandleFunc("GET /join", s.page)

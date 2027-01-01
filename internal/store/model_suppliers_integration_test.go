@@ -13,6 +13,37 @@ import (
 	"github.com/wsw/codex-gateway/internal/feature"
 )
 
+func TestSupplierAlternativePolicySelfUsePostgres(t *testing.T) {
+	ctx := t.Context()
+	repo := informationIntegrationStore(t, ctx)
+	user := usageSummaryUser(t, ctx, repo, "self-use-policy")
+	if _, err := repo.db.ExecContext(ctx, "UPDATE marketplace_settings SET enabled=true,allow_member_suppliers=true"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SetSelfUse(ctx, SetSelfUseParams{UserID: user.ID, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	pool := repo.WithUpstreamOwner(user.ID)
+	actor := EgressActor{UserID: user.ID}
+	v := ModelSupplier{ID: "a500000000000003", BaseURL: "https://supplier.example/v1", Ciphertext: []byte("opaque"), Models: []string{"gpt-test"}}
+	if err := pool.CreateModelSupplier(ctx, v, "", actor); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.SetModelSupplierEnabled(ctx, v.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	for i, policy := range []string{"strict", "fallback", "mixed"} {
+		rule := feature.Rule{Routes: []feature.Rule{{Only: []string{"alpha_search"}}, {Only: []string{"video_read"}, Policy: policy}}}
+		if err := pool.ReplaceModelSupplierRule(ctx, v.ID, int64(i+1), rule, actor); err != nil {
+			t.Fatal(err)
+		}
+		got, err := repo.TenantReachableAccounts(ctx, user.ID)
+		if err != nil || slices.Contains(got, v.ID) != (policy != "mixed") {
+			t.Fatalf("disabled supplier policy %s, got %v, %v", policy, got, err)
+		}
+	}
+}
+
 func TestSupplierWebSocketRevisionPostgres(t *testing.T) {
 	ctx := t.Context()
 	repo := informationIntegrationStore(t, ctx)

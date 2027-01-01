@@ -45,5 +45,6 @@ type CardPreview struct {
 	CurrentRates  map[string]string `json:"current_rates,omitempty"`
 	Rates         map[string]string `json:"rates,omitempty"`
 	ConflictUntil *time.Time        `json:"conflict_until,omitempty"`
+	Warnings      []string          `json:"warnings,omitempty"`
 	Blocked       string            `json:"blocked,omitempty"` // user-facing Chinese
 }

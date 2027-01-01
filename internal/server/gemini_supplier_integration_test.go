@@ -152,13 +152,19 @@ func TestGeminiSupplierCarbonPostgresIntegration(t *testing.T) {
 		_, _ = io.WriteString(w, `{"model":"gemini-4-carbon","status":"completed","output":[],"usage":{"input_tokens":10,"output_tokens":2}}`)
 	})
 	rule := feature.Rule{GeminiFormats: []string{feature.GeminiResponses}}
-	created := invitationResponse(t, f.send(t, "POST", path, map[string]any{"url": s.localSupplierBase("v1"), "api_key": "sk-test", "rule": rule}, f.cookie, 200))
+	f.send(t, "POST", path, map[string]any{"url": s.localSupplierBase("v1"), "api_key": "sk-test", "alias": "invalid@name"}, f.cookie, 400)
+	created := invitationResponse(t, f.send(t, "POST", path, map[string]any{"url": s.localSupplierBase("v1"), "api_key": "sk-test", "rule": rule, "alias": "  主供应商  "}, f.cookie, 200))
 	id, ok := created["account_id"].(string)
 	if !ok {
 		t.Fatalf("create: %v", created)
 	}
+	f.send(t, "PUT", path+"/"+id, map[string]any{"api_key": "sk-updated", "alias": "不可改名"}, f.cookie, 400)
 	f.send(t, "PUT", path+"/"+id, map[string]any{"api_key": "sk-updated"}, f.cookie, 200)
 	f.send(t, "POST", path+"/"+id+"/models/refresh", map[string]any{}, f.cookie, 200)
+	var alias string
+	if err := repo.DB().QueryRowContext(ctx, `SELECT alias FROM upstream_accounts WHERE id=$1`, id).Scan(&alias); err != nil || alias != "主供应商" {
+		t.Fatalf("supplier name after rotation: %q, %v", alias, err)
+	}
 	values, err := repo.ModelSuppliers(ctx)
 	if err != nil || len(values) != 1 || values[0].Revision != 3 || len(values[0].Models) != 1 || values[0].GeminiModels[feature.GeminiResponses][model] != model {
 		t.Fatalf("Carbon catalog after refresh: %v", err)

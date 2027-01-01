@@ -35,6 +35,9 @@ func (s *Server) redemptionRoutes() {
 	}
 	get(wallet, s.myCards)
 	write(wallet+"/redeem", s.redeemCard)
+	s.mux.Handle("POST "+wallet+"/batch-preview", s.browserOrigin(s.requireSession(http.HandlerFunc(s.previewCards))))
+	write(wallet+"/batch-use", s.useCards)
+	write(wallet+"/{card_id}/delete", s.deleteExpiredCard)
 	get(wallet+"/{card_id}/preview", s.previewCard)
 	write(wallet+"/{card_id}/use", s.useCard)
 	ownerGet(batches, s.listRedemptionBatches)
@@ -132,7 +135,16 @@ func (s *Server) myCards(w http.ResponseWriter, r *http.Request) {
 		s.billingInputError(w, r)
 		return
 	}
-	v, err := s.store.ListUserCards(r.Context(), userFrom(r.Context()).ID, r.URL.Query().Get("status"), limit, offset)
+	q := r.URL.Query()
+	for _, key := range []string{"status", "kind", "sort", "order"} {
+		if len(q[key]) > 1 {
+			s.billingInputError(w, r)
+			return
+		}
+	}
+	v, err := s.store.FilterUserCards(r.Context(), userFrom(r.Context()).ID, store.CardFilter{
+		Status: q.Get("status"), Kind: q.Get("kind"), Sort: q.Get("sort"), Order: q.Get("order"),
+	}, limit, offset)
 	s.cardReply(w, r, v, err)
 }
 
@@ -170,6 +182,41 @@ func (s *Server) useCard(w http.ResponseWriter, r *http.Request) {
 	}
 	v, err := s.store.UseCard(r.Context(), s.cardParams(r, input.OperationID, "使用卡片"), r.PathValue("card_id"), input.QuoteToken)
 	s.cardReply(w, r, map[string]any{"card": v}, err)
+}
+
+func (s *Server) previewCards(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		CardIDs []string `json:"card_ids"`
+	}
+	if !decodeCardRequest(w, r, &input) {
+		return
+	}
+	v, err := s.store.PreviewCards(r.Context(), userFrom(r.Context()).ID, input.CardIDs)
+	s.cardReply(w, r, v, err)
+}
+
+func (s *Server) useCards(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		CardIDs     []string `json:"card_ids"`
+		OperationID string   `json:"operation_id"`
+		QuoteToken  string   `json:"quote_token"`
+	}
+	if !decodeCardRequest(w, r, &input) {
+		return
+	}
+	v, err := s.store.UseCards(r.Context(), s.cardParams(r, input.OperationID, "批量使用卡片"), input.CardIDs, input.QuoteToken)
+	s.cardReply(w, r, map[string]any{"cards": v}, err)
+}
+
+func (s *Server) deleteExpiredCard(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		OperationID string `json:"operation_id"`
+	}
+	if !decodeCardRequest(w, r, &input) {
+		return
+	}
+	err := s.store.DeleteExpiredCard(r.Context(), s.cardParams(r, input.OperationID, "删除已过期卡片"), r.PathValue("card_id"))
+	s.cardReply(w, r, map[string]bool{"deleted": err == nil}, err)
 }
 
 type cardWriteInput struct {

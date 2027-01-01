@@ -101,14 +101,27 @@ func (s *Server) catalogOAuthRules(ctx context.Context, provider, user string, a
 }
 
 func oauthOffersModel(provider, model string, rule feature.Rule) bool {
-	if config.IsGeminiSupplierOnly(model) || !rule.AllowsModel(model) {
+	return oauthOffersFormat(provider, model, rule, "")
+}
+
+func oauthOffersFormat(provider, model string, rule feature.Rule, format string) bool {
+	if config.IsGeminiSupplierOnly(model) {
 		return false
 	}
-	if config.IsImageModel(model) {
-		return rule.AllowsOAuth(feature.ImagesFacts("images.generations", false)) ||
-			rule.AllowsOAuth(feature.ImagesFacts("images.edits", false)) ||
-			rule.AllowsOAuth(feature.ImagesFacts("images.generations", true)) ||
-			rule.AllowsOAuth(feature.ImagesFacts("images.edits", true))
+	for _, route := range rule.Rules() {
+		if !route.AllowsModel(model) || format != "" && !route.AllowsGeminiFormat(format, true) {
+			continue
+		}
+		if config.IsImageModel(model) {
+			if route.AllowsOAuth(feature.ImagesFacts("images.generations", false)) ||
+				route.AllowsOAuth(feature.ImagesFacts("images.edits", false)) ||
+				route.AllowsOAuth(feature.ImagesFacts("images.generations", true)) ||
+				route.AllowsOAuth(feature.ImagesFacts("images.edits", true)) {
+				return true
+			}
+		} else if route.OffersGeneration(provider) {
+			return true
+		}
 	}
-	return rule.OffersGeneration(provider)
+	return false
 }

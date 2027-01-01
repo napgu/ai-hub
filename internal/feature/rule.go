@@ -13,6 +13,7 @@ import (
 
 const (
 	MaxRuleIDs      = 128
+	MaxRoutes       = 16
 	GeminiNative    = "native"
 	GeminiResponses = "responses"
 )
@@ -22,6 +23,9 @@ var modelID = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 // Rule's zero value preserves the supplier's existing eligibility. Policy
 // affects selection between eligible accounts and is applied by the scheduler.
 type Rule struct {
+	// Routes is an alternative to the original single-rule fields. Keep the
+	// JSON object envelope for old rows and reject nested or mixed shapes.
+	Routes        []Rule   `json:"routes,omitempty"`
 	GeminiFormats []string `json:"gemini_formats,omitempty"`
 	Only          []string `json:"only,omitempty"`
 	Exclude       []string `json:"exclude,omitempty"`
@@ -31,10 +35,35 @@ type Rule struct {
 	Policy        string   `json:"policy,omitempty"`
 }
 
+// Rules returns the complete alternatives in display order. A legacy object
+// (including {}) is exactly one route. Never merge predicates across routes.
+func (r Rule) Rules() []Rule {
+	if r.Routes != nil {
+		return r.Routes
+	}
+	return []Rule{r}
+}
+
+// AllowsRequest requires one alternative to satisfy both the resolved model
+// and the request facts. Account capabilities and policy are separate checks.
+func (r Rule) AllowsRequest(model string, f Facts, oauth bool) bool {
+	for _, route := range r.Rules() {
+		if route.AllowsModel(model) && (oauth && route.AllowsOAuth(f) || !oauth && route.AllowsEndpoint(f)) {
+			return true
+		}
+	}
+	return false
+}
+
 // Configured reports whether the rule narrows the default route. Merely
 // saving the default matching mode or policy must not change request parsing.
 func (r Rule) Configured() bool {
-	return r.GeminiFormats != nil || len(r.Only)+len(r.Exclude)+len(r.OnlyModels)+len(r.ExcludeModels) != 0
+	for _, route := range r.Rules() {
+		if route.GeminiFormats != nil || len(route.Only)+len(route.Exclude)+len(route.OnlyModels)+len(route.ExcludeModels) != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func validGeminiFormat(format string) bool {
@@ -45,7 +74,7 @@ func validGeminiFormat(format string) bool {
 // feature matches. Legacy keys serve only native requests. CPA already
 // accepted both formats for OAuth accounts before this rule existed.
 func (r Rule) AllowsGeminiFormat(format string, oauth bool) bool {
-	if !validGeminiFormat(format) {
+	if r.Routes != nil || !validGeminiFormat(format) {
 		return false
 	}
 	if r.GeminiFormats == nil {
@@ -54,16 +83,20 @@ func (r Rule) AllowsGeminiFormat(format string, oauth bool) bool {
 	return slices.Contains(r.GeminiFormats, format)
 }
 
-// AllowsModel filters the resolved target model. Catalog membership and
-// authorization remain separate, and must also be checked by the caller.
+// AllowsModel filters the resolved target model on a single route. A wrapper
+// cannot be checked separately for model and feature eligibility.
 func (r Rule) AllowsModel(model string) bool {
-	return (len(r.OnlyModels) == 0 || slices.Contains(r.OnlyModels, model)) &&
+	return r.Routes == nil && (len(r.OnlyModels) == 0 || slices.Contains(r.OnlyModels, model)) &&
 		!slices.Contains(r.ExcludeModels, model)
 }
 
 // A misspelled or null field must not silently remove a routing restriction.
 // The provider-specific validation step is shared by writes and dispatch.
 func (r *Rule) UnmarshalJSON(data []byte) error {
+	return r.decode(data, true)
+}
+
+func (r *Rule) decode(data []byte, allowRoutes bool) error {
 	// The database default is by far the most common rule on existing
 	// installations. Avoid allocating a decoder per unrestricted candidate.
 	if string(data) == "{}" {
@@ -73,6 +106,20 @@ func (r *Rule) UnmarshalJSON(data []byte) error {
 	fields, err := cpaprotocol.Object(data)
 	if err != nil {
 		return err
+	}
+	if raw, ok := fields["routes"]; ok {
+		var items []json.RawMessage
+		if !allowRoutes || len(fields) != 1 || json.Unmarshal(raw, &items) != nil || len(items) == 0 || len(items) > MaxRoutes {
+			return errors.New("invalid supplier routes")
+		}
+		routes := make([]Rule, len(items))
+		for i, item := range items {
+			if err := routes[i].decode(item, false); err != nil {
+				return err
+			}
+		}
+		*r = Rule{Routes: routes}
+		return nil
 	}
 	for name, raw := range fields {
 		switch name {
@@ -100,6 +147,21 @@ func (r *Rule) UnmarshalJSON(data []byte) error {
 func (r Rule) Validate(provider string) error {
 	if definitions[provider] == nil {
 		return errors.New("不支持该供应商协议")
+	}
+	if r.Routes != nil {
+		if len(r.Routes) == 0 || len(r.Routes) > MaxRoutes || r.GeminiFormats != nil ||
+			r.Only != nil || r.Exclude != nil || r.OnlyModels != nil || r.ExcludeModels != nil || r.Match != "" || r.Policy != "" {
+			return errors.New("功能路由列表无效")
+		}
+		for _, route := range r.Routes {
+			if route.Routes != nil {
+				return errors.New("功能路由不能嵌套")
+			}
+			if err := route.Validate(provider); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	if r.GeminiFormats != nil {
 		if provider != "antigravity" || len(r.GeminiFormats) < 1 || len(r.GeminiFormats) > 2 {
@@ -311,7 +373,7 @@ func (f Facts) ImagesEndpoint() string {
 
 // A shared feature such as stream cannot confer a transport capability.
 func (r Rule) acceptsEndpoint(f Facts, oauth bool) bool {
-	if f.GeminiFormat != "" && !r.AllowsGeminiFormat(f.GeminiFormat, oauth) {
+	if r.Routes != nil || f.GeminiFormat != "" && !r.AllowsGeminiFormat(f.GeminiFormat, oauth) {
 		return false
 	}
 	id := f.ImagesEndpoint()

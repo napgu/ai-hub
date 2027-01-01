@@ -27,7 +27,7 @@ func writeSupplierOverlap(w http.ResponseWriter, r *http.Request, err error) boo
 	if clash.Model != "" {
 		details = append(details, "模型 "+clash.Model)
 	}
-	message := fmt.Sprintf("供应商 %s 和 %s 可同时接收同一请求（%s），请调整功能路由", clash.First, clash.Second, strings.Join(details, "、"))
+	message := fmt.Sprintf("供应商 %s 的规则 %d 和 %s 的规则 %d 可同时接收同一请求（%s），请调整功能路由", clash.First, clash.FirstRule, clash.Second, clash.SecondRule, strings.Join(details, "、"))
 	httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "supplier_overlap", message)
 	return true
 }

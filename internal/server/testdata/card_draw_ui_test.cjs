@@ -6,7 +6,7 @@ const vm = require("node:vm");
 const {dashboardAsset} = require("./dashboard-assets.cjs");
 
 const source = dashboardAsset("app.js");
-const ctx = vm.createContext({location: {pathname: "/cards", hash: ""}});
+const ctx = vm.createContext({location: {pathname: "/card-draw", hash: ""}});
 vm.runInContext(source.slice(0, source.lastIndexOf("\nstart().catch(")), ctx);
 
 function offer() {

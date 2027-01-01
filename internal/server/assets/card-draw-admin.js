@@ -334,7 +334,7 @@ function createCardDrawAdmin({
       refresh();
       container.replaceChildren(label("适用渠道", select), rates,
         whole("用卡后优惠天数", "duration_days", b.duration_days || 7, 36500),
-        note("至少填写一项。未获该渠道权限的成员将无法在本奖池抽卡。同一渠道同一家族的倍率卡不可同时使用。"));
+        note("至少填写一项。未获该渠道权限的成员将无法在本奖池抽卡。同渠道同模型家族的倍率卡可以同时激活，按常规倍率和有效卡中的最低倍率计费。"));
     } catch (error) {
       if (valid()) container.replaceChildren(emptyState(friendlyError(error), "重试", () => editRates(container, b)));
     }
@@ -431,7 +431,7 @@ function createCardDrawAdmin({
   function render() {
     const {live, paused} = server;
     const heading = row(stack(strong(live ? live.name + (paused ? " · 已暂停" : " · 已发布") : "暂无已发布奖池"),
-      hint(live ? "当前版本 " + live.version : "发布后，成员可在「我的卡包」中抽卡。")),
+      hint(live ? "当前版本 " + live.version : "发布后，成员可在「抽卡」页参与。")),
       group(button("刷新", show, "text-button"), button("抽卡记录", history),
         live && button("核对库存", inventory),
         live && button(paused ? "恢复抽卡" : "暂停抽卡", changeStatus, paused ? "secondary" : "danger")));
