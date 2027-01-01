@@ -41,6 +41,9 @@ func TestProviderSessionsAreCallerScoped(t *testing.T) {
 		// No session header, prompt_cache_key or metadata: CPA derives the
 		// identity from the caller scope and the conversation's opening.
 		{"codex", "chatgpt.com", "Session-Id", call{}},
+		{"codex-chat", "chatgpt.com", "Session-Id", call{
+			path: "/v1/chat/completions", body: `{"model":"` + model + `","messages":[{"role":"user","content":"hi"}]}`,
+		}},
 		{"claude", "api.anthropic.com", "X-Claude-Code-Session-Id", call{
 			path: "/v1/messages", body: `{"model":"claude-opus-5","max_tokens":16,"stream":false,"messages":[{"role":"user","content":"hi"}]}`,
 		}},

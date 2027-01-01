@@ -43,6 +43,11 @@ func ForwardSupplier(ctx context.Context, w http.ResponseWriter, outgoing *http.
 	if outgoing == nil || outgoing.URL == nil {
 		return Result{}, unsupportedAdapterRoute()
 	}
+	// Only CPA handles Chat Completions. A supplier configured for Responses
+	// has not advertised the Chat protocol or its usage format.
+	if path == ChatCompletionsPath || strings.HasSuffix(outgoing.URL.Path, ChatCompletionsPath) {
+		return Result{}, unsupportedAdapterRoute()
+	}
 	// Match the logical route and the actual request target in both directions.
 	for _, route := range []string{AlphaSearchPath, ImagesGenerationsPath, ImagesEditsPath} {
 		if (path == route) != strings.HasSuffix(outgoing.URL.Path, route) {

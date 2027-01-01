@@ -57,6 +57,9 @@ func Extract(endpoint string, r io.Reader) (Facts, error) {
 	x := extractor{Facts: Facts{Present: make(map[string]bool), Declared: make(map[string]bool)}}
 	root, id := "responses", endpoint
 	switch endpoint {
+	case "chat.completions":
+		facts, _, _, err := ExtractChat(r)
+		return facts, err
 	case "responses":
 	case "responses.compact":
 		id = "responses_compact"
@@ -172,6 +175,26 @@ func (x *extractor) structured(format string) {
 // also allows lists. Other paths (schema properties, arguments, text and blobs)
 // are opaque, even if they contain exactly the same keys as a request.
 var projection = map[string]map[string]string{
+	"chat": {
+		"model": "word", "messages": "[]chatMessage", "tools": "[]chatTool", "tool_choice": "chatChoice",
+		"stream": "flag", "stream_options": "chatStream", "parallel_tool_calls": "flag", "store": "flag",
+		"n": "integer", "max_tokens": "integer", "max_completion_tokens": "integer",
+		"reasoning_effort": "word", "service_tier": "word", "response_format": "chatFormat",
+	},
+	"chatMessage": {
+		"role": "word", "content": "[]chatPart", "tool_calls": "[]chatCall", "tool_call_id": "word",
+		"reasoning_content": "flag", "annotations": "flag", "audio": "flag", "refusal": "flag", "function_call": "flag",
+	},
+	"chatPart":       {"type": "word", "text": "flag"},
+	"chatCall":       {"type": "word", "id": "word", "function": "chatInvocation"},
+	"chatInvocation": {"name": "word", "arguments": "flag"},
+	"chatTool":       {"type": "word", "function": "chatFunction"},
+	"chatFunction":   {"name": "word", "description": "flag", "parameters": "flag", "strict": "flag"},
+	"chatChoice":     {"type": "word", "function": "chatChosen"},
+	"chatChosen":     {"name": "word"},
+	"chatStream":     {"include_usage": "flag"},
+	"chatFormat":     {"type": "word", "json_schema": "chatSchema"},
+	"chatSchema":     {"name": "word", "schema": "flag", "strict": "flag"},
 	"responses": {
 		"model": "flag", "input": "[]item", "tools": "[]tool", "tool_choice": "tool", "parallel_tool_calls": "flag",
 		"stream": "flag", "stream_options": "stream", "reasoning": "reasoning", "include": "[]word",

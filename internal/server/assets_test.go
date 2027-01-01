@@ -202,6 +202,7 @@ func TestGuideIncludesPersistentClientConfiguration(t *testing.T) {
 		`id="guide-tab-codex"`, `id="guide-tab-claude"`, `id="guide-tab-agy"`,
 		`id="guide-os-windows"`, `id="guide-os-macos"`, `id="guide-os-linux"`,
 		`id="guide-panel-codex"`, `id="guide-panel-claude"`, `id="guide-panel-agy"`, `id="guide-help"`,
+		`id="guide-chat-base-url"`, `POST /v1/chat/completions`, `stream_options.include_usage`,
 		// Desktop and IDE clients.
 		`id="guide-codex-desktop"`, `id="guide-codex-ide"`, `id="guide-claude-desktop"`, `id="guide-claude-ide"`,
 		`id="guide-codex-desktop-install-windows-code"`, `winget install --id 9PLM9XGG6VKS -s msstore`, `Windows 已验证`,
@@ -216,6 +217,7 @@ func TestGuideIncludesPersistentClientConfiguration(t *testing.T) {
 	}
 	for _, required := range []string{
 		`guide: "使用指导"`, `function renderGuide()`, `location.origin`,
+		`"chat.completions": "/v1/chat/completions"`, `byId("guide-chat-base-url")`,
 		`/setup/configure-client.cjs`, `all("[data-copy-target]")`,
 		`/setup/configure-opencode.ps1`,
 		`function detectGuideOS(`, `function showGuideProvider(`, `function showGuideOS(`, `function moveGuideTab(`,

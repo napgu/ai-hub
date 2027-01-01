@@ -11,6 +11,8 @@ Owner 在“上游账号”页面选择协议标签页，点击“添加 API Key
 | Gemini 原生 | `/v1beta/models`、`/v1beta/models/{model}:generateContent` 或 `:streamGenerateContent` |
 | Gemini OpenAI 兼容格式 | `/v1/models`、`/v1/responses` |
 
+客户端调用 [Chat Completions](client-config.md#openai-chat-completions) 时，只有授权的 Codex OAuth 账号能通过 CPA 执行请求。功能路由沿用「Responses 对话」和相应的流式、工具等规则。严格分流仍然生效。API Key 供应商和卖家自有额度回环不接收 Chat 请求。
+
 Base URL 可包含供应商的路径前缀，例如 `https://api.example.com/compatible/v1`。网关按请求格式直接调用 API Key 供应商。Codex API Key 供应商可承接 `/v1/responses/compact`，但每家供应商的实现支持范围不同，管理员须在功能路由的「仅接受」中显式选择「Responses 上下文压缩」。选择「Responses 对话」会让供应商接收普通 Responses 请求；如果规则还选择其他普通 Responses 功能，则符合那些功能的请求也按现有规则参与。未显式选择 compact 的供应商继续不参与该接口，严格分流仍按原规则执行。供应商明确以 404、405 或 501 表示不支持接口时，网关会在响应开始前尝试下一可用账号；严格分流不允许官方账号兜底。超时等结果不确定时不会重试。压缩请求会把完整上下文发给被选中的供应商。`/v1/models` 可从 Codex 供应商追加普通 Responses 或已明确开启的 Images 模型，只有 compact 能力的供应商不会单独增补模型；列表仍按用户和 API Key 权限过滤。
 
 供应商与官方账号共用账单、权限、分组、权重、并发限制和出口绑定。Key 加密保存，换 Key 保留账号索引；删除先停用、等待进行中的请求，然后删除凭据和出口绑定，保留历史账单和权限记录。API Key 供应商没有官方订阅额度查询。并发、短期会话与冷却状态由单个 Gateway 实例维护；不要以多副本部署此功能。

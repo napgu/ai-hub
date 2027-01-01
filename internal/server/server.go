@@ -382,6 +382,15 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /v1/responses", s.requireAPIKey(http.HandlerFunc(s.responsesWebSocket)))
 	s.mux.Handle("POST /v1/responses", s.requireAPIKey(http.HandlerFunc(s.proxyResponses)))
 	s.mux.Handle("POST /v1/responses/compact", s.requireAPIKey(http.HandlerFunc(s.proxyCompact)))
+	// /v1 is an exact alias for clients that POST to the base URL itself.
+	chat := s.requireAPIKey(http.HandlerFunc(s.proxyChatCompletions))
+	for _, path := range []string{gatewayproxy.ChatCompletionsPath, "/v1"} {
+		s.mux.Handle("POST "+path, chat)
+		s.mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Allow", http.MethodPost)
+			httpx.WriteError(w, r, http.StatusMethodNotAllowed, "invalid_request_error", "method_not_allowed", "Chat Completions 仅支持 POST")
+		})
+	}
 	for path, endpoint := range map[string]string{
 		gatewayproxy.ImagesGenerationsPath: "images.generations",
 		gatewayproxy.ImagesEditsPath:       "images.edits",

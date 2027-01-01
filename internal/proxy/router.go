@@ -29,6 +29,9 @@ func (r *Router) IsAntigravityModel(model string) bool {
 }
 
 func (r *Router) ForwardWithOptions(ctx context.Context, w http.ResponseWriter, incoming *http.Request, model, path string, options ForwardOptions) (Result, *Failure) {
+	if path == ChatCompletionsPath && (r.IsAntigravityModel(model) || !chatModel(model)) {
+		return Result{}, unsupportedAdapterRoute()
+	}
 	if IsImagesPath(path) != config.IsImageModel(model) || IsImagesPath(path) && r.IsAntigravityModel(model) {
 		return Result{}, unsupportedAdapterRoute()
 	}
