@@ -12,7 +12,7 @@ import (
 )
 
 // Ownership lifecycle (migration 0052). A login or import claims its account
-// when it registers its egress; deleting the credential releases the account;
+// when it registers its egress; deletion permanently retires its ID;
 // only the Owner transfers an account that still has a credential. Every
 // change of owner_user_id goes through changeUpstreamOwnerTx, which names the
 // reason the database trigger requires.
@@ -39,15 +39,15 @@ type UpstreamAccountOwnership struct {
 // InScope reports whether a store scoped to owner (empty: platform) may manage
 // the account. An account the Gateway has no row for counts as a platform
 // account, as before ownership existed. A tenant never manages a released
-// account, and nobody manages one whose owner was deleted.
+// account. Retired IDs are never manageable, even after physical removal.
 func (o UpstreamAccountOwnership) InScope(owner string) bool {
+	if o.CredentialRemoved {
+		return false
+	}
 	if !o.Exists {
 		return owner == ""
 	}
-	if o.OwnerDeleted || o.CredentialKind == "plan_quota" || o.OwnerUserID != owner {
-		return false
-	}
-	return owner == "" || !o.CredentialRemoved
+	return !o.OwnerDeleted && o.CredentialKind != "plan_quota" && o.OwnerUserID == owner
 }
 
 func (s *Store) UpstreamAccountOwnership(ctx context.Context, id string) (UpstreamAccountOwnership, error) {
@@ -56,7 +56,9 @@ func (s *Store) UpstreamAccountOwnership(ctx context.Context, id string) (Upstre
 	}
 	var value UpstreamAccountOwnership
 	err := s.db.QueryRowContext(ctx, `SELECT provider, COALESCE(owner_user_id::text,''), admin_suspended, owner_deleted_at IS NOT NULL,
-		credential_removed_at IS NOT NULL, credential_kind FROM upstream_accounts WHERE id=$1`, id).Scan(
+		credential_removed_at IS NOT NULL, credential_kind FROM upstream_accounts WHERE id=$1
+		UNION ALL SELECT '', '', false, false, true, '' FROM upstream_retired_ids
+		WHERE id=$1 AND NOT EXISTS (SELECT 1 FROM upstream_accounts WHERE id=$1)`, id).Scan(
 		&value.Provider, &value.OwnerUserID, &value.AdminSuspended, &value.OwnerDeleted, &value.CredentialRemoved, &value.CredentialKind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return UpstreamAccountOwnership{}, nil
@@ -64,7 +66,7 @@ func (s *Store) UpstreamAccountOwnership(ctx context.Context, id string) (Upstre
 	if err != nil {
 		return UpstreamAccountOwnership{}, mapDBError("read upstream account ownership", err)
 	}
-	value.Exists = true
+	value.Exists = value.Provider != ""
 	return value, nil
 }
 
@@ -160,8 +162,8 @@ func changeUpstreamOwnerTx(ctx context.Context, tx *sql.Tx, accountID, provider,
 	if _, err := tx.ExecContext(ctx, `SELECT set_config('gateway.upstream_owner_change', $1, true)`, reason); err != nil {
 		return nil, mapDBError("mark owner change", err)
 	}
-	// A claimed account whose previous owner was deleted has an owner again.
-	if _, err := tx.ExecContext(ctx, `UPDATE upstream_accounts SET owner_user_id=$2::uuid, owner_deleted_at=NULL, oauth_rule='{}',routing_revision=routing_revision+1 WHERE id=$1`, accountID, valueOrNil(newOwner)); err != nil {
+	// Only live accounts may change hands.
+	if _, err := tx.ExecContext(ctx, `UPDATE upstream_accounts SET owner_user_id=$2::uuid, oauth_rule='{}',routing_revision=routing_revision+1 WHERE id=$1`, accountID, valueOrNil(newOwner)); err != nil {
 		return nil, mapDBError("change upstream account owner", err)
 	}
 	// A request admitted for the old owner must not dispatch a transferred key.
@@ -197,7 +199,7 @@ func changeUpstreamOwnerTx(ctx context.Context, tx *sql.Tx, accountID, provider,
 // EXCLUSIVE lock on upstream_accounts.
 //
 //   - A new account is created for the registration's owner.
-//   - A released account (credential removed) is claimed.
+//   - A retired instance requires a fresh ID, even for the original owner.
 //   - An account of the same owner is a re-authorization.
 //   - A platform row that metadata synchronization created while this login
 //     was running, and that nothing platform-only uses yet, is claimed.
@@ -212,6 +214,13 @@ func claimRegistrationAccountTx(ctx context.Context, tx *sql.Tx, registration Eg
 		credential_kind, created_at FROM upstream_accounts WHERE id=$1 FOR UPDATE`, accountID).Scan(
 		&provider, &currentOwner, &removed, &kind, &createdAt)
 	if errors.Is(err, sql.ErrNoRows) {
+		var retired bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM upstream_retired_ids WHERE id=$1)`, accountID).Scan(&retired); err != nil {
+			return false, mapDBError("check retired registration account", err)
+		}
+		if retired {
+			return false, ErrAccountRetired
+		}
 		if owner != "" {
 			if err := checkTenantAccountLimitTx(ctx, tx, owner); err != nil {
 				return false, err
@@ -232,19 +241,7 @@ func claimRegistrationAccountTx(ctx context.Context, tx *sql.Tx, registration Eg
 	}
 	switch {
 	case removed:
-		// A released account is not counted, so reviving it takes a slot.
-		if owner != "" {
-			if err := checkTenantAccountLimitTx(ctx, tx, owner); err != nil {
-				return false, err
-			}
-		}
-		if currentOwner != owner {
-			if _, err := changeUpstreamOwnerTx(ctx, tx, accountID, provider, currentOwner, owner, ownerChangeClaim, actor); err != nil {
-				return false, err
-			}
-		}
-		_, err := tx.ExecContext(ctx, `UPDATE upstream_accounts SET credential_removed_at=NULL, owner_deleted_at=NULL,oauth_rule='{}',routing_revision=routing_revision+1 WHERE id=$1`, accountID)
-		return false, mapDBError("restore released account", err)
+		return false, ErrAccountRetired
 	case currentOwner == owner:
 		// Metadata sync can discover a new platform credential between OAuth
 		// start and prepare. Only a separate registration makes that a relogin.
@@ -277,10 +274,8 @@ func claimRegistrationAccountTx(ctx context.Context, tx *sql.Tx, registration Eg
 	}
 }
 
-// ReleaseUpstreamAccount records that the account's credential was deleted:
-// it leaves every funding path, its egress binding returns to the global
-// egress, and the next login of the same upstream account may claim it. The
-// row stays, with its last owner, for usage history.
+// ReleaseUpstreamAccount retires a drained OAuth credential. Its metadata
+// stays with the last owner only as long as retained usage requires it.
 func (s *Store) ReleaseUpstreamAccount(ctx context.Context, id string, actor EgressActor) error {
 	if !s.validUpstreamProvider() || !upstreamAccountIDPattern.MatchString(id) {
 		return ErrInvalid
@@ -295,7 +290,7 @@ func (s *Store) ReleaseUpstreamAccount(ctx context.Context, id string, actor Egr
 		}
 		var owner string
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(owner_user_id::text,'') FROM upstream_accounts
-			WHERE id=$1 AND provider=$2 AND combination_id IS NULL AND credential_kind<>'combination' AND `+accountScopeSQL("", "$3")+` FOR UPDATE`,
+			WHERE id=$1 AND provider=$2 AND combination_id IS NULL AND credential_kind='oauth' AND `+accountScopeSQL("", "$3")+` FOR UPDATE`,
 			id, s.upstreamProviderName(), s.upstreamOwnerArg()).Scan(&owner); err != nil {
 			return mapDBError("find released account", err)
 		}
@@ -303,17 +298,11 @@ func (s *Store) ReleaseUpstreamAccount(ctx context.Context, id string, actor Egr
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM upstream_account_egress WHERE account_id=$1 AND node_id IS NOT NULL)`, id).Scan(&bound); err != nil {
 			return mapDBError("read released account egress", err)
 		}
-		if bound {
-			version, err := nextEgressVersion(ctx, tx)
-			if err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE upstream_account_egress SET node_id=NULL, revision=$2 WHERE account_id=$1`, id, version); err != nil {
-				return mapDBError("reset released account egress", err)
-			}
+		if _, err := tx.ExecContext(ctx, `UPDATE upstream_accounts SET credential_removed_at=now(),status='unavailable' WHERE id=$1`, id); err != nil {
+			return mapDBError("retire upstream account", err)
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE upstream_accounts SET credential_removed_at=COALESCE(credential_removed_at, now()) WHERE id=$1`, id); err != nil {
-			return mapDBError("release upstream account", err)
+		if err := finalizeRemovedAccountTx(ctx, tx, id); err != nil {
+			return err
 		}
 		metadata, err := marshalSafeMetadata(map[string]any{"provider": s.upstreamProviderName(), "owner_user_id": owner, "egress_reset": bound})
 		if err != nil {
@@ -443,7 +432,7 @@ func (s *Store) SetUpstreamAccountSuspended(ctx context.Context, params SetUpstr
 	if err != nil {
 		return TenantUpstreamAccount{}, err
 	}
-	accounts, err := s.listTenantUpstreamAccounts(ctx, params.AccountID)
+	accounts, err := s.listTenantUpstreamAccounts(ctx, params.AccountID, false)
 	if err != nil {
 		return TenantUpstreamAccount{}, err
 	}
@@ -455,6 +444,7 @@ func (s *Store) SetUpstreamAccountSuspended(ctx context.Context, params SetUpstr
 
 // TenantUpstreamAccount is the Owner's view of one tenant account.
 type TenantUpstreamAccount struct {
+	DeletedAt        *time.Time `json:"deleted_at,omitempty"`
 	ID               string     `json:"id"`
 	Provider         string     `json:"provider"`
 	CredentialKind   string     `json:"credential_kind"`
@@ -479,19 +469,25 @@ type TenantUpstreamAccount struct {
 // ListTenantUpstreamAccounts returns every tenant account that still has a
 // credential, for the Owner.
 func (s *Store) ListTenantUpstreamAccounts(ctx context.Context) ([]TenantUpstreamAccount, error) {
-	return s.listTenantUpstreamAccounts(ctx, "")
+	return s.listTenantUpstreamAccounts(ctx, "", false)
 }
 
-func (s *Store) listTenantUpstreamAccounts(ctx context.Context, id string) ([]TenantUpstreamAccount, error) {
+// TenantAccountHistory includes removed credentials belonging to current members.
+func (s *Store) TenantAccountHistory(ctx context.Context) ([]TenantUpstreamAccount, error) {
+	return s.listTenantUpstreamAccounts(ctx, "", true)
+}
+
+func (s *Store) listTenantUpstreamAccounts(ctx context.Context, id string, includeDeleted bool) ([]TenantUpstreamAccount, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT a.id, a.provider, a.credential_kind, a.owner_user_id::text, u.username, u.display_name,
 		a.display_name, a.alias, a.masked_email, a.plan, a.status, a.admin_suspended,
 		COALESCE(b.node_id::text,''), COALESCE(n.name,''), a.created_at, a.last_synced_at,
-		a.concurrent_limit, a.allocation_weight, u.status
+		a.concurrent_limit, a.allocation_weight, u.status, a.credential_removed_at
 		FROM upstream_accounts a JOIN users u ON u.id=a.owner_user_id
 		LEFT JOIN upstream_account_egress b ON b.account_id=a.id
 		LEFT JOIN egress_servers n ON n.id=b.node_id
-		WHERE a.owner_user_id IS NOT NULL AND a.combination_id IS NULL AND a.credential_kind<>'plan_quota' AND a.credential_removed_at IS NULL AND ($1='' OR a.id=$1)
-		ORDER BY u.username, a.provider, a.id`, id)
+		WHERE a.owner_user_id IS NOT NULL AND a.combination_id IS NULL AND a.credential_kind<>'plan_quota' AND
+			(a.credential_removed_at IS NULL OR ($2 AND a.credential_kind IN ('oauth','supplier') AND upstream_account_has_history(a.id))) AND ($1='' OR a.id=$1)
+		ORDER BY u.username, a.provider, a.id`, id, includeDeleted)
 	if err != nil {
 		return nil, mapDBError("list tenant accounts", err)
 	}
@@ -503,7 +499,7 @@ func (s *Store) listTenantUpstreamAccounts(ctx context.Context, id string) ([]Te
 		if err := rows.Scan(&value.ID, &value.Provider, &value.CredentialKind, &value.OwnerUserID, &value.OwnerUsername,
 			&value.OwnerDisplayName, &value.DisplayName, &value.Alias, &value.MaskedEmail, &value.Plan, &value.Status,
 			&value.AdminSuspended, &value.EgressServerID, &value.EgressServerName, &value.CreatedAt, &lastSynced,
-			&value.ConcurrentLimit, &value.AllocationWeight, &value.OwnerStatus); err != nil {
+			&value.ConcurrentLimit, &value.AllocationWeight, &value.OwnerStatus, &value.DeletedAt); err != nil {
 			return nil, mapDBError("read tenant account", err)
 		}
 		if lastSynced.Valid {

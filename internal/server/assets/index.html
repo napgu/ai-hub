@@ -2425,6 +2425,10 @@ cli_auth_credentials_store = "file"</code></pre>
                 <p class="form-message hidden" role="alert"></p>
               </form>
             </section>
+            <div class="account-history-filter">
+              <label class="check-label"><input id="providers-include-deleted" type="checkbox" autocomplete="off" aria-controls="providers-list">查看已删除</label>
+              <small class="muted">勾选后显示全部历史用量。已删除账号仅供查账，不占用账号名额。</small>
+            </div>
             <div id="providers-list" class="provider-list" aria-live="polite"></div>
           </section>
 
@@ -2503,7 +2507,11 @@ cli_auth_credentials_store = "file"</code></pre>
             <div class="section-head"><div><p class="eyebrow">OWNER · MARKET</p><h2 id="tenant-providers-title">租户供应商</h2><p>成员自己添加的上游账号与出口服务器。可以停用或恢复成员账号，也可以转移账号归属。</p></div><button id="tenant-providers-refresh" type="button" class="secondary">刷新</button></div>
             <p class="callout">停用后成员不能自行恢复。转移归属后，账号原先绑定的出口节点若不属于新主人，会改回全局出口。</p>
             <p id="tenant-providers-message" class="form-message hidden" role="alert"></p>
-            <div class="table-wrap"><table class="tenant-providers-table"><thead><tr><th>成员</th><th>协议</th><th>账号</th><th>状态</th><th>出口</th><th>操作</th></tr></thead><tbody id="tenant-providers-body"></tbody></table></div>
+            <div class="account-history-filter">
+              <label class="check-label"><input id="tenant-providers-include-deleted" type="checkbox" autocomplete="off" aria-controls="tenant-providers-body">查看已删除</label>
+              <small class="muted">已删除账号仅供查账，无法恢复或转移。</small>
+            </div>
+            <div class="table-wrap"><table class="tenant-providers-table"><thead><tr><th>成员</th><th>协议</th><th>账号</th><th>状态</th><th>出口</th><th>操作或历史用量</th></tr></thead><tbody id="tenant-providers-body"></tbody></table></div>
             <h3>成员出口服务器</h3>
             <p class="muted">成员被停用后不能自己删除节点。永久删除成员前，需要在这里删除其节点；仍被账号绑定的节点要先转移或删除这些账号。</p>
             <div class="table-wrap"><table class="tenant-egress-table"><thead><tr><th>成员</th><th>名称</th><th>地址</th><th>协议</th><th>绑定账号</th><th>操作</th></tr></thead><tbody id="tenant-egress-body"></tbody></table></div>
@@ -2608,7 +2616,7 @@ cli_auth_credentials_store = "file"</code></pre>
               <details id="upstream-add-details" class="upstream-add-details" open>
               <summary><h3 id="upstream-add-title">添加 Codex 账号</h3></summary>
               <form id="upstream-add-form" class="upstream-add" autocomplete="off">
-                <p class="muted upstream-add-intro">授权登录或导入凭据；同一账号重新授权或重新导入会更新凭据，保留本站的权限、别名和调度设置。</p>
+                <p class="muted upstream-add-intro">已有账号重新授权或导入会更新凭据，保留权限、别名和调度设置。删除后重新添加会创建新账号，用量分开统计。</p>
                 <div class="upstream-add-row">
                   <label>新增凭据使用的出口<select name="egress_server_id" id="upstream-add-egress"></select></label>
                   <div class="actions"><button type="button" id="upstream-oauth-start">授权登录</button><button type="button" id="upstream-import-open" class="secondary">导入凭据</button><button type="button" id="upstream-supplier-open" class="secondary hidden">添加 API Key 供应商</button><button type="button" id="upstream-combination-open" class="secondary hidden" aria-haspopup="dialog">创建供应商组合</button></div>
@@ -2665,16 +2673,18 @@ cli_auth_credentials_store = "file"</code></pre>
               <p class="form-message hidden" role="alert"></p>
             </form>
             <p id="upstream-account-period" class="upstream-account-period muted" aria-live="polite">—</p>
-            <p id="upstream-allocation-period" class="upstream-account-period muted" aria-live="polite">近 24 小时原价独立于历史统计筛选。原价占比以所有已归因账号的原价合计为分母。</p>
+            <p id="upstream-allocation-period" class="upstream-account-period muted" aria-live="polite">近 24 小时原价独立于历史统计筛选。原价占比以未删除账号的已归因原价合计为分母。</p>
             </details>
             <p id="upstream-account-action-message" class="form-message hidden" role="status" aria-live="polite"></p>
             <p id="upstream-account-refresh-message" class="form-message hidden" role="alert"></p>
             <div id="upstream-account-loading" class="inline-loading hidden" role="status">正在加载上游账号和本地统计…</div>
             <div class="upstream-account-list-meta">
+              <label class="check-label"><input id="upstream-account-include-deleted" type="checkbox" autocomplete="off" aria-controls="upstream-account-list">查看已删除</label>
               <p id="upstream-account-match-count" class="upstream-account-period muted" aria-live="polite"></p>
               <div class="quota-freshness upstream-account-freshness"><time id="upstream-account-list-time" class="quota-freshness-time">数据时间：尚未加载</time><button id="upstream-account-list-refresh" type="button" class="text-button quota-refresh" aria-label="刷新账号列表、状态与近 24 小时原价">刷新</button></div>
             </div>
             <p id="upstream-concurrency-sampled" class="upstream-account-period muted" aria-live="polite">实时并发暂不可用 · 每 5 秒刷新</p>
+            <p id="upstream-deleted-history-hint" class="upstream-account-period muted hidden">已删除账号按所选区间统计。查更早的账务时，请在“历史统计区间与刷新”中选择“全部历史”。</p>
             <p id="upstream-account-no-match" class="empty hidden" role="status">没有匹配的账号，试试其他名称或状态。</p>
             <div id="upstream-account-list" class="upstream-account-grid" aria-live="polite" aria-busy="true">
               <div class="empty">登录后加载上游账号。</div>

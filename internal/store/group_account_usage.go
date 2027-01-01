@@ -72,7 +72,7 @@ func (s *Store) ListGroupAccountUsageTargets(ctx context.Context, userID string)
 		JOIN user_groups g ON g.id=gm.group_id
 		JOIN group_upstream_account_policies p ON p.group_id=g.id AND p.strategy='selected'
 		JOIN group_upstream_accounts ga ON ga.group_id=p.group_id AND ga.provider=p.provider
-		JOIN upstream_accounts a ON a.id=ga.upstream_account_id AND a.provider=ga.provider
+		JOIN upstream_accounts a ON a.id=ga.upstream_account_id AND a.provider=ga.provider AND a.credential_removed_at IS NULL
 		WHERE gm.user_id=$1 AND g.account_usage_visible AND g.archived_at IS NULL
 			AND (g.expires_at IS NULL OR g.expires_at>$2) AND p.provider IN ($3,$4)
 		ORDER BY gm.priority,g.id,CASE p.provider WHEN $3 THEN 0 ELSE 1 END,a.id`,
@@ -121,7 +121,7 @@ func (s *Store) ListGroupPoolAccounts(ctx context.Context, groupID string) ([]Gr
 	rows, err := s.db.QueryContext(ctx, `SELECT ga.provider,a.id,a.alias,a.display_name,a.masked_email
 		FROM group_upstream_account_policies p
 		JOIN group_upstream_accounts ga ON ga.group_id=p.group_id AND ga.provider=p.provider
-		JOIN upstream_accounts a ON a.id=ga.upstream_account_id AND a.provider=ga.provider
+		JOIN upstream_accounts a ON a.id=ga.upstream_account_id AND a.provider=ga.provider AND a.credential_removed_at IS NULL
 		WHERE p.group_id=$1 AND p.strategy='selected' AND p.provider IN ($2,$3)
 		ORDER BY CASE p.provider WHEN $2 THEN 0 ELSE 1 END,a.id`, gid, UpstreamProviderCodex, UpstreamProviderAnthropic)
 	if err != nil {

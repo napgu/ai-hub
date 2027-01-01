@@ -91,7 +91,8 @@ func (s *Store) InformationStorageOverview(ctx context.Context, settings Informa
 			}
 			var total int64
 			for table, n := range report.DeleteCounts {
-				if table != "audit_events" {
+				// Account and audit metadata are outside the four storage inventories.
+				if table != "audit_events" && table != "upstream_accounts" {
 					total += n
 				}
 			}

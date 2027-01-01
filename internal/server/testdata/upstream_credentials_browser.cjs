@@ -52,8 +52,9 @@ async function open(browser, viewport, {verified = true} = {}) {
     if (url.pathname === "/favicon.ico") return route.fulfill({status: 204});
     if (url.pathname === "/admin/egress-servers") return send({servers: [node], version: 1, runtime: {ready: true, applied_version: 1}});
     if (Object.hasOwn(listPaths, url.pathname)) {
-      return send({all: true, until: at(), allocation_from: at(-86400000), allocation_until: at(), quota_guard_safety_percent: 5,
-        suppliers_enabled: true, accounts: world.accounts[listPaths[url.pathname]]});
+      const accounts = world.accounts[listPaths[url.pathname]].filter((account) => !account.deleted_at || url.searchParams.get("include_deleted") === "true");
+      return send({all: url.searchParams.get("all") === "true", until: at(), allocation_from: at(-86400000), allocation_until: at(), quota_guard_safety_percent: 5,
+        suppliers_enabled: true, accounts});
     }
     if (/^\/admin\/(upstream|antigravity|anthropic)-accounts\/concurrency$/.test(url.pathname)) return send({sampled_at: at(), accounts: []});
     if (url.pathname === "/admin/cpa/api/oauth/flow-one/status") return send(world.oauthDone ? {status: "ok", account_id: "0123456789abcdef", already_present: true} : {status: "wait"});
@@ -104,7 +105,8 @@ async function open(browser, viewport, {verified = true} = {}) {
     if (url.pathname.endsWith("/refresh")) return send({status: "ok"});
     const removal = url.pathname.match(/^\/admin\/cpa\/api\/(codex|antigravity|anthropic)\/accounts\/([0-9a-f]{16})$/);
     if (removal && request.method() === "DELETE") {
-      world.accounts[removal[1]] = world.accounts[removal[1]].filter((account) => account.id !== removal[2]);
+      const removed = world.accounts[removal[1]].find((account) => account.id === removal[2]);
+      Object.assign(removed, {deleted_at: at(), can_manage: false});
       return send({status: "deleted"});
     }
     throw new Error(`Unexpected mocked request: ${request.method()} ${url.pathname}`);
@@ -258,11 +260,30 @@ const credentialFile = (name, value) => ({name, mimeType: "application/json", bu
     await settled(page);
     assert.deepEqual(writes.at(-1), {path: "/admin/cpa/api/codex/accounts/0123456789abcdef", method: "DELETE", body: {}});
     assert.equal(await card(page, "主力 Plus").count(), 0);
+    const history = page.getByRole("checkbox", {name: "查看已删除", exact: true});
+    await history.check();
+    await card(page, "主力 Plus").getByText("已删除", {exact: true}).waitFor();
+    assert.ok(await page.locator("#upstream-deleted-history-hint").isVisible());
+    assert.equal(await card(page, "主力 Plus").locator("button, form, input, select").count(), 0);
+    await page.locator(".upstream-history-filter summary").click();
+    await page.locator("#upstream-account-filter select").selectOption("all");
+    await page.locator("#upstream-account-filter button").click();
+    await card(page, "主力 Plus").getByText("全部历史 · 42 次请求", {exact: false}).waitFor();
+    assert.ok(await page.locator("#upstream-deleted-history-hint").isHidden());
+    await page.locator(".upstream-history-filter summary").click();
+    await page.locator("#upstream-add-details summary").click();
+    await card(page, "主力 Plus").locator("summary").click();
+    const supplierDetails = card(page, "备用 API").locator(".upstream-account-details[open] > summary");
+    if (await supplierDetails.isVisible()) await supplierDetails.click();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({path: path.join(screenshots, "upstream-deleted-history.png"), fullPage: true, animations: "disabled"});
+    await page.locator("#upstream-add-details summary").click();
 
     // Claude: its own title, login host and credential format.
     await page.evaluate(() => { location.hash = "anthropic-accounts"; });
     await page.locator(".upstream-account-card", {hasText: "Claude 团队账号"}).waitFor();
     assert.equal(await page.locator("#upstream-add-title").textContent(), "添加 Claude 账号");
+    assert.equal(await history.isChecked(), false);
     assert.equal(await page.locator("#upstream-add-egress").inputValue(), "__preserve__", "an egress choice must not carry over to another provider");
     assert.ok(await page.locator("#upstream-oauth").isHidden());
     await page.getByRole("button", {name: "导入凭据", exact: true}).click();
@@ -290,7 +311,12 @@ const credentialFile = (name, value) => ({name, mimeType: "application/json", bu
     await page.evaluate(() => { location.hash = "upstream-accounts"; });
     await page.locator(".upstream-account-card", {hasText: "备用 API"}).waitFor();
     await settled(page);
+    assert.ok(await history.isChecked(), "the history filter belongs to the Codex page");
     await page.setViewportSize({width: 390, height: 844});
+    await card(page, "主力 Plus").locator("summary").click();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await history.uncheck();
+    await card(page, "主力 Plus").waitFor({state: "detached"});
     await page.evaluate(() => { hide("notice"); window.scrollTo(0, 0); });
     await page.screenshot({path: path.join(screenshots, "upstream-credentials-mobile.png"), fullPage: true});
     // A phone that loads the page sees the accounts first; the add section is folded.

@@ -680,6 +680,7 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 		})
 	}
 
+	s.markFinalSettlement(requestID, result.UpstreamAccountID)
 	completedAt := time.Now().UTC()
 	effectiveStatus := result.StatusCode
 	state := "completed"

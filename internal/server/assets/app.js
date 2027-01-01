@@ -1335,7 +1335,7 @@ function upstreamAccountManuallyBlocked(account) {
 
 function upstreamAccountUIState(provider = upstreamAccountProvider) {
   if (!upstreamAccountUIStates.has(provider)) upstreamAccountUIStates.set(provider, {
-    search: "", status: "all", sort: "default", accounts: new Map(), range: null,
+    search: "", status: "all", sort: "default", includeDeleted: false, accounts: new Map(), range: null,
   });
   return upstreamAccountUIStates.get(provider);
 }
@@ -1348,6 +1348,8 @@ function upstreamAccountRowState(id, provider = upstreamAccountProvider) {
 
 function clearUpstreamAccountUIState() {
   upstreamAccountUIStates.clear();
+  resetAccountHistoryFilter("upstream-account-include-deleted");
+  hide("upstream-deleted-history-hint");
   upstreamAccountRequestSequence++;
   if (upstreamAccountOperation && reauthPromise) cancelReauthentication();
   upstreamAccountOperation = null;
@@ -1400,6 +1402,8 @@ function captureUpstreamAccountUIState() {
 
 function restoreUpstreamAccountFilters() {
   const saved = upstreamAccountUIState();
+  resetAccountHistoryFilter("upstream-account-include-deleted", saved.includeDeleted);
+  hide("upstream-deleted-history-hint");
   for (const [id, key] of [["upstream-account-search", "search"], ["upstream-account-status-filter", "status"], ["upstream-account-sort", "sort"]]) {
     const input = byId(id);
     if (input) input.value = saved[key];
@@ -1437,14 +1441,16 @@ function filterUpstreamAccountCards() {
   for (const row of rows) {
     const account = metadata(row)?.account;
     const matches = account && (!query || upstreamAccountSearchText(account).includes(query)) &&
-      (saved.status === "all" || (saved.status === "quota_limited" ? upstreamQuotaGuardStatus(account) === "limited" : upstreamFinalStatus(account) === saved.status));
+      (saved.status === "all" || (!account.deleted_at && (saved.status === "quota_limited"
+        ? upstreamQuotaGuardStatus(account) === "limited" : upstreamFinalStatus(account) === saved.status)));
     row.classList.toggle("hidden", !matches);
     if (matches) visible++;
   }
   // Reorder the existing nodes so local filtering cannot discard edits or quota results.
   if (rows.length) container.replaceChildren(...rows);
   const count = byId("upstream-account-match-count");
-  if (count) count.textContent = `显示 ${visible} / ${upstreamAccounts.length} 个账号`;
+  const deleted = upstreamAccounts.filter((account) => account.deleted_at).length;
+  if (count) count.textContent = `显示 ${visible} / ${upstreamAccounts.length} 个账号` + (deleted ? `（共 ${deleted} 个已删除）` : "");
   const empty = byId("upstream-account-no-match");
   if (empty) empty.classList.toggle("hidden", !rows.length || visible > 0);
 }
@@ -1461,6 +1467,7 @@ function compareUpstreamAccountCosts(left, right) {
 }
 
 function bindUpstreamAccountUI() {
+  bindAccountHistoryFilter("upstream-account-include-deleted", () => loadUpstreamAccounts(upstreamAccountQueryFromForm()), upstreamCredentialsIdentityCurrent);
   for (const [id, key, event] of [["upstream-account-search", "search", "input"], ["upstream-account-status-filter", "status", "change"], ["upstream-account-sort", "sort", "change"]]) {
     byId(id).addEventListener(event, (event) => {
       upstreamAccountUIState()[key] = event.currentTarget.value;
@@ -1533,7 +1540,7 @@ function selectUpstreamAccountProvider(section) {
   }
   byId("upstream-account-period").textContent = "—";
   setQuotaFreshness("upstream-account-list-time", null);
-  byId("upstream-allocation-period").textContent = "近 24 小时原价独立于历史统计筛选。原价占比以所有已归因账号的原价合计为分母。";
+  byId("upstream-allocation-period").textContent = "近 24 小时原价独立于历史统计筛选。原价占比以未删除账号的已归因原价合计为分母。";
   byId("upstream-account-list").replaceChildren(emptyState("正在加载账号和本地统计…"));
   byId("upstream-account-unattributed")?.replaceChildren();
   const matchCount = byId("upstream-account-match-count");
@@ -1843,7 +1850,7 @@ function handleUnauthorized() {
   resetUsageIdentity();
   hide("upstream-account-loading");
   byId("upstream-account-period").textContent = "—";
-  byId("upstream-allocation-period").textContent = "近 24 小时原价独立于历史统计筛选。原价占比以所有已归因账号的原价合计为分母。";
+  byId("upstream-allocation-period").textContent = "近 24 小时原价独立于历史统计筛选。原价占比以未删除账号的已归因原价合计为分母。";
   byId("upstream-account-list").setAttribute("aria-busy", "false");
   byId("upstream-account-list").replaceChildren(emptyState("登录后加载上游账号。"));
   for (const id of ["projects", "keys", "passkeys"]) {
@@ -2883,7 +2890,7 @@ function renderOverviewUsage(result) {
 function renderOverviewAccounts(provider, result) {
   const name = {codex: "Codex", antigravity: "Antigravity", anthropic: "Claude"}[provider];
   if (!Array.isArray(result.accounts)) throw new Error("账号快照数据不可用");
-  const accounts = result.accounts;
+  const accounts = result.accounts.filter((account) => !account.deleted_at);
   const counts = {available: 0, unavailable: 0, unknown: 0};
   for (const account of accounts) counts[result.sync_warning ? "unknown" : upstreamFinalStatus(account)]++;
   const link = element("a", {className: "subtle-link", text: name, attributes: {href: provider === "codex" ? "#upstream-accounts" : `#${provider}-accounts`}});
@@ -14128,6 +14135,8 @@ function syncUpstreamAccountControls() {
   filter.querySelector("button[type=submit]").disabled = Boolean(upstreamAccountOperation) || filter.dataset.busy === "true";
   const listRefresh = byId("upstream-account-list-refresh");
   if (listRefresh && listRefresh.dataset.busy !== "true") listRefresh.disabled = Boolean(upstreamAccountOperation) || upstreamAccountListLoading;
+  const history = byId("upstream-account-include-deleted");
+  if (history) history.disabled = Boolean(upstreamAccountOperation) || upstreamAccountListLoading;
 }
 
 async function saveUpstreamConcurrentLimit(account, form) {
@@ -14478,7 +14487,7 @@ function upstreamAllocationBlock(account) {
     element("p", {className: "upstream-allocation-state", attributes: {"aria-live": "polite"}}),
     element("div", {className: "upstream-allocation-stats"},
       upstreamAccountStat("近 24 小时原价", formatUSD(account.rolling_cost_usd), "已结算 · 不含模型和渠道倍率"),
-      upstreamAccountStat("近 24 小时原价占比", account.rolling_cost_share == null ? "—" : formatPercent(account.rolling_cost_share), "所有已归因账号"),
+      upstreamAccountStat("近 24 小时原价占比", account.rolling_cost_share == null ? "—" : formatPercent(account.rolling_cost_share), "未删除账号"),
       upstreamAccountStat("参考目标占比", account.target_share == null ? "—" : formatPercent(account.target_share), "按当前启用账号系数"),
     ),
   );
@@ -15650,6 +15659,68 @@ async function loadCPAErrors(view, download = false) {
   }
 }
 
+// Keep the checkbox in sync with the last successful list when a request fails.
+function bindAccountHistoryFilter(id, load, identity) {
+  const input = byId(id);
+  input.addEventListener("change", async () => {
+    const current = identity();
+    const previous = !input.checked;
+    input.disabled = true;
+    try {
+      await load();
+    } catch (error) {
+      if (!current()) return;
+      input.checked = previous;
+      notice(friendlyError(error), "error");
+    } finally {
+      if (current()) input.disabled = false;
+    }
+  });
+}
+
+function resetAccountHistoryFilter(id, checked = false) {
+  const input = byId(id);
+  if (input) {
+    input.checked = checked;
+    input.disabled = false;
+  }
+}
+
+function deletedAccountBadge() {
+  return element("span", {className: "status-badge", dataset: {status: "archived"}, text: "已删除"});
+}
+
+function deletedAccountUsage(account, period) {
+  // Ledger and seller totals can outlive all request-level statistics.
+  const totals = [];
+  if (account.billing_only_tokens != null) {
+    totals.push(`${formatInteger(account.request_count)} 次计费请求`, `总 Token ${formatInteger(account.billing_only_tokens)}`,
+      `原价 ${formatUSD(account.equivalent_cost_usd)}`);
+  }
+  if (account.seller_charged_usd != null) totals.push(`卖家汇总扣费 ${formatUSD(account.seller_charged_usd)}`);
+  if (totals.length) return element("p", {className: "deleted-account-usage", text: [period, ...totals].join(" · ")});
+  return element("details", {className: "deleted-account-usage"},
+    element("summary", {text: `${period} · ${formatInteger(account.request_count)} 次请求 · 原价 ${formatUSD(account.equivalent_cost_usd)}`}),
+    upstreamAccountStats(account, account.provider || upstreamAccountProvider));
+}
+
+// Use a dedicated read-only view. Live cards have controls (e.g. alias, egress)
+// that are normally usable even without a synced credential.
+function deletedAccountCard(account, period, member = false) {
+  const provider = account.provider || upstreamAccountProvider;
+  const name = account.alias || account.display_name || account.email_masked || account.id;
+  const description = [providerNames[provider] || provider, account.credential_kind === "supplier" ? "API Key 供应商" : "OAuth 账号",
+    account.display_name !== name && account.credential_kind !== "supplier" && account.display_name,
+    account.email_masked !== name && account.email_masked, `ID ${account.id}`];
+  return element("article", {className: `panel ${member ? "provider-card" : "upstream-account-card"} deleted-account`, dataset: {accountId: account.id, provider}},
+    element("div", {className: "panel-heading"}, element("h3", {text: name}), deletedAccountBadge()),
+    element("p", {className: "muted", text: description.filter(Boolean).join(" · ")}),
+    element("p", {className: "muted", text: `删除于 ${formatDateTime(account.deleted_at)} · 仅供查账`}),
+    deletedAccountUsage(account, period));
+}
+
+const accountDeletionNote = "重新添加会创建新账号。勾选“查看已删除”可查历史账务。没有账务记录或账务清理完毕后，账号会永久删除。";
+
 function resetMyProviders() {
   if (supplierModelsView?.scope.name === "member") byId("supplier-models-dialog").close();
   if (supplierRuleView?.scope.name === "member") ruleNode("dialog").close();
@@ -15661,6 +15732,7 @@ function resetMyProviders() {
   myProvidersSequence++;
   stopProviderOAuth();
   myProviders = null;
+  resetAccountHistoryFilter("providers-include-deleted");
   providerSupplierModels = null;
   byId("providers-list")?.replaceChildren();
   byId("provider-supplier-hint")?.classList.add("hidden");
@@ -15675,10 +15747,11 @@ async function loadMyProviders() {
   const identity = providersIdentityCurrent();
   const sequence = ++myProvidersSequence;
   const current = () => identity() && sequence === myProvidersSequence;
-  const result = await api("/admin/me/providers", undefined, current);
+  const includeDeleted = byId("providers-include-deleted").checked;
+  const result = await api("/admin/me/providers" + (includeDeleted ? "?include_deleted=true&all=true" : ""), undefined, current);
   if (!current()) return;
   if (!Array.isArray(result?.accounts) || !Array.isArray(result?.providers)) throw new Error("供应商响应格式异常。");
-  myProviders = result;
+  myProviders = {...result, accounts: result.accounts.filter((account) => includeDeleted || !account.deleted_at)};
   renderMyProviders();
 }
 
@@ -15724,6 +15797,8 @@ function syncProviderImportAvailability() {
 }
 
 function providerAccountCard(account) {
+  const period = myProviders?.all ? "全部历史" : "本月";
+  if (account.deleted_at) return deletedAccountCard(account, period, true);
   const status = providerAccountStatus(account);
   const combination = account.credential_kind === "combination";
   const supplier = account.credential_kind === "supplier";
@@ -15735,7 +15810,7 @@ function providerAccountCard(account) {
     combination ? element("p", {className: "muted", text: `${providerNames[account.provider] || account.provider} · 供应商组合 · ${account.members?.length || 0} 个成员`}) :
     element("p", {className: "muted", text: [providerNames[account.provider] || account.provider, supplier ? "API Key 供应商" : "OAuth 账号",
       account.email_masked, supplier ? (account.supplier_models || []).join("、") : account.plan !== "unknown" && account.plan].filter(Boolean).join(" · ")}),
-    combination ? null : element("p", {className: "muted", text: `本月请求 ${formatInteger(account.request_count)} 次 · 原价 ${formatUSD(account.equivalent_cost_usd)} · 出口：${account.egress_server_name || (account.egress_server_id ? "已绑定节点" : "全局出口")}`}));
+    combination ? null : element("p", {className: "muted", text: `${period}请求 ${formatInteger(account.request_count)} 次 · 原价 ${formatUSD(account.equivalent_cost_usd)} · 出口：${account.egress_server_name || (account.egress_server_id ? "已绑定节点" : "全局出口")}`}));
   if (account.admin_suspended) card.append(element("p", {className: "callout", text: "管理员已停用这个账号，你不能自行启用。"}));
 
   const toggle = element("button", {type: "button", className: "secondary", text: enabled ? "停用" : "启用"});
@@ -15763,8 +15838,14 @@ function providerAccountCard(account) {
     actions.append(supplierRuleButton("member", account), refresh, quota, cpaErrorsButton(account, true));
   }
   const remove = element("button", {type: "button", className: "secondary danger", text: "删除"});
+  const deletionNote = element("p", {className: "upstream-credential-delete-note hidden", attributes: {role: "note"}, text: accountDeletionNote});
   remove.addEventListener("click", () => {
-    if (remove.dataset.confirm !== "true") { remove.dataset.confirm = "true"; remove.textContent = "确认删除"; return; }
+    if (remove.dataset.confirm !== "true") {
+      remove.dataset.confirm = "true";
+      remove.textContent = "确认删除";
+      show(deletionNote);
+      return;
+    }
     runButton(remove, () => deleteProviderAccount(account), "删除中…");
   });
   actions.append(remove);
@@ -15777,7 +15858,7 @@ function providerAccountCard(account) {
     event.preventDefault();
     runButton(aliasForm.querySelector("button"), () => providerAccountWrite(account, "alias", {alias: alias.value.trim()}, "别名已保存。"), "保存中…");
   });
-  card.append(actions,
+  card.append(actions, deletionNote,
     element("details", {className: "provider-settings"}, element("summary", {text: "账号设置"}), aliasForm, providerNumberForm(account, false), providerEgressForm(account)),
     element("div", {className: "provider-quota", attributes: {"aria-live": "polite"}}),
     element("p", {className: "form-message hidden", attributes: {role: "alert"}}));
@@ -15872,7 +15953,7 @@ async function deleteProviderAccount(account) {
   const current = providersIdentityCurrent();
   await sensitiveAction(() => api(providerAccountPath(account), {method: "DELETE", body: "{}"}, current), current);
   if (!current()) return;
-  notice("账号已删除，归属已释放。", "ok");
+  notice("账号已删除。重新添加将创建新账号。", "ok");
   await loadMyProviders();
 }
 
@@ -16133,7 +16214,7 @@ function combinationMembers(scope, account) {
   return element("section", {className: "combination-members"},
     element("div", {className: "combination-member-heading"}, element("strong", {text: "成员维护与用量"}),
       account.can_manage && !account.admin_suspended && (owner || myProviders?.member_suppliers) ? coverage : null),
-    element("p", {className: "muted", text: `${owner ? "所选区间" : "本月"}用量按执行账号分别记录。展开成员可管理凭据、出口和功能路由。`}),
+    element("p", {className: "muted", text: `${owner ? "所选区间" : myProviders?.all ? "全部历史" : "本月"}用量按执行账号分别记录。展开成员可管理凭据、出口和功能路由。`}),
     ...members);
 }
 
@@ -16157,7 +16238,7 @@ function openCombination(scopeName, account = null, inspect = false) {
   if (!current() || combinationNode("dialog").open) return;
   const owner = scopeName === "owner";
   const provider = owner ? upstreamAccountProvider : account?.provider || byId("provider-add-provider").value;
-  const accounts = owner ? upstreamAccounts : myProviders?.accounts || [];
+  const accounts = liveCredentialAccounts(scopeName);
   if (!provider || (account && !accounts.includes(account))) return;
   const members = account?.members || [];
   const available = accounts.filter((item) => item.credential_kind === "supplier" && item.can_manage &&
@@ -16704,7 +16785,7 @@ async function openSupplierRules(scopeName, provider, id = "", {oauth = false, c
   const current = scope.identity();
   if (!current() || !scope.holds({provider}) || ruleNode("dialog").open) return;
   clearSupplierRules();
-  const accounts = scopeName === "owner" ? upstreamAccounts : myProviders?.accounts || [];
+  const accounts = liveCredentialAccounts(scopeName);
   const view = {
     current, scope, id, provider, oauth, combination,
     path: `${scope.base}/${encodeURIComponent(provider)}/${oauth ? "oauth-accounts" : "suppliers"}`,
@@ -17357,8 +17438,13 @@ function resetUpstreamCredentials() {
   syncUpstreamCredentialForm();
 }
 
+function liveCredentialAccounts(scopeName) {
+  const accounts = scopeName === "owner" ? upstreamAccounts : myProviders?.accounts || [];
+  return accounts.filter((account) => !account.deleted_at);
+}
+
 function listedUpstreamCredential(account) {
-  return upstreamAccounts.some((item) => item === account || item.members?.includes(account));
+  return !account.deleted_at && upstreamAccounts.some((item) => item === account || item.members?.includes(account));
 }
 
 function upstreamCredentialBlock(account, member = false) {
@@ -17384,8 +17470,8 @@ function upstreamCredentialBlock(account, member = false) {
   const remove = element("button", {type: "button", className: "secondary danger upstream-credential-delete", text: "删除凭据"});
   const cancel = element("button", {type: "button", className: "secondary upstream-credential-delete-cancel hidden", text: "取消"});
   const confirm = element("p", {className: "upstream-credential-delete-note hidden", attributes: {role: "note"}, text: supplier ?
-    `将删除 ${label} 及其加密保存的 API Key；历史账单与账号权限记录保留。` :
-    `将先停用 ${label}，等待进行中的请求结束后再删除凭据；历史账单与账号权限记录保留。`});
+    `将删除 ${label} 及其加密保存的 API Key。${accountDeletionNote}` :
+    `将先停用 ${label}，等待进行中的请求结束后再删除凭据。${accountDeletionNote}`});
   const resetConfirm = () => {
     remove.dataset.confirm = "";
     remove.textContent = "删除凭据";
@@ -17473,7 +17559,7 @@ function deleteUpstreamCredential(account) {
   const label = upstreamAccountLabel(account, account.display_name || account.email_masked || "该账号");
   return runUpstreamCredentialOperation(account, "delete",
     (current) => api(upstreamCredentialPath(provider, account), {method: "DELETE", body: "{}"}, current),
-    `${label} 的凭据已删除；历史账单与账号权限记录保留。`, "凭据删除未完成");
+    `${label} 的凭据已删除。重新添加将创建新账号。`, "凭据删除未完成");
 }
 
 // ---- Owner: tenant providers ---------------------------------------------------
@@ -17486,6 +17572,7 @@ function tenantProvidersIdentityCurrent() {
 function resetTenantProviders() {
   tenantProvidersSequence++;
   tenantProviders = null;
+  resetAccountHistoryFilter("tenant-providers-include-deleted");
   ownerTransferTarget = null;
   byId("tenant-providers-body")?.replaceChildren();
   byId("tenant-egress-body")?.replaceChildren();
@@ -17507,10 +17594,11 @@ async function loadTenantProviders() {
   const identity = tenantProvidersIdentityCurrent();
   const sequence = ++tenantProvidersSequence;
   const current = () => identity() && sequence === tenantProvidersSequence;
-  const result = await api("/admin/tenant-providers", undefined, current);
+  const includeDeleted = byId("tenant-providers-include-deleted").checked;
+  const result = await api("/admin/tenant-providers" + (includeDeleted ? "?include_deleted=true" : ""), undefined, current);
   if (!current()) return;
   if (!Array.isArray(result?.accounts) || !Array.isArray(result?.egress_servers)) throw new Error("租户供应商响应格式异常。");
-  tenantProviders = result;
+  tenantProviders = {...result, accounts: result.accounts.filter((account) => includeDeleted || !account.deleted_at)};
   renderTenantProviders();
 }
 
@@ -17519,16 +17607,24 @@ function renderTenantProviders() {
   if (!result) return;
   const body = byId("tenant-providers-body");
   body.replaceChildren(...result.accounts.map((account) => {
+    const identity = [
+      element("td", {}, element("strong", {text: account.owner_display_name || account.owner_username}), element("small", {className: "muted", text: ` ${account.owner_username}`})),
+      element("td", {text: providerNames[account.provider] || account.provider}),
+      element("td", {text: `${upstreamAccountLabel(account)}${account.credential_kind === "supplier" ? " · API Key" : ""}`},
+        account.deleted_at ? element("small", {className: "muted", text: `ID ${account.id}`}) : null),
+    ];
+    if (account.deleted_at) {
+      return element("tr", {className: "deleted-account", dataset: {accountId: account.id}}, ...identity,
+        element("td", {}, deletedAccountBadge(), element("small", {className: "muted", text: formatDateTime(account.deleted_at)})),
+        element("td", {text: "—"}), element("td", {}, deletedAccountUsage(account, "全部历史")));
+    }
     const combination = account.credential_kind === "combination";
     const suspend = element("button", {type: "button", className: "secondary", text: account.admin_suspended ? "恢复" : "停用"});
     suspend.addEventListener("click", () => runButton(suspend, () => setTenantProviderSuspension(account, !account.admin_suspended), "保存中…"));
     const transfer = element("button", {type: "button", className: "secondary", text: "转移归属"});
     transfer.addEventListener("click", () => openOwnerTransfer({provider: account.provider, id: account.id, owner: account.owner_user_id,
       label: `${upstreamAccountLabel(account)}（当前归 ${account.owner_display_name || account.owner_username}）`}));
-    return element("tr", {dataset: {accountId: account.id}},
-      element("td", {}, element("strong", {text: account.owner_display_name || account.owner_username}), element("small", {className: "muted", text: ` ${account.owner_username}`})),
-      element("td", {text: providerNames[account.provider] || account.provider}),
-      element("td", {text: `${upstreamAccountLabel(account)}${account.credential_kind === "supplier" ? " · API Key" : ""}`}),
+    return element("tr", {dataset: {accountId: account.id}}, ...identity,
       element("td", {}, element("span", {className: "status-badge", dataset: {status: account.admin_suspended ? "unavailable" : account.status === "available" ? "available" : "degraded"},
         text: account.admin_suspended ? "已停用（管理员）" : upstreamFinalStatusLabels[account.status] || "状态未知"})),
       element("td", {text: combination ? "按成员出口" : account.egress_server_name || "全局出口"}),
@@ -18878,10 +18974,16 @@ function upstreamAccountPeriod(result, query) {
 function renderUpstreamAccounts(result, query) {
   captureUpstreamAccountUIState();
   clearUpstreamQuotaTimers();
-  const accounts = (Array.isArray(result?.accounts) ? result.accounts : []).filter((account) => account && typeof account === "object");
+  const includeDeleted = query.get("include_deleted") === "true";
+  upstreamAccountUIState().includeDeleted = includeDeleted;
+  const accounts = (Array.isArray(result?.accounts) ? result.accounts : []).filter((account) =>
+    account && typeof account === "object" && (includeDeleted || !account.deleted_at));
   upstreamAccounts = accounts;
   upstreamAccountSyncHealthy = !result?.sync_warning;
-  const cards = accounts.map(upstreamAccountCard);
+  const period = upstreamAccountPeriod(result, query);
+  const cards = accounts.map((account) => account.deleted_at ? deletedAccountCard(account, period) : upstreamAccountCard(account));
+  byId("upstream-deleted-history-hint")?.classList.toggle("hidden",
+    query.get("all") === "true" || !accounts.some((account) => account.deleted_at));
   const container = byId("upstream-account-list");
   container.setAttribute("aria-busy", "false");
   if (cards.length) container.replaceChildren(...cards);
@@ -18893,14 +18995,15 @@ function renderUpstreamAccounts(result, query) {
   }
   for (const card of cards) {
     const account = accounts.find((item) => item.id === card.dataset.accountId);
+    if (account.deleted_at) continue;
     const quota = upstreamAccountRowState(account.id).quota;
     if (upstreamAccountProvider !== "antigravity" && quota) renderUpstreamQuota(account, card.querySelector(".upstream-quota-result"), quota.result, quota.receivedAt);
   }
   const warning = result?.sync_warning ? " · 上游状态同步失败，当前展示最后已知的本地记录" : "";
-  byId("upstream-account-period").textContent = `${formatInteger(accounts.length)} 个${upstreamAccountLanguage("上游", "Antigravity", "Claude")}账号 · 本地统计区间：${upstreamAccountPeriod(result, query)}${warning}`;
+  byId("upstream-account-period").textContent = `${formatInteger(accounts.length)} 个${upstreamAccountLanguage("上游", "Antigravity", "Claude")}账号 · 本地统计区间：${period}${warning}`;
   const allocationWindow = result?.allocation_from && result?.allocation_until ?
     `近 24 小时原价（${formatDateTime(result.allocation_from)} 至 ${formatDateTime(result.allocation_until)}）` : "近 24 小时原价";
-  byId("upstream-allocation-period").textContent = `${allocationWindow}独立于历史统计筛选。原价占比以所有已归因账号的原价合计为分母。`;
+  byId("upstream-allocation-period").textContent = `${allocationWindow}独立于历史统计筛选。原价占比以未删除账号的已归因原价合计为分母。`;
   renderUpstreamQuotaGuardSettings(result?.quota_guard_safety_percent);
   syncUpstreamCredentialForm(result);
   syncUpstreamAccountControls();
@@ -18911,6 +19014,7 @@ function renderUpstreamAccounts(result, query) {
 function upstreamAccountQueryFromForm() {
   const form = byId("upstream-account-filter");
   const query = new URLSearchParams();
+  if (byId("upstream-account-include-deleted")?.checked) query.set("include_deleted", "true");
   if (form.elements.range.value === "all") {
     query.set("all", "true");
   } else {
@@ -18957,6 +19061,7 @@ async function loadUpstreamAccounts(query, {afterOperation = false} = {}) {
 }
 
 const informationCountLabels = {
+  upstream_accounts: "已删除的上游账号及供应商",
   card_history: "卡片记录",
   archived_usage: "历史消费汇总", billing_reservation_sources: "资金预留来源", billing_reservation_layers: "预留扣费顺序",
   quota_counters: "额度计数", quota_rate_windows: "限流窗口",
@@ -20373,7 +20478,7 @@ function suggestUsageAccounts() {
       const id = row.upstream_account_id;
       if (/^[a-f0-9]{16}$/.test(id)) choices.set(id, row.upstream_alias || row.upstream_display_name || row.upstream_masked_email || id);
     }
-    for (const account of upstreamAccounts) {
+    for (const account of liveCredentialAccounts("owner")) {
       for (const item of account.credential_kind === "combination" ? account.members || [] : [account]) {
         if (!/^[a-f0-9]{16}$/.test(item.id) || choices.has(item.id)) continue;
         const label = item.alias || item.display_name || item.email_masked || item.id;
@@ -22080,6 +22185,7 @@ function bindUI() {
   bindAsync("egress-domains-form", "submit", saveEgressAllowedDomains, "保存中…", egressIdentityCurrent);
   byId("egress-domains-input")?.addEventListener("input", () => { egressDomainsDirty = true; syncEgressDomainsCount(); });
   bindAsync("providers-refresh", "click", () => loadMyProviders(), "刷新中…", providersIdentityCurrent);
+  bindAccountHistoryFilter("providers-include-deleted", loadMyProviders, providersIdentityCurrent);
   byId("provider-add-provider").addEventListener("change", () => { if (myProviders) renderMyProviders(); });
   bindAsync("provider-oauth-start", "click", () => startProviderOAuth("member"), "正在开始…", providersIdentityCurrent);
   byId("provider-oauth-cancel").addEventListener("click", stopProviderOAuth);
@@ -22137,6 +22243,7 @@ function bindUI() {
   });
   byId("cpa-errors-download").addEventListener("click", () => loadCPAErrors(cpaErrorView, true));
   bindAsync("tenant-providers-refresh", "click", () => loadTenantProviders(), "刷新中…", tenantProvidersIdentityCurrent);
+  bindAccountHistoryFilter("tenant-providers-include-deleted", loadTenantProviders, tenantProvidersIdentityCurrent);
   bindMarketplaceUI();
   for (const radio of byId("owner-transfer-form").elements.target) radio.addEventListener("change", syncOwnerTransferTarget);
   bindAsync("owner-transfer-form", "submit", submitOwnerTransfer, "转移中…", tenantProvidersIdentityCurrent);

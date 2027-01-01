@@ -60,7 +60,11 @@ function dashboard() {
 
 test("preview accepts positive whole days and preserves the server UTC cutoff for confirmation", async () => {
   const ui = dashboard(); let calls = 0;
-  ui.api(async (_, options) => { calls++; assert.deepEqual(JSON.parse(options.body), {category: "runtime", retention_days: 30}); return report; });
+  ui.api(async (_, options) => {
+    calls++;
+    assert.deepEqual(JSON.parse(options.body), {category: "runtime", retention_days: 30});
+    return {...report, delete_counts: {...report.delete_counts, upstream_accounts: 1}, retained_counts: {...report.retained_counts, upstream_accounts: 3}};
+  });
   for (const value of ["0", "-1", "36501", "1.5", "1e2", "", "9007199254740993"]) {
     ui.form.elements.retention_days.value = value;
     await assert.rejects(ui.preview(), /正整数/);
@@ -71,6 +75,8 @@ test("preview accepts positive whole days and preserves the server UTC cutoff fo
   assert.match(ui.node("information-preview-cutoff").textContent, /2026-06-24 00:00:00 UTC/);
   assert.match(ui.node("information-preview-cutoff").textContent, /涉及 4 位用户/);
   assert.match(ui.node("information-preview-report").textContent, /请求尚未结算：2/);
+  const accountCounts = ui.node("information-preview-report").querySelectorAll("tr").at(-1).querySelectorAll("td");
+  assert.deepEqual(accountCounts.map((cell) => cell.textContent), ["已删除的上游账号及供应商", "1", "3"]);
   assert.equal(ui.node("information-create-job").disabled, false);
 });
 

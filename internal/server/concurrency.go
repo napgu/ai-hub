@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	gatewayproxy "github.com/wsw/codex-gateway/internal/proxy"
@@ -70,6 +71,20 @@ func (s *Server) upstreamAccountConcurrency(w http.ResponseWriter, r *http.Reque
 			}
 		}
 		snapshot.Accounts = visible
+	} else if s.store != nil {
+		// The platform snapshot may contain both stale and not-yet-synced IDs.
+		ids := make([]string, len(snapshot.Accounts))
+		for i, account := range snapshot.Accounts {
+			ids[i] = account.ID
+		}
+		retired, err := s.store.RetiredUpstreamIDs(r.Context(), ids)
+		if err != nil {
+			internalError(s, w, r, "filter retired upstream concurrency", err)
+			return
+		}
+		snapshot.Accounts = slices.DeleteFunc(snapshot.Accounts, func(account gatewayproxy.UpstreamAccountConcurrency) bool {
+			return retired[account.ID]
+		})
 	}
 	writeJSON(w, http.StatusOK, snapshot)
 }

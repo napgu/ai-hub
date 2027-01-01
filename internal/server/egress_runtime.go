@@ -323,5 +323,14 @@ func (s *Server) resolveAccountEgress(ctx context.Context, provider, accountID, 
 			return s.routeResolution(provider, accountID, b.Revision, "", state)
 		}
 	}
+	// Retired credentials lose their bindings and must never fall through to
+	// global egress when a sidecar still has an old account snapshot.
+	ownership, err := s.store.UpstreamAccountOwnership(ctx, accountID)
+	if err != nil {
+		return egress.Resolution{}, err
+	}
+	if ownership.CredentialRemoved || ownership.Exists && ownership.Provider != provider {
+		return egress.Resolution{}, store.ErrNotFound
+	}
 	return s.routeResolution(provider, accountID, 0, "", state)
 }

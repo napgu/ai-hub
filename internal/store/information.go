@@ -99,6 +99,9 @@ func scanInformationJob(row rowScanner) (InformationCleanupJob, error) {
 	if err != nil {
 		return job, mapDBError("read information cleanup job", err)
 	}
+	// pgx returns timestamptz in local time. A later date parameter binds
+	// the calendar day directly, which must be the confirmed UTC day.
+	job.Cutoff = job.Cutoff.UTC()
 	job.Report = newInformationReport(job.Cutoff)
 	if err := json.Unmarshal(report, &job.Report); err != nil {
 		return job, fmt.Errorf("decode information cleanup report: %w", err)

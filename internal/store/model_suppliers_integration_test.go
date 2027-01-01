@@ -209,14 +209,8 @@ func TestModelSupplierPostgresLifecycle(t *testing.T) {
 	if err := repo.DeleteEgressServer(ctx, node.ID, actor); err != nil {
 		t.Fatalf("supplier deletion did not release its node: %v", err)
 	}
-	rows, err := pool.SummarizeUpstreamAccounts(ctx, UpstreamAccountSummaryFilter{All: true, LiveFrom: time.Now().UTC().Add(-time.Hour), Until: time.Now().UTC()})
-	if err != nil {
-		t.Fatal(err)
+	ownership, err := pool.UpstreamAccountOwnership(ctx, value.ID)
+	if err != nil || ownership.Exists || ownership.InScope("") {
+		t.Fatalf("unused supplier was not permanently removed: %+v %v", ownership, err)
 	}
-	for _, row := range rows {
-		if row.AccountID != nil && *row.AccountID == value.ID && row.CredentialKind == "supplier" && row.Status == UpstreamAccountStatusUnavailable {
-			return
-		}
-	}
-	t.Fatal("deleted supplier no longer appears in historical summaries")
 }

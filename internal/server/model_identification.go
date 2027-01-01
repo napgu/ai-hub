@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"sort"
 	"time"
 
@@ -111,6 +112,24 @@ func (s *Server) addModelIdentificationAliases(ctx context.Context, options []mo
 	return nil
 }
 
+func (s *Server) modelIdentificationAccounts(ctx context.Context) ([]gatewayproxy.UpstreamAccount, error) {
+	accounts, err := s.upstream.ListUpstreamAccounts(ctx)
+	if err != nil || s.store == nil {
+		return accounts, err
+	}
+	ids := make([]string, len(accounts))
+	for i, account := range accounts {
+		ids[i] = account.ID
+	}
+	retired, err := s.store.RetiredUpstreamIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(accounts, func(account gatewayproxy.UpstreamAccount) bool {
+		return retired[account.ID]
+	}), nil
+}
+
 func (s *Server) resolveModelIdentificationOptions(ctx context.Context, accountID string) (modelIdentificationOptionsDTO, error) {
 	result := modelIdentificationOptionsDTO{Accounts: []modelIdentificationAccountOption{}, Models: []string{}, ModelCatalog: []sessionModelOption{}, ReferenceVersion: modelid.ReferenceVersion}
 	if s.upstream == nil {
@@ -119,7 +138,7 @@ func (s *Server) resolveModelIdentificationOptions(ctx context.Context, accountI
 	if err := s.upstream.RequireModelIdentificationCapability(ctx); err != nil {
 		return result, err
 	}
-	accounts, err := s.upstream.ListUpstreamAccounts(ctx)
+	accounts, err := s.modelIdentificationAccounts(ctx)
 	if err != nil {
 		return result, err
 	}
@@ -237,7 +256,7 @@ func (s *Server) syncModelIdentificationAccounts(ctx context.Context, accountID 
 	}
 	s.upstreamAccountSyncMu.Lock()
 	defer s.upstreamAccountSyncMu.Unlock()
-	accounts, err := s.upstream.ListUpstreamAccounts(ctx)
+	accounts, err := s.modelIdentificationAccounts(ctx)
 	if err != nil {
 		return err
 	}

@@ -33,6 +33,9 @@ const tenantAccounts = [
     display_name: "", alias: "", email_masked: "b***@example.test", plan: "unknown", status: "unavailable", admin_suspended: true,
     egress_server_id: "", egress_server_name: ""},
 ];
+const deletedSupplier = {id: "b000000000000003", provider: "codex", credential_kind: "supplier", alias: "备用 API",
+  owner_user_id: "alice-id", owner_username: "alice", owner_display_name: "Alice", deleted_at: "2026-09-20T07:15:00Z",
+  request_count: 186, error_count: 2, input_tokens: 19200, output_tokens: 8300, equivalent_cost_usd: "7.23"};
 
 async function dashboard(browser, viewport, user, hash, handler) {
   const page = await browser.newPage({viewport, locale: "zh-CN"});
@@ -83,7 +86,8 @@ function memberAPI(writes) {
     }
     if (url.pathname === "/admin/me/egress-servers") return {servers: [node], version: 3, runtime: {ready: true, applied_version: 3, node_revisions: {[node.id]: 3}}};
     if (url.pathname === "/admin/me/providers") return {...marketplace, member_suppliers: true, account_count: accounts.length, providers: ["codex", "anthropic", "antigravity"],
-      until: "2026-11-24T10:00:00Z", all: false, accounts: memberAccounts};
+      until: "2026-11-24T10:00:00Z", all: url.searchParams.get("all") === "true",
+      accounts: url.searchParams.get("include_deleted") === "true" ? [...memberAccounts, deletedSupplier] : memberAccounts};
     if (url.pathname === "/admin/me/providers/codex/oauth") return {id: "flow", url: "https://auth.openai.com/oauth/authorize?client_id=app&state=synthetic-state-0123", expires_in: 300};
     if (url.pathname === "/admin/me/providers/oauth/flow/status") return {status: "wait"};
     if (url.pathname === `/admin/me/providers/${accounts[0].id}/cpa-errors`) {
@@ -107,6 +111,16 @@ function memberAPI(writes) {
       assert.match(await providers.innerText(), /凭据由你管理.*自用.*已售套餐/);
       assert.ok(await providers.locator("#provider-supplier-hint").isVisible());
       assert.equal(await page.locator(".provider-card").count(), 3);
+      const history = providers.getByRole("checkbox", {name: "查看已删除"});
+      const deleted = providers.locator(".deleted-account");
+      await history.check();
+      await deleted.getByText("全部历史 · 186 次请求", {exact: false}).waitFor();
+      assert.equal(await deleted.locator("button, input, form").count(), 0);
+      assert.match(await providers.locator("#providers-summary").innerText(), /已添加 3 \/ 5/);
+      await deleted.locator("summary").click();
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await history.uncheck();
+      await deleted.waitFor({state: "detached"});
       assert.equal(await page.locator(".provider-card", {hasText: "主力 Plus"}).locator('input[name="concurrent_limit"]').inputValue(), "3");
       assert.equal(await page.locator(".provider-card", {hasText: "备用 API"}).locator('input[name="concurrent_limit"]').inputValue(), "10000");
       await page.locator(".provider-card", {hasText: "管理员已停用"}).waitFor();
@@ -185,7 +199,7 @@ function memberAPI(writes) {
       const writes = [];
       const {page, errors} = await dashboard(browser, viewport, owner, "tenant-providers", (request, url) => {
         if (request.method() !== "GET") writes.push({path: url.pathname, method: request.method(), body: request.postDataJSON()});
-        if (url.pathname === "/admin/tenant-providers") return {accounts: tenantAccounts, egress_servers: [
+        if (url.pathname === "/admin/tenant-providers") return {accounts: url.searchParams.get("include_deleted") === "true" ? [...tenantAccounts, deletedSupplier] : tenantAccounts, egress_servers: [
           {...node, owner_user_id: "alice-id", owner_username: "alice", owner_status: "active", created_at: "2026-11-24T08:00:00Z"},
           {...node, id: "55555555-5555-4555-8555-555555555555", name: "公司出口", server: "203.0.113.31", bound_accounts: 0,
             owner_user_id: "carol-id", owner_username: "carol", owner_status: "disabled", created_at: "2026-11-24T09:00:00Z"}]};
@@ -199,6 +213,15 @@ function memberAPI(writes) {
       });
       await page.locator("#tenant-providers-body tr", {hasText: "Alice"}).waitFor();
       assert.equal(await page.locator("#tenant-providers-body tr").count(), 2);
+      const history = page.locator("#tenant-providers-include-deleted");
+      const deleted = page.locator("#tenant-providers-body tr.deleted-account");
+      await history.check();
+      await deleted.getByText("全部历史 · 186 次请求", {exact: false}).waitFor();
+      assert.equal(await deleted.locator("button, input, form").count(), 0);
+      await deleted.locator("summary").click();
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await history.uncheck();
+      await deleted.waitFor({state: "detached"});
       await page.locator("#tenant-providers-body tr", {hasText: "Alice"}).getByRole("button", {name: "CPA 报错"}).click();
       await page.getByText("现存 CPA 日志中没有可归属到此账号的报错。", {exact: true}).waitFor();
       assert.ok(await page.getByRole("button", {name: "下载最近 100 条"}).isDisabled());

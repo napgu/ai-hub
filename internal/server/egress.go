@@ -611,6 +611,8 @@ func egressError(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	switch {
+	case errors.Is(err, store.ErrAccountRetired):
+		status, code, message = 409, "upstream_account_retired", "原账号已删除，请使用新的账号标识登记"
 	case errors.Is(err, store.ErrInvalid):
 		status, code, message = 400, "invalid_egress_request", "出口节点或出口绑定参数无效"
 	case errors.Is(err, store.ErrNotFound):

@@ -55,7 +55,7 @@ func (p *Plugin) accountErrorIdentity(provider string, query url.Values) []byte 
 	// Verify the physical credential again instead of trusting the inventory's
 	// cached interpretation of a potentially replaced file.
 	raw, err := p.host.AuthJSON(match.AuthIndex)
-	if err != nil || p.inventory.identify(provider, match.Name, raw).id != id {
+	if err != nil || p.inventory.instance(provider, p.inventory.identify(provider, match.Name, raw).id).activeID(match.Name) != id {
 		return managementError(http.StatusServiceUnavailable, "account_error_identity_unavailable")
 	}
 	since := match.ModTime

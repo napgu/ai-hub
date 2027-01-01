@@ -172,7 +172,7 @@ func (s *Store) groupUsageAccounts(ctx context.Context, result *GroupUsageBreakd
 			JOIN upstream_accounts a ON a.provider=ga.provider AND
 				(a.combination_id=ga.upstream_account_id OR (a.combination_id IS NULL AND a.id=ga.upstream_account_id))
 			WHERE gp.group_id=$1 AND gp.strategy='selected'
-				AND a.owner_user_id IS NULL AND a.credential_kind<>'combination'),
+				AND a.owner_user_id IS NULL AND a.credential_removed_at IS NULL AND a.credential_kind<>'combination'),
 		charges AS NOT MATERIALIZED (`+retainedGroupUsage+`),
 		paid AS (SELECT DISTINCT l.upstream_account_id id FROM charges l
 			WHERE l.group_period_id=$2 AND l.upstream_account_id IS NOT NULL),

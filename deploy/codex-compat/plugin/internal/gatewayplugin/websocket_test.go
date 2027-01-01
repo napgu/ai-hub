@@ -263,6 +263,10 @@ func TestWebSocketManagement(t *testing.T) {
 	}
 	f.host.entries[0].AccountType = "oauth"
 	f.plugin.cpaManagement = func(_ context.Context, method, endpoint string, q url.Values, body []byte) (int, []byte, error) {
+		if f.plugin.credentialMu.TryLock() {
+			f.plugin.credentialMu.Unlock()
+			t.Fatal("the credential can be replaced during a WebSocket patch")
+		}
 		fields, err := decodeObject(body, "name", "websockets", "http_to_websockets")
 		if method != http.MethodPatch || endpoint != "/v0/management/auth-files/fields" || len(q) != 0 || err != nil ||
 			string(fields["name"]) != `"a"` || string(fields["websockets"]) != "true" || string(fields["http_to_websockets"]) != "false" {

@@ -97,11 +97,19 @@ func (s *Store) EnsureUpstreamAccount(ctx context.Context, id string, at time.Ti
 	err = s.db.QueryRowContext(ctx, `
 		INSERT INTO upstream_accounts
 			(id, masked_email, plan, status, created_at, updated_at, provider)
-		VALUES ($1,'','unknown','unavailable',$2,$2,$3)
+		SELECT $1,'','unknown','unavailable',$2,$2,$3
+		WHERE NOT EXISTS (SELECT 1 FROM upstream_retired_ids WHERE id=$1)
 		ON CONFLICT (id) DO UPDATE SET id = upstream_accounts.id
-		WHERE upstream_accounts.provider = EXCLUDED.provider
+		WHERE upstream_accounts.provider = EXCLUDED.provider AND upstream_accounts.credential_removed_at IS NULL
 		RETURNING id`, id, at, s.upstreamProviderName()).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
+		ownership, lookupErr := s.UpstreamAccountOwnership(ctx, id)
+		if lookupErr != nil {
+			return lookupErr
+		}
+		if ownership.CredentialRemoved {
+			return ErrAccountRetired
+		}
 		return fmt.Errorf("%w: upstream account belongs to another provider", ErrConflict)
 	}
 	return mapDBError("ensure upstream account", err)
@@ -126,7 +134,13 @@ func (s *Store) ensureUsageUpstreamAccount(ctx context.Context, id string, at ti
 		}
 		return nil
 	}
-	return s.EnsureUpstreamAccount(ctx, id, at)
+	err := s.EnsureUpstreamAccount(ctx, id, at)
+	// A stale trace after physical removal must not re-create the identity or
+	// prevent settlement. Completion looks up the row and leaves it unassigned.
+	if errors.Is(err, ErrAccountRetired) {
+		return nil
+	}
+	return err
 }
 
 // SyncUpstreamAccounts applies one authoritative, non-secret sidecar snapshot.
@@ -188,7 +202,8 @@ func (s *Store) SyncUpstreamAccounts(ctx context.Context, accounts []UpstreamAcc
 			if _, err := tx.ExecContext(ctx, `
 				INSERT INTO upstream_accounts
 					(id, masked_email, plan, status, last_synced_at, created_at, updated_at, provider, display_name)
-				VALUES ($1,$2,$3,$4,$5,$6,$6,$7,$8)
+				SELECT $1,$2,$3,$4,$5,$6,$6,$7,$8
+				WHERE NOT EXISTS (SELECT 1 FROM upstream_retired_ids WHERE id=$1)
 				ON CONFLICT (id) DO UPDATE SET
 					masked_email = EXCLUDED.masked_email,
 					display_name = EXCLUDED.display_name,
@@ -197,7 +212,7 @@ func (s *Store) SyncUpstreamAccounts(ctx context.Context, accounts []UpstreamAcc
 					last_synced_at = EXCLUDED.last_synced_at,
 					updated_at = EXCLUDED.updated_at
 				WHERE upstream_accounts.provider = EXCLUDED.provider AND upstream_accounts.credential_kind = 'oauth'
-				  AND upstream_accounts.updated_at <= EXCLUDED.updated_at`,
+				  AND upstream_accounts.credential_removed_at IS NULL AND upstream_accounts.updated_at <= EXCLUDED.updated_at`,
 				account.ID, account.MaskedEmail, account.Plan, account.Status,
 				account.LastSyncedAt, at, s.upstreamProviderName(), account.DisplayName,
 			); err != nil {
@@ -208,7 +223,7 @@ func (s *Store) SyncUpstreamAccounts(ctx context.Context, accounts []UpstreamAcc
 			UPDATE upstream_accounts
 			SET status = 'unavailable',
 				updated_at = $1
-			WHERE updated_at <= $1 AND provider = $2 AND credential_kind = 'oauth'`
+			WHERE updated_at <= $1 AND provider = $2 AND credential_kind = 'oauth' AND credential_removed_at IS NULL`
 		missingArgs := []any{at, s.upstreamProviderName()}
 		if len(normalized) > 0 {
 			placeholders := make([]string, len(normalized))
@@ -230,7 +245,8 @@ func (s *Store) ListUpstreamAccounts(ctx context.Context) ([]UpstreamAccount, er
 	return s.listOwnedAccounts(ctx, false)
 }
 
-// UsageAccounts also includes physical members, whose identities own usage.
+// UsageAccounts is for attribution only. It includes physical members and
+// historical display metadata, without granting management rights.
 func (s *Store) UsageAccounts(ctx context.Context) ([]UpstreamAccount, error) {
 	return s.listOwnedAccounts(ctx, true)
 }
@@ -238,7 +254,7 @@ func (s *Store) UsageAccounts(ctx context.Context) ([]UpstreamAccount, error) {
 func (s *Store) listOwnedAccounts(ctx context.Context, includeMembers bool) ([]UpstreamAccount, error) {
 	// #nosec G202 -- the column list and accountScopeSQL are fixed SQL over placeholder names; every value is a bound parameter.
 	rows, err := s.db.QueryContext(ctx, `SELECT `+upstreamAccountColumns+`
-		FROM upstream_accounts WHERE provider = $1 AND ($3 OR combination_id IS NULL) AND (credential_kind<>'combination' OR credential_removed_at IS NULL) AND `+accountScopeSQL("", "$2")+`
+		FROM upstream_accounts WHERE provider = $1 AND ($3 OR combination_id IS NULL) AND `+accountHistoryScopeSQL("", "$2", includeMembers)+`
 		ORDER BY CASE status WHEN 'available' THEN 0 ELSE 1 END,
 			lower(masked_email), id`, s.upstreamProviderName(), s.upstreamOwnerArg(), includeMembers)
 	if err != nil {
@@ -314,6 +330,19 @@ func (s *Store) AttributeUsageRequest(ctx context.Context, requestID, accountID 
 // request and token attribution. Cost uses the ledger's original prices
 // before model and channel multipliers for both platform and tenant accounts.
 func (s *Store) SummarizeUpstreamAccounts(ctx context.Context, filter UpstreamAccountSummaryFilter) ([]UpstreamAccountSummary, error) {
+	return s.summarizeAccounts(ctx, filter, false)
+}
+
+// SummarizeDeletedTenantAccounts is for the Owner's tenant overview only.
+// Compute the historical totals for all owners in a single query.
+func (s *Store) SummarizeDeletedTenantAccounts(ctx context.Context, at time.Time) ([]UpstreamAccountSummary, error) {
+	at = at.UTC()
+	return s.summarizeAccounts(ctx, UpstreamAccountSummaryFilter{
+		All: true, Until: at, LiveFrom: time.Date(at.Year(), at.Month()-1, 1, 0, 0, 0, 0, time.UTC),
+	}, true)
+}
+
+func (s *Store) summarizeAccounts(ctx context.Context, filter UpstreamAccountSummaryFilter, deletedTenants bool) ([]UpstreamAccountSummary, error) {
 	var usageSource, ledgerTimeClause string
 	var args []any
 	if filter.All {
@@ -332,15 +361,15 @@ func (s *Store) SummarizeUpstreamAccounts(ctx context.Context, filter UpstreamAc
 		ledgerTimeClause = `usage_at >= $1
 			AND usage_at < $2 AND usage_until <= $2`
 	}
-	args = append(args, s.upstreamProviderName(), s.upstreamOwnerArg())
-	providerArg := fmt.Sprintf("$%d", len(args)-1)
-	ownerArg := fmt.Sprintf("$%d", len(args))
-	// Unattributed historical usage has no provider dimension. Preserve its
-	// legacy Codex bucket; do not present those global totals as AGY usage.
-	// Each owner scope sees only its own accounts; the unattributed bucket
-	// belongs to the platform view.
-	providerClause := `(a.provider = ` + providerArg + ` AND (a.credential_kind<>'combination' OR a.credential_removed_at IS NULL) AND ` + accountScopeSQL("a", ownerArg) + `) OR (d.upstream_account_id IS NULL AND ` +
-		providerArg + ` = 'codex' AND ` + ownerArg + `::uuid IS NULL)`
+	providerClause := `a.owner_user_id IS NOT NULL AND a.credential_removed_at IS NOT NULL AND a.credential_kind IN ('oauth','supplier') AND upstream_account_has_history(a.id)`
+	if !deletedTenants {
+		args = append(args, s.upstreamProviderName(), s.upstreamOwnerArg())
+		providerArg := fmt.Sprintf("$%d", len(args)-1)
+		ownerArg := fmt.Sprintf("$%d", len(args))
+		// Unattributed historical usage belongs only to the platform's Codex bucket.
+		providerClause = `(a.provider = ` + providerArg + ` AND ` + accountHistoryScopeSQL("a", ownerArg, filter.IncludeDeleted) + `) OR (d.upstream_account_id IS NULL AND ` +
+			providerArg + ` = 'codex' AND ` + ownerArg + `::uuid IS NULL)`
+	}
 	// #nosec G202 -- SQL fragments are fixed; interval and provider values are bound parameters.
 	query := `WITH usage_source AS (` + usageSource + `), usage_totals AS (
 		SELECT upstream_account_id, sum(request_count)::bigint request_count,
@@ -352,7 +381,7 @@ func (s *Store) SummarizeUpstreamAccounts(ctx context.Context, filter UpstreamAc
 			sum(reasoning_tokens)::bigint reasoning_tokens
 		FROM usage_source GROUP BY upstream_account_id
 	), ledger_totals AS (
-		SELECT upstream_account_id,
+		SELECT upstream_account_id, sum(request_count)::bigint request_count, sum(ledger_tokens)::bigint ledger_tokens,
 			COALESCE(sum(original_cost_usd), 0::numeric)::text equivalent_cost_usd
 		FROM (` + retainedUsageCharges + `) l
 		WHERE ` + ledgerTimeClause + `
@@ -364,10 +393,18 @@ func (s *Store) SummarizeUpstreamAccounts(ctx context.Context, filter UpstreamAc
 	)
 	SELECT d.upstream_account_id, COALESCE(a.display_name, ''), COALESCE(a.alias, ''), COALESCE(a.masked_email, ''),
 		COALESCE(a.plan, 'unknown'), COALESCE(a.status, 'unattributed'), COALESCE(a.credential_kind, ''),COALESCE(a.combination_id,''),COALESCE(a.routing_revision,0),
-		COALESCE(a.concurrent_limit, 1), a.last_synced_at, COALESCE(u.request_count, 0), COALESCE(u.error_count, 0),
+		COALESCE(a.concurrent_limit, 1), a.last_synced_at, a.credential_removed_at,
+		COALESCE(u.request_count, CASE WHEN a.credential_removed_at IS NOT NULL THEN l.request_count END, 0),
+		COALESCE(u.error_count, 0),
 		COALESCE(u.input_tokens, 0), COALESCE(u.cached_input_tokens, 0),
 		COALESCE(u.cache_write_tokens, 0), COALESCE(u.cache_write_5m_tokens, 0), COALESCE(u.cache_write_1h_tokens, 0), COALESCE(u.output_tokens, 0),
-		COALESCE(u.reasoning_tokens, 0), COALESCE(l.equivalent_cost_usd, '0')
+		COALESCE(u.reasoning_tokens, 0), COALESCE(l.equivalent_cost_usd, '0'),
+		CASE WHEN a.credential_removed_at IS NOT NULL AND u.request_count IS NULL THEN l.ledger_tokens END,
+		CASE WHEN a.credential_removed_at IS NOT NULL AND u.request_count IS NULL AND l.request_count IS NULL
+			THEN (SELECT sum(s.charged_usd)::text FROM (
+				SELECT usage_at,usage_at+interval '24 hours' usage_until,charged_usd FROM retention_seller_usage_daily
+				WHERE upstream_account_id=a.id AND seller_user_id=a.owner_user_id AND subscription_id IS NULL
+			) s WHERE ` + ledgerTimeClause + `) END
 	FROM dimensions d
 	LEFT JOIN upstream_accounts a ON a.id = d.upstream_account_id
 	LEFT JOIN usage_totals u ON u.upstream_account_id IS NOT DISTINCT FROM d.upstream_account_id
@@ -387,9 +424,9 @@ func (s *Store) SummarizeUpstreamAccounts(ctx context.Context, filter UpstreamAc
 		var accountID sql.NullString
 		var lastSynced sql.NullTime
 		if err := rows.Scan(&accountID, &value.DisplayName, &value.Alias, &value.MaskedEmail, &value.Plan, &value.Status, &value.CredentialKind, &value.CombinationID, &value.RoutingRevision,
-			&value.ConcurrentLimit, &lastSynced, &value.RequestCount, &value.ErrorCount, &value.InputTokens,
+			&value.ConcurrentLimit, &lastSynced, &value.DeletedAt, &value.RequestCount, &value.ErrorCount, &value.InputTokens,
 			&value.CachedInputTokens, &value.CacheWriteTokens, &value.CacheWrite5mTokens, &value.CacheWrite1hTokens, &value.OutputTokens,
-			&value.ReasoningTokens, &value.EquivalentCostUSD); err != nil {
+			&value.ReasoningTokens, &value.EquivalentCostUSD, &value.BillingOnlyTokens, &value.SellerChargedUSD); err != nil {
 			return nil, fmt.Errorf("scan upstream account summary: %w", err)
 		}
 		value.AccountID = nullableString(accountID)

@@ -102,13 +102,15 @@ func (s *Server) activeConversationSnapshot(now time.Time) map[string]string {
 // this boundary as a second defence in depth; proxy validation already rejects
 // malformed values before invoking the callback.
 func (s *Server) rememberActiveAttribution(requestID, accountID string) {
-	s.rememberActiveAccount(requestID, accountID, "")
+	s.rememberActiveAccount(requestID, accountID, accountID, "")
 }
 
-func (s *Server) rememberActiveAccount(requestID, accountID, combinationName string) {
+// The monitor displays the allocation target, which can be a combination.
+// Deletion must wait on the physical credential even if it leaves that group.
+func (s *Server) rememberActiveAccount(requestID, accountID, credentialID, combinationName string) {
 	requestID = strings.TrimSpace(requestID)
 	accountID = strings.TrimSpace(accountID)
-	if s == nil || requestID == "" || !validUpstreamAccountID(accountID) {
+	if s == nil || requestID == "" || !validUpstreamAccountID(accountID) || !validUpstreamAccountID(credentialID) {
 		return
 	}
 	now := time.Now().UTC()
@@ -118,7 +120,25 @@ func (s *Server) rememberActiveAccount(requestID, accountID, combinationName str
 		s.activeAttributions = make(map[string]activeRequestAttribution)
 	}
 	s.pruneActiveAttributionsLocked(now)
+	s.markSettlementLocked(requestID, credentialID)
 	s.activeAttributions[requestID] = activeRequestAttribution{AccountID: accountID, CombinationName: combinationName, UpdatedAt: now}
+}
+
+func (s *Server) markSettlementLocked(requestID, accountID string) {
+	if s.pendingSettlements == nil {
+		s.pendingSettlements = make(map[string]string)
+	}
+	s.pendingSettlements[requestID] = accountID
+}
+
+// Some failures only report the selected account in the final proxy result.
+func (s *Server) markFinalSettlement(requestID, accountID string) {
+	if requestID == "" || !validUpstreamAccountID(accountID) {
+		return
+	}
+	s.activeAttributionsMu.Lock()
+	defer s.activeAttributionsMu.Unlock()
+	s.markSettlementLocked(requestID, accountID)
 }
 
 // recordActiveRequestAttribution is an explicit alias used by forwarding code
@@ -140,6 +160,7 @@ func (s *Server) clearActiveAttribution(requestID string) {
 	}
 	s.activeAttributionsMu.Lock()
 	delete(s.activeAttributions, requestID)
+	delete(s.pendingSettlements, requestID)
 	s.activeAttributionsMu.Unlock()
 }
 

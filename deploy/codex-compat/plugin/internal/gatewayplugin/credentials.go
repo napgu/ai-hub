@@ -23,6 +23,7 @@ import (
 // account. The Gateway's contract is the source-patched image's
 // /internal/gateway-management/* one.
 const (
+	retiredAccountCode        = "upstream_account_retired"
 	oauthSessionTTL           = 10 * time.Minute
 	maxOAuthSessions          = 64
 	maxCredentialRequestBytes = 128 << 10
@@ -438,6 +439,8 @@ func (p *Plugin) newOAuthCredential(provider string, startedAt time.Time) (strin
 // the credential files that were there before the login began; nil means the
 // credential is a new file (an import).
 func (p *Plugin) completeCredential(ctx context.Context, provider, authID, registrationID string, existing map[string]bool) (string, error) {
+	p.credentialMu.Lock()
+	defer p.credentialMu.Unlock()
 	entries, err := p.host.AuthList()
 	if err != nil {
 		return "", ErrUnavailable
@@ -456,7 +459,7 @@ func (p *Plugin) completeCredential(ctx context.Context, provider, authID, regis
 	if err != nil {
 		return "", ErrUnavailable
 	}
-	id, err := p.inventory.Register(provider, entry.Name, raw)
+	base, err := p.inventory.Register(provider, entry.Name, raw)
 	if errors.Is(err, ErrAccountNotFound) {
 		if !existing[entry.ID] && !existing[entry.Name] {
 			p.removeCredentialFile(ctx, entry.Name)
@@ -466,45 +469,57 @@ func (p *Plugin) completeCredential(ctx context.Context, provider, authID, regis
 	if err != nil {
 		return "", err
 	}
+	instance := p.inventory.instance(provider, base)
 	if provider != ProviderCodex {
 		// Two credentials of one verified Claude or Antigravity account would
 		// both be quarantined; keep the existing one. The inventory hides
 		// both, so every other file of the provider is identified directly.
 		for _, other := range entries {
-			if other.ID == entry.ID || !strings.EqualFold(strings.TrimSpace(other.Provider), provider) {
+			if other.ID == entry.ID || !strings.EqualFold(strings.TrimSpace(other.Provider), provider) || instance.activeID(other.Name) == "" {
 				continue
 			}
 			otherRaw, errOther := p.host.AuthJSON(other.AuthIndex)
 			if errOther != nil {
 				return "", ErrUnavailable
 			}
-			if p.inventory.identify(provider, other.Name, otherRaw).id == id {
+			if p.inventory.identify(provider, other.Name, otherRaw).id == base {
 				p.removeCredentialFile(ctx, entry.Name)
 				return "", errCredentialConflict
 			}
 		}
 	}
 	if registrationID != "" {
-		if err = p.alloc.RegisterEgress(ctx, provider, registrationID, id); err != nil {
+		instance, err = p.registerInstance(ctx, provider, registrationID, base, instance)
+		if err != nil {
+			activeID := instance.activeID(entry.Name)
 			var refused *RegistrationRefusedError
 			if errors.As(err, &refused) {
-				if provider == ProviderCodex && (existing[entry.ID] || existing[entry.Name]) && p.inventory.identify(provider, entry.Name, raw).id == "" {
-					return "", &credentialRefusal{code: refused.Code}
+				if provider == ProviderCodex && p.inventory.identify(provider, entry.Name, raw).id == "" {
+					activeID = "" // a seat awaiting its first confirmation
 				}
-				p.refuseCredential(ctx, provider, *entry, id, existing)
+				// An overlapping login can confirm a replacement, or the
+				// previous account can be deleted, after OAuth started. Only
+				// unmapped originals still need the login's file snapshot.
+				keep := existing[entry.ID] || existing[entry.Name]
+				if instance.Files != nil {
+					keep = activeID != ""
+				}
+				p.refuseCredential(ctx, provider, *entry, activeID, keep)
 				return "", &credentialRefusal{code: refused.Code}
 			}
 			// The egress choice is not bound to the account. Keep the
 			// account out of service rather than let it run on whatever
 			// binding it had before.
-			if errDisable := p.control.SetEnabled(id, false); errDisable != nil {
-				logf("account %s could not be disabled after a failed egress registration: %T", id, errDisable)
+			if activeID != "" {
+				if errDisable := p.control.SetEnabled(activeID, false); errDisable != nil {
+					logf("account %s could not be disabled after a failed egress registration: %T", activeID, errDisable)
+				}
 			}
 			return "", errCredentialEgress
 		}
 	}
 	if provider == ProviderCodex {
-		changed, err := p.inventory.codexSeats.confirm(entry.Name, raw, id)
+		changed, err := p.inventory.codexSeats.confirm(entry.Name, raw, base)
 		if err != nil {
 			return "", err
 		}
@@ -512,34 +527,56 @@ func (p *Plugin) completeCredential(ctx context.Context, provider, authID, regis
 			p.inventory.invalidate()
 		}
 	}
-	account, found, err := p.inventory.Find(provider, id)
+	if err := p.inventory.confirmInstance(provider, base, instance, entry.Name); err != nil {
+		return "", err
+	}
+	account, found, err := p.inventory.Find(provider, instance.ID)
 	if err != nil || !found {
 		return "", errCredentialPending
 	}
-	if _, err = p.syncEgress(ctx, provider, account); err != nil {
+	if _, err = p.syncEgressLocked(ctx, account); err != nil {
 		return "", errCredentialEgress
 	}
-	return id, nil
+	return instance.ID, nil
+}
+
+// A deletion may predate the local instance registry. Retry the original
+// registration exactly once, only when the Gateway has retired that ID.
+func (p *Plugin) registerInstance(ctx context.Context, provider, registrationID, base string, instance accountInstance) (accountInstance, error) {
+	err := p.alloc.RegisterEgress(ctx, provider, registrationID, instance.ID)
+	var refused *RegistrationRefusedError
+	if !errors.As(err, &refused) || refused.Code != retiredAccountCode {
+		return instance, err
+	}
+	next, err := p.inventory.replaceInstance(provider, base)
+	if err != nil {
+		return instance, err
+	}
+	return next, p.alloc.RegisterEgress(ctx, provider, registrationID, next.ID)
 }
 
 // refuseCredential undoes a login or import the Gateway refused because the
 // account is not the caller's. The account and its control state belong to
-// someone else and stay as they are. A new credential file is deleted. A file
-// that existed before the login was rewritten in place by CPA: it is the
-// account's only credential, so it stays, and its route is put back to the
-// one the account's owner bound. Only if that route cannot be restored is the
+// someone else and stay as they are. A new credential file is deleted. A
+// confirmed credential rewritten in place by CPA stays on the route the
+// account's owner bound. Only if that route cannot be restored is the
 // account taken out of service, rather than run through the refused login's
 // egress.
-func (p *Plugin) refuseCredential(ctx context.Context, provider string, entry AuthEntry, id string, existing map[string]bool) {
-	if !existing[entry.ID] && !existing[entry.Name] {
+func (p *Plugin) refuseCredential(ctx context.Context, provider string, entry AuthEntry, id string, keep bool) {
+	if !keep {
 		p.removeCredentialFile(ctx, entry.Name)
 		return
 	}
-	account, found, err := p.inventory.Find(provider, id)
-	if err == nil && found {
-		if _, err = p.syncEgress(ctx, provider, account); err == nil {
-			return
-		}
+	if id == "" {
+		// An unconfirmed file is still hidden and has no route to restore.
+		return
+	}
+	// CPA may have rewritten a noncanonical Codex copy. Restore that
+	// exact file, even when a different copy is selected for requests.
+	file := Account{Provider: provider, ID: id, AuthID: entry.ID, AuthIndex: entry.AuthIndex, Name: entry.Name}
+	_, err := p.syncEgressLocked(ctx, file)
+	if err == nil {
+		return
 	}
 	logf("account %s keeps a refused login's credential and its route could not be restored: %T", id, err)
 	if errDisable := p.control.SetEnabled(id, false); errDisable != nil {
@@ -659,7 +696,13 @@ func (p *Plugin) refreshCredential(provider string, query url.Values, body []byt
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), credentialCallTimeout)
 	defer cancel()
-	if _, err := p.syncEgress(ctx, provider, account); err != nil {
+	route, err := p.alloc.ResolveEgress(ctx, provider, account.ID)
+	if err != nil {
+		return credentialError(http.StatusServiceUnavailable, "credential_egress_unavailable")
+	}
+	p.credentialMu.Lock()
+	defer p.credentialMu.Unlock()
+	if _, err := p.applyEgressLocked(ctx, account, route); err != nil {
 		return credentialError(http.StatusServiceUnavailable, "credential_egress_unavailable")
 	}
 	payload, _ := json.Marshal(map[string]string{"name": account.Name})
@@ -673,14 +716,16 @@ func (p *Plugin) refreshCredential(provider string, query url.Values, body []byt
 	return managementJSON(http.StatusOK, map[string]string{"status": "ok"})
 }
 
-// deleteCredential removes one account's credential through CPA. The Gateway
-// disables the account and waits for its requests first; both are checked
-// again here immediately before the file goes. The identity registration and
-// the control state stay, so a later login gets the same account id.
+// deleteCredential removes every copy of this credential, duplicates first.
+// Otherwise an older Codex file would become canonical after deletion. Keep
+// the previous ID disabled for late requests and reserve an independent ID
+// for the next successful login or import.
 func (p *Plugin) deleteCredential(provider string, query url.Values, body []byte) []byte {
 	if fields, ok := decodeCredentialRequest(body); !ok || len(fields) != 0 {
 		return credentialError(http.StatusBadRequest, "credential_request_invalid")
 	}
+	p.credentialMu.Lock()
+	defer p.credentialMu.Unlock()
 	account, code, status := p.credentialAccount(provider, query)
 	if code != "" {
 		return credentialError(status, code)
@@ -695,9 +740,33 @@ func (p *Plugin) deleteCredential(provider string, query url.Values, body []byte
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), credentialCallTimeout)
 	defer cancel()
-	status, _, err := p.cpaManagement(ctx, http.MethodDelete, "/v0/management/auth-files", url.Values{"name": {account.Name}}, nil)
-	if err != nil || status != http.StatusOK {
-		return credentialError(http.StatusBadGateway, "credential_delete_failed")
+	all, err := p.inventory.All()
+	if err != nil {
+		return credentialError(http.StatusServiceUnavailable, "account_registry_unavailable")
+	}
+	var copies []Account
+	for _, other := range all {
+		if other.Provider == provider && other.ID == account.ID && other.AuthID != account.AuthID {
+			copies = append(copies, other)
+		}
+	}
+	var base string
+	for _, file := range append(copies, account) {
+		raw, err := p.host.AuthJSON(file.AuthIndex)
+		if err != nil || file.Name == "" {
+			return credentialError(http.StatusBadGateway, "credential_delete_failed")
+		}
+		base = p.inventory.identify(provider, file.Name, raw).id
+		if p.inventory.instance(provider, base).activeID(file.Name) != account.ID {
+			return credentialError(http.StatusConflict, "credential_identity_unavailable")
+		}
+		status, _, err = p.cpaManagement(ctx, http.MethodDelete, "/v0/management/auth-files", url.Values{"name": {file.Name}}, nil)
+		if err != nil || status != http.StatusOK {
+			return credentialError(http.StatusBadGateway, "credential_delete_failed")
+		}
+	}
+	if _, err := p.inventory.replaceInstance(provider, base); err != nil {
+		return credentialError(http.StatusServiceUnavailable, "account_registry_unavailable")
 	}
 	return managementJSON(http.StatusOK, map[string]string{"status": "deleted"})
 }

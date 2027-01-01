@@ -1042,7 +1042,7 @@ func (s *Server) dispatchSupplier(w http.ResponseWriter, incoming *http.Request,
 	if !value.OwnQuota {
 		supplierHeaders(request.Header, authProvider, key)
 	}
-	s.rememberActiveAccount(httpx.RequestID(ctx), supplierAllocationID(value), value.CombinationName)
+	s.rememberActiveAccount(httpx.RequestID(ctx), supplierAllocationID(value), value.ID, value.CombinationName)
 	s.rememberActiveConversation(httpx.RequestID(ctx), conversation)
 	result, rejected := gatewayproxy.ForwardSupplier(ctx, w, request, client, value.Provider, prepared.upstreamPath, wireModel, value.ID, conversation)
 	// Only normalize this executor's selected name. Other upstream IDs

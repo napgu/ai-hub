@@ -25,7 +25,7 @@ func (s *Store) RunInformationCleanupBatch(ctx context.Context, limit int) (*Inf
 		value, err := scanInformationJob(tx.QueryRowContext(ctx, `SELECT `+informationJobColumns+`
 			FROM information_cleanup_jobs WHERE status IN ('pending','running') ORDER BY created_at LIMIT 1 FOR UPDATE`))
 		if errors.Is(err, ErrNotFound) {
-			return nil
+			return backfillRemovedAccountsTx(ctx, tx, limit)
 		}
 		if err != nil {
 			return err
@@ -39,6 +39,12 @@ func (s *Store) RunInformationCleanupBatch(ctx context.Context, limit int) (*Inf
 		finished, err := runInformationBatchTx(ctx, tx, job, limit)
 		if err != nil {
 			return err
+		}
+		if finished {
+			finished, err = purgeRemovedAccountsTx(ctx, tx, &job.Report, limit)
+			if err != nil {
+				return err
+			}
 		}
 		job.BatchCount++
 		job.FailureCount = 0

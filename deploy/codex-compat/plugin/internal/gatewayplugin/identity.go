@@ -69,7 +69,7 @@ type Host interface {
 // Account is one routable upstream account: a credential with a verified,
 // stable Gateway identity.
 type Account struct {
-	// ID is the 16-character stable account index shared with the Gateway.
+	// ID is the current 16-character account ID shared with the Gateway.
 	ID       string
 	Provider string
 	// AuthID is the host credential id; scheduler candidates carry it.
@@ -368,12 +368,14 @@ type Inventory struct {
 	now              func() time.Time
 	maxAge           time.Duration
 
-	mu          sync.Mutex
-	loadedAt    time.Time
-	missAt      time.Time
-	byAuthID    map[string]*Account
-	fingerprint map[string]string
-	identity    map[string]resolvedIdentity
+	mu            sync.Mutex
+	loadedAt      time.Time
+	missAt        time.Time
+	byAuthID      map[string]*Account
+	fingerprint   map[string]string
+	identity      map[string]resolvedIdentity
+	instances     accountInstances
+	instancesPath string
 }
 
 type resolvedIdentity struct {
@@ -401,7 +403,12 @@ func NewInventory(host Host, authDir string) (*Inventory, error) {
 	if err != nil {
 		return nil, err
 	}
+	instances, err := loadAccountInstances(authDir)
+	if err != nil {
+		return nil, err
+	}
 	return &Inventory{
+		instances: instances, instancesPath: filepath.Join(authDir, accountInstancesFile),
 		codexSeats: seats, host: host, antigravity: antigravity, antigravityEmail: antigravityEmail, anthropic: anthropic,
 		now: time.Now, maxAge: 15 * time.Second,
 		byAuthID: map[string]*Account{}, fingerprint: map[string]string{}, identity: map[string]resolvedIdentity{},
@@ -541,11 +548,12 @@ func (inv *Inventory) refreshLocked(now time.Time) error {
 		}
 		fingerprints[entry.ID] = fingerprint
 		identities[entry.ID] = identity
-		if identity.id == "" {
+		id := inv.instances.lookup(provider, identity.id).activeID(entry.Name)
+		if id == "" {
 			continue
 		}
 		next[entry.ID] = &Account{
-			ID: identity.id, Provider: provider, AuthID: entry.ID, AuthIndex: entry.AuthIndex, Name: entry.Name,
+			ID: id, Provider: provider, AuthID: entry.ID, AuthIndex: entry.AuthIndex, Name: entry.Name,
 			AccountType: entry.AccountType, BaseURL: entry.BaseURL,
 			Email: identity.email, Plan: identity.plan, Status: entry.Status, Disabled: entry.Disabled,
 			Unavailable: entry.Unavailable, LastRefresh: entry.LastRefresh, UpdatedAt: entry.UpdatedAt, CreatedAt: entry.CreatedAt,
@@ -617,7 +625,8 @@ func anthropicDocumentSubject(document map[string]json.RawMessage) (string, bool
 }
 
 // Register records the identity of a credential the Owner has just added,
-// and returns its stable index. Only the Owner's login or import calls it;
+// and returns its stable index, before mapping it to the current account.
+// Only an explicit login or import calls it;
 // a credential that merely appears in the store is never registered. The
 // identity comes from the fields CPA stored, nothing else.
 func (inv *Inventory) Register(provider, name string, raw json.RawMessage) (string, error) {

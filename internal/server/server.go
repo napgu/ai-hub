@@ -56,8 +56,11 @@ type Server struct {
 	// durable usage row is updated only after completion; keeping this separate
 	// allows the owner monitor to show the account immediately without changing
 	// the historical single-account contract.
-	activeAttributionsMu    sync.Mutex
-	activeAttributions      map[string]activeRequestAttribution
+	activeAttributionsMu sync.Mutex
+	activeAttributions   map[string]activeRequestAttribution
+	// Protected by activeAttributionsMu. Request completion, not the monitor's
+	// expiration timer, releases the account for credential deletion.
+	pendingSettlements      map[string]string
 	activeConversationsMu   sync.Mutex
 	activeConversations     map[string]activeRequestConversation
 	monitoringRepo          monitoringRepository

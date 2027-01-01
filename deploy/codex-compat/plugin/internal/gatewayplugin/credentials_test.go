@@ -735,7 +735,7 @@ func TestRefreshAndDeleteGoThroughCPA(t *testing.T) {
 	if calls := cpa.seen("DELETE /v0/management/auth-files"); len(calls) != 1 || !strings.Contains(calls[0], "name=a") || f.host.has("a") {
 		t.Fatalf("delete call %v", calls)
 	}
-	// The control state stays: a later login of the same account is disabled.
+	// Keep the old ID blocked for late requests. A new login gets a new ID.
 	if manual, _ := f.plugin.control.Statuses(id); manual != "manual_disabled" {
 		t.Fatalf("control state was lost: %s", manual)
 	}

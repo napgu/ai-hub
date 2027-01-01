@@ -525,7 +525,7 @@ func (s *Server) deleteSupplierCredential(w http.ResponseWriter, r *http.Request
 	defer cancel()
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
-	for s.supplierRuntime.active(id) > 0 {
+	for s.supplierRuntime.active(id) > 0 || s.accountAwaitingSettlement(id) {
 		select {
 		case <-ctx.Done():
 			httpx.WriteError(w, r, 409, "server_error", "supplier_draining", "供应商已停用，仍有请求运行；请等待后重试删除")
@@ -541,6 +541,7 @@ func (s *Server) deleteSupplierCredential(w http.ResponseWriter, r *http.Request
 		return true
 	}
 	s.supplierRuntime.clearCooldown(id)
+	_, _, _ = s.syncAccountEgress(ctx)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 	return true
 }

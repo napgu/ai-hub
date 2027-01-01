@@ -231,7 +231,8 @@ func (p *Plugin) observeCodexQuota(query url.Values, body []byte) (quotaRPCRespo
 	if err != nil {
 		return quotaRPCResponse{}, http.StatusBadGateway, "quota_credential_unavailable"
 	}
-	if p.inventory.codexSeats.index(account.Name, document, false) != account.ID {
+	base := p.inventory.codexSeats.index(account.Name, document, false)
+	if p.inventory.instance(ProviderCodex, base).activeID(account.Name) != account.ID {
 		return quotaRPCResponse{}, http.StatusBadGateway, "quota_account_identity_unavailable"
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

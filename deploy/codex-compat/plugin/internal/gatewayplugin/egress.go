@@ -53,20 +53,45 @@ func (p *Plugin) accountProxy(route Egress) (string, error) {
 	return p.cfg.GlobalProxyURL, nil
 }
 
-// syncEgress applies the account's current route outside any request, so a
-// binding change takes effect before the next request instead of excluding
-// the account once. It reports the route revision now in force.
-func (p *Plugin) syncEgress(ctx context.Context, provider string, account Account) (string, error) {
-	route, err := p.alloc.ResolveEgress(ctx, provider, account.ID)
+// Resolve a snapshot's route without holding up credential changes during
+// the Gateway callback. Revalidate under the lock before writing by name.
+func (p *Plugin) syncSnapshotEgress(ctx context.Context, account Account) (string, error) {
+	route, err := p.alloc.ResolveEgress(ctx, account.Provider, account.ID)
 	if err != nil {
 		return "", err
+	}
+	p.credentialMu.Lock()
+	defer p.credentialMu.Unlock()
+	return p.applyEgressLocked(ctx, account, route)
+}
+
+// Login completion already holds credentialMu across registration.
+func (p *Plugin) syncEgressLocked(ctx context.Context, account Account) (string, error) {
+	route, err := p.alloc.ResolveEgress(ctx, account.Provider, account.ID)
+	if err != nil {
+		return "", err
+	}
+	return p.applyEgressLocked(ctx, account, route)
+}
+
+func (p *Plugin) applyEgressLocked(ctx context.Context, account Account, route Egress) (string, error) {
+	// Resolve by auth ID so the background pass also covers duplicate files.
+	// Deletion and registration invalidate this cache under credentialMu.
+	accounts, err := p.inventory.Resolve([]string{account.AuthID})
+	if err != nil {
+		return "", err
+	}
+	current := accounts[account.AuthID]
+	if current == nil || current.ID != account.ID || current.Provider != account.Provider ||
+		current.Name != account.Name || current.AuthIndex != account.AuthIndex {
+		return "", ErrAccountNotFound
 	}
 	proxyURL, err := p.accountProxy(route)
 	if err != nil {
 		return "", err
 	}
-	if proxyURL != account.ProxyURL {
-		if err = p.applyProxy(ctx, account, proxyURL); err != nil {
+	if proxyURL != current.ProxyURL {
+		if err = p.applyProxy(ctx, *current, proxyURL); err != nil {
 			return "", err
 		}
 		p.inventory.NoteProxy(account.AuthID, proxyURL)
@@ -94,7 +119,7 @@ func (p *Plugin) ReconcileEgress(ctx context.Context) (accounts, failed int) {
 		}
 		accounts++
 		callCtx, cancel := context.WithTimeout(ctx, 4*p.cfg.CallbackTimeout)
-		_, errSync := p.syncEgress(callCtx, account.Provider, account)
+		_, errSync := p.syncSnapshotEgress(callCtx, account)
 		cancel()
 		if errSync != nil {
 			failed++

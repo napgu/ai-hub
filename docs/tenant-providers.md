@@ -9,7 +9,7 @@
 ## 开启前提
 
 - 部署已配置账号出口服务（`EGRESS_CONTROL_KEY`，Compose 默认配置）。没有账号出口时，`PUT /admin/market/settings` 拒绝打开开关（409 `marketplace_requires_account_egress`）。成员的登录要通过出口登记写入归属，所以账号出口是必需的。
-- CPA 插件镜像已升级到支持凭据归属协议的版本（`credential_ownership_v1`）。旧插件下，成员的登录和导入返回 503 `tenant_providers_unavailable`。
+- CPA 插件镜像已升级到支持凭据归属协议的版本（`credential_ownership_v1`）。旧插件下，成员的登录和导入返回 503 `tenant_providers_unavailable`。从 [`0096`](operations.md#上游账号与供应商删除0096) 起，需配套更新 Gateway 和 CPA 插件。
 - Owner 在 `/admin/market/settings` 设置：
   - `enabled`：商城开关；
   - `max_accounts_per_user`：每人账号上限（0–256，默认 20），OAuth 账号和 API Key 供应商合计，已删除的不计；
@@ -34,10 +34,10 @@
 - 参见[成员供应商与模型刷新](screenshots/tenant-providers-member-desktop.png)、[Owner 供应商模型刷新](screenshots/upstream-supplier-refresh-desktop.png)和[手动设置可用模型](screenshots/upstream-supplier-models-desktop.png)。
 - **被拒绝的情况**：
   - 该上游账号已归平台或其他成员所有：拒绝，提示“已归平台或其他用户所有”。这次登录新保存的凭据会被删除；原主人的账号不受影响，也不会被停用。
-  - 达到账号上限时仍可重新授权或导入自己的已有账号。登记新席位或重新认领已释放的账号需要一个可用名额。
-  - 该账号已释放，但仍在平台的群组账号池、专属授权或用户账号权限名单里：拒绝。
+  - 达到账号上限时仍可重新授权或导入自己尚未删除的账号。登记新席位和删除后重新添加都需要一个可用名额。
 - **被管理员停用**：卡片显示“管理员已停用这个账号”，成员不能自行启用。
-- **删除**：先停用并等待在途请求结束，再删除 CPA 中的凭据，然后释放归属（见下文）。
+- **删除**时先停用并等待在途请求结束，再删除 OAuth 凭据或供应商密钥，解除授权和出口绑定。账号随即退出自用和套餐服务，释放一个账号名额。
+- **查看已删除**默认不勾选，卡片显示本月用量。勾选后，列表会加入自己名下仍有历史的已删除账号，并显示全部留存用量。展开已删除的卡片可看明细统计，不能修改设置、恢复或转移账号。接口为 `GET /admin/me/providers?include_deleted=true&all=true`。
 
 ### 供应商组合
 
@@ -54,7 +54,7 @@
 - 只有自用时也能发起请求：没有余额和订阅的成员，可以只用自己的账号。
 - “额度与订阅”页的“自用”开关可以关闭（`PUT /admin/billing/me/self-use`，`{"enabled": false}`），关闭后自己的账号不再为自己服务；从下一次请求起生效。
 - Owner 设置的模型权限照样适用于自用请求。
-- 被管理员停用、已删除（释放）的账号不参与自用。自用的 OAuth 账号同样受额度保护：开始服务后定时检查，额度不足时暂停使用。
+- 被管理员停用或已删除的账号不参与自用。自用的 OAuth 账号同样受额度保护，开始服务后定时检查，额度不足时暂停使用。
 
 ### 我的出口
 
@@ -66,7 +66,7 @@
 
 ## Owner
 
-- **租户供应商**页面（`GET /admin/tenant-providers`）：列出全部成员账号（成员、协议、状态、出口）和成员出口服务器。
+- **租户供应商**页面（`GET /admin/tenant-providers`）默认列出成员尚未删除的账号和成员出口服务器。勾选“查看已删除”（`include_deleted=true`）可核对现有成员名下已删除账号的删除时间及全部留存用量。已删除的行仅供查账。
 - **停用 / 恢复**（`PUT /admin/tenant-providers/{id}/suspension`，`{"suspended": true}`）：Owner 的审核停用，成员不能解除。
 - **删除成员出口服务器**（`DELETE /admin/tenant-providers/egress-servers/{id}`，请求体 `{}`）：用于成员已停用、不能自己删除，或永久删除成员之前。规则与成员自己删除相同：仍被账号绑定、或被 24 小时内未完成的登录选择的节点返回 409 `tenant_egress_in_use`，平台节点返回 404。列表标出已停用的成员。
 - **转移归属**（`PUT /admin/{upstream|antigravity|anthropic}-accounts/{id}/owner`，`{"owner_user_id": "<成员 ID>" 或 null, "expected_owner_user_id": "<当前主人 ID>" 或 null}`）：
@@ -85,25 +85,23 @@
 | 情况 | 结果 |
 |---|---|
 | 登录或导入到一个新账号 | 归发起人（成员或平台） |
-| 发起人重新授权自己的账号 | 提示“该账号已存在，已重新授权”，账号数量不变 |
-| 账号已归其他成员或平台 | 拒绝（409 `account_owned_elsewhere`），原账号不受影响 |
-| 账号已删除（已释放） | 被这次登录认领，归发起人 |
-| 删除凭据 | 释放归属：账号不再服务任何请求，下一次登录同一上游账号的人可以认领 |
+| 发起人重新授权自己尚未删除的账号 | 提示“该账号已存在，已重新授权”，账号数量不变 |
+| 尚未删除的账号已归其他成员或平台 | 拒绝（409 `account_owned_elsewhere`），原账号不受影响 |
+| 删除凭据 | 账号退出服务，旧 ID 停用且不能重新认领 |
+| 删除后重新添加同一账号或供应商 | 按新账号登记，分配新 ID，归本次发起人 |
 | Owner 转移 | 归新主人 |
 
-释放的账号保留原主人记录，用于历史用量；它不计入账号上限，也不出现在成员的列表里。
+新账号不继承旧账号的权限、出口、别名、调度设置、指定套餐范围或历史用量。旧账仍归原账号。删除时若没有关联请求、账务流水或汇总，系统立即永久删除账号记录。否则保留到最后一条关联记录实际清理完毕。
 
-成员被永久删除时（阶段 5，迁移 `0055`），其已释放账号清空主人并标记 `owner_deleted_at`：账号仍不服务请求，
-不出现在任何人（包括 Owner 的平台账号）的列表里，下一次登录同一上游账号时按认领处理。成员仍持有凭据的账号
-和出口服务器会阻止删除，要先删除或由 Owner 转给平台，见[运维手册](operations.md#成员的停用与永久删除0055)。
+成员被永久删除时，仍需为查账保留的已删除账号清空主人并标记 `owner_deleted_at`。这些记录不出现在任何人的账号列表里，也不能重新认领。成员仍持有凭据的账号和出口服务器会阻止删除用户，请按[运维手册](operations.md#成员的停用与永久删除0055)处理。
 
 商城开关打开期间，Gateway 不再根据 CPA 的账号列表自动创建账号记录：账号只能通过出口登记（登录、导入）进入数据库。这样，成员中途放弃的登录不会变成平台账号。Owner 添加平台账号也要通过管理台的授权登录或导入；直接放进 CPA 凭据目录的文件，在开关打开期间不会被使用。
 
 ## 审计
 
 - `tenant_provider.operation`：成员的每次写操作（路由、方法、协议、HTTP 状态、账号 ID）。
-- `upstream_account.owner_changed`：认领（`claim`）或转移（`transfer`），含前后主人。
-- `upstream_account.released`：删除后释放。
+- `upstream_account.owner_changed` 记录登录登记时的归属确认（`claim`）或 Owner 转移（`transfer`），含前后主人。
+- `upstream_account.released` 记录 OAuth 账号删除。
 - `upstream_account.suspended` / `upstream_account.unsuspended`。
 - `gateway.marketplace_settings_changed`：商城设置变更。
 - `billing.plan_provider_scope_changed`：套餐供应商范围变更（前后模式、账号数、版本）。
