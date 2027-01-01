@@ -112,6 +112,20 @@ func informationReportTx(ctx context.Context, tx *sql.Tx, cutoff time.Time, repo
             UNION SELECT user_id FROM retention_seller_usage_daily WHERE usage_at < $1
             UNION SELECT seller_user_id FROM retention_seller_usage_daily WHERE usage_at < $1`)
 	}
+	retained["upstream_accounts"] = `SELECT count(*) FROM upstream_accounts a WHERE ` + removedPhysicalAccount
+	if preview {
+		var args []any
+		if includesCategory(category, InformationSummaries) {
+			args = append(args, cutoff)
+		}
+		// #nosec G202 -- only constant predicates vary with the category.
+		if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE info_removed_accounts ON COMMIT DROP AS `+previewRemovedAccountsSQL(category), args...); err != nil {
+			return mapDBError("preview removed upstream accounts", err)
+		}
+		deleteQueries["upstream_accounts"] = `SELECT count(*) FROM info_removed_accounts`
+		retained["upstream_accounts"] += ` AND NOT EXISTS (SELECT FROM info_removed_accounts x WHERE x.id=a.id)`
+		users = append(users, `SELECT owner_user_id FROM info_removed_accounts`)
+	}
 	count := func(query string) (int64, error) {
 		var n int64
 		var args []any

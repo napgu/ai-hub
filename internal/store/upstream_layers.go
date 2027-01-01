@@ -287,7 +287,7 @@ func (s *Store) selectAuthorizedUpstreamAccount(ctx context.Context, candidateID
 	rows, err := s.db.QueryContext(ctx, `WITH candidates(id) AS (VALUES `+strings.Join(values, ",")+`)
 		SELECT c.id, a.allocation_weight, COALESCE(l.cost, '0')
 		FROM candidates c
-		JOIN upstream_accounts a ON a.id = c.id AND a.provider = $3
+		JOIN upstream_accounts a ON a.id = c.id AND a.provider = $3 AND a.credential_removed_at IS NULL
 		`+upstreamCandidateCostJoin+`
 		WHERE NOT `+upstreamQuotaGuardHeld("c.id", "$2"), args...)
 	if err != nil {

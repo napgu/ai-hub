@@ -136,6 +136,13 @@ func (p *Plugin) Pick(ctx context.Context, request pluginapi.SchedulerPickReques
 			excluded[chosen.account.ID] = ErrConcurrency
 			continue
 		}
+		// Deletion may have disabled and drained this account while the
+		// Gateway was choosing it. Recheck after acquiring the drain barrier.
+		if p.control.Blocked(chosen.account.ID) {
+			release(SlotDrop)
+			excluded[chosen.account.ID] = ErrUnavailable
+			continue
+		}
 		// An account whose route cannot be confirmed is skipped like a full
 		// one: the request moves on to another permitted account, never to an
 		// unbound route.

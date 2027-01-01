@@ -216,19 +216,13 @@ func TestTenantUserDeletionPostgresIntegration(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "released") {
 			t.Fatalf("owner_deleted change of a live account: %v", err)
 		}
-		// The next login of the same upstream account claims it.
+		// A new login cannot take over an orphaned history.
 		err = s.withTx(ctx, nil, func(tx *sql.Tx) error {
 			_, err := claimRegistrationAccountTx(ctx, tx, EgressRegistration{TenantUserID: claimer.ID, Provider: UpstreamProviderCodex, CreatedAt: now}, released)
 			return err
 		})
-		if err != nil {
+		if !errors.Is(err, ErrAccountRetired) {
 			t.Fatalf("claim of an orphaned account: %v", err)
-		}
-		if err := s.db.QueryRowContext(ctx, `SELECT owner_user_id::text, owner_deleted_at FROM upstream_accounts WHERE id=$1 AND credential_removed_at IS NULL`, released).Scan(&ownerID, &deletedAt); err != nil {
-			t.Fatal(err)
-		}
-		if ownerID.String != claimer.ID || deletedAt.Valid {
-			t.Fatalf("claimed account owner=%v deleted_at=%v", ownerID, deletedAt)
 		}
 	})
 

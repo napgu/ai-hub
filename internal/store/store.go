@@ -23,13 +23,15 @@ var (
 	ErrAPIKeyExpired          = errors.New("store: API key expired")
 	ErrModelNotAllowed        = errors.New("store: model not allowed")
 	ErrModelAccessUnavailable = errors.New("store: model access unavailable")
+	// ErrAccountRetired tells the CPA plugin to register a fresh instance.
+	ErrAccountRetired = errors.New("store: upstream account retired")
 	// ErrAccountOwnedElsewhere: a login or import reached an upstream account
 	// that the platform or another tenant owns.
 	ErrAccountOwnedElsewhere = errors.New("store: upstream account owned elsewhere")
 	// ErrProviderLimitReached: a tenant already has as many accounts or egress
 	// nodes as the marketplace settings allow.
 	ErrProviderLimitReached = errors.New("store: tenant provider limit reached")
-	// ErrAccountInPlatformUse: a released or platform account is still part of
+	// ErrAccountInPlatformUse: a platform account is still part of
 	// a group pool, an exclusive grant or a per-user account scope.
 	ErrAccountInPlatformUse = errors.New("store: upstream account in platform use")
 )
@@ -87,20 +89,23 @@ func (s *Store) UpstreamOwner() string { return s.upstreamOwner }
 
 func (s *Store) upstreamOwnerArg() any { return valueOrNil(s.upstreamOwner) }
 
-// accountScopeSQL restricts upstream_accounts (alias may be empty) to this
-// store's owner. placeholder binds upstreamOwnerArg(). Platform management
-// keeps seeing removed platform accounts as before; a tenant sees only
-// accounts whose credential it still holds. A released account whose owner
-// was permanently deleted (migration 0055) is in no scope at all: it has no
-// owner, yet it was never a platform account.
+// Management always requires a live credential. Only read-only usage queries
+// may opt into history, and never for another owner or an orphaned account.
 func accountScopeSQL(alias, placeholder string) string {
+	return accountHistoryScopeSQL(alias, placeholder, false)
+}
+
+func accountHistoryScopeSQL(alias, placeholder string, includeDeleted bool) string {
 	prefix := ""
 	if alias != "" {
 		prefix = alias + "."
 	}
-	return "(" + prefix + "owner_user_id IS NOT DISTINCT FROM " + placeholder + "::uuid AND (" +
-		placeholder + "::uuid IS NULL OR " + prefix + "credential_removed_at IS NULL) AND " +
-		prefix + "owner_deleted_at IS NULL AND " + prefix + "credential_kind<>'plan_quota')"
+	active := prefix + "credential_removed_at IS NULL"
+	if includeDeleted {
+		active = "(" + active + " OR (" + prefix + "credential_kind IN ('oauth','supplier') AND upstream_account_has_history(" + prefix + "id)))"
+	}
+	return "(" + prefix + "owner_user_id IS NOT DISTINCT FROM " + placeholder + "::uuid AND " +
+		active + " AND " + prefix + "owner_deleted_at IS NULL AND " + prefix + "credential_kind<>'plan_quota')"
 }
 
 func (s *Store) upstreamProviderName() string {

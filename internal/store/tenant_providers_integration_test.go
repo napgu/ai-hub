@@ -17,7 +17,7 @@ import (
 
 // TestTenantProviderLifecyclePostgresIntegration covers stage 2: logins claim
 // their account for the tenant that started them, conflicting logins are
-// refused, deletion releases an account for the next login, only the Owner
+// refused, deletion retires the old account ID, only the Owner
 // transfers, and tenant egress nodes stay with their owner.
 func TestTenantProviderLifecyclePostgresIntegration(t *testing.T) {
 	dsn := os.Getenv("TEST_DATABASE_URL")
@@ -210,30 +210,36 @@ func TestTenantProviderLifecyclePostgresIntegration(t *testing.T) {
 		t.Fatalf("platform summary=%v", ids)
 	}
 
-	// Deleting releases the account: it leaves every path, and Bob's later
-	// login of the same upstream account claims it.
+	// Deleting an unused account removes the row and retires its ID. Even
+	// the original owner must register a fresh instance.
 	if err := bobStore.ReleaseUpstreamAccount(ctx, shared, bobActor); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("bob released alice's account err=%v", err)
 	}
 	if err := aliceStore.ReleaseUpstreamAccount(ctx, shared, aliceActor); err != nil {
 		t.Fatalf("alice release: %v", err)
 	}
-	if got := ownership(shared); !got.CredentialRemoved || got.InScope(alice.ID) {
+	if got := ownership(shared); got.Exists || !got.CredentialRemoved || got.InScope(alice.ID) || got.InScope("") {
 		t.Fatalf("released ownership=%+v", got)
 	}
 	if ids := summaryIDs(aliceStore); slices.Contains(ids, shared) {
 		t.Fatalf("released account still listed for alice: %v", ids)
 	}
+	if err := login(bobStore, bobActor, nil, shared); !errors.Is(err, ErrAccountRetired) {
+		t.Fatalf("old ID was not refused: %v", err)
+	}
+	if err := login(aliceStore, aliceActor, nil, shared); !errors.Is(err, ErrAccountRetired) {
+		t.Fatalf("prior owner revived a retired ID: %v", err)
+	}
+	shared = accountID("shared-again")
 	if err := login(bobStore, bobActor, nil, shared); err != nil {
-		t.Fatalf("bob claims a released account: %v", err)
+		t.Fatal(err)
 	}
+	checkAlreadyPresent(false)
 	if got := ownership(shared); got.OwnerUserID != bob.ID || got.CredentialRemoved {
-		t.Fatalf("claimed ownership=%+v", got)
+		t.Fatalf("new ownership=%+v", got)
 	}
-	var claims int
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE event_type='upstream_account.owner_changed'
-		AND subject_id=$1 AND metadata->>'reason'='claim'`, shared).Scan(&claims); err != nil || claims != 1 {
-		t.Fatalf("claim audits=%d err=%v", claims, err)
+	if err := s.db.QueryRowContext(ctx, `SELECT concurrent_limit FROM upstream_accounts WHERE id=$1 AND alias=''`, shared).Scan(&concurrentLimit); err != nil || concurrentLimit != 3 {
+		t.Fatalf("unexpected new account settings limit=%d err=%v", concurrentLimit, err)
 	}
 	// A released platform account is not eligible for platform funding.
 	if err := platformStore.ReleaseUpstreamAccount(ctx, platformAccount, ownerActor); err != nil {
@@ -242,9 +248,29 @@ func TestTenantProviderLifecyclePostgresIntegration(t *testing.T) {
 	if eligible, err := s.EligibleUpstreamAccounts(ctx, member.ID, []string{platformAccount}); err != nil || len(eligible) != 0 {
 		t.Fatalf("released platform account eligible=%v err=%v", eligible, err)
 	}
-	if err := login(platformStore, ownerActor, nil, platformAccount); err != nil {
-		t.Fatalf("owner re-login of a released account: %v", err)
+	setMarketplace(false)
+	stale := []UpstreamAccountSnapshot{{ID: platformAccount, MaskedEmail: "u***@example.com", Status: "available"}}
+	if err := s.SyncUpstreamAccounts(ctx, stale, time.Now()); err != nil {
+		t.Fatal(err)
 	}
+	if err := s.EnsureUpstreamAccount(ctx, platformAccount, time.Now()); !errors.Is(err, ErrAccountRetired) {
+		t.Fatalf("retired trace: %v", err)
+	}
+	if ownership(platformAccount).Exists {
+		t.Fatal("stale sync revived an account")
+	}
+	if eligible, err := s.EligibleUpstreamAccounts(ctx, member.ID, []string{platformAccount}); err != nil || len(eligible) != 0 {
+		t.Fatalf("retired ID eligible while marketplace off: %v err=%v", eligible, err)
+	}
+	setMarketplace(true)
+	if err := login(platformStore, ownerActor, nil, platformAccount); !errors.Is(err, ErrAccountRetired) {
+		t.Fatalf("platform re-login: %v", err)
+	}
+	platformAccount = accountID("platform-again")
+	if err := login(platformStore, ownerActor, nil, platformAccount); err != nil {
+		t.Fatal(err)
+	}
+	checkAlreadyPresent(false)
 	if eligible, err := s.EligibleUpstreamAccounts(ctx, member.ID, []string{platformAccount}); err != nil || len(eligible) != 1 {
 		t.Fatalf("restored platform account eligible=%v err=%v", eligible, err)
 	}
@@ -418,7 +444,7 @@ func TestTenantProviderLifecyclePostgresIntegration(t *testing.T) {
 	if err := aliceStore.DeleteModelSupplier(ctx, supplier.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got := ownership(supplier.ID); !got.CredentialRemoved || got.OwnerUserID != alice.ID {
+	if got := ownership(supplier.ID); !got.CredentialRemoved || got.Exists || got.InScope("") {
 		t.Fatalf("deleted supplier ownership=%+v", got)
 	}
 }

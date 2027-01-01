@@ -70,7 +70,7 @@ function dashboard(accounts = [account()], extra = {}, provider = "codex") {
   const root = new TestElement();
   const nodes = new Map();
   const monotonicClock = {now: 0};
-  for (const id of ["upstream-account-list", "upstream-account-filter", "upstream-account-period",
+  for (const id of ["upstream-account-list", "upstream-account-filter", "upstream-account-period", "upstream-account-include-deleted", "upstream-account-match-count",
     "upstream-allocation-period", "upstream-account-loading", "upstream-account-action-message", "upstream-account-refresh-message", "operation-status"]) {
     const node = new TestElement();
     nodes.set(id, node);
@@ -114,6 +114,39 @@ function dashboard(accounts = [account()], extra = {}, provider = "codex") {
     load: () => run('loadUpstreamAccounts(new URLSearchParams("all=true"))'),
   };
 }
+
+for (const provider of ["codex", "anthropic", "antigravity"]) test(`${provider} history is opt-in, read-only and distinct from live credentials`, async () => {
+  // Even stale status data must not make a deleted account manageable.
+  const active = {...account("1234567890aaaaaa"), alias: "主力"};
+  const deleted = {...account("1234567890bbbbbb"), alias: active.alias, deleted_at: "2026-10-12T15:18:00Z", request_count: 31,
+    credential_kind: provider === "codex" ? "supplier" : "oauth", equivalent_cost_usd: "2.75"};
+  const ui = dashboard([active, deleted], {}, provider);
+  assert.equal(ui.cards().length, 1);
+  const toggle = ui.node("upstream-account-include-deleted");
+  toggle.checked = true;
+  const calls = [];
+  ui.api(async (url) => {
+    calls.push(url);
+    return {accounts: [active, deleted]};
+  });
+  await ui.run("loadUpstreamAccounts(upstreamAccountQueryFromForm())");
+  assert.equal(calls[0], `/admin/${provider === "codex" ? "upstream" : provider}-accounts?include_deleted=true&all=true`);
+  assert.equal(ui.cards().length, 2);
+  assert.match(ui.node("upstream-account-match-count").textContent, /1 个已删除/);
+  const history = ui.cards()[1];
+  assert.equal(history.querySelector(".status-badge").textContent, "已删除");
+  assert.match(history.querySelector("summary").textContent, /全部历史.*31 次请求.*2\.75/);
+  assert.equal(history.querySelectorAll("button").length, 0);
+  assert.equal(history.querySelectorAll("input").length, 0);
+  assert.equal(ui.run('liveCredentialAccounts("owner").map(a => a.id).join(",")'), active.id);
+  assert.equal(ui.run("listedUpstreamCredential(upstreamAccounts[1])"), false);
+  ui.run('upstreamAccountUIState().status = "available"; filterUpstreamAccountCards();');
+  assert.ok(history.classList.contains("hidden"));
+  ui.run('upstreamAccountUIState().status = "all"; upstreamAccountUIState().search = accounts[1].id; filterUpstreamAccountCards();');
+  assert.ok(!history.classList.contains("hidden") && ui.cards()[0].classList.contains("hidden"));
+  ui.run("clearUpstreamAccountUIState()");
+  assert.equal(toggle.checked, false);
+});
 
 test("available, unavailable, historical, and failed-sync accounts have safe controls", () => {
   const ui = dashboard([account(), account("account-2", "unavailable"), account("historical", "unavailable", false)]);
@@ -315,7 +348,7 @@ test("allocation costs and shares use their independent rolling window", () => {
   assert.match(ui.allocationState(1).textContent, /停止接收新对话.*已有有效绑定继续使用/);
   assert.match(ui.node("upstream-account-period").textContent, /全部历史/);
   assert.match(ui.node("upstream-allocation-period").textContent, /近 24 小时.*独立于历史统计筛选/);
-  assert.match(ui.node("upstream-allocation-period").textContent, /所有已归因账号的原价合计为分母/);
+  assert.match(ui.node("upstream-allocation-period").textContent, /未删除账号的已归因原价合计为分母/);
   const allocation = ui.cards()[0].querySelector(".upstream-allocation-stats");
   assert.deepEqual(allocation.querySelectorAll("span").map((node) => node.textContent), ["近 24 小时原价", "近 24 小时原价占比", "参考目标占比"]);
   assert.match(allocation.querySelector("small").textContent, /不含模型和渠道倍率/);

@@ -39,6 +39,9 @@ type Plugin struct {
 	bindings    *Bindings
 	roots       *RootRegistry
 	requests    *requestTable
+	// A credential may be re-authorized, disabled or deleted while a login
+	// is completing. Only one of these operations may change its identity.
+	credentialMu sync.Mutex
 	// Serialize credential opt-in changes with live WebSocket readiness checks.
 	wsCredentialMu sync.RWMutex
 	loopback       *http.Client

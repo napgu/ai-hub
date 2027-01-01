@@ -289,7 +289,7 @@ func TestRegisterEgressDecodesOnlyTheFixedRefusals(t *testing.T) {
 	if err := register(); err != nil {
 		t.Fatalf("commit: %v", err)
 	}
-	for _, code := range []string{"account_owned_elsewhere", "provider_limit_reached", "account_in_platform_use"} {
+	for _, code := range []string{"account_owned_elsewhere", "provider_limit_reached", "account_in_platform_use", "upstream_account_retired"} {
 		status, answer = http.StatusConflict, `{"error":{"message":"x","type":"upstream_error","code":"`+code+`","request_id":"r"}}`
 		var refused *RegistrationRefusedError
 		if err := register(); !errors.As(err, &refused) || refused.Code != code {
@@ -301,6 +301,8 @@ func TestRegisterEgressDecodesOnlyTheFixedRefusals(t *testing.T) {
 		body   string
 	}{
 		"other conflict":    {http.StatusConflict, `{"error":{"code":"egress_conflict"}}`},
+		"ambiguous code":    {http.StatusConflict, `{"error":{"code":"account_owned_elsewhere","code":"upstream_account_retired"}}`},
+		"retired as 404":    {http.StatusNotFound, `{"error":{"code":"upstream_account_retired"}}`},
 		"refusal as 404":    {http.StatusNotFound, `{"error":{"code":"account_owned_elsewhere"}}`},
 		"refusal as 503":    {http.StatusServiceUnavailable, `{"error":{"code":"account_owned_elsewhere"}}`},
 		"duplicate keys":    {http.StatusConflict, `{"error":{"code":"egress_conflict"},"error":{"code":"account_owned_elsewhere"}}`},

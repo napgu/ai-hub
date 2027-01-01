@@ -22,8 +22,8 @@ const (
 const MaxPlanProviderScopeAccounts = 3 * MaxUpstreamAllocationCandidates
 
 // PlanProviderScopeAccount is one listed account. Usable is false once the
-// account no longer belongs to the plan's seller, is released or is
-// suspended by the Owner: it stays listed but serves no subscription.
+// account no longer belongs to the plan's seller or is suspended by
+// the Owner. Removing the credential revokes the grant altogether.
 type PlanProviderScopeAccount struct {
 	CredentialKind string `json:"credential_kind,omitempty"`
 	ID             string `json:"id"`
@@ -165,6 +165,15 @@ func (s *Store) SetPlanProviderScope(ctx context.Context, params SetPlanProvider
 		}
 		if err != nil {
 			return mapDBError("lock plan for provider scope", err)
+		}
+		// Retirement locks the account before removing its grant and bumping
+		// the scope revision. Use that order even when replacing the last
+		// selected account with an unrestricted scope.
+		if _, err := tx.ExecContext(ctx, `SELECT id FROM upstream_accounts
+			WHERE id IN (SELECT account_id FROM billing_plan_provider_accounts WHERE plan_id=$1::uuid
+				UNION ALL SELECT unnest($2::text[]))
+			ORDER BY id FOR SHARE`, params.PlanID, params.AccountIDs); err != nil {
+			return mapDBError("lock current and requested scope accounts", err)
 		}
 		// A plan created after migration 0053 has no scope row until its first
 		// change; it reads as the default scope at revision 0.

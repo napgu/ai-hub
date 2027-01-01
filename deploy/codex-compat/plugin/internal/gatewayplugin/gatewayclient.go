@@ -76,7 +76,7 @@ type Allocator interface {
 	Report(ctx context.Context, provider string, attempt Attempt) error
 	// RegisterEgress commits the egress chosen before a login or an import to
 	// the account that login produced, and with it the account's owner. A
-	// *RegistrationRefusedError means the account is not the caller's.
+	// *RegistrationRefusedError names a known refusal or a retired ID.
 	RegisterEgress(ctx context.Context, provider, registrationID, accountID string) error
 	// ReportQuota delivers one account's quota as observed on a response.
 	ReportQuota(ctx context.Context, provider string, report QuotaReport) error
@@ -391,10 +391,8 @@ func (c *GatewayClient) ResolveEgress(ctx context.Context, provider, accountID s
 	return Egress{ProxyURL: resolution.ProxyURL, Revision: resolution.Revision}, nil
 }
 
-// RegistrationRefusedError is the Gateway's refusal to commit a login or an
-// import to the account it reached: the account belongs to the platform or to
-// another tenant, or the tenant has no account slot left. The credential just
-// saved must not change the existing account in any way.
+// RegistrationRefusedError carries a known refusal to commit a login or
+// import. Only a retired ID permits trying a new account ID.
 type RegistrationRefusedError struct{ Code string }
 
 func (e *RegistrationRefusedError) Error() string { return "egress registration refused: " + e.Code }
@@ -402,6 +400,7 @@ func (e *RegistrationRefusedError) Error() string { return "egress registration 
 // registrationRefusals are the Gateway's fixed refusal codes. Any other
 // answer, 409 included, stays an unavailable Gateway.
 var registrationRefusals = map[string]bool{
+	retiredAccountCode:        true,
 	"account_owned_elsewhere": true,
 	"provider_limit_reached":  true,
 	"account_in_platform_use": true,
@@ -411,15 +410,16 @@ func registrationRefusal(status int, data []byte) error {
 	if status != http.StatusConflict {
 		return nil
 	}
-	var envelope struct {
-		Error struct {
-			Code string `json:"code"`
-		} `json:"error"`
-	}
-	if _, err := decodeObject(data); err != nil || json.Unmarshal(data, &envelope) != nil || !registrationRefusals[envelope.Error.Code] {
+	envelope, err := decodeObject(data)
+	if err != nil {
 		return nil
 	}
-	return &RegistrationRefusedError{Code: envelope.Error.Code}
+	detail, err := decodeObject(envelope["error"])
+	var code string
+	if err != nil || json.Unmarshal(detail["code"], &code) != nil || !registrationRefusals[code] {
+		return nil
+	}
+	return &RegistrationRefusedError{Code: code}
 }
 
 // RegisterEgress implements Allocator. The Gateway binds the account to the

@@ -87,19 +87,24 @@ func (l *upstreamQuotaLimiter) begin(accountID string, now time.Time) (func(), i
 }
 
 type upstreamAccountUsageDTO struct {
-	RequestCount       int64  `json:"request_count"`
-	ErrorCount         int64  `json:"error_count"`
-	InputTokens        int64  `json:"input_tokens"`
-	CachedInputTokens  int64  `json:"cached_input_tokens"`
-	CacheWriteTokens   int64  `json:"cache_write_tokens"`
-	CacheWrite5mTokens int64  `json:"cache_write_5m_tokens"`
-	CacheWrite1hTokens int64  `json:"cache_write_1h_tokens"`
-	OutputTokens       int64  `json:"output_tokens"`
-	ReasoningTokens    int64  `json:"reasoning_tokens"`
-	EquivalentCostUSD  string `json:"equivalent_cost_usd"`
+	BillingOnlyTokens  *int64  `json:"billing_only_tokens,omitempty"`
+	SellerChargedUSD   *string `json:"seller_charged_usd,omitempty"`
+	RequestCount       int64   `json:"request_count"`
+	ErrorCount         int64   `json:"error_count"`
+	InputTokens        int64   `json:"input_tokens"`
+	CachedInputTokens  int64   `json:"cached_input_tokens"`
+	CacheWriteTokens   int64   `json:"cache_write_tokens"`
+	CacheWrite5mTokens int64   `json:"cache_write_5m_tokens"`
+	CacheWrite1hTokens int64   `json:"cache_write_1h_tokens"`
+	OutputTokens       int64   `json:"output_tokens"`
+	ReasoningTokens    int64   `json:"reasoning_tokens"`
+	EquivalentCostUSD  string  `json:"equivalent_cost_usd"`
 }
 
 type upstreamAccountDTO struct {
+	BillingOnlyTokens *int64     `json:"billing_only_tokens,omitempty"`
+	SellerChargedUSD  *string    `json:"seller_charged_usd,omitempty"`
+	DeletedAt         *time.Time `json:"deleted_at,omitempty"`
 	supplierWebSocketDTO
 	SupplierRevision    int64                `json:"supplier_revision,omitempty"`
 	CombinationRevision int64                `json:"combination_revision,omitempty"`
@@ -211,9 +216,7 @@ func (s *Server) upstreamAccountsJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rows, err := s.accountStore(r).SummarizeUpstreamAccounts(r.Context(), store.UpstreamAccountSummaryFilter{
-		From: query.From, Until: query.Until, All: query.All, LiveFrom: query.LiveFrom,
-	})
+	rows, err := s.accountStore(r).SummarizeUpstreamAccounts(r.Context(), query)
 	if err != nil {
 		internalError(s, w, r, "summarize upstream accounts", err)
 		return
@@ -364,6 +367,12 @@ func (s *Server) upstreamAccountsJSON(w http.ResponseWriter, r *http.Request) {
 			CacheWriteTokens: usage.CacheWriteTokens, CacheWrite5mTokens: usage.CacheWrite5mTokens, CacheWrite1hTokens: usage.CacheWrite1hTokens, OutputTokens: usage.OutputTokens,
 			ReasoningTokens: usage.ReasoningTokens, EquivalentCostUSD: usage.EquivalentCostUSD,
 		}
+		if row.DeletedAt != nil {
+			dto.DeletedAt, dto.CanManage, dto.Status = row.DeletedAt, false, "deleted"
+			dto.BillingOnlyTokens, dto.SellerChargedUSD = usage.BillingOnlyTokens, usage.SellerChargedUSD
+			dto.QuotaGuard, dto.SupplierRule, dto.SupplierModels = nil, nil, nil
+			dto.CliproxyStatus, dto.GatewayManualStatus, dto.GatewayQuotaStatus = "", "", ""
+		}
 		if row.CombinationID != "" {
 			members[row.CombinationID] = append(members[row.CombinationID], dto)
 			continue
@@ -424,6 +433,7 @@ func upstreamAccountSnapshots(accounts []gatewayproxy.UpstreamAccount) []store.U
 
 func upstreamUsageDTO(row store.UpstreamAccountSummary) upstreamAccountUsageDTO {
 	return upstreamAccountUsageDTO{
+		BillingOnlyTokens: row.BillingOnlyTokens, SellerChargedUSD: row.SellerChargedUSD,
 		RequestCount: row.RequestCount, ErrorCount: row.ErrorCount,
 		InputTokens: row.InputTokens, CachedInputTokens: row.CachedInputTokens,
 		CacheWriteTokens: row.CacheWriteTokens, CacheWrite5mTokens: row.CacheWrite5mTokens, CacheWrite1hTokens: row.CacheWrite1hTokens, OutputTokens: row.OutputTokens,
@@ -431,26 +441,29 @@ func upstreamUsageDTO(row store.UpstreamAccountSummary) upstreamAccountUsageDTO 
 	}
 }
 
-func parseUpstreamAccountQuery(now time.Time, values url.Values) (globalUsageQuery, error) {
-	for key := range values {
+func parseUpstreamAccountQuery(now time.Time, values url.Values) (store.UpstreamAccountSummaryFilter, error) {
+	var filter store.UpstreamAccountSummaryFilter
+	for key, raw := range values {
 		switch key {
 		case "from", "until", "all":
+		case "include_deleted":
+			if len(raw) != 1 || (raw[0] != "true" && raw[0] != "false") {
+				return filter, errors.New("include_deleted must be true or false")
+			}
+			filter.IncludeDeleted = raw[0] == "true"
 		default:
-			return globalUsageQuery{}, errors.New("unsupported upstream account filter")
+			return filter, errors.New("unsupported upstream account filter")
 		}
 	}
 	query, err := parseGlobalUsageQuery(now, values)
 	if err != nil {
-		return globalUsageQuery{}, err
+		return filter, err
 	}
-	// Bounded summaries are exact request-detail queries. Once the 90-day
-	// retention job may have removed part of the interval, returning zero token
-	// counts beside a nonzero immutable-ledger cost would be misleading. The
-	// all-history path is durable through monthly aggregates and remains valid.
 	if !query.All && query.From.Before(now.UTC().Add(-globalUsageMaximumRange)) {
-		return globalUsageQuery{}, errUpstreamAccountRangeExpired
+		return filter, errUpstreamAccountRangeExpired
 	}
-	return query, nil
+	filter.From, filter.Until, filter.All, filter.LiveFrom = query.From, query.Until, query.All, query.LiveFrom
+	return filter, nil
 }
 
 func (s *Server) setUpstreamAccountStatus(w http.ResponseWriter, r *http.Request) {

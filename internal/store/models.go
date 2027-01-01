@@ -384,6 +384,11 @@ type UpstreamAccountSnapshot struct {
 // AccountID is nil for the synthetic unattributed row. EquivalentCostUSD
 // sums original ledger prices before model and channel multipliers.
 type UpstreamAccountSummary struct {
+	// When request summaries are gone, a charge can supply a total but
+	// cannot reconstruct the token split. Seller debits are not list prices.
+	BillingOnlyTokens  *int64
+	SellerChargedUSD   *string
+	DeletedAt          *time.Time
 	CombinationID      string
 	RoutingRevision    int64
 	AccountID          *string
@@ -412,10 +417,11 @@ type UpstreamAccountSummary struct {
 // reads monthly aggregates before LiveFrom and retained detail from LiveFrom
 // through Until, while ledger cost remains independently durable.
 type UpstreamAccountSummaryFilter struct {
-	From     time.Time
-	Until    time.Time
-	All      bool
-	LiveFrom time.Time
+	IncludeDeleted bool
+	From           time.Time
+	Until          time.Time
+	All            bool
+	LiveFrom       time.Time
 }
 
 type AuditEvent struct {

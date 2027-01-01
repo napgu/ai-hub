@@ -282,6 +282,7 @@ func (s *Server) tenantAccountSlotAvailable(w http.ResponseWriter, r *http.Reque
 }
 
 type tenantAccountDTO struct {
+	DeletedAt *time.Time `json:"deleted_at,omitempty"`
 	supplierWebSocketDTO
 	SupplierRevision    int64                  `json:"supplier_revision,omitempty"`
 	CombinationRevision int64                  `json:"combination_revision,omitempty"`
@@ -394,9 +395,7 @@ func (s *Server) myProviders(w http.ResponseWriter, r *http.Request) {
 		for _, account := range accounts {
 			byID[account.ID] = account
 		}
-		rows, err := repository.SummarizeUpstreamAccounts(r.Context(), store.UpstreamAccountSummaryFilter{
-			From: query.From, Until: query.Until, All: query.All, LiveFrom: query.LiveFrom,
-		})
+		rows, err := repository.SummarizeUpstreamAccounts(r.Context(), query)
 		if err != nil {
 			internalError(s, w, r, "summarize tenant accounts", err)
 			return
@@ -433,6 +432,11 @@ func (s *Server) myProviders(w http.ResponseWriter, r *http.Request) {
 				CliproxyStatus: "unknown", GatewayManualStatus: "unknown", GatewayQuotaStatus: "unknown",
 				AdminSuspended: account.AdminSuspended, ConcurrentLimit: row.ConcurrentLimit, AllocationWeight: account.AllocationWeight,
 				EgressServerID: bindings[*row.AccountID], LastSyncedAt: row.LastSyncedAt, upstreamAccountUsageDTO: upstreamUsageDTO(row),
+			}
+			if row.DeletedAt != nil {
+				dto.DeletedAt, dto.Status = row.DeletedAt, "deleted"
+				response.Accounts = append(response.Accounts, dto)
+				continue
 			}
 			dto.EgressServerName = nodeNames[dto.EgressServerID]
 			if supplier, ok := suppliers[dto.ID]; ok && supplier.OAuth && supplier.Rule.Configured() {
@@ -513,7 +517,17 @@ func (s *Server) tenantProvidersJSON(w http.ResponseWriter, r *http.Request) {
 		internalError(s, w, r, "list tenant providers", errors.New("store unavailable"))
 		return
 	}
-	accounts, err := s.store.ListTenantUpstreamAccounts(r.Context())
+	values := r.URL.Query()
+	if raw, ok := values["include_deleted"]; len(values) > 0 && (!ok || len(values) != 1 || len(raw) != 1 || (raw[0] != "true" && raw[0] != "false")) {
+		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid_upstream_account_filter", "查看已删除参数无效")
+		return
+	}
+	list := s.store.ListTenantUpstreamAccounts
+	includeDeleted := values.Get("include_deleted") == "true"
+	if includeDeleted {
+		list = s.store.TenantAccountHistory
+	}
+	accounts, err := list(r.Context())
 	if err != nil {
 		internalError(s, w, r, "list tenant providers", err)
 		return
@@ -523,7 +537,36 @@ func (s *Server) tenantProvidersJSON(w http.ResponseWriter, r *http.Request) {
 		internalError(s, w, r, "list tenant egress nodes", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"accounts": accounts, "egress_servers": nodes})
+	if !includeDeleted {
+		writeJSON(w, http.StatusOK, map[string]any{"accounts": accounts, "egress_servers": nodes})
+		return
+	}
+	history, err := s.store.SummarizeDeletedTenantAccounts(r.Context(), time.Now())
+	if err != nil {
+		internalError(s, w, r, "read tenant account history", err)
+		return
+	}
+	totals := make(map[string]upstreamAccountUsageDTO, len(history))
+	for _, row := range history {
+		if row.AccountID != nil {
+			totals[*row.AccountID] = upstreamUsageDTO(row)
+		}
+	}
+	type tenantHistoryItem struct {
+		store.TenantUpstreamAccount
+		*upstreamAccountUsageDTO
+	}
+	items := make([]tenantHistoryItem, 0, len(accounts))
+	for _, account := range accounts {
+		item := tenantHistoryItem{TenantUpstreamAccount: account}
+		if account.DeletedAt != nil {
+			item.Status = "deleted"
+			usage := totals[account.ID]
+			item.upstreamAccountUsageDTO = &usage
+		}
+		items = append(items, item)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"accounts": items, "egress_servers": nodes})
 }
 
 func (s *Server) setTenantProviderSuspension(w http.ResponseWriter, r *http.Request) {
@@ -603,6 +646,10 @@ func (s *Server) transferUpstreamAccountOwner(w http.ResponseWriter, r *http.Req
 		}
 		return *v
 	}
+	// A delete checks the owner before removing the external credential.
+	// Keep that check valid across the CPA call.
+	s.upstreamAccountSyncMu.Lock()
+	defer s.upstreamAccountSyncMu.Unlock()
 	binding, err := s.accountStore(r).TransferUpstreamAccountOwner(r.Context(), store.TransferUpstreamAccountParams{
 		AccountID: id, NewOwnerUserID: value(owner), ExpectedOwnerUserID: value(expected), Actor: egressActor(r),
 	})

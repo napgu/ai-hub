@@ -259,24 +259,25 @@ func (s *Store) SetModelSupplierEnabled(ctx context.Context, id string, enabled 
 	return supplierWriteResult(result, err)
 }
 
-// DeleteModelSupplier removes a disabled supplier and releases its account
-// row, which stays for usage history.
+// DeleteModelSupplier removes the secret and retires the account atomically.
 func (s *Store) DeleteModelSupplier(ctx context.Context, id string) error {
 	return s.withTx(ctx, nil, func(tx *sql.Tx) error {
-		if _, err := nextEgressVersion(ctx, tx); err != nil {
-			return err
+		var version int64
+		if err := tx.QueryRowContext(ctx, `SELECT version FROM egress_state WHERE singleton FOR UPDATE`).Scan(&version); err != nil {
+			return mapDBError("lock supplier removal", err)
 		}
-		// #nosec G202 -- accountScopeSQL is fixed SQL over a placeholder name; the owner and every other value are bound parameters.
-		result, err := tx.ExecContext(ctx, `DELETE FROM model_suppliers m USING upstream_accounts a
-			WHERE m.account_id=a.id AND a.id=$1 AND a.provider=$2 AND `+accountScopeSQL("a", "$3")+` AND a.combination_id IS NULL AND a.status='unavailable'`, id, s.upstreamProviderName(), s.upstreamOwnerArg())
+		// #nosec G202 -- accountScopeSQL is fixed SQL over a placeholder name.
+		result, err := tx.ExecContext(ctx, `UPDATE upstream_accounts SET credential_removed_at=now()
+			WHERE id=$1 AND provider=$2 AND `+accountScopeSQL("", "$3")+` AND credential_kind='supplier'
+			AND combination_id IS NULL AND status='unavailable'`, id, s.upstreamProviderName(), s.upstreamOwnerArg())
 		if err := supplierWriteResult(result, err); err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, `DELETE FROM upstream_account_egress WHERE account_id=$1`, id); err != nil {
-			return mapDBError("release supplier egress", err)
+		result, err = tx.ExecContext(ctx, `DELETE FROM model_suppliers WHERE account_id=$1`, id)
+		if err := supplierWriteResult(result, err); err != nil {
+			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE upstream_accounts SET credential_removed_at=now() WHERE id=$1`, id)
-		return mapDBError("release supplier account", err)
+		return finalizeRemovedAccountTx(ctx, tx, id)
 	})
 }
 

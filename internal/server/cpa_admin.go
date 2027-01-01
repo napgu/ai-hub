@@ -127,25 +127,6 @@ func cpaProvider(provider string) bool {
 	return provider == "codex" || provider == "antigravity" || provider == "anthropic"
 }
 
-func (s *Server) cpaAccountRequest(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
-	provider := r.PathValue("provider")
-	if !cpaProvider(provider) || !s.config.SuppliersEnabled && ((provider == "antigravity" && s.antigravity == nil) || (provider == "anthropic" && s.anthropic == nil)) {
-		http.NotFound(w, r)
-		return nil, false
-	}
-	request := r.Clone(r.Context())
-	request.URL = new(url.URL)
-	*request.URL = *r.URL
-	request.URL.Path = "/admin/upstream-accounts"
-	if provider == "antigravity" {
-		request.URL.Path = "/admin/antigravity-accounts"
-	}
-	if provider == "anthropic" {
-		request.URL.Path = "/admin/anthropic-accounts"
-	}
-	return request, true
-}
-
 // cpaCall constructs every request from a fixed server-side route. No browser
 // URL, cookie, authorization header, or upstream response header is forwarded.
 func (s *Server) cpaCall(ctx context.Context, method, path string, input, output any) error {
@@ -665,6 +646,7 @@ func (s *Server) cpaAccountOperation(w http.ResponseWriter, r *http.Request, ope
 		http.NotFound(w, r)
 		return
 	}
+	r = withAccountScope(r, accountScope{provider: provider, tenant: requestTenant(r)})
 	var input struct{}
 	if !cpaJSON(w, r, &input, 128) {
 		return
@@ -725,18 +707,23 @@ type cpaQuotaWindow struct {
 }
 
 func (s *Server) cpaDelete(w http.ResponseWriter, r *http.Request) {
-	rr, ok := s.cpaAccountRequest(w, r)
-	if !ok || !validUpstreamAccountID(r.PathValue("id")) {
-		if ok {
-			http.NotFound(w, r)
-		}
+	provider, id := r.PathValue("provider"), r.PathValue("id")
+	if !cpaProvider(provider) || !validUpstreamAccountID(id) {
+		http.NotFound(w, r)
+		return
+	}
+	r = withAccountScope(r, accountScope{provider: provider, tenant: requestTenant(r)})
+	if !s.config.SuppliersEnabled && provider != "codex" && s.accountClient(r) == nil {
+		http.NotFound(w, r)
 		return
 	}
 	var input struct{}
 	if !cpaJSON(w, r, &input, 128) {
 		return
 	}
-	ownership, ok := s.accountInScope(w, r, r.PathValue("id"))
+	s.upstreamAccountSyncMu.Lock()
+	defer s.upstreamAccountSyncMu.Unlock()
+	ownership, ok := s.accountInScope(w, r, id)
 	if !ok {
 		return
 	}
@@ -744,25 +731,26 @@ func (s *Server) cpaDelete(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, 409, "invalid_request_error", "combination_not_credential", "请在组合设置中解散组合")
 		return
 	}
-	if s.deleteSupplierCredential(w, rr) {
+	if s.deleteSupplierCredential(w, r) {
 		return
 	}
 	// Persist the same business control state used by the main dashboard. The
 	// CPA facade rechecks disabled + zero active requests immediately before
 	// deletion; an unavailable concurrency snapshot always prevents removal.
-	client := s.accountClient(rr)
+	client := s.accountClient(r)
 	if client == nil {
 		cpaError(w, r)
 		return
 	}
-	id := r.PathValue("id")
-	s.upstreamAccountSyncMu.Lock()
-	defer s.upstreamAccountSyncMu.Unlock()
 	if _, err := client.SetUpstreamAccountStatus(r.Context(), id, false); err != nil {
 		// The credential is already gone from CPA, e.g. a retry after the
 		// release below failed: only the release is left to do.
 		var notFound *gatewayproxy.InternalAPIError
 		if ownership.Exists && !ownership.CredentialRemoved && errors.As(err, &notFound) && notFound.StatusCode == http.StatusNotFound {
+			if s.accountAwaitingSettlement(id) {
+				httpx.WriteError(w, r, http.StatusConflict, "invalid_request_error", "cpa_account_draining", "账号仍有请求待结算，请稍后重试删除")
+				return
+			}
 			s.releaseDeletedAccount(w, r, id)
 			return
 		}
@@ -788,7 +776,7 @@ func (s *Server) cpaDelete(w http.ResponseWriter, r *http.Request) {
 			cpaError(w, r)
 			return
 		}
-		if active == 0 {
+		if active == 0 && !s.accountAwaitingSettlement(id) {
 			break
 		}
 		select {
@@ -798,24 +786,53 @@ func (s *Server) cpaDelete(w http.ResponseWriter, r *http.Request) {
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
-	if err := s.cpaCall(ctx, http.MethodDelete, r.PathValue("provider")+"/accounts/"+id, input, nil); err != nil {
+	// An account discovered directly in CPA may not have been synchronized
+	// yet. Give it a row before deleting so that retries can finish retirement.
+	if !ownership.Exists && s.store != nil {
+		if err := s.accountStore(r).EnsureUpstreamAccount(ctx, id, time.Now()); err != nil {
+			s.storeWriteError(w, r, "register account before removal", err)
+			return
+		}
+		if _, ok := s.accountInScope(w, r, id); !ok {
+			return
+		}
+	}
+	// Once removal starts, finish both sides even if the browser disconnects.
+	deleteCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer stop()
+	if err := s.cpaCall(deleteCtx, http.MethodDelete, provider+"/accounts/"+id, input, nil); err != nil {
 		cpaError(w, r)
 		return
 	}
-	if !ownership.Exists {
+	if s.store == nil {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 		return
 	}
 	s.releaseDeletedAccount(w, r, id)
 }
 
-// releaseDeletedAccount records that the account's credential is gone: it
-// leaves every funding path and the next login of it may claim it.
+// The upstream may have closed its stream before the gateway has persisted
+// the final account and settled the request. Wait for both sides to drain.
+func (s *Server) accountAwaitingSettlement(id string) bool {
+	s.activeAttributionsMu.Lock()
+	defer s.activeAttributionsMu.Unlock()
+	for _, accountID := range s.pendingSettlements {
+		if accountID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// releaseDeletedAccount retires the old ID even if the browser disconnects
+// immediately after CPA has removed its copy of the credential.
 func (s *Server) releaseDeletedAccount(w http.ResponseWriter, r *http.Request, id string) {
-	if err := s.accountStore(r).ReleaseUpstreamAccount(r.Context(), id, egressActor(r)); err != nil {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+	defer cancel()
+	if err := s.accountStore(r).ReleaseUpstreamAccount(ctx, id, egressActor(r)); err != nil {
 		internalError(s, w, r, "release deleted account", err)
 		return
 	}
-	_, _, _ = s.syncAccountEgress(r.Context())
+	_, _, _ = s.syncAccountEgress(ctx)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }

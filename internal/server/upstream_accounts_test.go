@@ -195,7 +195,7 @@ func TestParseUpstreamAccountQuery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if query.All || query.From.Format(time.RFC3339) != "2026-08-01T00:00:00Z" || query.Until.Format(time.RFC3339) != "2026-08-24T12:30:00Z" {
+	if query.All || query.IncludeDeleted || query.From.Format(time.RFC3339) != "2026-08-01T00:00:00Z" || query.Until.Format(time.RFC3339) != "2026-08-24T12:30:00Z" {
 		t.Fatalf("default query = %+v", query)
 	}
 
@@ -214,7 +214,13 @@ func TestParseUpstreamAccountQuery(t *testing.T) {
 		t.Fatalf("all-history query=%+v err=%v", query, err)
 	}
 
+	query, err = parseUpstreamAccountQuery(now, url.Values{"include_deleted": {"true"}, "all": {"true"}})
+	if err != nil || !query.IncludeDeleted || !query.All {
+		t.Fatalf("include deleted=%+v err=%v", query, err)
+	}
 	invalid := map[string]url.Values{
+		"invalid deleted":   {"include_deleted": {"1"}},
+		"duplicate deleted": {"include_deleted": {"true", "false"}},
 		"unsupported model": {"model": {"gpt-5"}},
 		"unknown filter":    {"account": {"0123456789abcdef"}},
 		"duplicate from":    {"from": {"2026-08-01", "2026-08-02"}},
@@ -512,14 +518,14 @@ func (upstreamSummaryConn) QueryContext(_ context.Context, query string, _ []dri
 	}
 	return &upstreamAuditRows{
 		columns: []string{
-			"upstream_account_id", "display_name", "alias", "masked_email", "plan", "status", "credential_kind", "combination_id", "routing_revision", "concurrent_limit", "last_synced_at",
+			"upstream_account_id", "display_name", "alias", "masked_email", "plan", "status", "credential_kind", "combination_id", "routing_revision", "concurrent_limit", "last_synced_at", "deleted_at",
 			"request_count", "error_count", "input_tokens", "cached_input_tokens",
-			"cache_write_tokens", "cache_write_5m_tokens", "cache_write_1h_tokens", "output_tokens", "reasoning_tokens", "equivalent_cost_usd",
+			"cache_write_tokens", "cache_write_5m_tokens", "cache_write_1h_tokens", "output_tokens", "reasoning_tokens", "equivalent_cost_usd", "billing_only_tokens", "seller_charged_usd",
 		},
 		values: []driver.Value{
 			"0123456789abcdef", "", "主力 Plus", "u***@example.com", "plus", "available", "oauth", "", int64(1), int64(1),
-			time.Date(2026, time.August, 24, 12, 0, 0, 0, time.UTC),
-			int64(3), int64(1), int64(100), int64(20), int64(10), int64(0), int64(0), int64(30), int64(5), "0.125",
+			time.Date(2026, time.August, 24, 12, 0, 0, 0, time.UTC), nil,
+			int64(3), int64(1), int64(100), int64(20), int64(10), int64(0), int64(0), int64(30), int64(5), "0.125", nil, nil,
 		},
 	}, nil
 }

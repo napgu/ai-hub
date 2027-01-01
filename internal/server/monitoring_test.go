@@ -136,3 +136,37 @@ func TestActiveConversationLifecycleRejectsInvalidValuesAndPrunesExpiredEntries(
 		t.Fatalf("active conversations after clear=%v", got)
 	}
 }
+
+func TestRetirementWaitsForSettlementPastMonitorExpiry(t *testing.T) {
+	const id = "0123456789abcdef"
+	s := &Server{}
+	s.rememberActiveAttribution("stream", id)
+	if len(s.activeAttributionSnapshot(time.Now().Add(2*activeAttributionTTL))) != 0 || !s.accountAwaitingSettlement(id) {
+		t.Fatal("a long-running stream may no longer be displayed, but must still block credential deletion")
+	}
+	s.markFinalSettlement("failed", id)
+	s.clearActiveAttribution("stream")
+	if !s.accountAwaitingSettlement(id) {
+		t.Fatal("last attempt was still settling")
+	}
+	s.clearActiveAttribution("failed")
+	if s.accountAwaitingSettlement(id) {
+		t.Fatal("settled account remained blocked")
+	}
+}
+
+func TestRetirementWaitsForPhysicalSupplierInCombination(t *testing.T) {
+	const combination, supplier = "a123456789abcdef", "b123456789abcdef"
+	s := &Server{}
+	s.rememberActiveAccount("request", combination, supplier, "combined")
+	if got := s.activeAttributionSnapshot(time.Now())["request"].AccountID; got != combination {
+		t.Fatalf("monitor account = %s, want combination", got)
+	}
+	if !s.accountAwaitingSettlement(supplier) || s.accountAwaitingSettlement(combination) {
+		t.Fatal("only the physical supplier must wait for settlement")
+	}
+	s.clearActiveAttribution("request")
+	if s.accountAwaitingSettlement(supplier) {
+		t.Fatal("settled supplier remained blocked")
+	}
+}

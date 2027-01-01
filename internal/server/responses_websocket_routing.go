@@ -233,7 +233,7 @@ func (x *wsExchange) trySupplierSocket(ctx context.Context, s *Server, repo *sto
 	}
 	result.UpstreamAccountID, result.ConversationHash = value.ID, binding.conversation
 	p.combinationID, p.combinationName = value.CombinationID, value.CombinationName
-	s.rememberActiveAccount(httpx.RequestID(ctx), choice.id, value.CombinationName)
+	s.rememberActiveAccount(httpx.RequestID(ctx), choice.id, value.ID, value.CombinationName)
 	result, failure = x.relay(ctx, p, options, frame, nil, result)
 	if failure == nil && len(p.features.Resources) > 0 {
 		s.supplierRuntime.rememberResources(p.features, value.Provider, options.AffinityScope, value.ID, "", time.Now())

@@ -119,6 +119,66 @@ test("the provider list shows the member's accounts, limits and suppliers switch
   assert.equal(ui.node("provider-supplier-open").disabled, true);
 });
 
+const deletedSupplier = {...listing.accounts[0], id: "a000000000000002", credential_kind: "supplier", deleted_at: "2026-10-10T09:18:00Z",
+  owner_username: "alice", owner_display_name: "Alice", request_count: 38, equivalent_cost_usd: "12.45"};
+
+test("member history shows retained usage without changing account limits or exposing controls", async () => {
+  const ui = dashboard();
+  const response = {...listing, accounts: [...listing.accounts, deletedSupplier]};
+  ui.responses.push(response, {...response, all: true}, new Error("读取失败"), listing);
+  await ui.run("loadMyProviders()");
+  const filter = ui.node("providers-include-deleted");
+  const list = ui.node("providers-list");
+  assert.equal(list.children.length, 1);
+  ui.run('bindAccountHistoryFilter("providers-include-deleted", loadMyProviders, providersIdentityCurrent)');
+  filter.checked = true;
+  await filter.listeners.change();
+  assert.equal(ui.calls[1].path, "/admin/me/providers?include_deleted=true&all=true");
+  assert.match(ui.node("providers-summary").textContent, /已添加 1 \/ 2 个账号/);
+  assert.equal(list.children.length, 2);
+  const removed = list.querySelector(".deleted-account");
+  assert.match(removed.textContent, /已删除.*API Key 供应商.*a000000000000002.*全部历史.*38 次请求.*12\.45/);
+  assert.equal(removed.querySelectorAll("button").length, 0);
+  assert.equal(removed.querySelectorAll("form").length, 0);
+  assert.equal(ui.run('liveCredentialAccounts("member").length'), 1);
+  filter.checked = false;
+  await filter.listeners.change();
+  assert.ok(filter.checked && !filter.disabled, "a failed reload keeps the last successful filter");
+  filter.checked = false;
+  await filter.listeners.change();
+  assert.equal(ui.calls[3].path, "/admin/me/providers");
+  assert.equal(list.children.length, 1);
+  assert.match(list.textContent, /本月请求/);
+});
+
+test("deleted accounts show only the surviving ledger or seller totals, including zero", () => {
+  const ui = dashboard();
+  const usage = (fields) => {
+    ui.context.historyAccount = {...deletedSupplier, ...fields};
+    return ui.run('deletedAccountCard(historyAccount, "全部历史", true)').querySelector(".deleted-account-usage").textContent;
+  };
+  assert.equal(usage({billing_only_tokens: 12345}), "全部历史 · 38 次计费请求 · 总 Token 12,345 · 原价 US$12.45");
+  assert.equal(usage({billing_only_tokens: 0, seller_charged_usd: null}), "全部历史 · 38 次计费请求 · 总 Token 0 · 原价 US$12.45");
+  assert.equal(usage({billing_only_tokens: null, seller_charged_usd: "3.50"}), "全部历史 · 卖家汇总扣费 US$3.50");
+  assert.equal(usage({seller_charged_usd: 0}), "全部历史 · 卖家汇总扣费 US$0.00");
+  assert.equal(usage({billing_only_tokens: 1, seller_charged_usd: "3.50"}), "全部历史 · 38 次计费请求 · 总 Token 1 · 原价 US$12.45 · 卖家汇总扣费 US$3.50");
+  assert.match(usage({billing_only_tokens: null, seller_charged_usd: null}), /38 次请求.*错误.*输入 Token.*输出 Token/);
+});
+
+test("owner can inspect historical tenant usage without suspending or transferring the deleted supplier", async () => {
+  const ui = dashboard("owner");
+  const filter = ui.node("tenant-providers-include-deleted");
+  filter.checked = true;
+  ui.responses.push({accounts: [deletedSupplier], egress_servers: []});
+  await ui.run("loadTenantProviders()");
+  assert.equal(ui.calls[0].path, "/admin/tenant-providers?include_deleted=true");
+  const row = ui.node("tenant-providers-body").querySelector(".deleted-account");
+  assert.match(row.textContent, /Alice.*已删除.*全部历史.*38 次请求.*12\.45/);
+  assert.equal(row.querySelectorAll("button").length, 0);
+  ui.run("resetTenantProviders()");
+  assert.equal(filter.checked, false);
+});
+
 test("provider account limit defaults distinguish OAuth accounts from API key suppliers", () => {
   const ui = dashboard();
   const oauth = ui.run(`providerAccountCard({...${JSON.stringify(listing.accounts[0])}, concurrent_limit: undefined})`);

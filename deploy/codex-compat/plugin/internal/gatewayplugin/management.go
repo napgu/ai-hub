@@ -471,6 +471,8 @@ func decodeStatusRequest(body []byte) (enabled, ok bool) {
 }
 
 func (p *Plugin) setAccountStatus(provider string, query url.Values, body []byte) []byte {
+	p.credentialMu.Lock()
+	defer p.credentialMu.Unlock()
 	ids := query["id"]
 	if len(ids) != 1 || len(query) != 1 || !validAccountID(ids[0]) {
 		return managementError(http.StatusNotFound, "upstream_account_not_found")
@@ -533,7 +535,7 @@ func (p *Plugin) syncAccountEgress(provider string, query url.Values, body []byt
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*p.cfg.CallbackTimeout)
 	defer cancel()
-	revision, err := p.syncEgress(ctx, provider, account)
+	revision, err := p.syncSnapshotEgress(ctx, account)
 	if err != nil {
 		return managementError(http.StatusServiceUnavailable, "account_egress_unavailable")
 	}

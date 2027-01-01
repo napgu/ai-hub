@@ -319,6 +319,11 @@ func TestTenantProvidersHTTPPostgresIntegration(t *testing.T) {
 		t.Fatalf("refused registration: %d %s", refused.Code, refused.Body.String())
 	}
 
+	// Simulate charges already rolled up after detail cleanup. The two
+	// accounts must retain their original, independent attribution.
+	for _, id := range []string{aliceAccount, platformAccount} {
+		addArchivedAccountUsage(t, f, alice.ID, id)
+	}
 	// Deleting drains the account in CPA, removes the credential and releases
 	// the account.
 	f.send(t, "DELETE", member+aliceAccount, map[string]any{}, aliceCookie, 200)
@@ -335,6 +340,59 @@ func TestTenantProvidersHTTPPostgresIntegration(t *testing.T) {
 	if count := invitationResponse(t, f.send(t, "GET", "/admin/me/providers", nil, aliceCookie, 200))["account_count"]; count != float64(1) {
 		t.Fatalf("account count %v", count)
 	}
+	f.send(t, "PUT", member+aliceAccount+"/alias", map[string]any{"alias": "x"}, aliceCookie, 404)
+	f.send(t, "PUT", member+aliceAccount+"/status", map[string]any{"enabled": true}, aliceCookie, 404)
+	f.send(t, "DELETE", member+aliceAccount, map[string]any{}, aliceCookie, 404)
+	f.send(t, "GET", "/admin/tenant-providers?include_deleted=yes", nil, f.cookie, 400)
+	f.send(t, "GET", "/admin/me/providers?include_deleted=true&include_deleted=false", nil, aliceCookie, 400)
+	history := func(path, cookie, id string, want bool) {
+		t.Helper()
+		data := invitationResponse(t, f.send(t, "GET", path, nil, cookie, 200))
+		found := false
+		for _, raw := range data["accounts"].([]any) {
+			a := raw.(map[string]any)
+			if a["id"] != id {
+				continue
+			}
+			found = true
+			if a["deleted_at"] == nil || a["can_manage"] == true || a["status"] != "deleted" || a["equivalent_cost_usd"] != "12.50" || a["request_count"] != float64(1) || a["billing_only_tokens"] != float64(10) {
+				t.Fatalf("invalid historical entry on %s: %v", path, a)
+			}
+		}
+		if found != want {
+			t.Fatalf("%s included %s = %t, want %t", path, id, found, want)
+		}
+	}
+	history("/admin/me/providers?include_deleted=true&all=true", aliceCookie, aliceAccount, true)
+	history("/admin/me/providers?include_deleted=true&all=true", bobCookie, aliceAccount, false)
+	history("/admin/tenant-providers", f.cookie, aliceAccount, false)
+	history("/admin/tenant-providers?include_deleted=true", f.cookie, aliceAccount, true)
+	history("/admin/upstream-accounts?include_deleted=true&all=true", f.cookie, aliceAccount, false)
+
+	// The same pending registration can complete using a fresh instance.
+	retired := cpa.registerImport(registration.ID, aliceAccount)
+	if retired.Code != 409 || !strings.Contains(retired.Body.String(), `"code":"upstream_account_retired"`) {
+		t.Fatalf("old instance registration: %d %s", retired.Code, retired.Body.String())
+	}
+	const replacement = "a000000000000007"
+	if reply := cpa.registerImport(registration.ID, replacement); reply.Code != 200 {
+		t.Fatal(reply.Body.String())
+	}
+	if result, err := f.s.store.EgressRegistration(ctx, registration.ID); err != nil || result.AlreadyPresent || result.AccountID != replacement {
+		t.Fatalf("fresh registration=%+v %v", result, err)
+	}
+	history("/admin/me/providers?include_deleted=true&all=true", bobCookie, aliceAccount, false)
+	history("/admin/me/providers?include_deleted=true&all=true", aliceCookie, aliceAccount, true)
+	f.send(t, "DELETE", "/admin/cpa/api/codex/accounts/"+platformAccount, map[string]any{}, f.cookie, 200)
+	history("/admin/upstream-accounts?all=true", f.cookie, platformAccount, false)
+	history("/admin/upstream-accounts?all=true&include_deleted=true", f.cookie, platformAccount, true)
+	f.send(t, "PUT", "/admin/upstream-accounts/"+platformAccount+"/alias", map[string]any{"alias": "x"}, f.cookie, 404)
+	f.send(t, "PUT", "/admin/upstream-accounts/"+platformAccount+"/status", map[string]any{"enabled": true}, f.cookie, 404)
+	// Stale metadata must not make the old account manageable again.
+	cpa.mu.Lock()
+	cpa.accounts = append(cpa.accounts, platformAccount)
+	cpa.mu.Unlock()
+	history("/admin/upstream-accounts?all=true&include_deleted=true", f.cookie, platformAccount, true)
 	// Releasing the account unbound the node: the Owner can now delete it,
 	// for example before deleting a disabled member.
 	tenantNodes := invitationResponse(t, f.send(t, "GET", "/admin/tenant-providers", nil, f.cookie, 200))["egress_servers"].([]any)
@@ -351,10 +409,141 @@ func TestTenantProvidersHTTPPostgresIntegration(t *testing.T) {
 		t.Fatalf("node deletion audit actor = %q, %v", deletedBy, err)
 	}
 
+	// Seller plan totals include the subscription breakdown. Display the
+	// total once, and do not expose charges made by a different owner.
+	if _, err := f.s.store.DB().ExecContext(ctx, `INSERT INTO retention_seller_usage_daily
+		(usage_at,seller_user_id,user_id,plan_id,subscription_id,model,upstream_account_id,request_count,input_tokens,output_tokens,charged_usd)
+		VALUES (now()-interval '2 days',$1,$2,gen_random_uuid(),NULL,'test',$3,1,10,20,3.75),
+			(now()-interval '2 days',$1,$2,gen_random_uuid(),gen_random_uuid(),'test',$3,1,10,20,3.75),
+			(now()-interval '2 days',$2,$1,gen_random_uuid(),NULL,'test',$3,1,10,20,8.00)`, alice.ID, bob.ID, bobAccount); err != nil {
+		t.Fatal(err)
+	}
+	f.send(t, "DELETE", member+bobAccount, map[string]any{}, aliceCookie, 200)
+	historical := invitationResponse(t, f.send(t, "GET", "/admin/me/providers?include_deleted=true&all=true", nil, aliceCookie, 200))
+	foundSeller := false
+	for _, raw := range historical["accounts"].([]any) {
+		a := raw.(map[string]any)
+		if a["id"] == bobAccount {
+			foundSeller = a["seller_charged_usd"] == "3.75" && a["billing_only_tokens"] == nil && a["equivalent_cost_usd"] == "0"
+		}
+	}
+	if !foundSeller {
+		t.Fatal("missing or duplicate seller charge")
+	}
+
 	// Switching the marketplace off closes the member routes again.
 	current := invitationResponse(t, f.send(t, "GET", "/admin/market/settings", nil, f.cookie, 200))
 	enable["enabled"], enable["revision"] = false, current["revision"]
 	f.send(t, "PUT", "/admin/market/settings", enable, f.cookie, 200)
 	f.send(t, "GET", "/admin/me/providers", nil, aliceCookie, 404)
 	f.send(t, "PUT", member+bobAccount+"/alias", map[string]any{"alias": "x"}, aliceCookie, 404)
+}
+
+func addArchivedAccountUsage(t *testing.T, f invitationHTTPFixture, user, id string) {
+	t.Helper()
+	if _, err := f.s.store.DB().ExecContext(t.Context(), `INSERT INTO retention_account_usage_daily(
+			usage_at,usage_until,user_id,upstream_account_id,model,pricing_rule_version,
+			request_count,ledger_tokens,cache_write_tokens,cache_write_5m_tokens,cache_write_1h_tokens,
+			original_cost_usd,actual_cost_usd,charged_usd,group_charged_usd,uncovered_usd,self_use_usd)
+			VALUES(now()-interval '2 days',now()-interval '1 day',$1,$2,'test',1,1,10,0,0,0,12.50,12.50,12.50,0,0,0)`, user, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOwnerCredentialRetirementHTTPPostgresIntegration(t *testing.T) {
+	f := newInvitationHTTPFixture(t)
+	f.s.config.SuppliersEnabled = true
+	f.s.config.CPAManagementToken = testManagementKey
+	for _, test := range []struct{ provider, namespace, oauth, supplier, replacement string }{
+		{"codex", "upstream-accounts", "a000000000000001", "a000000000000002", "a000000000000003"},
+		{"anthropic", "anthropic-accounts", "b000000000000001", "b000000000000002", "b000000000000003"},
+		{"antigravity", "antigravity-accounts", "c000000000000001", "c000000000000002", "c000000000000003"},
+	} {
+		t.Run(test.provider, func(t *testing.T) {
+			cpa := &fakeTenantCPA{accounts: []string{test.oauth}}
+			sidecar := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				prefix := pluginRoutePrefix + "gateway-management/" + test.provider + "/accounts"
+				switch r.URL.Path {
+				case prefix + "/refresh", prefix + "/quota":
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"status":"ok"}`))
+					return
+				case prefix:
+					r.URL.Path = pluginRoutePrefix + "gateway-management/codex/accounts"
+				default:
+					r.URL.Path = strings.Replace(r.URL.Path, pluginRoutePrefix+test.namespace, pluginRoutePrefix+"upstream-accounts", 1)
+				}
+				cpa.serve(w, r)
+			}))
+			defer sidecar.Close()
+			base, _ := url.Parse(sidecar.URL)
+			f.s.config.SidecarURL = base
+			f.s.upstream = withManagement(gatewayproxy.New(base, "sidecar-secret"))
+			f.s.anthropic = withManagement(gatewayproxy.NewCPAAnthropic(base, "sidecar-secret"))
+			f.s.antigravity = withManagement(gatewayproxy.NewCPAAntigravity(base, "sidecar-secret"))
+			ctx := t.Context()
+			pool := f.s.store.WithUpstreamProvider(test.provider)
+			if err := pool.EnsureUpstreamAccount(ctx, test.oauth, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			path := "/admin/cpa/api/" + test.provider + "/accounts/"
+			body := map[string]any{}
+			for _, op := range []string{"refresh", "quota"} {
+				f.send(t, "POST", path+test.oauth+"/"+op, body, f.cookie, 200)
+			}
+			f.send(t, "DELETE", path+test.oauth, body, f.cookie, 200)
+			f.send(t, "POST", path+test.oauth+"/refresh", body, f.cookie, 404)
+			if own, err := pool.UpstreamAccountOwnership(ctx, test.oauth); err != nil || own.Exists || !own.CredentialRemoved {
+				t.Fatalf("unused credential was not purged: %+v %v", own, err)
+			}
+			value := store.ModelSupplier{ID: test.supplier, BaseURL: "https://supplier.example/v1", Ciphertext: []byte("encrypted-test-value"), Models: []string{"test"}}
+			actor := store.EgressActor{UserID: f.owner.ID}
+			if err := pool.CreateModelSupplier(ctx, value, "", actor); err != nil {
+				t.Fatal(err)
+			}
+			addArchivedAccountUsage(t, f, f.owner.ID, test.supplier)
+			f.send(t, "DELETE", path+test.supplier, body, f.cookie, 200)
+			if !slices.Equal(cpa.deleted, []string{test.oauth}) {
+				t.Fatalf("wrong credentials removed in CPA: %v", cpa.deleted)
+			}
+			if values, err := pool.ModelSuppliers(ctx); err != nil || len(values) != 0 {
+				t.Fatalf("supplier credentials remain: %d %v", len(values), err)
+			}
+			for _, id := range []string{test.oauth, test.supplier} {
+				if _, err := f.s.resolveAccountEgress(ctx, test.provider, id, ""); err != store.ErrNotFound {
+					t.Fatalf("retired account resolved egress: %v", err)
+				}
+			}
+			value.ID = test.replacement
+			if err := pool.CreateModelSupplier(ctx, value, "", actor); err != nil {
+				t.Fatal(err)
+			}
+			list := "/admin/" + test.namespace
+			f.send(t, "PUT", list+"/"+test.supplier+"/status", map[string]any{"enabled": true}, f.cookie, 404)
+			for _, include := range []bool{false, true} {
+				target := list + "?all=true"
+				if include {
+					target += "&include_deleted=true"
+				}
+				var result upstreamAccountsResponse
+				if err := json.Unmarshal(f.send(t, "GET", target, nil, f.cookie, 200).Body.Bytes(), &result); err != nil {
+					t.Fatal(err)
+				}
+				found := make(map[string]upstreamAccountDTO)
+				for _, a := range result.Accounts {
+					found[a.ID] = a
+				}
+				old, ok := found[test.supplier]
+				if ok != include || ok && (old.Status != "deleted" || old.DeletedAt == nil || old.CanManage || old.EquivalentCostUSD != "12.50") {
+					t.Fatalf("history include=%t: %+v", include, found)
+				}
+				if a, ok := found[test.replacement]; !ok || !a.CanManage || a.DeletedAt != nil || a.EquivalentCostUSD != "0" {
+					t.Fatalf("new supplier inherited state: %+v", a)
+				}
+				if _, ok := found[test.oauth]; ok {
+					t.Fatal("unused account reappeared")
+				}
+			}
+		})
+	}
 }

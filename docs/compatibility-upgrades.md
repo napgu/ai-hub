@@ -392,6 +392,8 @@ Codex 目录新增 `gpt-6.3-astra`，Gateway 增加该模型的 Standard 和 Fas
 
 ### 回退
 
+涉及迁移 [`0096`](operations.md#上游账号与供应商删除0096) 时，Gateway 和 CPA 插件必须配套升级或回退。回退须恢复同一时点的数据库与凭据卷。下文仅适用于单独更换 CPA 版本。
+
 不再有源码补丁镜像可以切换。CPA 升级出现问题时，回到上一个 Gateway revision（它固定了
 上一个 CPA 提交）重新构建并部署，见[运维手册](operations.md#cpa-插件镜像的升级与回退)。凭证卷
 在 CPA 版本之间不需要转换；不要复制 OAuth 卷，也不要让两个 CPA 实例同时挂载同一个卷。

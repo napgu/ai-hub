@@ -163,6 +163,8 @@ func (p *Plugin) setWebSocket(query url.Values, body []byte) []byte {
 	if err != nil || value != "true" && value != "false" {
 		return managementError(http.StatusBadRequest, "invalid_request")
 	}
+	p.credentialMu.Lock()
+	defer p.credentialMu.Unlock()
 	account, code, status := p.credentialAccount(ProviderCodex, query)
 	if code != "" {
 		return managementError(status, code)
