@@ -195,6 +195,8 @@ test("renderGuide keeps the selection and fills every configure command", () => 
   assert.equal(ui.node("guide-base-url").textContent, "https://ai.xxx.xx");
   assert.equal(ui.node("guide-opencode-base-url").textContent, "https://ai.xxx.xx/v1");
   assert.equal(ui.node("guide-codex-base-url").textContent, "https://ai.xxx.xx/v1");
+  assert.equal(ui.node("guide-chat-base-url").textContent, "https://ai.xxx.xx/v1");
+  assert.equal(ui.run('usageEndpointPaths["chat.completions"]'), "/v1/chat/completions");
   assert.equal(ui.node("guide-claude-base-url").textContent, "https://ai.xxx.xx");
   assert.equal(ui.node("guide-agy-base-url").textContent, "https://ai.xxx.xx");
   for (const client of ["codex", "claude", "agy"]) {

@@ -500,12 +500,15 @@ func (p *fakeProvider) serve(via, host, proxyAuth string, w http.ResponseWriter,
 			return
 		}
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 8<<20))
 	bearer := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	p.mu.Lock()
 	p.calls = append(p.calls, upstreamCall{Method: r.Method, Via: via, Host: host, Path: r.URL.Path, Model: message.Model, Bearer: bearer, Headers: r.Header.Clone(), ProxyAuth: proxyAuth, Form: form})
 	behavior := p.behavior[bearer]
 	p.mu.Unlock()
+	if behavior == "chat-history" && r.URL.Path == "/backend-api/codex/responses" {
+		checkChatHistory(p.t, r.Body)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 8<<20))
 	if host == "api.anthropic.com" {
 		serveClaude(r, w, message.Model)
 		return
@@ -534,6 +537,8 @@ func (p *fakeProvider) serve(via, host, proxyAuth string, w http.ResponseWriter,
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = io.WriteString(w, `{"error":{"message":"bad request shape","type":"invalid_request_error"}}`)
+	case "chat-tools", "chat-length":
+		serveChatFixture(w, behavior)
 	case "quota-signals", "quota-signals-invalid":
 		for name, value := range codexQuotaHeaders {
 			w.Header().Set(name, value)

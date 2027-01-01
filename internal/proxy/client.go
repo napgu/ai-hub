@@ -211,6 +211,8 @@ func (g AllocationGroup) MarshalJSON() ([]byte, error) {
 }
 
 type ForwardOptions struct {
+	// Chat is supplied only after the gateway validates a Chat Completions request.
+	Chat *ChatOptions
 	// UserID comes only from the authenticated API key, never client headers.
 	UserID string
 	// Groups carries the trusted, admission-time ordered account-pool layers.
@@ -539,7 +541,11 @@ func (c *Client) ForwardWithOptions(ctx context.Context, w http.ResponseWriter, 
 	}
 	search := upstreamPath == AlphaSearchPath
 	images := IsImagesPath(upstreamPath)
-	if search || images {
+	chat := upstreamPath == ChatCompletionsPath
+	if chat != (options.Chat != nil) || chat && options.Chat.IncludeUsage && !options.Chat.Stream {
+		return Result{}, unsupportedAdapterRoute()
+	}
+	if search || images || chat {
 		if c.AccountProvider() != "codex" {
 			return Result{}, unsupportedAdapterRoute()
 		}
@@ -579,6 +585,10 @@ func (c *Client) ForwardWithOptions(ctx context.Context, w http.ResponseWriter, 
 	outgoing.ContentLength = incoming.ContentLength
 	client := c.http
 	switch {
+	case chat:
+		outgoing.Header.Set("Content-Type", "application/json")
+		outgoing.Header.Set("Accept", options.Chat.mediaType())
+		client = singleDispatchClient(client)
 	case images:
 		if !setImagesHeaders(outgoing.Header, incoming.Header, upstreamPath) {
 			return Result{}, unsupportedAdapterRoute()
@@ -624,12 +634,12 @@ func (c *Client) ForwardWithOptions(ctx context.Context, w http.ResponseWriter, 
 	response, err := client.Do(outgoing)
 	if err != nil {
 		var result Result
-		if search || images {
+		if search || images || chat {
 			opened.apply(&result)
 			result.CompletedAt = time.Now()
 		}
 		failure := c.transportFailure(ctx, err)
-		if images {
+		if images || chat {
 			failure.Cause = nil
 		}
 		return result, failure
@@ -654,7 +664,9 @@ func (c *Client) ForwardWithOptions(ctx context.Context, w http.ResponseWriter, 
 	observe(&result)
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		sanitize := sanitizeUpstreamFailure
-		if images {
+		if chat {
+			sanitize = sanitizeChatFailure
+		} else if images {
 			sanitize = sanitizeImagesFailure
 		}
 		failure := opened.failure(sanitize(response), parseRetryAfter(response.Header.Get("Retry-After")))
@@ -663,6 +675,9 @@ func (c *Client) ForwardWithOptions(ctx context.Context, w http.ResponseWriter, 
 	}
 	if c.antigravity {
 		return c.forwardNativeResponses(ctx, w, response, nativeModel, nativeTools, result)
+	}
+	if chat {
+		return forwardChatResponse(ctx, w, response, result, *options.Chat, observe)
 	}
 	if images {
 		return forwardImagesResponse(ctx, w, response, result, upstreamPath, observe)
@@ -703,7 +718,7 @@ func allowedPath(method, path string) bool {
 	if method == http.MethodGet && path == "/v1/models" {
 		return true
 	}
-	if method == http.MethodPost && (path == "/v1/responses" || path == "/v1/responses/compact" || path == AlphaSearchPath || IsImagesPath(path)) {
+	if method == http.MethodPost && (path == "/v1/responses" || path == "/v1/responses/compact" || path == AlphaSearchPath || IsImagesPath(path) || path == ChatCompletionsPath) {
 		return true
 	}
 	return false

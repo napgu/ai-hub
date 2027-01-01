@@ -82,6 +82,7 @@ func containsExact(values []string, want string) bool {
 // be constructed from authenticated/session state, never copied from request
 // headers. Adapters validate UserID and AffinityScope before dispatching.
 type TrustedRequestMetadata struct {
+	Chat          *ChatOptions
 	UserID        string
 	AffinityScope string
 	Groups        []AllocationGroup
@@ -145,6 +146,7 @@ func (m TrustedRequestMetadata) options() (ForwardOptions, error) {
 		return ForwardOptions{}, err
 	}
 	return ForwardOptions{
+		Chat:              m.Chat,
 		UserID:            m.UserID,
 		AffinityScope:     m.AffinityScope,
 		Groups:            cloneAllocationGroups(m.Groups),
@@ -258,7 +260,7 @@ func (a *ClientAdapter) Forward(ctx context.Context, w http.ResponseWriter, inco
 	if a == nil || a.client == nil {
 		return Result{}, NormalizeFailure(&Failure{Status: http.StatusServiceUnavailable, Type: "upstream_error", Code: "upstream_unavailable", Message: "provider adapter is unavailable"})
 	}
-	if incoming == nil || !a.capabilities.SupportsRequest(incoming.Method, model, path) {
+	if incoming == nil || !a.capabilities.SupportsRequest(incoming.Method, model, path) || path == ChatCompletionsPath && !chatModel(model) {
 		return Result{}, unsupportedAdapterRoute()
 	}
 	options, err := metadata.options()

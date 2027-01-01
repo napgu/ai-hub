@@ -148,6 +148,11 @@ func (runtime *supplierRuntime) bind(key, id string, now time.Time) {
 }
 
 func (p preparedAPIRequest) acceptsSupplier(value store.ModelSupplier) bool {
+	// Direct API-key suppliers have no declared Chat capability. They
+	// participate in feature protection but can never receive the body.
+	if p.upstreamPath == gatewayproxy.ChatCompletionsPath {
+		return false
+	}
 	p.features.GeminiFormat = p.geminiRequestFormat()
 	if !value.Enabled || value.OAuth || (value.CombinationID != "" && !value.CombinationEnabled) ||
 		!value.Rule.AllowsRequest(p.model, p.features, false) {
@@ -603,7 +608,7 @@ func (s *Server) supportsMixedRequest(prepared preparedAPIRequest, provider stri
 	if !s.config.SuppliersEnabled || prepared.body == nil || prepared.body.replay == nil {
 		return false
 	}
-	if prepared.upstreamPath == gatewayproxy.AlphaSearchPath || gatewayproxy.IsImagesPath(prepared.upstreamPath) {
+	if prepared.upstreamPath == gatewayproxy.ChatCompletionsPath || prepared.upstreamPath == gatewayproxy.AlphaSearchPath || gatewayproxy.IsImagesPath(prepared.upstreamPath) {
 		return provider == store.UpstreamProviderCodex
 	}
 	if provider == store.UpstreamProviderAntigravity {
@@ -638,7 +643,8 @@ func (prepared *preparedAPIRequest) routingCandidates(ctx context.Context, repo 
 				continue
 			}
 		case value.OwnQuota:
-			if format == feature.GeminiResponses || prepared.socket != nil || prepared.upstreamPath == gatewayproxy.AlphaSearchPath || gatewayproxy.IsImagesPath(prepared.upstreamPath) || prepared.upstreamPath == "/v1/responses/compact" {
+			if format == feature.GeminiResponses || prepared.socket != nil || prepared.upstreamPath == gatewayproxy.ChatCompletionsPath ||
+				prepared.upstreamPath == gatewayproxy.AlphaSearchPath || gatewayproxy.IsImagesPath(prepared.upstreamPath) || prepared.upstreamPath == "/v1/responses/compact" {
 				continue
 			}
 		default:
@@ -755,7 +761,7 @@ func (s *Server) forwardMixed(w http.ResponseWriter, r *http.Request, prepared *
 		if supplierOnly {
 			return gatewayproxy.Result{}, featureUnavailable(), true
 		}
-		if !images {
+		if !images && prepared.upstreamPath != gatewayproxy.ChatCompletionsPath {
 			prepared.features = feature.Facts{}
 		}
 		return gatewayproxy.Result{}, nil, false
@@ -928,6 +934,13 @@ func perRequestRetryable(result gatewayproxy.Result, failure *gatewayproxy.Failu
 }
 
 func mixedRetryable(path string, result gatewayproxy.Result, failure *gatewayproxy.Failure) bool {
+	if path == gatewayproxy.ChatCompletionsPath {
+		// Retry only a confirmed pre-execution refusal. A malformed 200,
+		// missing usage, timeout or unknown 5xx may already be billable.
+		return result.UpstreamAccountID == "" && result.FirstByteAt.IsZero() && result.BytesOut == 0 &&
+			!result.AbortStream && (failure.Code == "upstream_allocation_unavailable" ||
+			failure.Code == "upstream_concurrency_exceeded" || failure.Code == "upstream_access_protocol_unavailable")
+	}
 	if path == gatewayproxy.AlphaSearchPath || gatewayproxy.IsImagesPath(path) {
 		return perRequestRetryable(result, failure)
 	}

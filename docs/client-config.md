@@ -141,7 +141,68 @@ HTTP 426。也可直接改用 `POST /v1/responses`。网关不会代发模型 PO
 也可用 `response.append` 续接当前连接的上一轮。需要中断本轮时可发送
 `{"type":"response.interrupt"}`。启用 `store:true`、`background:true` 或关闭流式输出的请求会被拒绝。
 
-Gateway 不提供 Chat Completions 或任意 URL 代理。Codex 的文件读取、命令执行和代码修改仍发生在本地设备。
+Gateway 不提供任意 URL 代理。Codex 的文件读取、命令执行和代码修改仍发生在本地设备。
+
+### OpenAI Chat Completions
+
+OpenAI SDK 的 Base URL 填 `https://网关域名/v1`，Key 填网关签发的 API Key。
+SDK 会向 `POST /v1/chat/completions` 发送请求。直接向 Base URL 提交 JSON 的客户端也可以用
+`POST /v1`，两条路径共用鉴权、额度和计费。使用 `Authorization: Bearer <Key>` 和
+`Content-Type: application/json`，不加查询参数。
+
+先从 `GET /v1/models` 中选择有权使用的 GPT/Codex 文本模型。目录合并了多个渠道，
+Chat 还要求模型路由的最终目标有可用的 Codex OAuth 账号。Gateway 复用已有的模型权限、
+功能路由和价格，CPA 负责转换请求与响应。仅配置 [API Key 供应商](model-suppliers.md)的渠道无法承接 Chat。
+
+下面的 Python 示例需要安装 `openai` 包。将 `GATEWAY_URL` 设为不含 `/v1` 的网关地址，
+另设 `GATEWAY_API_KEY` 和 `GATEWAY_MODEL`。运行示例会发出两次计费请求。
+
+```python
+import os
+from openai import OpenAI
+
+client = OpenAI(
+    base_url=os.environ["GATEWAY_URL"].rstrip("/") + "/v1",
+    api_key=os.environ["GATEWAY_API_KEY"],
+    max_retries=0,
+)
+args = dict(
+    model=os.environ["GATEWAY_MODEL"],
+    messages=[{"role": "user", "content": "请只回复 OK"}],
+)
+reply = client.chat.completions.create(**args)
+print(reply.choices[0].message.content, reply.usage)
+
+stream = client.chat.completions.create(
+    **args, stream=True, stream_options={"include_usage": True}
+)
+for chunk in stream:
+    if chunk.choices:
+        print(chunk.choices[0].delta.content or "", end="", flush=True)
+    if chunk.usage:
+        print("\n", chunk.usage)
+```
+
+普通响应包含 `usage`，上限为 16 MiB。流式响应使用 SSE，单个事件上限为 4 MiB。
+只有显式开启 `include_usage` 时才会在
+`[DONE]` 前发送一个 `choices: []` 的用量块。两种模式都按实际 Token 结算，
+缓存输入和推理输出分别包含在输入与输出总数中。使用统计统一显示 `/v1/chat/completions`。
+断流前已收到有效用量的请求仍会结算。缺少有效用量时请求会标记为异常，请先核对记录再决定是否重试。
+
+| 参数 | 当前支持范围 |
+| --- | --- |
+| `messages` | 非空数组，支持 `system`、`developer`、`user`、`assistant` 和 `tool`。内容可用文本或 `type: text` 数组，多轮请求需带上历史消息 |
+| 工具 | `tools` 仅支持 `function`。支持 `tool_choice` 和 `parallel_tool_calls`。每个调用都要用同一 `tool_call_id` 回传结果。含图像标记的 JSON 数组文本请用显式文本块传入 |
+| 输出 | `max_completion_tokens` 和 `max_tokens` 二选一，最小值 16。仅支持 `n: 1` 和 `store: false`。可省略这些选项 |
+| 格式与推理 | `response_format` 支持 `text` 或带名称和 schema 的 `json_schema`。`reasoning_effort` 支持 `none`、`minimal`、`low`、`medium`、`high`、`xhigh`，具体能力取决于模型 |
+| 服务等级 | `service_tier` 支持 `default` 和已配置优先价格的 `priority` |
+
+暂不接受图像、音频、`temperature`、`top_p`、`stop` 等参数。请求包含不支持的字段时返回
+HTTP 400。使用 `input` 或 `previous_response_id` 的客户端请继续调用 `/v1/responses`。
+
+本地验收使用 CPA v8.1.39 和模拟 Codex 上游。官方 Python 和 Node SDK 通过
+`gpt-6-astra` 验证了普通与流式响应。PostgreSQL 集成测试以 `gpt-5.4-mini` 的价格
+核对了与 Responses 等量请求的扣费。实际可用模型以当前授权账号和模型目录为准。
 
 ### Images 图片生成与编辑
 

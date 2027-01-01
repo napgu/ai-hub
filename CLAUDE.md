@@ -41,8 +41,8 @@ PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node internal/server/testdata
 **PostgreSQL integration tests** use the `//go:build integration` tag and are skipped unless `TEST_DATABASE_URL` is set. Each test creates its own schema, but the database must still be disposable:
 
 ```sh
-TEST_DATABASE_URL='postgres://gateway:password@127.0.0.1:5432/gateway_test?sslmode=disable' \
-  go test -count=1 -tags=integration ./internal/store ./internal/server
+TZ=UTC TEST_DATABASE_URL='postgres://gateway:password@127.0.0.1:5432/gateway_test?sslmode=disable' \
+  go test -count=1 -timeout=30m -tags=integration ./internal/store ./internal/server
 ```
 
 **Deployment and script checks.** `validate-compose.sh` needs a configured `.env` copied from `deploy/env.example`:
@@ -76,6 +76,7 @@ All generation endpoints share one path:
 
 - `/v1/responses`
 - `/v1/responses/compact`
+- `/v1/chat/completions` and its exact POST alias `/v1` use CPA's native Chat endpoint for GPT text models on Codex OAuth accounts. Both record `chat.completions`. Keep protocol translation in CPA and collect usage even when the client omits `stream_options.include_usage`.
 - `/v1/messages` (Claude only; non-`claude-*` models are rejected)
 - `claude-*` models may also use `/v1/responses` (CPA translates it to Claude; `prepared.claude` routes it through the Anthropic client, provider and billing mode), but only while the Owner switch `protocol_conversion_settings.claude_responses_enabled` is on. It is off by default; `requireClaudeResponsesConversion` (`internal/server/protocol_conversion.go`) reads it only for this request shape and fails closed. `/v1/responses/compact` is rejected for Claude. CPA's translated usage omits `cache_write_tokens`, so settlement falls back to billing all uncached input at the higher cache-write price.
 - `/v1beta/models/*` (Gemini native)

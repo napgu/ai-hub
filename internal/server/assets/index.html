@@ -828,6 +828,15 @@ cli_auth_credentials_store = "file"</code></pre>
                 </article>
 
                 <details class="guide-optional">
+                  <summary>使用 OpenAI Chat Completions</summary>
+                  <div class="guide-client panel">
+                    <p>将 OpenAI SDK 的 Base URL 设为 <code id="guide-chat-base-url">正在生成…</code>，填入本站 API Key，选择有 Codex OAuth 渠道的 GPT 文本模型。</p>
+                    <p>向 <code>POST /v1/chat/completions</code> 发送包含 <code>model</code> 和 <code>messages</code> 的 JSON。直接提交到 <code>POST /v1</code> 也可使用同一格式。</p>
+                    <p>普通和流式请求都按 Token 计费。需要查看流式用量时，设置 <code>stream: true</code> 和 <code>stream_options.include_usage: true</code>。仅支持文本和 function 工具，请移除 temperature、top_p 等采样参数。</p>
+                  </div>
+                </details>
+
+                <details class="guide-optional">
                   <summary>使用 Codex 桌面端或 IDE 扩展</summary>
                 <article id="guide-codex-desktop" class="guide-client panel" aria-labelledby="guide-codex-desktop-title">
                   <div class="guide-step-body">

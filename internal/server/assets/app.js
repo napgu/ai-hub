@@ -3676,6 +3676,7 @@ function renderGuide() {
   byId("guide-base-url").textContent = location.origin;
   byId("guide-opencode-base-url").textContent = `${location.origin}/v1`;
   byId("guide-codex-base-url").textContent = `${location.origin}/v1`;
+  byId("guide-chat-base-url").textContent = `${location.origin}/v1`;
   byId("guide-claude-base-url").textContent = location.origin;
   byId("guide-agy-base-url").textContent = location.origin;
   byId("guide-codex-configure-code").textContent = clientSetupCommand("codex");
@@ -11788,6 +11789,7 @@ function responsiveRecordRow(row, primaryIndexes, labels, detailContent = {}) {
 
 const usageEndpointPaths = {
   models: "/v1/models", responses: "/v1/responses", "responses.compact": "/v1/responses/compact",
+  "chat.completions": "/v1/chat/completions",
   messages: "/v1/messages", "messages.count_tokens": "/v1/messages/count_tokens",
   "alpha.search": "/v1/alpha/search", "images.generations": "/v1/images/generations", "images.edits": "/v1/images/edits",
   "gemini.generateContent": "/v1beta/models/{model}:generateContent",

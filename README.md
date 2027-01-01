@@ -23,7 +23,7 @@
 
 | 功能 | 说明 |
 | --- | --- |
-| 🔌 **多模型接入** | 支持 Codex、Claude Code、OpenCode 和 agy，兼容 Responses、Messages、Gemini 和 Images 接口 |
+| 🔌 **多模型接入** | 支持 Codex、Claude Code、OpenCode 和 agy，兼容 Responses、[Chat Completions](docs/client-config.md#openai-chat-completions)、Messages、Gemini 和 Images 接口 |
 | ⚖️ **账号调度** | 多账号按权重分流，自动避开额度不足的账号，每个账号可走[独立出口](docs/account-egress.md) |
 | 🔑 **身份与密钥** | Passkey、密码或 [SSO](docs/oidc.md) 登录，每个 API Key 可单独设置模型范围、限额和有效期 |
 | 💰 **额度与计费** | 余额、[订阅套餐](docs/subscription-center.md)和群组额度混合支付，逐笔入账 |

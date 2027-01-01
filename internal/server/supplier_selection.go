@@ -128,7 +128,7 @@ func (p *preparedAPIRequest) mixedSelection(eligible []store.UpstreamLayerEligib
 	}
 	// Keep unconfigured installations on the existing path. In particular,
 	// an inaccessible account must not impose new request validation.
-	if p.socket != nil || members.configured(eligible) || p.features.Stateful || gatewayproxy.IsImagesPath(p.upstreamPath) {
+	if p.socket != nil || p.upstreamPath == gatewayproxy.ChatCompletionsPath || members.configured(eligible) || p.features.Stateful || gatewayproxy.IsImagesPath(p.upstreamPath) {
 		if failure := p.readFeatures(); failure != nil {
 			return out, failure
 		}

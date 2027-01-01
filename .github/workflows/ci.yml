@@ -181,17 +181,19 @@ jobs:
       - name: PostgreSQL integration tests
         shell: bash
         env:
+          TZ: UTC
           TEST_DATABASE_URL: postgres://gateway:integration-only-password@127.0.0.1:5432/gateway_test?sslmode=disable
         run: |
           set -euo pipefail
           test_output=$(mktemp)
           trap 'rm -f "$test_output"' EXIT
-          if go test -count=1 -tags=integration ./internal/store ./internal/server 2>&1 | tee "$test_output"; then
+          # Go's timeout covers an entire package, including all per-test schema migrations.
+          if go test -count=1 -timeout=30m -tags=integration ./internal/store ./internal/server 2>&1 | tee "$test_output"; then
             exit 0
           fi
           while IFS= read -r line; do
             case "$line" in
-              *'--- FAIL:'*|*'_test.go:'*)
+              *'--- FAIL:'*|*'_test.go:'*|*'panic: test timed out after '*)
                 message=${line//%/%25}
                 message=${message//$'\r'/%0D}
                 printf '::error title=PostgreSQL integration test::%s\n' "$message"

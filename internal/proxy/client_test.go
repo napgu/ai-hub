@@ -297,9 +297,12 @@ func TestUpstreamUnauthorizedIsReauthenticationError(t *testing.T) {
 func TestOnlyKnownPaths(t *testing.T) {
 	base, _ := url.Parse("http://example.invalid")
 	client := withManagement(NewWithHTTPClient(base, "secret", http.DefaultClient))
-	req := httptest.NewRequest(http.MethodPost, "https://gateway.test/v1/chat/completions", nil)
-	_, failure := client.Forward(context.Background(), httptest.NewRecorder(), req, "/v1/chat/completions")
-	if failure == nil || failure.Code != "unsupported_endpoint" {
-		t.Fatalf("unexpected failure: %+v", failure)
+	// The plain client must not bypass Chat validation or allocation.
+	for _, path := range []string{"/v1/completions", "/v1", ChatCompletionsPath} {
+		req := httptest.NewRequest(http.MethodPost, "https://gateway.test"+path, nil)
+		_, failure := client.Forward(context.Background(), httptest.NewRecorder(), req, path)
+		if failure == nil || failure.Code != "unsupported_endpoint" {
+			t.Fatalf("%s: unexpected failure: %+v", path, failure)
+		}
 	}
 }

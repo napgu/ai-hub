@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/wsw/codex-gateway/internal/config"
 )
 
 type QuotaLimits struct {
@@ -103,6 +105,13 @@ func (s *Store) AdmitRequest(ctx context.Context, params AdmitRequestParams) (Re
 		if params.Billing == nil || params.Billing.BillingMode != requestPriceMode(usage.Endpoint) ||
 			!params.RequireModelAccess || upstreamProviderOrDefault(params.UpstreamProvider) != UpstreamProviderCodex {
 			return RequestAdmission{}, fmt.Errorf("%w: invalid per-request admission", ErrInvalid)
+		}
+	case "chat.completions":
+		if params.Billing == nil || !params.RequireModelAccess || upstreamProviderOrDefault(params.UpstreamProvider) != UpstreamProviderCodex ||
+			config.ModelFamilyOf(usage.Model) != config.ModelFamilyGPT || config.IsImageModel(usage.Model) ||
+			requestPriceForMode(params.Billing.BillingMode) != nil ||
+			usage.PricingRuleVersion == config.PricingSchemaV2 && params.Billing.BillingMode != BillingModeOpenAIAPIEquivalent {
+			return RequestAdmission{}, fmt.Errorf("%w: invalid Chat Completions admission", ErrInvalid)
 		}
 	case "responses", "responses.compact", "gemini.generateContent", "gemini.streamGenerateContent", "messages":
 		if params.Billing == nil || requestPriceForMode(params.Billing.BillingMode) != nil {

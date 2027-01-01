@@ -64,7 +64,7 @@ func (s *Server) proxyMessagesCountTokens(w http.ResponseWriter, r *http.Request
 // Router underneath the adapter preserves exact model dispatch, compact
 // endpoint rejection, bridge outage behavior, and catalog merge semantics.
 // Protocol-specific Gemini and Anthropic paths continue to use their existing
-// adapters below; this registry owns the Responses, Images, search and model routes.
+// adapters below; this registry owns the Responses, Chat, Images, search and model routes.
 func providerAdapterRegistry(router *gatewayproxy.Router) *gatewayproxy.AdapterRegistry {
 	return gatewayproxy.NewAdapterRegistry(gatewayproxy.NewRouterAdapter(router, gatewayproxy.ProviderCapabilities{
 		Provider: "gateway",
@@ -75,6 +75,7 @@ func providerAdapterRegistry(router *gatewayproxy.Router) *gatewayproxy.AdapterR
 // forwarding and settlement lifecycle. All generation protocols use this path.
 type preparedAPIRequest struct {
 	socket       *wsExchange
+	chat         *gatewayproxy.ChatOptions
 	upstreamPath string
 	endpoint     string
 	model        string
@@ -171,6 +172,10 @@ func (s *Server) processCodex(w http.ResponseWriter, r *http.Request, prepared p
 			}
 		}
 		prepared.model, prepared.serviceTier, prepared.body = routing.Model, routing.ServiceTier, parsedBody
+		if upstreamPath == gatewayproxy.ChatCompletionsPath && !s.prepareChat(w, r, &prepared, limit) {
+			_ = parsedBody.Close()
+			return
+		}
 		if prepared.socket != nil && !s.allowSocketModel(w, r, prepared) {
 			_ = parsedBody.Close()
 			return
@@ -401,7 +406,7 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 		billingReservation = &store.BillingReservationParams{
 			// Gemini Responses may use directly configured suppliers, but
 			// must never introduce a new seller-quota loopback.
-			OmitSellerQuota: prepared.socket != nil || !s.supportsMixedRequest(prepared, provider) || (provider == store.UpstreamProviderAntigravity && !prepared.gemini),
+			OmitSellerQuota: prepared.socket != nil || prepared.chat != nil || !s.supportsMixedRequest(prepared, provider) || (provider == store.UpstreamProviderAntigravity && !prepared.gemini),
 			RequestID:       requestID, UserID: key.UserID, APIKeyID: key.ID, Model: model,
 			InputUSDPerMillion:       modelPricingInput,
 			CachedInputUSDPerMillion: modelPricingCached,
@@ -551,6 +556,7 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 	var result gatewayproxy.Result
 	var failure *gatewayproxy.Failure
 	options := gatewayproxy.ForwardOptions{
+		Chat:          prepared.chat,
 		AffinityScope: upstreamAffinityScope(s.config.KeyPepper, key.ID), UserID: key.UserID, Groups: allocationGroups,
 		OnUpstreamAccount: func(id string) { s.rememberActiveAttribution(requestID, id); s.noteUpstreamQuotaUse(id) },
 		OnConversation:    onConversation,
@@ -666,6 +672,7 @@ func (s *Server) executeAPIRequest(w http.ResponseWriter, r *http.Request, prepa
 	} else {
 		registry := providerAdapterRegistry(upstreams)
 		result, failure = registry.Forward(r.Context(), w, r, model, upstreamPath, gatewayproxy.TrustedRequestMetadata{
+			Chat:          prepared.chat,
 			AffinityScope: upstreamAffinityScope(s.config.KeyPepper, key.ID),
 			UserID:        key.UserID, Groups: allocationGroups,
 			OnUpstreamAccount: onUpstreamAccount,

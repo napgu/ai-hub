@@ -49,7 +49,7 @@ XLSX 的“只读单元格值”支持可以作为后续独立功能评审。首
 | 生成 | `POST /v1/responses` | 使用 HTTPS/SSE |
 | 压缩 | `POST /v1/responses/compact` | 首版不依赖，后续单独验收 |
 | WebSocket | `GET /v1/responses` 默认认证后返回 426，可为 Codex 单独启用 | 不探测，不建立 WebSocket |
-| Chat Completions | 没有对外路由 | 不调用 `/v1/chat/completions` |
+| Chat Completions | [GPT/Codex 文本模型支持普通和流式请求](client-config.md#openai-chat-completions) | 浏览器聊天仍只调用 Responses，不开放 `/v1/chat/completions` 或 `/v1` 转发 |
 | 文件、向量接口 | 没有对应对外路由 | 不调用 `/v1/files`、`/v1/embeddings` |
 | API 认证 | 每个请求使用用户自己的 Bearer API Key | 不复用管理台 Cookie，不配置共享 Owner Key |
 | 请求大小 | 整个 JSON 请求不超过 64 MiB | 网站设置更小的独立上限 |

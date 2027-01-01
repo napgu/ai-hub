@@ -24,7 +24,7 @@ func TestEmbeddedMigrationsCoverRequiredSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EmbeddedMigrations: %v", err)
 	}
-	const wantMigrations = 95
+	const wantMigrations = 96
 	if len(migrations) != wantMigrations {
 		t.Fatalf("migration count = %d, want %d", len(migrations), wantMigrations)
 	}
@@ -432,9 +432,43 @@ func TestAdmitRequestRejectsBillingBypassBeforeTransaction(t *testing.T) {
 			},
 		},
 		{
-			name: "unsupported endpoint",
+			name: "chat requires billing reservation",
 			mutate: func(params *AdmitRequestParams) {
 				params.Usage.Endpoint = "chat.completions"
+				params.RequireModelAccess = true
+			},
+		},
+		{
+			name: "chat requires model access",
+			mutate: func(params *AdmitRequestParams) {
+				params.Usage.Endpoint = "chat.completions"
+				params.Billing = &billing
+			},
+		},
+		{
+			name: "chat requires Codex accounts",
+			mutate: func(params *AdmitRequestParams) {
+				params.Usage.Endpoint = "chat.completions"
+				params.Billing, params.RequireModelAccess = &billing, true
+				params.UpstreamProvider = UpstreamProviderAnthropic
+			},
+		},
+		{
+			name: "chat cannot use internal zero pricing",
+			mutate: func(params *AdmitRequestParams) {
+				params.Usage.Endpoint = "chat.completions"
+				params.RequireModelAccess = true
+				chat := billing
+				params.Usage.PricingRuleVersion, chat.PricingRuleVersion = config.PricingSchemaV2, config.PricingSchemaV2
+				chat.BillingMode = BillingModeInternalZero
+				params.Billing = &chat
+			},
+		},
+		{
+			name: "unsupported endpoint",
+			mutate: func(params *AdmitRequestParams) {
+				params.Usage.Endpoint = "unknown"
+				params.Billing = &billing
 			},
 		},
 		{

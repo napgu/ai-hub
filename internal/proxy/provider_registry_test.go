@@ -75,9 +75,11 @@ func TestAdapterRegistryLeavesLegacyRouterPathValidationIntact(t *testing.T) {
 		return nil, nil
 	})}))
 	registry := NewAdapterRegistry(NewRouterAdapter(NewRouter(client, nil, nil), ProviderCapabilities{Provider: "gateway"}))
-	request := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
-	_, failure := registry.Forward(context.Background(), httptest.NewRecorder(), request, "gpt-test", "/v1/chat/completions", TrustedRequestMetadata{})
-	if failure == nil || failure.Code != "unsupported_endpoint" || failure.Status != http.StatusNotFound {
-		t.Fatalf("legacy path validation changed: failure=%v", failure)
+	for _, path := range []string{"/v1/completions", ChatCompletionsPath} {
+		request := httptest.NewRequest(http.MethodPost, path, nil)
+		_, failure := registry.Forward(context.Background(), httptest.NewRecorder(), request, "gpt-test", path, TrustedRequestMetadata{})
+		if failure == nil || failure.Code != "unsupported_endpoint" || failure.Status != http.StatusNotFound {
+			t.Fatalf("%s: failure=%v", path, failure)
+		}
 	}
 }
