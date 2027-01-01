@@ -41,8 +41,8 @@ PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node internal/server/testdata
 **PostgreSQL integration tests** use the `//go:build integration` tag and are skipped unless `TEST_DATABASE_URL` is set. Each test creates its own schema, but the database must still be disposable:
 
 ```sh
-TEST_DATABASE_URL='postgres://gateway:password@127.0.0.1:5432/gateway_test?sslmode=disable' \
-  go test -count=1 -tags=integration ./internal/store ./internal/server
+TZ=UTC TEST_DATABASE_URL='postgres://gateway:password@127.0.0.1:5432/gateway_test?sslmode=disable' \
+  go test -count=1 -timeout=30m -tags=integration ./internal/store ./internal/server
 ```
 
 **Deployment and script checks.** `validate-compose.sh` needs a configured `.env` copied from `deploy/env.example`:
