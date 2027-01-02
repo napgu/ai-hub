@@ -22,3 +22,15 @@ node internal/server/testdata/key_usage_browser.cjs
 | 密钥列表 | [桌面](screenshots/key-usage/keys-desktop.png) | [手机](screenshots/key-usage/keys-mobile.png) |
 | 变更权限 | [桌面](screenshots/key-usage/access-desktop.png) | [手机](screenshots/key-usage/access-mobile.png) |
 | 使用指导 | [桌面](screenshots/key-usage/guide-desktop.png) | [手机](screenshots/key-usage/guide-mobile.png) |
+
+## Codex 月度消费
+
+在 PostgreSQL 17 上运行 `go test -count=1 -tags=integration -run 'TestUsageMonth|TestCodexUsage' ./internal/store ./internal/server`。验证月初边界、上月请求跨月结算、跨 Key 合计、尚未结算、充值、历史归档与清理、关闭账号查询和小数进位。已归档的请求和清理前总额一致，汇总已删除时返回明确错误。
+
+使用 npm 的 `@openai/codex@0.180.0`，隔离 HOME 和 CODEX_HOME。将测试库中 12.35 USD 对应的网关 HTTP 响应原样放到本机回环测试服务，用测试 Key 验证下列行为。
+
+- `codex app-server` 的 `account/rateLimits/read` 识别到 `watermiao`，金额 12.35，月限额为 `unlimited`，重置时间为下个 UTC 月初。
+- 在终端执行 `/status`，看到 `Monthly spend: $12.35 used · No limit`。两种客户端都通过 `GET /v1/usage/me` 携带预期 Bearer。终端启动和打开状态页可能分别请求一次。
+- 另用固定金额检查显示精度。0.009 显示为小于 0.01 USD，12.345678901 在终端显示 12.35，app-server 保留九位小数。
+
+配置器用隔离目录对真实 Codex 0.180.0 重复运行两次，确认只写入供应商设置和环境变量名，保留登录数据。见[可选配置截图](screenshots/codex-usage-guide.png)。

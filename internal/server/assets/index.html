@@ -733,7 +733,7 @@
                     <a class="button secondary" href="#resources">管理 API Keys 与项目</a>
                     <a class="button" href="#keys">创建 API Key</a>
                   </div>
-                  <p class="guide-note" data-guide-mode="quick">在终端按提示输入 Gateway API Key。配置器自动备份并更新用户配置，命令中不含 Key。</p>
+                  <p class="guide-note" data-guide-mode="quick">配置器自动备份并更新用户配置，命令中不含 Key。请按所选客户端的说明在本机设置 Key。</p>
                 </details>
                 <p class="guide-note hidden" data-guide-mode="manual">先备份原配置，再合并示例字段。仅在本机填写 Key，不要把它写入命令行、项目文件或版本库。</p>
               </div>
@@ -844,6 +844,9 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
                 <article id="guide-codex" class="guide-client panel" aria-labelledby="guide-codex-title">
                   <div class="guide-step-body">
                     <div class="guide-step-title"><div><p class="eyebrow">CLI</p><h3 id="guide-codex-title">Codex CLI</h3></div><a href="https://developers.openai.com/codex/cli/" target="_blank" rel="noopener noreferrer">官方安装说明 ↗</a></div>
+                    <label class="check-label" for="guide-codex-usage"><input id="guide-codex-usage" type="checkbox" autocomplete="off" aria-describedby="guide-codex-usage-info"><span>在 <code>/status</code> 查看本月实扣（可选）</span></label>
+                    <p id="guide-codex-usage-info" class="muted">默认使用内置 openai 和 Codex 登录。勾选后改用 WaterMiao 供应商和环境变量。<span id="guide-codex-https" class="hidden">请通过 HTTPS 访问本站后开启。</span></p>
+                    <p class="guide-note hidden" data-codex-provider="watermiao">请使用支持 <code>usage_url</code> 的 Codex CLI（已验证 0.180.0），并在 <a href="#keys">API Keys</a> 允许查看账号额度与汇总用量。<code>/status</code> 显示全账号本月实扣（UTC，美元）。<code>No limit</code> 表示没有独立月上限，钱包或套餐仍可能用尽。分项余额见上方“查询额度与用量”。</p>
                     <ol class="guide-steps guide-client-steps">
                       <li>
                         <h4>1. 安装 Codex CLI</h4>
@@ -856,32 +859,40 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\configure-openco
                         <p>安装后运行 <code>codex --version</code> 确认命令可用。</p>
                       </li>
                       <li data-guide-mode="quick">
-                        <h4>2. 保存 Gateway 地址和 API Key</h4>
-                        <p>在终端执行配置命令，按提示输入 Gateway Key。配置器会更新用户级 <code>config.toml</code>，通过 Codex 登录保存凭据。</p>
+                        <h4 data-codex-provider="openai">2. 保存 Gateway 地址和 API Key</h4>
+                        <p data-codex-provider="openai">在终端执行配置命令，按提示输入 Gateway Key。配置器会更新用户级 <code>config.toml</code>，通过 Codex 登录保存凭据。</p>
+                        <h4 class="hidden" data-codex-provider="watermiao">2. 配置 WaterMiao 供应商</h4>
+                        <p class="hidden" data-codex-provider="watermiao">核对上方本站 HTTPS 地址后，在终端执行命令。配置器仅更新 <code>config.toml</code>，不会要求输入 Key 或更改登录凭据。若同名配置冲突，请切换到手动配置。</p>
                         <div class="code-card">
                           <div class="code-toolbar"><span>Node.js · 自动备份</span><button type="button" class="secondary copy-button" data-copy-target="guide-codex-configure-code">复制配置命令</button></div>
                           <details class="guide-command"><summary>查看命令和配置位置</summary>
                             <pre><code id="guide-codex-configure-code">正在生成…</code></pre>
                             <p data-guide-os="windows">默认目录为 <code>%USERPROFILE%\.codex</code>。</p>
                             <p class="hidden" data-guide-os="macos linux">默认目录为 <code>~/.codex</code>。</p>
-                            <p>已设置 <code>CODEX_HOME</code> 时使用该目录。内置 <code>openai</code> 提供商地址自动加上 <code>/v1</code>，其他设置保留。<a href="https://developers.openai.com/codex/auth/" target="_blank" rel="noopener noreferrer">了解 Codex 认证 ↗</a></p>
+                            <p>已设置 <code>CODEX_HOME</code> 时使用该目录。<span data-codex-provider="openai">内置 <code>openai</code> 提供商地址自动加上 <code>/v1</code>，其他设置保留。</span><a href="https://developers.openai.com/codex/auth/" target="_blank" rel="noopener noreferrer">了解 Codex 认证 ↗</a></p>
                           </details>
                         </div>
                       </li>
                       <li class="hidden" data-guide-mode="manual">
-                        <h4>2. 编辑 config.toml 并登录</h4>
-                        <p>打开 <code data-guide-os="windows">%USERPROFILE%\.codex\config.toml</code><code class="hidden" data-guide-os="macos linux">~/.codex/config.toml</code>。已设置 <code>CODEX_HOME</code> 时使用该目录中的文件。在首个 <code>[表名]</code> 前添加或更新以下顶层字段，不要重复定义。</p>
-                        <div class="code-card">
+                        <h4>2. 编辑 config.toml<span data-codex-provider="openai"> 并登录</span></h4>
+                        <p>打开 <code data-guide-os="windows">%USERPROFILE%\.codex\config.toml</code><code class="hidden" data-guide-os="macos linux">~/.codex/config.toml</code>。已设置 <code>CODEX_HOME</code> 时使用该目录中的文件。在首个 <code>[表名]</code> 前添加或更新顶层字段，不要重复定义。<span class="hidden" data-codex-provider="watermiao">将供应商表合并到文件末尾。核对两个地址都指向本站 HTTPS 域名，保留变量名，不要写入 Key。</span></p>
+                        <div class="code-card hidden" data-codex-provider="watermiao">
+                          <div class="code-toolbar"><span>config.toml · WaterMiao</span><button type="button" class="secondary copy-button" data-copy-target="guide-codex-usage-manual-code">复制示例</button></div>
+                          <pre><code id="guide-codex-usage-manual-code"></code></pre>
+                        </div>
+                        <div class="code-card" data-codex-provider="openai">
                           <div class="code-toolbar"><span>config.toml</span><button type="button" class="secondary copy-button" data-copy-target="guide-codex-manual-code">复制示例</button></div>
                           <pre><code id="guide-codex-manual-code">model_provider = "openai"
 openai_base_url = "<span id="guide-codex-base-url">正在生成…</span>"
 cli_auth_credentials_store = "file"</code></pre>
                         </div>
-                        <p>按 <a href="https://developers.openai.com/codex/auth/" target="_blank" rel="noopener noreferrer">Codex 认证说明 ↗</a>，通过标准输入将 Gateway Key 传给 <code>codex login --with-api-key</code>，例如从本机密码管理器通过管道传入。请妥善保护登录后生成的 <code>auth.json</code>。</p>
+                        <p data-codex-provider="openai">按 <a href="https://developers.openai.com/codex/auth/" target="_blank" rel="noopener noreferrer">Codex 认证说明 ↗</a>，通过标准输入将 Gateway Key 传给 <code>codex login --with-api-key</code>，例如从本机密码管理器通过管道传入。请妥善保护登录后生成的 <code>auth.json</code>。</p>
                       </li>
                       <li>
-                        <h4>3. 重新打开终端，启动验证</h4>
-                        <p>关闭当前终端并重新打开，再运行以下命令，发送“请回复 OK”，再到本页下方检查调用结果。</p>
+                        <h4 data-codex-provider="openai">3. 重新打开终端，启动验证</h4>
+                        <p data-codex-provider="openai">关闭当前终端并重新打开，再运行以下命令，发送“请回复 OK”，再到本页下方检查调用结果。</p>
+                        <h4 class="hidden" data-codex-provider="watermiao">3. 设置环境变量并验证</h4>
+                        <p class="hidden" data-codex-provider="watermiao">在本机将环境变量 <code>GATEWAY_API_KEY</code> 设为本站 Key，确保启动 Codex 的终端能读取它。运行下方命令后输入 <code>/status</code>，查看 <code>Monthly spend</code>。</p>
                         <div class="code-card compact-code">
                           <div class="code-toolbar"><span>启动 Codex</span><button type="button" class="secondary copy-button" data-copy-target="guide-codex-start-code">复制启动命令</button></div>
                           <pre><code id="guide-codex-start-code">codex</code></pre>
@@ -909,7 +920,7 @@ cli_auth_credentials_store = "file"</code></pre>
                       <span class="status-badge" data-status="active" data-guide-os="windows">Windows 已验证</span>
                       <span class="status-badge hidden" data-status="unknown" data-guide-os="macos linux">与 Windows 共用配置方式</span>
                     </div>
-                    <p>Codex 桌面端与 Codex CLI 共用同一个用户配置目录。先用上方 Codex CLI 的配置命令保存 Gateway 地址和 Key，桌面端重启后即读取相同配置。</p>
+                    <p>Codex 桌面端与 Codex CLI 共用同一个用户配置目录。先用上方 Codex CLI 的默认配置（不勾选月度查询）保存 Gateway 地址和 Key，桌面端重启后即读取相同配置。</p>
                     <ol class="guide-steps guide-client-steps">
                       <li>
                         <h4>1. 安装 Codex 桌面端</h4>

@@ -3768,6 +3768,26 @@ function bindGuideCheck() {
   });
 }
 
+function renderCodexSetup() {
+  const toggle = byId("guide-codex-usage");
+  const secure = location.origin.startsWith("https://");
+  toggle.disabled = !secure;
+  if (!secure) toggle.checked = false;
+  byId("guide-codex-https").classList.toggle("hidden", secure);
+  const provider = toggle.checked ? "watermiao" : "openai";
+  all("[data-codex-provider]").forEach((block) => block.classList.toggle("hidden", block.dataset.codexProvider !== provider));
+  byId("guide-codex-configure-code").textContent = clientSetupCommand(toggle.checked ? "codex-usage" : "codex");
+  byId("guide-codex-usage-manual-code").textContent = toggle.checked ? [
+    'model_provider = "watermiao"', '',
+    '[model_providers.watermiao]',
+    'name = "WaterMiao"',
+    'wire_api = "responses"',
+    'base_url = ' + JSON.stringify(location.origin + '/v1'),
+    'env_key = "GATEWAY_API_KEY"',
+    'usage_url = ' + JSON.stringify(location.origin + '/v1/usage/me'),
+  ].join("\n") : "";
+}
+
 function renderGuide() {
   showGuideProvider(guideProvider);
   showGuideOS(guideOS);
@@ -3781,7 +3801,7 @@ function renderGuide() {
   byId("guide-chat-base-url").textContent = `${location.origin}/v1`;
   byId("guide-claude-base-url").textContent = location.origin;
   byId("guide-agy-base-url").textContent = location.origin;
-  byId("guide-codex-configure-code").textContent = clientSetupCommand("codex");
+  renderCodexSetup();
   byId("guide-agy-configure-code").textContent = clientSetupCommand("agy");
   byId("guide-claude-configure-code").textContent = clientSetupCommand("claude");
 
@@ -22737,6 +22757,7 @@ function bindUI() {
     });
   }
   // Once the user opens or closes the setup steps, renderGuide stops choosing for them.
+  byId("guide-codex-usage")?.addEventListener("change", renderCodexSetup);
   byId("guide-prepare-details")?.querySelector("summary")?.addEventListener("click", () => { byId("guide-prepare-details").dataset.userToggled = "true"; });
   bindGuideCheck();
   bindOpenCodeSetup();
