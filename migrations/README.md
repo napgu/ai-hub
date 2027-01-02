@@ -212,6 +212,7 @@ Current migrations:
 - `internal/store/migrations/0094_card_wallet.sql` hides deleted expired cards from the wallet and links individual use receipts to their batch operation.
 - `internal/store/migrations/0095_chat_completions.sql` allows `chat.completions` in usage requests and daily and monthly summaries. Both Chat paths use existing OpenAI token prices.
 - `internal/store/migrations/0096_upstream_account_retention.sql` retires deleted OAuth accounts and API key suppliers, and revokes their grants and egress registrations. After the upgrade, maintenance batches purge unused records even with automatic retention off. Future deletions purge metadata immediately if no attributed usage, charges or archived summaries remain. Only the opaque retired ID survives to prevent reuse.
+- `internal/store/migrations/0097_api_key_usage_access.sql` adds `api_keys.allow_account_usage`. Existing and new keys, including Connect grants, default to account-wide balance and aggregate usage access. Users can turn it off per key without changing inference permissions.
 
 Run migrations through `store.Migrate`; do not execute copied, out-of-band SQL.
 The runner verifies the SHA-256 checksum of every migration that has already

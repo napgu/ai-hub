@@ -57,6 +57,7 @@ test("existing key launches same tab, remembers only explicit choice, and double
   const pending = deferred(); const ui = setup(initial(), () => pending.promise);
   await ui.run("openBrowserHandoff()"); assert.equal(ui.run("browserHandoffDraft.remember"), false);
   assert.match(ui.node("browser-handoff-key-detail").textContent, /工作密钥.*gw_public.*2099/);
+  assert.match(ui.node("browser-handoff-usage-existing").textContent, /工作台可查看钱包余额/);
   ui.run("browserHandoffDraft.remember = true");
   const first = ui.submit(); await ui.submit();
   assert.equal(ui.calls.filter(c => c.pathname === "/admin/browser-handoffs").length, 1);
@@ -75,27 +76,38 @@ test("create defaults to unlimited validity; issuance failure retries the same k
   await ui.run("openBrowserHandoff()"); await ui.submit();
   assert.equal(result.api_key, ""); assert.equal(ui.run("browserHandoffDraft.keyID"), "new-key"); assert.equal(ui.run("browserHandoffDraft.create"), false);
   const create = ui.calls.find(c => c.pathname === "/admin/api-keys");
-  assert.deepEqual(JSON.parse(create.options.body), {name: "网页工作台", channel_id: "standard", allow_member_channel: true, expires_days: 0, model_scope: "unrestricted", models: []});
+  assert.deepEqual(JSON.parse(create.options.body), {name: "网页工作台", channel_id: "standard", allow_member_channel: true, allow_account_usage: true, expires_days: 0, model_scope: "unrestricted", models: []});
   await ui.submit(); assert.equal(ui.calls.filter(c => c.pathname === "/admin/api-keys").length, 1); assert.equal(ui.navigation.length, 1);
 });
 
-test("refreshing resources preserves an explicit channel and member opt-out", async () => {
+test("refreshing resources preserves an explicit channel and both opt-outs", async () => {
   const ui = setup(initial({api_keys: []}));
   await ui.run("openBrowserHandoff()");
   const picker = ui.node("browser-handoff-channel").keyChannel;
   for (const radio of picker.radios) radio.checked = radio.value === "light";
   picker.member.checked = false;
+  ui.node("browser-handoff-usage").checked = false;
   await ui.run("refreshBrowserHandoff()");
   await ui.submit();
   const saved = JSON.parse(ui.calls.find(c => c.pathname === "/admin/api-keys").options.body);
   assert.equal(saved.channel_id, "light");
   assert.equal(saved.allow_member_channel, false);
+  assert.equal(saved.allow_account_usage, false);
+});
+
+test("handoff with a restricted existing key explains and preserves its scope", async () => {
+  const ui = setup(initial({api_keys: [{...key, allow_account_usage: false}]}), () => ({launch_url: "https://work.example/"}));
+  await ui.run("openBrowserHandoff()");
+  assert.match(ui.node("browser-handoff-usage-existing").textContent, /只能查询本 Key/);
+  await ui.submit();
+  assert.deepEqual(JSON.parse(ui.calls.at(-1).options.body), {api_key_id: key.id, remember_key: false});
+  assert.equal(ui.calls.some(c => c.pathname.endsWith("/usage-access")), false);
 });
 
 test("key creation does not require a device; verification cancellation creates nothing", async () => {
   const ui = setup(initial({api_keys: []}), (pathname) => pathname === "/admin/api-keys" ? {id: "created-key", prefix: "gw_created", expires_at: null} : {launch_url: "https://ai-browser.xxx.xx/#code=valid"});
   await ui.run("openBrowserHandoff()"); await ui.submit();
-  assert.deepEqual(JSON.parse(ui.calls.find(c => c.pathname === "/admin/api-keys").options.body), {name: "网页工作台", channel_id: "standard", allow_member_channel: true, expires_days: 0, model_scope: "unrestricted", models: []});
+  assert.deepEqual(JSON.parse(ui.calls.find(c => c.pathname === "/admin/api-keys").options.body), {name: "网页工作台", channel_id: "standard", allow_member_channel: true, allow_account_usage: true, expires_days: 0, model_scope: "unrestricted", models: []});
   const cancelled = setup(initial({api_keys: [], recently_verified: false}));
   cancelled.run(`reauthenticate = async () => {throw Object.assign(new Error("已取消"), {code: "reauth_cancelled"});}`);
   await cancelled.run("openBrowserHandoff()"); await cancelled.submit();

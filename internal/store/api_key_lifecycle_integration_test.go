@@ -80,6 +80,38 @@ func TestListAPIKeysSuccessfulRequest(t *testing.T) {
 	checkKeys()
 }
 
+func TestAPIKeyUsageAccessRotationAndAuditRollback(t *testing.T) {
+	ctx := t.Context()
+	s := informationIntegrationStore(t, ctx)
+	user := usageSummaryUser(t, ctx, s, "key-usage")
+	key := usageSummaryKey(t, ctx, s, user.ID, "usage", time.Now().UTC())
+	actor := BillingWriteParams{ActorUserID: user.ID, SourceIP: "invalid-ip"}
+	if err := s.SetAPIKeyUsageAccess(ctx, actor, key.ID, false); err == nil {
+		t.Fatal("usage access change unexpectedly committed without an audit")
+	}
+	if got, err := s.LookupAPIKey(ctx, key.PublicID); err != nil || !got.AllowAccountUsage {
+		t.Fatalf("expected default access after rollback: %v", err)
+	}
+	actor.SourceIP = ""
+	if err := s.SetAPIKeyUsageAccess(ctx, actor, key.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.LookupAPIKey(ctx, key.PublicID); err != nil || got.AllowAccountUsage {
+		t.Fatalf("lookup did not honor opt-out: %v", err)
+	}
+	rotated := appAuthorizationParams(user.ID, "rotated").Key
+	rotated.RotatedFromID = key.ID
+	if got, err := s.CreateAPIKey(ctx, rotated); err != nil || got.AllowAccountUsage {
+		t.Fatalf("rotation did not preserve opt-out: %v", err)
+	}
+	other := usageSummaryUser(t, ctx, s, "key-usage-other")
+	foreign := appAuthorizationParams(other.ID, "foreign").Key
+	foreign.RotatedFromID = key.ID
+	if _, err := s.CreateAPIKey(ctx, foreign); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("rotation from a different owner: %v", err)
+	}
+}
+
 func TestAPIKeyLifecyclePostgresIntegration(t *testing.T) {
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {

@@ -1,5 +1,7 @@
 # 客户端配置
 
+在「使用指导 → 查询额度与用量」复制终端命令或 CC Switch 模板。详见[用 API Key 查额度和用量](usage-api.md)。所有 Key 默认可查看所属账号汇总，可在「API Keys」逐把关闭。
+
 管理界面「使用指导」默认打开 OpenCode 的「快速配置」。选择客户端和操作系统后，可切换「手动配置」查看本机路径和可复制的配置示例。两种方式都不在网页中填写 Key。请先备份已有文件，保留无关字段，只在本机设置凭据。
 
 - 快速配置提供 Windows OpenCode 脚本或 Codex、Claude Code、agy 的 Node.js 命令。可展开查看命令和配置位置，再复制执行。OpenCode 在 macOS 和 Linux 没有本站自动脚本，直接按示例接入。

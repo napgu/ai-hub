@@ -62,25 +62,60 @@ test("login returns to an explicit review, defaults to permanent and submits onl
   assert.match(ui.node("connect-destination").textContent, /https:\/\/app.test$/);
   assert.equal(ui.node("connect-days").value, "0");
   assert.equal(ui.node("connect-days").disabled, false);
+  assert.equal(ui.node("connect-usage").checked, true);
+  assert.equal(ui.node("connect-usage-new").hidden, false);
   assert.equal(ui.calls.every((call) => call.method === "GET"), true);
   await Promise.all([ui.submit(), ui.submit()]);
   assert.equal(ui.calls.length, 4);
-  assert.deepEqual(ui.calls.at(-1).body, {channel_id: "standard", allow_member_channel: true, user_id: info.user_id, id: params.id, name: params.name, expires_days: 0, reset_expiry: false, code_challenge: params.code_challenge});
+  assert.deepEqual(ui.calls.at(-1).body, {channel_id: "standard", allow_member_channel: true, allow_account_usage: true, user_id: info.user_id, id: params.id, name: params.name, expires_days: 0, reset_expiry: false, code_challenge: params.code_challenge});
   assert.deepEqual(ui.navigation, ["https://app.test/done?return=1#code=single-use&state=client-state"]);
 });
 
+test("a new app key can opt out before any credential is issued", async () => {
+  const ui = setup();
+  await ui.run("loadConnect()");
+  ui.node("connect-usage").checked = false;
+  await ui.submit();
+  assert.equal(ui.calls.at(-1).body.allow_account_usage, false);
+});
+
 test("reusable Key keeps its expiry and shows both names and the official listing", async () => {
-  const ui = setup({official: true, official_name: "官方名称", key});
+  const ui = setup({official: true, official_name: "官方名称", key: {...key, allow_account_usage: false}});
   await ui.run("loadConnect()");
   assert.match(ui.node("connect-identity").textContent, /官方名称/);
   assert.match(ui.node("connect-warning").textContent, /官方渠道/);
   assert.match(ui.node("connect-key").textContent, /原名.*永久有效/);
   assert.equal(ui.node("connect-days").disabled, true);
+  assert.equal(ui.node("connect-usage-new").hidden, true);
+  assert.match(ui.node("connect-usage-existing").textContent, /只能查询本 Key/);
   await ui.submit();
   assert.equal(ui.calls.at(-1).body.expected_key_id, key.id);
   assert.equal(ui.calls.at(-1).body.channel_id, undefined);
   assert.equal(ui.calls.at(-1).body.allow_member_channel, undefined);
+  assert.equal(ui.calls.at(-1).body.allow_account_usage, undefined);
   assert.equal(ui.calls.at(-1).body.reset_expiry, false);
+});
+
+test("usage access changes only the selected key and requires a matching server acknowledgement", async () => {
+  const ui = setup();
+  ui.run(`state = {user: {id: "member"}, projects: [], recent_verification_required: false,
+    api_keys: [{id: "app", name: "应用", app_id: "thirdparty_a", allow_account_usage: true},
+               {id: "other", name: "另一把", allow_account_usage: true}]};
+    renderAPIKeyMutation = notice = refreshAfterMutation = () => {};
+    openDialog = id => {byId(id).open = true; byId(id).close = () => {byId(id).open = false;};};
+    editKeyUsage(state.api_keys[0]);`);
+  assert.equal(ui.node("key-usage-edit").checked, true);
+  ui.node("key-usage-edit").checked = false;
+  const save = () => ui.run('updateKeyUsage({currentTarget: byId("key-usage-form")})');
+  ui.run('api = async () => ({allow_account_usage: true})');
+  await assert.rejects(save(), /不一致/);
+  assert.equal(ui.run("state.api_keys[0].allow_account_usage"), true);
+  ui.run('api = async (uri, options) => {await request(uri, options); return JSON.parse(options.body);}');
+  await save();
+  assert.deepEqual(ui.calls, [{url: "/admin/api-keys/app/usage-access", method: "PUT", body: {allow_account_usage: false}}]);
+  assert.equal(ui.run("state.api_keys[0].allow_account_usage"), false);
+  assert.equal(ui.run("state.api_keys[1].allow_account_usage"), true);
+  assert.equal(ui.node("key-usage-dialog").open, false);
 });
 
 test("a reusable key with a revoked channel needs re-selection before authorization", async () => {

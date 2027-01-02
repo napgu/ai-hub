@@ -42,6 +42,7 @@ func TestGatewayMaintenanceBlocksAPIAndProbes(t *testing.T) {
 	h.server.gatewaySettingsRepo = settings
 	for _, tc := range []struct{ method, path, format string }{
 		{"GET", "/v1/models", "openai"},
+		{"GET", "/v1/usage", "openai"},
 		{"GET", "/v1/responses", "openai"},
 		{"POST", "/v1/responses", "openai"},
 		{"POST", "/v1/responses/compact", "openai"},

@@ -164,8 +164,24 @@ func readGroupSummaryTx(ctx context.Context, tx *sql.Tx, id string) (GroupSummar
 // moving directly to the period containing at retains the configured anchor.
 func rollGroupTx(ctx context.Context, tx *sql.Tx, id string, at time.Time) (GroupSummary, error) {
 	g, err := readGroupSummaryTx(ctx, tx, id)
-	if err != nil || g.ArchivedAt != nil || at.Before(g.PeriodEndsAt) || (g.ExpiresAt != nil && !at.Before(*g.ExpiresAt)) {
+	if err != nil {
 		return g, err
+	}
+	next, err := groupPeriodAt(g, at)
+	if err != nil || next.CurrentPeriodNumber == g.CurrentPeriodNumber {
+		return next, err
+	}
+	if err := replaceGroupPeriodTx(ctx, tx, next, next.PeriodStartsAt, next.PeriodEndsAt, g.PeriodEndsAt, at); err != nil {
+		return g, err
+	}
+	return readGroupSummaryTx(ctx, tx, id)
+}
+
+// groupPeriodAt advances only the time bounds and number. The caller either
+// persists the new period or projects fresh counters without modifying data.
+func groupPeriodAt(g GroupSummary, at time.Time) (GroupSummary, error) {
+	if g.ArchivedAt != nil || at.Before(g.PeriodEndsAt) || (g.ExpiresAt != nil && !at.Before(*g.ExpiresAt)) {
+		return g, nil
 	}
 	duration, err := groupPeriodDuration(g.Period, g.CustomDays)
 	if err != nil {
@@ -182,10 +198,8 @@ func rollGroupTx(ctx context.Context, tx *sql.Tx, id string, at time.Time) (Grou
 	if g.PeriodCount > 0 && g.CurrentPeriodNumber > g.PeriodCount {
 		return g, fmt.Errorf("%w: group period exceeds its configured count", ErrInvalid)
 	}
-	if err := replaceGroupPeriodTx(ctx, tx, g, start, end, g.PeriodEndsAt, at); err != nil {
-		return g, err
-	}
-	return readGroupSummaryTx(ctx, tx, id)
+	g.PeriodStartsAt, g.PeriodEndsAt = start, end
+	return g, nil
 }
 
 // Use seconds rather than Duration for elapsed time: a valid timestamp anchor

@@ -56,6 +56,7 @@ type Config struct {
 	EgressControlKey   string
 	EgressControlURL   *url.URL
 	SuppliersEnabled   bool
+	UsageAPIDisabled   bool
 	// AntigravityModelRoutes names the reviewed Gemini models this
 	// deployment serves, each mapped to itself. Unset means all of them.
 	AntigravityModelRoutes map[string]string
@@ -159,6 +160,9 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	if cfg.UsageAPIDisabled, err = strconv.ParseBool(envDefault("GATEWAY_DISABLE_USAGE_API", "false")); err != nil {
+		return Config{}, errors.New("GATEWAY_DISABLE_USAGE_API must be a boolean")
+	}
 	if cfg.PublicURL, err = parseURL("GATEWAY_PUBLIC_URL", os.Getenv("GATEWAY_PUBLIC_URL")); err != nil {
 		return Config{}, err
 	}

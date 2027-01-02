@@ -140,8 +140,9 @@ func TestCPAV848ModelMigrationPostgresIntegration(t *testing.T) {
 		// Compare the fields present on both sides of the cutover. Model the
 		// missing pre-0077 app_id as null. Migration 0084 enables member access
 		// and assigns a generated default channel ID, checked separately below.
+		// Migration 0097 enables account-level usage on existing keys.
 		rows, err := s.db.QueryContext(ctx, `SELECT key, value::text FROM jsonb_each(jsonb_build_object(
-			'key',(SELECT '{"app_id":null,"allow_member_channel":true}'::jsonb || (to_jsonb(k) - 'device_id' - 'channel_id') FROM api_keys k WHERE id=$1),
+			'key',(SELECT '{"app_id":null,"allow_member_channel":true,"allow_account_usage":true}'::jsonb || (to_jsonb(k) - 'device_id' - 'channel_id') FROM api_keys k WHERE id=$1),
 			'account',(SELECT to_jsonb(a) - 'self_use_enabled' FROM billing_accounts a WHERE user_id=$2),
 			'usage',(SELECT to_jsonb(u) - 'device_id' FROM usage_requests u WHERE request_id=$3),
 			'reservation',(SELECT to_jsonb(r) - 'channel_snapshot' - 'cash_overdraft_allowed' FROM billing_reservations r WHERE request_id=$3),

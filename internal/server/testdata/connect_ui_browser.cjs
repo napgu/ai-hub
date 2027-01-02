@@ -50,6 +50,7 @@ async function main() {
     assert.match(await page.locator("#connect-warning").textContent(), /未经水源喵官方认证.*费用由你承担/);
     assert.equal(await page.locator("#connect-destination").textContent(), new URL(callback).origin);
     assert.equal(await page.locator("#connect-user").textContent(), user.username);
+    assert.equal(await page.locator("#connect-usage").isChecked(), true);
     await page.screenshot({path: path.join(screenshots, "third-party-desktop.png"), fullPage: true});
     await page.locator("#connect-cancel").click();
     await page.waitForURL(callback + "#error=access_denied&state=request");
@@ -61,6 +62,8 @@ async function main() {
     assert.match(await page.locator("#connect-identity").textContent(), /水源喵写作助手/);
     assert.equal(await page.locator("#connect-days").isVisible(), false);
     assert.equal(await page.locator("#connect-channel").isVisible(), false);
+    assert.equal(await page.locator("#connect-usage").isVisible(), false);
+    assert.match(await page.locator("#connect-usage-existing").textContent(), /沿用原有权限/);
     await page.screenshot({path: path.join(screenshots, "reuse-mobile.png"), fullPage: true});
     await page.locator("#connect-reset").check();
     await page.locator("#connect-days").fill("7");
@@ -80,6 +83,7 @@ async function main() {
     await page.locator("#connect-confirm").waitFor();
     await page.locator("#connect-channel [name=channel_id][value=light]").check();
     await page.locator("#connect-channel [name=allow_member_channel]").uncheck();
+    await page.locator("#connect-usage").uncheck();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await page.locator("#connect-confirm").click();
     await page.locator("#reauth-form input[name=password]").fill("example");
@@ -90,6 +94,7 @@ async function main() {
     assert.equal(writes[0].channel_id, undefined);
     assert.equal(writes[1].channel_id, "light");
     assert.equal(writes[1].allow_member_channel, false);
+    assert.equal(writes[1].allow_account_usage, false);
     assert.equal(await page.locator("#secret-value").textContent(), "sample-code");
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }

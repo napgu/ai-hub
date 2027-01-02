@@ -33,6 +33,10 @@ func lockKeyChannelOwnerTx(ctx context.Context, tx *sql.Tx, userID string, requi
 	if _, err := tx.ExecContext(ctx, `LOCK TABLE billing_channels IN SHARE MODE`); err != nil {
 		return mapDBError("lock API key channel configuration", err)
 	}
+	return lockAPIKeyOwnerTx(ctx, tx, userID, requireActive)
+}
+
+func lockAPIKeyOwnerTx(ctx context.Context, tx *sql.Tx, userID string, requireActive bool) error {
 	var status string
 	if err := tx.QueryRowContext(ctx, `SELECT status FROM users WHERE id=$1 FOR NO KEY UPDATE`, userID).Scan(&status); err != nil {
 		return mapDBError("lock API key owner", err)

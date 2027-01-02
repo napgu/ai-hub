@@ -252,11 +252,15 @@ func TestAPIKeyChannelUpgradePostgresIntegration(t *testing.T) {
 	// The Owner catalog also includes outstanding rate card counts.
 	billingIntegrationHelperMigration(t, ctx, s, "0090_redemption_cards.sql")
 	billingIntegrationHelperMigration(t, ctx, s, "0091_card_rates.sql")
+	billingIntegrationHelperMigration(t, ctx, s, "0097_api_key_usage_access.sql")
 	keys, err := s.ListAPIKeys(ctx, user.ID)
 	if err != nil || len(keys) != 4 {
 		t.Fatalf("migrated key count %d: %v", len(keys), err)
 	}
 	for _, key := range keys {
+		if !key.AllowAccountUsage {
+			t.Fatalf("legacy key %s did not default to account usage access", key.ID)
+		}
 		if key.ChannelID != legacy || !key.AllowMemberChannel {
 			t.Fatalf("key %s lost previous default", key.ID)
 		}

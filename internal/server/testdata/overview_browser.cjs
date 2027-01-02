@@ -188,7 +188,7 @@ async function main() {
       if (url.pathname === "/admin/api-keys/channels") return send(keyChannels);
       if (url.pathname === "/admin/state") return send(actor === "new" ? newcomer : initial);
       if (url.pathname === "/admin/api-keys") {
-        assert.deepEqual(route.request().postDataJSON(), {name: "开发凭证", channel_id: "standard", allow_member_channel: true, expires_days: 0, default_project_id: "", model_scope: "unrestricted", models: []});
+        assert.deepEqual(route.request().postDataJSON(), {name: "开发凭证", channel_id: "standard", allow_member_channel: true, allow_account_usage: true, expires_days: 0, default_project_id: "", model_scope: "unrestricted", models: []});
         newcomer.api_keys = [{...initial.api_keys[0], last_used_at: null, expires_at: null,
           secret_available: true, model_allowlist: ["test-" + "a".repeat(130)]}];
         return send({id: "key", api_key: "gw_synthetic", prefix: "gw_demo", expires_at: null});

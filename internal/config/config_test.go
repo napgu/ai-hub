@@ -312,3 +312,14 @@ func TestBrowserClientURLConfiguration(t *testing.T) {
 		})
 	}
 }
+
+func TestDisableUsageAPI(t *testing.T) {
+	setValidLoadEnvironment(t)
+	for _, v := range []string{"", "false", "true", "invalid"} {
+		t.Setenv("GATEWAY_DISABLE_USAGE_API", v)
+		cfg, err := Load()
+		if (err != nil) != (v == "invalid") || cfg.UsageAPIDisabled != (v == "true") {
+			t.Fatalf("value %q: disabled=%v err=%v", v, cfg.UsageAPIDisabled, err)
+		}
+	}
+}
