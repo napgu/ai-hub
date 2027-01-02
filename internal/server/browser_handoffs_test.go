@@ -222,6 +222,7 @@ func TestBrowserHandoffCORSExactEndpointsMethodsHeadersAndErrors(t *testing.T) {
 		cors                                     bool
 	}{
 		{"/browser-handoffs/exchange", handoffWorkbenchOrigin, "OPTIONS", "POST", "content-type", 204, true},
+		{"/v1/usage/me", handoffWorkbenchOrigin, "OPTIONS", "GET", "authorization", 204, true},
 		{"/v1/usage", handoffWorkbenchOrigin, "OPTIONS", "GET", "authorization", 204, true},
 		{"/v1/usage", handoffWorkbenchOrigin, "GET", "", "", 401, true},
 		{"/v1/usage", "https://evil.example", "GET", "", "", 403, false},

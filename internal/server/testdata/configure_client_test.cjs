@@ -95,6 +95,62 @@ test('Codex preserves TOML tables, multiline strings and arrays, backs up and is
   for (const backup of backupFiles) assert.equal(fs.statSync(backup).mode & 0o777, 0o600);
 });
 
+test('Codex usage is opt-in, validates without credentials and preserves unrelated TOML and login', t => {
+  const context = workspace(t);
+  context.env.GATEWAY_API_KEY = key;
+  context.env.CODEX_HOME = path.join(context.home, '专用 Codex');
+  const filename = path.join(context.env.CODEX_HOME, 'config.toml');
+  const auth = path.join(context.env.CODEX_HOME, 'auth.json');
+  const keep = 'openai_base_url = "https://previous.example/v1"\ncli_auth_credentials_store = "auto"\n' +
+    'developer_instructions = """\n[model_providers.watermiao]\n"""\n[model_providers.other]\nname = "Other"';
+  put(filename, 'model_provider = "openai"\n' + keep);
+  put(auth, 'old credentials');
+  const codex = fakeCodex(t, context);
+  const install = () => configureClient('codex-usage', origin, undefined, { ...context, run(command, args, options) {
+    assert.equal(options.input, undefined);
+    assert.equal(options.env.GATEWAY_API_KEY, undefined);
+    return codex.run(command, args, options);
+  } });
+  assert.equal(install().length, 1);
+  assert.deepEqual(codex.calls.map(call => call.action), [['features', 'list'], ['features', 'list']]);
+  assert.equal(read(filename), 'model_provider = "watermiao"\n' + keep + '\n[model_providers.watermiao]\nname = "WaterMiao"\n' +
+    'wire_api = "responses"\nbase_url = "' + origin + '/v1"\nenv_key = "GATEWAY_API_KEY"\nusage_url = "' + origin + '/v1/usage/me"\n');
+  assert.deepEqual(install(), []);
+  assert.equal(read(auth), 'old credentials');
+  assert.deepEqual(backups(auth), []);
+  assert.equal(context.env.GATEWAY_API_KEY, key);
+  configureClient('codex', origin, key, { ...context, run: codex.run });
+  assert.match(read(filename), /^model_provider = "openai"/);
+  assert.equal(install().length, 1);
+  assert.equal(read(filename).split('usage_url').length, 2);
+});
+
+test('Codex usage refuses insecure origins, incompatible providers and failed validation before writing', t => {
+  const context = workspace(t);
+  const filename = path.join(context.home, '.codex', 'config.toml');
+  const codex = fakeCodex(t, context);
+  const install = (url) => configureClient('codex-usage', url, undefined, { ...context, run: codex.run });
+  for (const url of ['http://example.com', 'https://user@example.com', origin + '/v1', origin + '/..', origin + '?key=bad', origin + '#']) {
+    assert.throws(() => install(url), /HTTPS|Gateway 地址/);
+  }
+  assert.deepEqual(codex.calls, []);
+  assert.throws(() => configureClient('codex-usage', origin, undefined, { ...context, run: fakeCodex(t, context, {invalidCandidate: true}).run }), /无法识别/);
+  assert.deepEqual(fs.readdirSync(context.home), []);
+  for (const original of [
+    codexConfig('', 'https://other.example', true),
+    '[model_providers."watermiao"]\nbase_url = "https://other.example"\n',
+    'model_providers.watermiao.base_url = "https://other.example"\n',
+    '[model_providers]\n"\\u0077atermiao" = {name = "Other"}\n',
+    codexConfig('', origin, true) + 'http_headers = {}\n',
+    codexConfig('', origin, true) + '[model_providers.watermiao.http_headers]\n',
+  ]) {
+    put(filename, original);
+    assert.throws(() => install(origin), /已有的 WaterMiao/);
+    assert.equal(read(filename), original);
+    assert.deepEqual(backups(filename), []);
+  }
+});
+
 test('TOML rewriting handles Unicode key escapes and quotes at multiline endings', () => {
   const original = '"\\u006dodel_provider" = "before"\n"\\U0000006Fpenai_base_url" = "before"\nnotes = """quoted ending""""\nnext = 42\n[table]\nmodel_provider = "untouched"\n';
   const changed = codexConfig(original, origin);
@@ -329,6 +385,15 @@ test('real installed Codex validates TOML and persists a synthetic key in isolat
   assert.equal(status.error, undefined);
   assert.equal(status.status, 0, status.stderr);
   assert.deepEqual(configureClient('codex', origin, realKey, context), []);
+  const auth = read(authFile);
+  const usage = spawnSync(process.execPath, [script, 'codex-usage', origin], { env: { ...context.env, GATEWAY_API_KEY: realKey }, input: '', encoding: 'utf8' });
+  assert.equal(usage.status, 0, usage.stderr);
+  assert.match(usage.stdout, /GATEWAY_API_KEY.*\/status/);
+  assert.ok(!usage.stdout.includes(realKey) && !usage.stderr.includes(realKey));
+  assert.equal(read(authFile), auth);
+  assert.ok(!read(filename).includes(realKey));
+  assert.match(read(filename), /^model_provider = "watermiao"/);
+  assert.deepEqual(configureClient('codex-usage', origin, undefined, context), []);
   for (const invalid of ['model = [', 'model = "first"\nmodel = "duplicate"\n']) {
     put(filename, invalid);
     const auth = read(authFile);

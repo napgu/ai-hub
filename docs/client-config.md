@@ -65,7 +65,9 @@ npm install -g @openai/codex
 codex --version
 ```
 
-复制管理界面 Codex CLI 部分的配置命令，在终端执行并按提示输入 Gateway Key。
+默认接入使用内置 `openai` 供应商。要查看月消费，可选用下方的[自定义供应商](#在-codex-查看本月实扣)。
+
+复制管理界面 Codex CLI 部分的默认配置命令，在终端执行并按提示输入 Gateway Key。
 配置器尊重 `CODEX_HOME`，默认修改 `~/.codex/config.toml`；修改前备份，保留无关设置，
 将以下顶层配置设置为当前站点对应值：
 
@@ -104,6 +106,25 @@ API Key 隔离；即使不同 Key 使用相同会话 ID，也不会共享绑定�
 受模型、亲和有效期和账号可用性影响，不能保证始终使用同一账号。内部
 `X-Codex-Gateway-Affinity` 由 Gateway 生成，客户端无法覆盖；内部账号归因头也
 不会从客户端透传。
+
+### 在 Codex 查看本月实扣
+
+Codex 0.180.0 已验证。默认配置保留原有登录方式，不请求用量地址。要启用月消费展示，可在「使用指导」的 Codex 部分选择可选的月消费配置，或下载并核对本站配置器后执行 `node configure-client.cjs codex-usage https://ai.example.com`。把示例域名换成可信本站 HTTPS 地址。在启动 Codex 的环境中安全设置 `GATEWAY_API_KEY`，配置文件只保留变量名。该方式无需执行 `codex login`。
+
+也可手工合并以下配置。将 `model_provider` 放在所有表头之前，同名配置只保留一份。确认 `base_url` 和 `usage_url` 都属于同一个可信站点，后者必须写完整路径。
+
+```toml
+model_provider = "watermiao"
+
+[model_providers.watermiao]
+name = "WaterMiao"
+wire_api = "responses"
+base_url = "https://ai.example.com/v1"
+env_key = "GATEWAY_API_KEY"
+usage_url = "https://ai.example.com/v1/usage/me"
+```
+
+重启 Codex，输入 `/status` 查看 Monthly spend。若显示 `$12.35 used · No limit`，表示本月累计实扣 12.35 USD，本站没有独立的自然月消费上限。各份套餐和日请求限额仍独立生效，详见[用量接口](usage-api.md)。旧版客户端可继续使用默认配置。
 
 ### Responses WebSocket
 

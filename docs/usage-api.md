@@ -69,3 +69,28 @@ curl -fsS "$AI_HUB_ORIGIN/v1/usage" -H "Authorization: Bearer $GATEWAY_API_KEY"
 - 查询不接受用户 ID、URL 密钥、登录 Cookie 作为凭证或内部代付身份。只显示本人汇总，不提供其他 Key、其他成员、卖家或上游明细。响应使用 `Cache-Control: no-store`。
 - 建议轮询至少间隔 60 秒。按 Key 每分钟 12 次、按账号每分钟 60 次，超限返回 429 和 `Retry-After` 秒数。
 - 参数不符返回 400，无效或过期 Key 返回 401，账号或 Key 禁用、渠道撤权返回 403，维护、[停用查询](operations.md#账号额度查询0097) 或暂时无法读数返回 503。出错时保留上一次成功时间，勿把失败当作零余额。
+
+## GET /v1/usage/me
+
+[Codex 自定义供应商](client-config.md#在-codex-查看本月实扣)可以在 `/status` 中显示本站本月实扣。按请求开始时间归入 UTC 自然月，起止均为 Unix 秒，含月初、不含下月月初。示例为 2027 年 1 月。
+
+```sh
+curl -fsS "$AI_HUB_ORIGIN/v1/usage/me" -H "Authorization: Bearer $GATEWAY_API_KEY"
+```
+
+```json
+{
+  "reached": false,
+  "usage_periods": [{
+    "period": "month",
+    "period_start": 1798761600,
+    "period_end": 1801440000,
+    "current_usage_amount": {"amount": "12.35", "unit": "usd"},
+    "effective_usage_limit": null
+  }]
+}
+```
+
+- 汇总本账号所有 Key 和模型已经结算的 `usage_charge.charged_usd`，包括已归档的完整 UTC 日。混合支付的群组、订阅与钱包只算一次，不加充值、套餐买卖、退款、自用免扣或未覆盖费用。月末请求次月结算仍归上月。先对账本精度求和，再四舍五入到最多 9 位小数，最少显示 2 位。
+- 本站没有独立的全账号自然月美元上限，因此 `effective_usage_limit=null` 且 `reached=false`。Codex 的 `No limit` 仅指这一项。滚动 31 天的套餐、钱包和共享池仍各有约束，剩余额度与到期日查 `GET /v1/usage`。
+- 不接受查询参数。已关闭账号查询返回 403 `account_usage_disabled`。若清理影响本月汇总，返回 503 `usage_history_incomplete`，不返回部分合计。此时仍可查询当前参考额度。

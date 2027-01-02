@@ -77,7 +77,7 @@ Go 层只开放以下跨域路由，精确匹配配置 URL 的 Origin（协议�
 | 路径 | 预检允许的方法 | 允许的请求头 |
 | --- | --- | --- |
 | `/browser-handoffs/exchange` | `POST` | `Content-Type` |
-| `/v1/usage` | `GET` | `Authorization, Content-Type` |
+| `/v1/usage`、`/v1/usage/me` | `GET` | `Authorization, Content-Type` |
 | `/v1/models` | `GET` | `Authorization, Content-Type` |
 | `/v1/responses` | `POST` | `Authorization, Content-Type` |
 

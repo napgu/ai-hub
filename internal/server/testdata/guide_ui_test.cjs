@@ -206,6 +206,27 @@ test("renderGuide keeps the selection and fills every configure command", () => 
   }
 });
 
+test("Codex monthly usage only offers the current HTTPS site and resets to the original setup on HTTP", () => {
+  const ui = dashboard();
+  const toggle = ui.node("guide-codex-usage");
+  const command = ui.node("guide-codex-configure-code");
+  const manual = ui.node("guide-codex-usage-manual-code");
+  ui.run("state = null; renderGuide()");
+  assert.match(command.textContent, /'codex'/);
+  assert.equal(toggle.disabled, false);
+  toggle.checked = true;
+  const origin = "https://ai.xxx.xx:8443";
+  ui.run('location.origin = "' + origin + '"; renderGuide()');
+  assert.match(command.textContent, /'codex-usage'/);
+  assert.equal(manual.textContent, require("../assets/configure-client.cjs").codexConfig("", origin, true).trim());
+  ui.run('location.origin = "http://ai.xxx.xx"; renderGuide()');
+  assert.equal(toggle.disabled, true);
+  assert.equal(toggle.checked, false);
+  assert.equal(ui.node("guide-codex-https").hidden, false);
+  assert.equal(manual.textContent, "");
+  assert.match(command.textContent, /'codex'/);
+});
+
 test("OpenCode preselects preferred models or falls back to an available model", () => {
   const {run} = dashboard();
   const defaults = (models) => Array.from(run(`openCodeSetupDefaults(${JSON.stringify(models)})`));

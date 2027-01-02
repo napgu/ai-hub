@@ -14,6 +14,7 @@ import (
 
 func (s *Server) usageRoutes() {
 	s.mux.Handle("GET /v1/usage", s.usageEndpoint(s.keyUsage))
+	s.mux.Handle("GET /v1/usage/me", s.usageEndpoint(s.codexUsage))
 }
 
 // A real, active API key can always inspect its own usage, even with no
@@ -145,6 +146,10 @@ func (s *Server) usageReadError(w http.ResponseWriter, r *http.Request, err erro
 	switch {
 	case errors.Is(err, store.ErrUsageKeyInactive):
 		httpx.WriteError(w, r, http.StatusUnauthorized, "authentication_error", "invalid_api_key", "API Key 无效或已过期")
+	case errors.Is(err, store.ErrAccountUsageDisabled):
+		httpx.WriteError(w, r, http.StatusForbidden, "permission_error", "account_usage_disabled", "此 Key 已关闭账号额度与汇总用量查询")
+	case errors.Is(err, store.ErrUsageHistoryIncomplete):
+		httpx.WriteError(w, r, http.StatusServiceUnavailable, "server_error", "usage_history_incomplete", "本月用量历史不完整，无法提供准确合计")
 	case errors.Is(err, store.ErrChannelRevoked):
 		writeChannelRevoked(w, r)
 	default:

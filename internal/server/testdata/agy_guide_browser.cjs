@@ -204,7 +204,7 @@ async function main() {
     for (const provider of Object.keys(cards)) {
       await page.locator(`#guide-tab-${provider}`).click();
       const panel = page.locator(`#guide-panel-${provider}`);
-      const optional = panel.locator(".guide-optional > summary");
+      const optional = panel.locator(".guide-optional:has([id$='-desktop']) > summary");
       if (provider === "codex" || provider === "claude") {
         assert.equal(await panel.locator(".guide-optional[open]").count(), 0);
         await optional.click();
@@ -321,6 +321,25 @@ async function main() {
     await guide.screenshot({path: path.join(screenshots, "opencode-guide-desktop.png"), style: screenshotStyle});
     await select("codex", "windows");
     await guide.screenshot({path: path.join(screenshots, "usage-guide-desktop.png"), style: screenshotStyle});
+    const usage = page.locator("#guide-codex-usage");
+    assert.equal(await usage.isChecked(), false);
+    await usage.check();
+    await page.locator('[data-copy-target="guide-codex-configure-code"]').click();
+    await verifyLauncher(await page.evaluate(() => window.guideCopied), "codex-usage", origin);
+    await manual.click();
+    await page.evaluate(() => renderGuide());
+    const codex = page.locator("#guide-codex");
+    assert.equal(await usage.isChecked(), true);
+    assert.equal(await page.locator("#guide-codex-manual-code").isVisible(), false);
+    assert.doesNotMatch(await codex.innerText(), /codex login|按提示输入/);
+    assert.match(await codex.innerText(), /No limit/);
+    await page.evaluate(() => document.activeElement?.blur());
+    await codex.screenshot({path: path.join(screenshots, "codex-usage-guide.png"), style: screenshotStyle});
+    await page.locator('[data-copy-target="guide-codex-usage-manual-code"]').click();
+    assert.equal(await page.evaluate(() => window.guideCopied), require("../assets/configure-client.cjs").codexConfig("", origin, true).trim());
+    await usage.uncheck();
+    await quick.click();
+    await verifyLauncher(await page.locator("#guide-codex-configure-code").textContent(), "codex", origin);
     await select("claude", "linux");
     await guide.screenshot({path: path.join(screenshots, "claude-guide-desktop.png"), style: screenshotStyle});
     await select("agy", "windows");
@@ -335,7 +354,13 @@ async function main() {
         assert.equal(await page.locator(`#guide-${provider}-manual-code`).isVisible(), true);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `mobile manual ${provider}/${os} guide must not overflow horizontally`);
       }
-      if (provider === "codex") await guide.screenshot({path: path.join(screenshots, "codex-manual-mobile.png"), style: screenshotStyle});
+      if (provider === "codex") {
+        await guide.screenshot({path: path.join(screenshots, "codex-manual-mobile.png"), style: screenshotStyle});
+        await usage.check();
+        assert.equal(await page.locator("#guide-codex-usage-manual-code").isVisible(), true);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "mobile Codex usage guide must fit");
+        await usage.uncheck();
+      }
       await quick.click();
     }
     for (const platform of ["macos", "linux"]) {

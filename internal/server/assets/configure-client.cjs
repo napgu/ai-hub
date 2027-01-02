@@ -126,18 +126,59 @@ function rootAssignmentKey(statement) {
   } catch { return null; }
 }
 
-function codexConfig(original, origin) {
-  const settings = new Map([
+// Reserve only this provider. Never merge a conflicting URL, header or
+// credential source into the generated configuration.
+function codexUsageProvider(statements, origin) {
+  const provider = [
+    '[model_providers.watermiao]',
+    'name = "WaterMiao"',
+    'wire_api = "responses"',
+    'base_url = ' + JSON.stringify(origin + '/v1'),
+    'env_key = "GATEWAY_API_KEY"',
+    'usage_url = ' + JSON.stringify(origin + '/v1/usage/me'),
+  ];
+  const conflict = () => { throw new Error('检测到已有的 WaterMiao 供应商配置，未修改任何文件。请检查 config.toml 并手动合并示例。'); };
+  let table = [], existing = false;
+  for (let i = 0; i < statements.length; i++) {
+    const line = statements[i].trim();
+    if (!line || line.startsWith('#')) continue;
+    const header = line.startsWith('[');
+    // Include quoted and dotted keys. Codex validates the actual TOML.
+    const keys = [];
+    let rest = line.replace(/^\[\[?\s*/u, '');
+    while (rest) {
+      const part = /^([A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')\s*(\.\s*)?/u.exec(rest);
+      if (!part) break;
+      keys.push(rootAssignmentKey(part[1] + '='));
+      if (!part[2]) break;
+      rest = rest.slice(part[0].length);
+    }
+    if (header) table = keys;
+    const path = header ? table : [...table, ...keys];
+    if (path[0] !== 'model_providers') continue;
+    if (!header && path.length === 1) conflict(); // A sealed inline table.
+    if (path[1] !== 'watermiao') continue;
+    if (existing || !provider.every((value, index) => statements[i + index]?.trim() === value)) conflict();
+    existing = true;
+    i += provider.length - 1;
+  }
+  return existing ? '' : '\n' + provider.join('\n') + '\n';
+}
+
+function codexConfig(original, origin, usage = false) {
+  const settings = usage ? new Map([['model_provider', 'watermiao']]) : new Map([
     ['model_provider', 'openai'],
     ['openai_base_url', origin + '/v1'],
     ['cli_auth_credentials_store', 'file'],
   ]);
+  const statements = tomlStatements(utf8Text(original || ''));
   let inRoot = true;
-  const preserved = tomlStatements(utf8Text(original || '')).filter(statement => {
+  const preserved = statements.filter(statement => {
     if (/^\s*\[/u.test(statement)) inRoot = false;
     return !(inRoot && settings.has(rootAssignmentKey(statement)));
   }).join('');
-  return [...settings].map(([key, value]) => `${key} = ${JSON.stringify(value)}\n`).join('') + preserved;
+  const root = [...settings].map(([key, value]) => key + ' = ' + JSON.stringify(value) + '\n').join('');
+  return root + preserved + (usage ? codexUsageProvider(statements, origin) : '');
 }
 
 function atomicWrite(filename, data, mode) {
@@ -212,7 +253,7 @@ function runCodex(args, home, context, input) {
   return result;
 }
 
-function configureCodex(key, origin, context) {
+function configureCodex(key, origin, context, usage = false) {
   const home = path.resolve(context.env.CODEX_HOME || path.join(context.home, '.codex'));
   const filename = path.join(home, 'config.toml');
   const original = readOptional(filename);
@@ -232,10 +273,11 @@ function configureCodex(key, origin, context) {
       const check = runCodex(['features', 'list'], temporary, context);
       if (check.error || check.status !== 0) throw new Error('现有 Codex 配置解析或独立校验失败，未修改任何配置；请检查 config.toml、引用文件路径和 CLI 版本。');
     }
-    const candidate = codexConfig(original, origin);
+    const candidate = codexConfig(original, origin, usage);
     fs.writeFileSync(path.join(temporary, 'config.toml'), candidate, { mode: 0o600 });
     const check = runCodex(['features', 'list'], temporary, context);
     if (check.error || check.status !== 0) throw new Error('Codex 无法识别新的配置，未修改任何配置；请检查或更新 Codex CLI。');
+    if (usage) return commitFiles([{ filename, data: candidate, private: true }]);
     const login = runCodex(['login', '--with-api-key'], temporary, context, key + '\n');
     if (login.error || login.status !== 0) throw new Error('Codex 登录失败，未修改原配置或凭据；请确认 Codex CLI 可正常运行。');
     const auth = readOptional(path.join(temporary, 'auth.json'));
@@ -386,17 +428,30 @@ async function selectClaudeModel(models) {
 }
 
 function configureClient(client, rawOrigin, rawKey, options = {}) {
-  if (!['codex', 'agy', 'claude'].includes(client)) throw new Error('客户端参数必须为 codex、agy 或 claude。');
-  const origin = originURL(rawOrigin), key = secretValue(rawKey);
+  if (!['codex', 'codex-usage', 'agy', 'claude'].includes(client)) throw new Error('客户端参数必须为 codex、codex-usage、agy 或 claude。');
+  const origin = originURL(rawOrigin);
   const context = { home: os.homedir(), temp: os.tmpdir(), env: process.env, platform: process.platform, run: spawnSync, ...options };
+  if (client === 'codex-usage') {
+    if (!origin.startsWith('https://') || (rawOrigin !== origin && rawOrigin !== origin + '/')) throw new Error('Codex 用量查询需要本站的 HTTPS 地址。');
+    context.env = { ...context.env };
+    delete context.env.GATEWAY_API_KEY;
+    return configureCodex(undefined, origin, context, true);
+  }
+  const key = secretValue(rawKey);
   return client === 'codex' ? configureCodex(key, origin, context) : client === 'claude' ? configureClaude(key, origin, context) : configureAgy(key, origin, context);
 }
 
 async function main() {
   try {
     const [client, origin, requestedModel, ...extra] = process.argv.slice(2);
-    if (!['codex', 'agy', 'claude'].includes(client) || !origin || extra.length || (requestedModel && client !== 'claude')) throw new Error('用法：node configure-client.cjs <codex|agy|claude> <Gateway origin> [Claude 精确模型 ID]');
+    if (!['codex', 'codex-usage', 'agy', 'claude'].includes(client) || !origin || extra.length || (requestedModel && client !== 'claude')) throw new Error('用法：node configure-client.cjs <codex|codex-usage|agy|claude> <Gateway origin> [Claude 精确模型 ID]');
     originURL(origin);
+    if (client === 'codex-usage') {
+      const backups = configureClient(client, origin);
+      process.stdout.write('已配置 WaterMiao，登录凭据保持不变。' + (backups.length ? '已创建 .bak 备份。' : '') + '\n');
+      process.stdout.write('请在本机设置环境变量 GATEWAY_API_KEY，运行 codex 后输入 /status 查看本月实扣。\n');
+      return;
+    }
     const key = await readSecret();
     const options = {};
     if (client === 'claude') {
