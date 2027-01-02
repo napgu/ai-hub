@@ -25,7 +25,7 @@ function subscriptionSavings(plan, quote) {
   return reference ? {reference, wallet: percent(allowance)} : null;
 }
 
-function subscriptionCard(plan) {
+function subscriptionCard(plan, storefront = false) {
   const level = plan.cover_level;
   const quote = subscriptionQuote(plan);
   const savings = subscriptionSavings(plan, quote);
@@ -33,7 +33,9 @@ function subscriptionCard(plan) {
   const period = billingPeriodDays(plan);
   const price = custom ? "自选咕嘎币金额" : formatGuga(quote?.unit);
   const sold = planSoldOut(plan);
-  return element("article", {className: "subscription-art-card"},
+  const amount = element("span", {className: "art-price", moneyText: price},
+    element("small", {text: period ? ` / ${period} 天` : " / 期"}));
+  const art = element(storefront ? "div" : "article", {className: "subscription-art-card"},
     element("img", {attributes: {src: subscriptionArt(level), draggable: "false", alt: ""}}),
     quote?.discount && !sold ? element("span", {className: "art-discount",
       text: `官方 ${discountZheText(quote.discount.ratio)}`}) : null,
@@ -45,18 +47,23 @@ function subscriptionCard(plan) {
     element("div", {className: "art-inscription"},
       element("span", {className: "art-volume", text: `卷 0${level}   /   ${planCoverNames[level]}`}),
       element("strong", {className: "art-name", text: plan.name || "官方订阅"}),
-      element("span", {className: "art-price", moneyText: price},
-        element("small", {text: period ? ` / ${period} 天` : " / 期"})),
+      storefront ? null : amount,
       element("div", {className: "art-benefits"},
         element("span", {text: custom ? "每期额度按金额分档（USD）" : `每期额度 ${formatUSD(plan.allowance_usd)}`}),
         sold ? element("strong", {text: "已售罄"}) : null)));
+  if (!storefront) return art;
+  const models = billingPlanModelText(plan);
+  return element("article", {className: "offer-tile"}, art,
+    element("div", {className: "offer-body"}, amount,
+      element("span", {className: "offer-models", text: models, attributes: {title: models}}),
+      element("div", {className: "offer-action"})));
 }
 
-function subscriptionPurchaseButton(plan, className = "offer-buy") {
+function subscriptionPurchaseButton(plan, className, label = "立即购买") {
   const sold = planSoldOut(plan);
   const action = element("button", {type: "button", className,
-    dataset: sold ? {} : {billingBuy: plan.id}, text: sold ? "已售罄" : "立即购买",
-    attributes: {"aria-label": sold ? "已售罄" : `立即购买 ${plan.name}`}});
+    dataset: sold ? {} : {billingBuy: plan.id}, text: sold ? "已售罄" : label,
+    attributes: {"aria-label": sold ? "已售罄" : `${label} ${plan.name}`}});
   action.disabled = sold || !billingSourceReady() || Boolean(billingPlanOperation) || billingPlansLoading;
   if (!sold) action.addEventListener("click", () => openBillingPurchase(plan, "purchase"));
   return action;
@@ -92,13 +99,11 @@ function galleryDetails(plan) {
     custom && activeOfficialDiscount() && billingPlanOfficial(plan) ?
       element("p", {text: `官方 ${discountZheText(activeOfficialDiscount().ratio)}，按折前金额计算额度。`}) : null,
     billingPlanCoverage(plan),
-    subscriptionPurchaseButton(plan),
     element("small", {className: "offer-terms", text: "从咕嘎币余额扣款。每份订阅独立生效，额度仅限适用模型，当期未用完的额度不结转。"}));
 }
 
-// Rotate a small window of real cards. No cloned buttons, timers or global
-// input listeners. Moving a pointer interpolates depth, angle and translation
-// together; releasing lets CSS settle them onto the nearest slot.
+// Only the current window has purchase controls. Adjacent illustrations
+// remain ready to slide into view as the user swipes through the catalog.
 function renderSubscriptionGallery(host, plans) {
   host.replaceChildren();
   if (!plans.length) return;
@@ -108,7 +113,7 @@ function renderSubscriptionGallery(host, plans) {
     "aria-label": "官方订阅", "aria-roledescription": "轮播", tabindex: count > 1 ? 0 : null,
   }});
   const stage = element("div", {className: "offer-stage"});
-  const track = element("div", {className: "offer-track" + (count === 2 ? " offer-pair" : "")});
+  const track = element("div", {className: "offer-track"});
   const position = element("div", {className: "offer-position"});
   const live = element("span", {className: "sr-only", attributes: {"aria-live": "polite", "aria-atomic": "true"}});
   const details = element("div", {className: "offer-details"});
@@ -121,19 +126,10 @@ function renderSubscriptionGallery(host, plans) {
   let pointer = null;
 
   function place(delta = 0) {
-    if (count === 2) {
-      delta = Math.max(index - 1, Math.min(index, delta));
-      track.style.setProperty("--pair-offset", `${(index - delta - .5) * 84}%`);
-    }
+    if (count === 2) delta = Math.max(index - 1, Math.min(index, delta));
     for (const card of nodes.values()) {
       const slot = Number(card.dataset.slot) + delta;
-      const distance = Math.abs(slot);
-      const x = Math.sign(slot) * (Math.min(1, distance) * 90 + Math.max(0, distance - 1) * 77);
-      const angle = -Math.sign(slot) * Math.min(1, distance) * 26;
-      card.style.transform = `translate3d(${x}%,0,0) perspective(1050px) rotateY(${angle}deg) scale(${1 - Math.min(2.5, distance) * .135})`;
-      card.style.zIndex = String(100 - Math.round(distance * 25));
-      card.style.opacity = String(Math.max(0, Math.min(1, edge - distance)));
-      card.style.pointerEvents = distance >= edge ? "none" : "";
+      card.style.transform = `translate3d(calc(${slot * 105}% + var(--align)),0,0)`;
     }
   }
 
@@ -144,19 +140,34 @@ function renderSubscriptionGallery(host, plans) {
     cursor = count <= 2 ? index : cursor + step;
     const plan = plans[index];
     host.dataset.selectedOffer = plan.id;
+    // On wide screens preserve the published order, including the first
+    // and last offers. Narrow screens center the selection instead.
+    const start = Math.max(0, Math.min(index - 1, count - 3));
+    const size = Math.min(count, 3);
+    track.style.setProperty("--desktop-align", `${(index - start - (size - 1) / 2) * 105}%`);
     const first = count <= 2 ? 0 : cursor - edge;
     const last = count <= 2 ? count - 1 : cursor + edge;
+    let previous = null;
     for (let key = first; key <= last; key++) {
       const i = wrap(key);
       let card = nodes.get(key);
       if (!card) {
-        card = subscriptionCard(plans[i]);
+        card = subscriptionCard(plans[i], true);
         card.dataset.index = String(i);
-        card.setAttribute("aria-hidden", "true");
         nodes.set(key, card);
-        track.append(card);
+        // New cards can enter from either edge. Keep tab order left to right.
+        track.insertBefore(card, previous ? previous.nextSibling : track.firstChild);
       }
-      card.dataset.slot = String(key - cursor);
+      previous = card;
+      const slot = key - cursor;
+      card.dataset.slot = String(slot);
+      const visible = index + slot >= start && index + slot < start + size;
+      card.classList.toggle("in-window", visible);
+      card.inert = !visible;
+      const action = card.querySelector(".offer-action");
+      if (visible) {
+        action.replaceChildren(subscriptionPurchaseButton(plans[i], slot ? "offer-side-buy" : "offer-buy", "查看并购买"));
+      } else action.replaceChildren();
     }
     for (const [i, node] of nodes) if (i < first || i > last) {
       node.remove();
@@ -172,26 +183,29 @@ function renderSubscriptionGallery(host, plans) {
   stage.append(track);
   gallery.append(stage);
   if (count > 1) {
+    const controls = element("div", {className: "offer-controls"});
     for (const [step, label] of [[-1, "上一款"], [1, "下一款"]]) {
       const arrow = element("button", {type: "button", className: "offer-arrow", dataset: {step}, attributes: {"aria-label": label}});
       arrow.addEventListener("click", () => select(index + step));
-      stage.append(arrow);
+      controls.append(arrow);
+      if (step === -1) controls.append(position);
     }
     if (count <= 9) plans.forEach((plan, i) => {
       const dot = element("button", {type: "button", dataset: {index: i}, attributes: {"aria-label": `选择${plan.name}`}});
       dot.addEventListener("click", () => select(i));
       position.append(dot);
     });
-    gallery.append(position);
+    gallery.append(controls);
     gallery.addEventListener("keydown", event => {
       if (event.altKey || event.metaKey || event.ctrlKey) return;
       const keys = {ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: count - 1};
       if (!Object.hasOwn(keys, event.key)) return;
       event.preventDefault();
+      if (track.contains(event.target)) gallery.focus({preventScroll: true});
       select(keys[event.key]);
     });
     track.addEventListener("pointerdown", event => {
-      if (!event.isPrimary || event.button !== 0) return;
+      if (!event.isPrimary || event.button !== 0 || event.target.closest("button")) return;
       const card = event.target.closest("[data-index]");
       pointer = {id: event.pointerId, x: event.clientX, target: card ? Number(card.dataset.index) : index};
       track.setPointerCapture(event.pointerId);

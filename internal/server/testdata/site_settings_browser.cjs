@@ -162,6 +162,8 @@ async function snapshot(page, name, fullPage = true) {
     await ownerPage.evaluate((value) => { bindUI(); initializeDateFilters(); renderState(value); setConnection("已连接", "ok"); }, session(owner));
     await ownerPage.waitForFunction(() => siteSettingsLoaded);
     const form = ownerPage.locator("#site-settings-form");
+    assert.deepEqual(await form.locator(".role-visibility").allTextContents(), ["公开可见", "登录后可见"]);
+    assert.equal(await form.locator('[name="recharge_contact"]').getAttribute("placeholder"), "例如：群主 @水源喵");
     await form.getByLabel("在登录页和概览页显示交流群卡片").check();
     await form.getByLabel("卡片标题").fill("水源喵交流群");
     await form.getByLabel("QQ 群号").fill("123456789");

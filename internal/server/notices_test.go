@@ -27,12 +27,12 @@ func TestPublicRegistrationNotices(t *testing.T) {
 			t.Errorf("missing or ambiguous public notice section %q", id)
 		}
 	}
-	for _, text := range []string{"中国大陆", "香港特别行政区", "澳门特别行政区", "台湾地区", "不另存对话历史", "第三方 API 供应商"} {
+	for _, text := range []string{"水源喵", "中国大陆", "香港特别行政区", "澳门特别行政区", "台湾地区", "不另存对话历史", "第三方 API 供应商"} {
 		if !strings.Contains(page, text) {
 			t.Errorf("missing disclosure %q", text)
 		}
 	}
-	for _, private := range []string{"/static/app.js", "/static/oidc-callback.js", "【", "审核稿", "发布前核对清单"} {
+	for _, private := range []string{"/static/app.js", "/static/oidc-callback.js", "【", "审核稿", "发布前核对清单", "百川阁"} {
 		if strings.Contains(page, private) {
 			t.Errorf("unexpected content %q on public page", private)
 		}

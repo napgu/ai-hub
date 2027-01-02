@@ -12,7 +12,7 @@ vm.runInContext(source.slice(0, source.lastIndexOf("\nstart().catch(")), ctx);
 function offer() {
   return {
     pool: {
-      name: "百川映月", version: "v1", guarantee: 2, price: "10", ten_price: "100",
+      name: "喵湖映月", version: "v1", guarantee: 2, price: "10", ten_price: "100",
       tiers: [6000, 3000, 900, 100].map((weight, i) => ({
         name: ["涟漪", "映月", "星河", "天阙"][i], weight, equal: i !== 2,
         prizes: (i === 2 ? [4000, 6000] : i === 3 ? [0] : [0, 0, 0]).map(weight => ({weight})),

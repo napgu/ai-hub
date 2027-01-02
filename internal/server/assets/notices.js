@@ -41,8 +41,13 @@
     const progress = node("span");
     progress.setAttribute("role", "status");
     const heading = node("div", "", "notice-heading");
-    heading.append(node("strong", "用户须知"), progress);
-    const region = node("p", "百川阁不向位于中国大陆、香港特别行政区、澳门特别行政区及台湾地区的用户提供服务。");
+    const label = node("strong", "用户须知");
+    const version = node("small", "", "notice-version");
+    label.append(version);
+    heading.append(label, progress);
+    const ticks = node("div", "", "notice-progress");
+    ticks.setAttribute("aria-hidden", "true");
+    const region = node("p", "水源喵不向位于中国大陆、香港特别行政区、澳门特别行政区及台湾地区的用户提供服务。", "flow-caution");
     const summary = node("p", "请求由本网关转发给第三方上游。正常转发不另存对话历史，本站保留必要的账号、用量、账务和安全记录。调用可能产生费用，请勿提交密钥或无权分享的资料。");
     const list = node("div", "", "notice-documents");
     const status = node("p", "", "notice-guidance");
@@ -62,7 +67,9 @@
       button.type = "button";
       button.dataset.noticeDoc = id;
       button.setAttribute("aria-haspopup", "dialog");
-      button.append(node("span", title), node("span", "查看 ›"));
+      const arrow = node("span", "›");
+      arrow.setAttribute("aria-hidden", "true");
+      button.append(node("span", title), arrow);
       button.addEventListener("click", () => open(id));
       list.append(button);
     }
@@ -76,10 +83,11 @@
         else update();
       });
       boxes.set(key, box);
+      ticks.append(node("span"));
       label.append(box, node("span", text));
       checks.append(label);
     }
-    container.replaceChildren(heading, region, summary, list, status, retry, checks);
+    container.replaceChildren(heading, ticks, region, summary, list, status, retry, checks);
 
     const reader = node("dialog");
     reader.id = "notice-reader";
@@ -161,6 +169,8 @@
     function update() {
       const confirmed = Array.from(boxes.values()).filter(box => box.checked).length;
       progress.textContent = "已确认 " + confirmed + " / " + boxes.size;
+      version.textContent = source ? "v" + source.dataset.noticeVersion : "";
+      Array.from(ticks.children).forEach((tick, index) => tick.classList.toggle("filled", index < confirmed));
       retry.classList.toggle("hidden", !failed);
       status.textContent = failed ? "用户须知加载失败，请重试。" :
         pending ? "正在加载用户须知…" :

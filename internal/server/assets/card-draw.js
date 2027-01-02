@@ -133,28 +133,43 @@ function createCardDrawUI({personal, benefitRows, facts, hint, note, button, sta
     }
     const blocked = cost1.blocked === cost10.blocked ? cost1.blocked :
       [cost1.blocked && "单抽 · " + cost1.blocked, cost10.blocked && "十连 · " + cost10.blocked].filter(Boolean).join("　");
-    return line("draw-banner",
-      line("draw-copy", element("h3", {text: pool.name}),
-        element("p", {text: "十连" + guarantee(pool)}),
-        line("draw-links", action("draw-odds", "全部奖品与概率", () => odds(offer), "draw-link"), historyButton())),
-      element("div", {className: "draw-illustration", attributes: {"aria-hidden": true}},
-        ...Array.from({length: 3}, () => element("i"))),
-      line("draw-offer",
-        line("draw-quota", element("span", {text: "余额 " + formatGuga(balance)}),
-          element("span", {text: `今日剩余 ${remaining} 抽`})),
-        line("draw-pair", start(1, cost1), start(10, cost10)),
-        blocked && element("p", {className: "draw-blocked", text: blocked})));
+    // A preview is always the same real prize. It never starts a draw.
+    const example = pool.tiers[pool.guarantee].prizes[0].benefit;
+    const preview = action("draw-preview", "", () => {
+      const flipped = preview.getAttribute("aria-pressed") === "true";
+      preview.setAttribute("aria-pressed", String(!flipped));
+    }, "draw-preview");
+    preview.setAttribute("aria-label", "翻转预览 · " + cardTitles[example.kind] + " · " + cardSummary(example));
+    preview.setAttribute("aria-pressed", "false");
+    preview.append(line("draw-preview-turn", line("draw-preview-back"), cardArtwork(example)),
+      element("span", {text: "点击翻转 · 仅预览卡面"}));
+    return line("draw-pool",
+      line("draw-quota", element("span", {}, lakeIcon("wallet"), " 可用余额　",
+        element("strong", {moneyText: formatGuga(balance)})), historyButton()),
+      line("draw-banner",
+        line("draw-copy", element("span", {text: "当前奖池"}),
+          element("h3", {text: pool.name}),
+          element("p", {text: "十连" + guarantee(pool) + "。"}),
+          line("draw-pair", start(1, cost1), start(10, cost10)),
+          element("small", {text: `今日剩余 ${remaining} / ${pool.daily_limit} 抽 · 北京时间 00:00 重置`}),
+          blocked && element("p", {className: "draw-blocked", text: blocked})),
+        preview));
   }
 
-  function prizeGallery(pool) {
+  function prizeGallery(offer) {
+    const {pool} = offer;
     const rates = drawOdds(pool);
     const tiers = pool.tiers.map((tier, i) => tier.prizes.map((prize, j) => {
       const b = prize.benefit;
       return element("article", {className: "draw-sample"},
+        cardArtwork(b),
         line("rc-row", tag(tier.name, i), hint("单抽概率 " + drawPercent(rates.tiers[i].prizes[j].single))),
-        cardArtwork(b), hint((b.kind === "SUB" ? b.name + " · " : "") + expiry(prize)));
+        hint((b.kind === "SUB" ? b.name + " · " : "") + expiry(prize)));
     }));
-    return line("draw-gallery", element("h3", {text: "本期奖品"}), line("draw-samples", ...tiers.reverse().flat()));
+    return line("draw-gallery",
+      line("rc-row", element("h3", {text: "奖品一览"}),
+        action("draw-odds", "全部奖品与概率", () => odds(offer), "draw-link")),
+      line("draw-samples", ...tiers.flat()));
   }
 
   async function refresh() {
@@ -172,7 +187,7 @@ function createCardDrawUI({personal, benefitRows, facts, hint, note, button, sta
       const offer = await api(path, {}, current);
       if (!current()) return;
       host.hidden = false;
-      if (offer.pool) host.replaceChildren(offerPanel(offer), prizeGallery(offer.pool));
+      if (offer.pool) host.replaceChildren(offerPanel(offer), prizeGallery(offer));
       else host.replaceChildren(line("draw-compact", hint("当前暂无开放的奖池"), offer.has_history && historyButton()));
     } catch (error) {
       if (!current()) return;

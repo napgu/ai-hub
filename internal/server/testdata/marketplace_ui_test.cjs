@@ -166,6 +166,9 @@ test("members manage their plans and read anonymous sales", async () => {
   await ui.run("loadMySellerPlans()");
   assert.deepEqual(ui.calls.map((call) => call.path), ["/admin/me/plans", "/admin/me/sales?limit=50", "/admin/me/sold-subscriptions"]);
   assert.match(ui.node("my-plans-summary").textContent, /已发布 3 \/ 3 个套餐 · 在售 1 个/);
+  assert.equal(ui.node("seller-on-sale").textContent, "1 款");
+  assert.equal(ui.node("seller-sold").textContent, "2 份");
+  assert.equal(ui.node("seller-net").textContent, "Guga\u00a01.60");
   assert.equal(ui.node("my-plan-create").disabled, true);
   const cards = ui.node("my-plans-list").children;
   const labels = cards.map((card) => card.querySelectorAll("button").map((button) => button.textContent));
@@ -182,6 +185,24 @@ test("members manage their plans and read anonymous sales", async () => {
   assert.equal(owner.calls.length, 0);
 });
 
+test("seller status filters only affect listed plans and reset with the account", async () => {
+  const ui = dashboard("member", {enabled: true, max_plans_per_user: 4});
+  const pending = {...myPlans.plans[0], id: "m4", name: "新日卡", review_status: "pending"};
+  ui.responses.push({...myPlans, plans: [...myPlans.plans, pending]}, mySalesResponse, {...mySoldResponse, truncated: true});
+  await ui.run("loadMySellerPlans()");
+  ui.run('selectSellerPlanFilter("pending"); renderMySellerPlans()');
+  assert.equal(ui.node("my-plans-list").children.length, 1);
+  assert.match(ui.node("my-plans-list").textContent, /新日卡/);
+  assert.equal(ui.node("my-plan-create").disabled, true);
+  assert.equal(ui.node("seller-pending").textContent, "1 款待审核");
+  assert.equal(ui.node("seller-on-sale").textContent, "1 款");
+  assert.match(ui.node("seller-active").textContent, /仅统计最近 500 份/);
+  ui.run("resetMySellerPlans()");
+  assert.equal(ui.run("sellerPlanFilter"), "all");
+  assert.equal(ui.node("seller-net").textContent, "");
+  assert.equal(ui.node("seller-metrics").classList.contains("hidden"), true);
+});
+
 test("sales display buyer refunds, seller deductions and the resulting proceeds", async () => {
   const ui = dashboard("member", {enabled: true, max_plans_per_user: 3});
   const refund = {buyer_refund_usd: "1.60", seller_refund_usd: "1.80", actual_net_usd: "0.20"};
@@ -190,6 +211,7 @@ test("sales display buyer refunds, seller deductions and the resulting proceeds"
   ui.responses.push(myPlans, sales, mySoldResponse);
   await ui.run("loadMySellerPlans()");
   assert.match(ui.node("my-sales-summary").textContent, /买家退款 Guga\u00a01\.60.*卖家扣回 Guga\u00a01\.80.*卖家实收 Guga\u00a00\.20/);
+  assert.equal(ui.node("seller-net").textContent, "Guga\u00a00.20");
   assert.match(ui.node("my-sales-body").textContent, /买家 #1.*退 1 期 · Guga\u00a01\.60.*卖家扣回 Guga\u00a01\.80.*Guga\u00a00\.20/s);
 });
 

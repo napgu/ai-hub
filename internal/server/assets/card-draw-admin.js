@@ -123,7 +123,7 @@ function createCardDrawAdmin({
     if (!keepDraft) {
       const base = result.draft || result.live;
       pool = base ? drawPoolDraft(base) : {
-        name: "百川映月", price: "10", daily_limit: 30, guarantee: 0,
+        name: "喵湖映月", price: "10", daily_limit: 30, guarantee: 0,
         tiers: [{name: "涟漪", weight: 10000, equal: true, prizes: []}],
       };
       reason = "";

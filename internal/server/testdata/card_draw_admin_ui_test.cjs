@@ -47,6 +47,7 @@ test("republishing a live pool cannot submit calculated currency, stock, channel
   const draft = JSON.parse(JSON.stringify(ctx.drawPoolDraft(live)));
   const [a, b] = draft.tiers;
   assert.equal(draft.price, "10");
+  // The new default only applies to a fresh pool. Preserve a previously published name.
   assert.equal(draft.name, "百川映月");
   assert.equal(a.name, "涟漪");
   assert.equal(draft.ten_price, undefined);

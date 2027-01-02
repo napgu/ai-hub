@@ -177,7 +177,7 @@ function memberAPI(writes) {
       await page.locator("#provider-oauth").waitFor({state: "visible"});
       assert.deepEqual(writes.find(write => write.path === "/admin/me/providers/codex/oauth"), {path: "/admin/me/providers/codex/oauth", method: "POST", body: {}});
       // Seller pages carry the seller sub-slogan.
-      assert.equal(await page.locator('[data-section="providers"] .page-slogan').textContent(), "你出水源，我来汇流");
+      assert.equal(await page.locator('[data-section="providers"] .page-slogan').textContent(), "接入上游账号，管理可用范围。");
       assert.ok(await page.locator('[data-section="providers"] .page-slogan').isVisible());
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await page.evaluate(() => {location.hash = "egress-servers";});
@@ -185,7 +185,8 @@ function memberAPI(writes) {
       assert.equal(await page.locator("#page-title").textContent(), "我的出口");
       await page.locator("#egress-member-note").waitFor({state: "visible"});
       assert.ok(await page.locator('[data-section="egress-servers"] .page-slogan').isVisible(), "member egress is a seller page");
-      assert.equal(await page.title(), "我的出口 · 百川阁");
+      assert.equal(await page.locator('[data-section="egress-servers"] .page-slogan').textContent(), "配置账号出口，测试节点连通性。");
+      assert.equal(await page.title(), "我的出口 · 水源喵");
       if (name === "desktop") await page.screenshot({path: path.join(output, "tenant-providers-member-egress-desktop.png"), fullPage: true});
       // The Owner's sections stay closed to a member.
       await page.evaluate(() => {location.hash = "tenant-providers";});

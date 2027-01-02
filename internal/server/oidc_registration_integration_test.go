@@ -117,6 +117,10 @@ func TestOIDCHTTPPostgresRegistrationGeneratesUsernameWhenBlank(t *testing.T) {
 	missing := oidcRegistrationInput(flow)
 	delete(missing, "notice")
 	assertRegistrationNoticeRequired(t, f.request(t, "/auth/oidc/register", "POST", "", browser, missing, 400))
+	expired := acceptedNoticeInput()
+	expired["version"] = "1.0"
+	missing["notice"] = expired
+	assertRegistrationNoticeRequired(t, f.request(t, "/auth/oidc/register", "POST", "", browser, missing, 400))
 	w := f.request(t, "/auth/oidc/register", "POST", "", browser,
 		map[string]any{"notice": acceptedNoticeInput(), "flow_id": flow, "username": "", "display_name": "Alice Example"}, 200)
 	if invitationResponse(t, w)["result"] != "login" {

@@ -12,12 +12,12 @@ var indexHTML []byte
 // Assemble the dashboard and callback assets at startup. This keeps the
 // production build independent of a bundler.
 //
-//go:embed assets/*.css assets/*.js assets/covers/*.webp assets/art/*.webp assets/art/*.woff2
+//go:embed assets/*.css assets/*.js assets/covers/*.webp assets/art/*.webp assets/art/*.woff2 assets/art/*.png assets/art/*.svg
 var dashboardFiles embed.FS
 
 var (
 	appJS          = dashboardBundle("notices.js", "gallery.js", "icons.js", "overview-charts.js", "cards.js", "card-draw.js", "card-draw-admin.js", "app.js")
-	styleCSS       = dashboardBundle("style.css", "shell.css", "plan-admin.css", "gallery.css", "notices.css", "lake.css", "cards.css", "card-draw.css", "card-draw-admin.css")
+	styleCSS       = dashboardBundle("style.css", "shell.css", "plan-admin.css", "gallery.css", "notices.css", "lake.css", "cards.css", "card-draw.css", "card-draw-admin.css", "watermiao.css", "auth-flows.css", "role-pages.css")
 	oidcCallbackJS = dashboardBundle("notices.js", "oidc-callback.js")
 )
 
@@ -47,8 +47,12 @@ func (s *Server) subscriptionCover(w http.ResponseWriter, r *http.Request) {
 func (s *Server) dashboardArt(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	switch name {
-	case "day.webp", "night.webp", "cards.webp", "draw-lake.webp", "draw-back.webp":
+	case "day.webp", "night.webp", "cards.webp", "draw-lake.webp":
 		w.Header().Set("Content-Type", "image/webp")
+	case "watermiao-32.png", "watermiao-128.png", "watermiao-180.png":
+		w.Header().Set("Content-Type", "image/png")
+	case "watermiao-draw-back.svg":
+		w.Header().Set("Content-Type", "image/svg+xml")
 	case "inter.woff2":
 		w.Header().Set("Content-Type", "font/woff2")
 	default:
@@ -105,7 +109,7 @@ func (s *Server) favicon(w http.ResponseWriter, _ *http.Request) {
 var oidcCallbackHTML []byte
 
 // Bump the version alongside the public document whenever the terms change.
-const registrationNoticeVersion = "1.0"
+const registrationNoticeVersion = "1.1"
 
 //go:embed assets/notices.html
 var noticesHTML []byte

@@ -39,6 +39,9 @@ func newInvitationTestAuthenticator(t *testing.T, ceremony map[string]any) (*inv
 		t.Fatal(err)
 	}
 	options := ceremony["options"].(map[string]any)["publicKey"].(map[string]any)
+	if rp := options["rp"].(map[string]any); rp["name"] != "水源喵" || rp["id"] != "gateway.example" {
+		t.Fatalf("unexpected registration relying party: %v", rp)
+	}
 	a.userHandle = options["user"].(map[string]any)["id"].(string)
 	clientData, err := json.Marshal(map[string]any{"type": "webauthn.create", "challenge": options["challenge"], "origin": "https://gateway.example"})
 	if err != nil {
@@ -122,6 +125,10 @@ func TestInvitationPasskeyHTTPPostgresIntegration(t *testing.T) {
 	}, "", 200))
 	authenticator, credential := newInvitationTestAuthenticator(t, ceremony)
 	input := map[string]any{"flow_id": ceremony["flow_id"], "credential": credential}
+	assertRegistrationNoticeRequired(t, f.send(t, "POST", "/auth/register/finish", input, "", 400))
+	expired := acceptedNoticeInput()
+	expired["version"] = "1.0"
+	input["notice"] = expired
 	assertRegistrationNoticeRequired(t, f.send(t, "POST", "/auth/register/finish", input, "", 400))
 	input["notice"] = acceptedNoticeInput()
 	registered := f.send(t, "POST", "/auth/register/finish", input, "", 201)

@@ -12,7 +12,7 @@ func exampleDrawPool() DrawPool {
 	a.Weight = 4000
 	b.Weight = 6000
 	b.Benefit.GugaAmount = "10"
-	return DrawPool{Name: "百川映月", Price: "10", DailyLimit: 30, Guarantee: 2, Tiers: []DrawTier{
+	return DrawPool{Name: "喵湖映月", Price: "10", DailyLimit: 30, Guarantee: 2, Tiers: []DrawTier{
 		{Name: "涟漪", Weight: 6000, Equal: true, Prizes: []DrawPrize{card, card, card}},
 		{Name: "映月", Weight: 3000, Equal: true, Prizes: []DrawPrize{card}},
 		{Name: "星河", Weight: 900, Prizes: []DrawPrize{a, b}},

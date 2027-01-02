@@ -41,7 +41,7 @@ async function checkUnavailableNotices(page) {
   for (const id of notice.documents) {
     await block.locator('[data-notice-doc="' + id + '"]').click();
     await body.locator("article").waitFor();
-    assert.match(await reader.locator("h2").first().innerText(), /v1\.0/);
+    assert.match(await reader.locator("h2").first().innerText(), /v1\.1/);
     assert.ok(await body.evaluate(node => node.scrollWidth <= node.clientWidth + 1), id + " fits the reader");
     await reader.locator("[data-notice-close]").click();
     await reader.waitFor({state: "hidden"});
@@ -345,7 +345,7 @@ async function main() {
       await page.evaluate(async () => {bindUI(); createPasskey = async () => ({id: "credential"}); await configureInvitationView();});
       await page.locator('#join-form input[name="username"]').fill("new-member");
       await page.locator('#join-form input[name="display_name"]').fill("新同事");
-      await page.locator('#join-form select[name="login_method"]').selectOption(method);
+      await page.locator(`#join-form input[name="login_method"][value="${method}"]`).check();
       if (method === "password") {
         await page.locator('#join-form input[name="password"]').fill("new-password");
         await page.locator('#join-form input[name="password_confirmation"]').fill("new-password");
@@ -428,6 +428,12 @@ async function main() {
     assert.equal(await input.isVisible(), false);
     assert.equal(await join.locator("#registration-notice").isVisible(), true);
     assert.equal(await join.locator("button[type=submit]").isDisabled(), true);
+    await page.evaluate(() => { webAuthnSupported = () => false; applyWebAuthnSupport(); });
+    for (const form of [join, page.locator("#recover-form")]) {
+      assert.ok(await form.locator('[name="login_method"][value="passkey"]').isDisabled());
+      assert.ok(await form.locator('[name="login_method"][value="password"]').isChecked());
+      assert.ok(await form.locator('[name="password"]').isEnabled());
+    }
     currentKind = "owner_bootstrap";
     await page.reload();
     await page.evaluate(() => start());
@@ -446,7 +452,7 @@ async function main() {
     currentStatus = "active";
     await enterCode(code);
     await join.waitFor();
-    await join.locator('[name="login_method"]').selectOption("password");
+    await join.locator('[name="login_method"][value="password"]').check();
     assert.match(await page.locator("#join-title").textContent(), /设置新的登录凭据/);
     assert.equal(await join.locator('[name="username"]').isDisabled(), true);
     assert.equal(await join.locator('[name="password"]').isEnabled(), true);
@@ -484,11 +490,11 @@ async function main() {
         await form.locator('[name="recovery_code"]').fill("synthetic-recovery-code");
       }
       await page.evaluate(() => {createPasskey = async () => ({id: "fixture"});});
-      const method = form.locator("select"), password = form.locator('[name="password"]');
-      await method.selectOption("password");
+      const password = form.locator('[name="password"]');
+      await form.locator('[name="login_method"][value="password"]').check();
       await password.pressSequentially("123");
       assert.equal(await password.evaluate((field) => field.validity.tooShort), true);
-      await method.selectOption("passkey");
+      await form.locator('[name="login_method"][value="passkey"]').check();
       assert.equal(await password.isDisabled(), true);
       assert.equal(await password.inputValue(), "");
       if (form === join) await acceptNotices(page, form);
@@ -501,6 +507,15 @@ async function main() {
       assert.equal("notice" in body, false);
       await page.locator("#secret-dialog[open]").waitFor();
     }
+    await page.goto(origin + "/notices");
+    await page.getByRole("button", {name: "星夜模式"}).click();
+    assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
+    for (const id of notice.documents) {
+      await page.locator(`#notices nav a[href="#${id}"]`).click();
+      assert.equal(new URL(page.url()).hash, "#" + id);
+      assert.equal(await page.locator("article:target").getAttribute("id"), id);
+    }
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     assert.deepEqual(errors, []);
     console.log("Invitation browser regressions passed (desktop, mobile, approval, both authentication methods, and stale responses).");
   } finally { await browser.close(); }

@@ -1,57 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-40 0 32 32">
-  <title>百川阁 · 飞檐流川</title>
-  <view id="logo" viewBox="0 0 512 512"/>
-  <view id="mark" viewBox="0 0 512 512"/>
-  <view id="night" viewBox="512 0 512 512"/>
-
-  <!-- Dedicated small silhouette for browser tabs. -->
-  <g transform="translate(-40)">
-    <circle fill="#FFAB21" cx="16" cy="3" r="2.7"/>
-    <path fill="#2258EA" d="M4 5Q9 7 15 3H17Q23 7 28 5Q27 9 23 10H9Q5 9 4 5Z M1 12Q7 14 11 11.5H21Q25 14 31 12Q29 16 27 17V23L23 22V17.5H9V22L5 23V17Q3 16 2 12Z"/>
-    <path fill="#1189FE" d="M15 20C25 23 3 22 2 31H11C9 27 26 22 15 20Z"/>
-    <path fill="#1850DA" d="M18 20C29 24 4 27 18 31H30C28 27 14 27 21 24Q24 21 18 20Z"/>
-  </g>
-
-  <!-- Both themes share the same pavilion geometry. -->
-  <defs>
-    <linearGradient id="sun" x1="0.25" y1="0" x2="0.7" y2="1"><stop offset="0%" stop-color="#FFE288"/><stop offset="50%" stop-color="#FFAC31"/><stop offset="100%" stop-color="#FF8C25"/></linearGradient>
-    <linearGradient id="cobalt" x1="0.12" y1="0.1" x2="0.73" y2="0.91"><stop offset="0%" stop-color="#218AFF"/><stop offset="50%" stop-color="#104FDC"/><stop offset="100%" stop-color="#1433B1"/></linearGradient>
-    <linearGradient id="beam" x1="0.07" y1="0.46" x2="0.95" y2="0.78"><stop offset="0%" stop-color="#165AD9"/><stop offset="50%" stop-color="#102887"/><stop offset="100%" stop-color="#1749C9"/></linearGradient>
-    <linearGradient id="water" x1="0.1" y1="1" x2="0.85" y2="0"><stop offset="0%" stop-color="#03A9FB"/><stop offset="50%" stop-color="#007AF2"/><stop offset="100%" stop-color="#104BE0"/></linearGradient>
-    <linearGradient id="light" x1="0.6" y1="0.8" x2="0.28" y2="0"><stop offset="0%" stop-color="#16D7C2"/><stop offset="100%" stop-color="#00BEDE"/></linearGradient>
-    <linearGradient id="night-cobalt" x1="0.12" y1="0.1" x2="0.73" y2="0.91"><stop offset="0%" stop-color="#6BE5FF"/><stop offset="50%" stop-color="#4896FF"/><stop offset="100%" stop-color="#6F76FF"/></linearGradient>
-    <linearGradient id="night-beam" x1="0.07" y1="0.46" x2="0.95" y2="0.78"><stop offset="0%" stop-color="#82C5FF"/><stop offset="50%" stop-color="#A5CDFF"/><stop offset="100%" stop-color="#5898FF"/></linearGradient>
-    <linearGradient id="night-water" x1="0.1" y1="1" x2="0.85" y2="0"><stop offset="0%" stop-color="#47E9FF"/><stop offset="50%" stop-color="#58ADFF"/><stop offset="100%" stop-color="#6F7BFF"/></linearGradient>
-    <path id="finial" d="M256 0C253 9 240 13 240 24Q240 32 248 36Q234 42 234 55Q234 67 246 71H266Q278 67 278 55Q278 42 264 36Q272 32 272 24C272 13 259 9 256 0Z"/>
-    <path id="upper-roof" d="M242 64Q256 60 270 64C311 108 412 164 430 96C435 140 400 173 354 178H158C112 173 77 140 82 96C100 164 201 108 242 64Z M119 139Q176 158 243 75Q220 126 184 145Q256 156 328 145Q292 126 269 75Q336 158 393 139C371 152 343 157 309 157H203Q151 158 119 139Z" fill-rule="evenodd"/>
-    <path id="upper-pillars" d="M157 176H184V210H157Z M217 176H236V210H217Z M276 176H295V210H276Z M328 176H355V210H328Z"/>
-    <path id="lower-roof" d="M25 205Q60 271 157 203H355Q452 271 487 205C483 250 444 287 393 287H119C68 287 29 250 25 205Z M59 246Q117 269 194 215Q169 248 124 261C169 266 212 253 256 253C300 253 343 266 388 261Q343 248 318 215Q395 269 453 246C398 292 322 266 256 266C190 266 114 292 59 246Z" fill-rule="evenodd"/>
-    <path id="lower-pillars" d="M86 278C152 289 200 274 256 274S360 289 426 278Q426 300 407 311V415L378 410V319Q368 300 337 313V368L316 365V326C316 286 196 286 196 326V382L175 385V313Q144 300 134 319V397L105 401V311Q86 300 86 278Z"/>
-    <path id="left-stream" d="M209 367C270 377 275 390 218 397C117 408 -8 411 12 484Q16 497 32 505C18 445 133 440 221 419C306 399 295 380 216 373Z"/>
-    <path id="stream" d="M266 373C352 393 248 424 175 439C94 456 43 474 56 510H215Q126 471 241 430C313 404 349 381 266 373Z"/>
-    <path id="right-stream" d="M297 373C418 406 105 442 346 510H487C458 460 369 457 318 438Q274 422 324 410C382 392 365 373 297 373Z"/>
-    <path id="ripple" d="M339 421C417 429 504 425 497 493C476 449 423 452 349 437Q320 431 339 421Z"/>
-  </defs>
-  <g>
-    <use href="#finial" fill="url(#sun)"/>
-    <use href="#upper-roof" fill="url(#cobalt)"/>
-    <use href="#upper-pillars" fill="url(#beam)"/>
-    <use href="#lower-roof" fill="url(#cobalt)"/>
-    <use href="#lower-pillars" fill="url(#beam)"/>
-    <use href="#left-stream" fill="url(#water)"/>
-    <use href="#stream" fill="url(#cobalt)"/>
-    <use href="#right-stream" fill="url(#water)"/>
-    <use href="#ripple" fill="url(#light)"/>
-  </g>
-  <g transform="translate(512)">
-    <use href="#finial" fill="url(#sun)"/>
-    <use href="#upper-roof" fill="url(#night-cobalt)"/>
-    <use href="#upper-pillars" fill="url(#night-beam)"/>
-    <use href="#lower-roof" fill="url(#night-cobalt)"/>
-    <use href="#lower-pillars" fill="url(#night-beam)"/>
-    <use href="#left-stream" fill="url(#night-water)"/>
-    <use href="#stream" fill="url(#night-cobalt)"/>
-    <use href="#right-stream" fill="url(#night-water)"/>
-    <use href="#ripple" fill="url(#light)"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>水源喵 · 青岚·听泉</title>
+  <view id="mark" viewBox="0 0 32 32"/>
+  <view id="logo" viewBox="0 0 32 32"/>
+  <view id="night" viewBox="0 0 32 32"/>
+  <image width="32" height="32" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAANqklEQVRYw42XaXDc5WGHf+/7P/bUSnvv6r4vy5Yty0ayZcvmMocNPrAdAuFuJg1QKHRIoODSDAkO1zROA0244hDIxWUw5qxswLZsHZYsybplnburlbS72tVe//0fbz90mn5op9Pn8zPzfH4IAKC4BJ6ddZhP6QGN4MbSZf4W0wjLWZnTHHqVTUtZuP3QCv6/OHMAWRYw8tMKdCYmqDE7j55NmtiTfSsqRAHs9X8CIbcDAAgAkL99DERvADQVotNF0nMyY7e1YTTtJu0jl8g6p0Ebmwxh/+P9YOz/juc6CQKLBjAk8eVLDlpXXK151teCFP0GZa8/QScGuzWUOMEdPQe1cxw81jdBrKyB7fxhBLpHkM5rMO9qogc+6JiTpJ75j+8kiF636n7aV7RL0zX9DJ9d0w6bKENjgLfQSakooL3Lr930IqATAHdZDl5o2wK54xK9OntCe+3fzzTWjg/uOvqMt+uOe8Y+/tmJZrK892n2clkZEgA4eud3oJ3vx6b32rD9wacxPB19n/OW/UOx17D3uivyb+1k8VOHsk8G9Jkkbbv7U/bKxCEE9RxynHqSzjCWf9djzJ4aIYZQFG0vxeC5zoXNg99yW1YGtK6g7u6WTes/uVSwteUtlN92+JuMYPMk2mL7NtGOP51knCsPhHviQehMNZycUVQtEbvDtbrmqETMKYMyR/aovfoIo/63Zze2QMpMVnkSdPjkA9pnESDOQ2zeKzRTnRD1ft/Vm5y1ITvrGzz7p1bOOd6tLuhp642bm748I+zhXhiskIpLKW8lE8Lx7tGtOh3/rUUn0vlPz2kE9/8d8KsjAMC5/+3XnbkFVetWK12yLxThLi/wctLo0omWgtPejtCVwbUXlKc2rePuq7tHCfze/a6tpnkflBTi/uHHbWXpw+8t7tHd8t5Jye6q9lxTbj5/ZXF94Utt+XKMpjji9ymP3LpVHE+MHXt5x327AVD64EGN6A8/zqXjsgpN3nnV5nUf73eF5DI+Rb9Ib8TwikIsakoOhey6mXji5UHbDff7+gn8AtbXNHi7DI6iDNM5xfRSIPjl+12VAxHEnvoj6M3vP/fRNVXNNy5OqJkP+zp5R+VatuBbRCQcIk3rzOon3R2NBoOuzyQYKHf7P95L8wtdjBDtiQfK+LVuSVS/6ufpGp0Z+2rW4tjlaToX5pUal7cpNNUhJQozUbOj5KFq/fgaQS+AijyNp6VMf+4u3ttyY9qxf/fDN1W33OlYCEtvfNMtCN5SpuitpFbsRD7foyyxRTHDWzMlRd7PrFmMEnhrgCXF9PCxh4d+UN9Y8MW5CUUdvUCsdQ1kY0ktgiYn49R5zAXb0J2oVxs8WcypS+lovE9tNI2RhJTEdLqMmRyb6WhS0eYyIrunai376QdnubdGJtlVGxuIEyfY0cszKLSVaNeXVgunxvqH2u9+pg6ARvDzfwZkZdOR6649o1+cV4z+KWJQKFnKsrFkbw923vtDkjZE2S+GTzMjW4RmvgJZoldz6rO4RqsFcTkDPW+ApEnK2zOztNxkwAa9nv7gnbOoKHeiztWLlMqwb833oKUI3jzzNZnXfOrFyzN1iqaOctc/8PewGc03bi8q32kO+5SBwAL98YiAnrEu4rHMIBAMklhEw+0NO4nDVkGMWIY/EqEjox1AIoRSqxunJzsxEYnQq5xOMCVC2yYjWF1ajh+tIUgRgj2VBzExPYnu8Q50RTrVEDTRaDadstvMQ/yVJSXoDfjzA8FZHB8bYEFrOSpXi4jmNLC3Zs5iszbDmouqEeUpGi3FiK8oZH6pk301NUcmB3sg+EZxYmIcQt4qlkhJZEdpLRrXOZBtYOgNzaK18Ca0XTqHnkAPMqoJibid2dxOKKKh0GY2gT8ZC2E6Om/NkSPYXa2QjLMQhdYKZAscnhOj8Mfj+DI0jLSOYoMxgqQqsS2Fq4iLz2aftp/FglBNZFliQjIFRZWYPxEmeVlGBJIMgujCs2e+gppaZmvsq8mrY51oWLcKFkMhhudmCzzmXPBrI0eBRJrmGzm0J82MLE+ACtkwGi14fuNGUDTCIQrgGI+4omBQ1cjZuWH4VYbcK29G/ZpaKLWr8O7gMIoyBNCAcCoNC1XRc3kAOqhs39pt5FxgEoe3H8DU5RCJx1YwnOTtBbIZBLtLTAf3b2jPdq9fbRTt8miigF7vzcVGhwVZnIBwMo4TQ2cxF/OhMCcfrRUbwBEeMRXopxzAySwiq5iJSnDLKtbkWCBLcdI22IV8vYhaTz7KHC6s95ZjYm4Wv+z8Beuf5/k0Vz0asIxfwd3y3A/v2FLc8jfRGZucz+fRlsJaiLwGHQEuhUL4xj+BoCIhz+qBIOgRSqXg1BtA5QSKlRQa9GZSQzhilSVcjIQxqioI8zrsqVqHdZ5K8mZfB9NoilhEA14c+ATx7HLy9PYD6q5al2spmQyTA+/97l0umbXv4yVO5lMDdG95LTlyw9WsL7SA85MXMRMKobVqIy4E51Fqd8EgimwqFsbAUoAkwMGTbWdmvYlQXmDNFhUmyqE/pUNGyZDh6DIT5QRptGVDU5MYTidhMnowGfNp+y1LQhL6k5yw476nkia367mWClZnVukIx9jsSgT+0Bz77PIE0qIdFyUNis4Enwr4VRWzCkOUGGDQi8gSNGISeKbXUhhe8GE4HAMUlRQbjbje7SDFPMHXwxcgKxG05uWCgMdAnMfFlQjdSi9w/L7VDrHFk4tvut7E1NIZtrvqXlR6S/DbwT6UlLbgrqpSUmwQ8cbcPBtaWUAtXcJfZtNoddpxhcsNkSlgapqA6GAqqoNVb0SeyYxgYhknJnsRioVQ5HIhL8eJjwZmUGUqw49XV+DN4T7kxEZ1XO13dx0gyTNFWbqIuqmykYRi84ilQyBZFai0OfF+IIDPQ2GUGvXEQDVSa1LhMJshGO2EEZC2qUH26cwkfMkk8ZqzIFAOo4vzmI2G0JxbiW0l9SgwOdA31E5+1zWD4wEJRl7F3nyFFgW+muBPTA2cK15VscVs3M5OxZeJaOWZTvIhkxgm7YsERRYXEjKwmAAMgh6n43ak1BQCyRWWUCRs9Lihd3jQk6Ds18Fl5IopIJ1CXEoSSzACC9OYLRkgs4nPWcOqOvSnDRiLm5mNmPB2xNrOLbfujJXmVNzxl4Fx/kPfNNtSWIaynFLYBDPy9AISqRUQOclKDDpU6I3Ykm1HldEMhyyRaErF6RUJC0xlTXY7PMYs0pNMwZ1twypXPiROjzQxYizsx4LOCo/TRbYX1ePRGo28M96nPj2S+yhhjGHTOyc+2VaRf0MWUzOZUJgvd7sQZDJz6PUoMJphE3iM+aewypvHkqAYD4cxuzhHPC4Xk3V6WHmF8ZyBtEXSOBYIshVJIXtLi3HAbkNYZWTEt8A+n53Gr7bUkEB4QD0fDojvT9KPDt2292bS+PsPsRgNb/7Rlm2nJ05+JR+fmqapylZUmYDqQhdWO2z4emgEkUwKqXQa5WbK7tqyGaJOREKWcDa0hIFIiE0n0kQvGPDdggLSYrNCRwim0xnImgKmpZBQGNSEj/XEQjgdSOFS32CTxum7ecGRy4mFO84839v1zDab9KQzrKYvhjNCrtdM+np6WdRuxA3rN8JmtmA5GkGjJ4fMyDJ7ayqAoZUEBqMxGFSQW90efK8sn0iqitcGx1maZki2lkCBSDA6FyQyp2nLWVZ1Ikx0Sf/KQ83Vm7pTVOK4OXcB++BWD3lpQ2PbazPB0iJ9fD0JaPL3dzSRXXVeur28BL2zPnw9NIhlDZhJAXadSLa7rGSVyYxrHHbSbMshTflOUm214A/TfqaAJ/bFQbx98hN8PZokbvmM2q2F0Rdyi7O+9KHE5mufj0h+emH/Ho14X3gVKSIj8kgtIeQ8O3jM/a9mPnZ/vilPWcrkac0Fbm5pMYKXZ0aQSVJMp5O4pa4Ct5Tmw2viYeVETC5nMDbshx6MmKwW1hWS8cW355BXy7RKV0gLBzXdpNAozy2k7i+6ov5VLjjInX3rhAp5DMT2L0cBSsBkFd9p0HHXVIbVN9q5+2otySMLYZ9hOKZo6/MbFa+1CJ0LESopGULNFixrGurFFGzmHAwlTRjon8XMZJDlGAysyp7QCqyE48HTqN5J/SRnMB2T7lrQcjoNdImb6utUNRUQzEaQnBePwG3mIGuAqjK0lmZzQ5mMGl4UKspMsz/RtJXdMpH1wUw2o8xL0iRbkzImVafjWZ2BwoEQguEUkXRpaqIyV6wsslynGRfVAtKzaJsIpekrmYXQK8shJL1VAhfo7FAhCNB5XJB+/tB/viEAeH75HObHgoCs4OCOelq7XtRe5ucQecNasK1IvdlhIjcQnaWeE/LdRkXP5fEZNhkMk2ASrHcZhJIMI1DCvqWlCZU5T0HKOk562jtsrlxpw4F6Es1ESV1RkabjOPz5XDsWHrn7v+f0v8g78jSuLfMgJinwraTpGo8Jfx6JalaTiKnYLGj7oPGqq3cVFFgLPVqGzw4zIy8rsnppfmE5qtCl5faLPhx/djkPwCMAJsei6Ojo5aamxlW93gCj0YiRw4+BzYz9tUn+t8PVPfMopCdfBK7fiqzWJrK1JI87uGaN9pNTf9DGg34oh46Bp9xf/VH2Jja/7gYhBF63QiaHMhwnZZgcDqsGQQdqMWNpegzqb576H63/ABsamLIk6OONAAAAAElFTkSuQmCC"/>
 </svg>

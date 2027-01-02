@@ -6,10 +6,9 @@ import (
 )
 
 const (
-	testBrandName    = "百川阁"
-	testBrandSlogan  = "众源成流，聚流成渊"
-	testSellerSlogan = "你出水源，我来汇流"
-	testBuyerSlogan  = "按使用量和模型范围，选择适合你的套餐。"
+	testBrandName   = "水源喵"
+	testBrandSlogan = "一声喵，百川应。"
+	testBuyerSlogan = "按使用量和模型范围，选择适合你的套餐。"
 )
 
 // dashboardSection returns the markup of one dashboard view, from its
@@ -33,19 +32,19 @@ func TestBrandNameAndMainSloganAreConsistent(t *testing.T) {
 
 	html := string(indexHTML)
 	for _, required := range []string{
-		`<title>` + testBrandName + ` · ` + testBrandSlogan + `</title>`,
-		`<meta name="description" content="` + testBrandName + `：` + testBrandSlogan + `。`,
-		`aria-label="` + testBrandName + `首页"`,
-		`<span><strong>` + testBrandName + `</strong><small>ai-hub</small></span>`,
-		`<p class="eyebrow">BAICHUAN · AI GATEWAY</p>`,
-		`<h2>众源成流，<br><span>聚流成渊。</span></h2>`,
-		`<h1>欢迎回到` + testBrandName + `</h1>`,
-		`<h1 id="join-title" tabindex="-1" aria-describedby="join-help">加入` + testBrandName + `</h1>`,
-		`<footer class="auth-footer"><span>` + testBrandName + ` · ` + testBrandSlogan + `</span>`,
-		`aria-label="` + testBrandName + `控制台"`,
-		`<div><strong>` + testBrandName + `</strong><small>` + testBrandSlogan + `</small></div>`,
-		`<p class="workspace-eyebrow"><span class="manage-only">` + testBrandName + ` / <span id="workspace-center"></span></span><span class="user-only">控制台</span>`,
-		`<p>` + testBrandSlogan + `。</p>`,
+		`<title>水源喵 · 多模型 AI 网关</title>`,
+		`<meta name="description" content="水源喵是喵狐旗下的多模型 AI 网关。`,
+		`aria-label="水源喵首页"`,
+		`<strong>水源喵</strong><small>WaterMiao</small>`,
+		`<p class="eyebrow">多模型 AI 网关</p>`,
+		`<h2>一声喵，<span>百川应。</span></h2>`,
+		`<h1>欢迎回到水源喵。</h1>`,
+		`未绑定吾水阁？`,
+		`使用密码或 Passkey 登录`,
+		`<h1 id="join-title" tabindex="-1" aria-describedby="join-help">加入水源喵</h1>`,
+		`by MeowFox`,
+		`aria-label="水源喵控制台"`,
+		`<p>` + testBrandSlogan + `</p>`,
 	} {
 		if !strings.Contains(html, required) {
 			t.Fatalf("dashboard HTML is missing brand markup %s", required)
@@ -64,9 +63,9 @@ func TestBrandNameAndMainSloganAreConsistent(t *testing.T) {
 	callback := string(oidcCallbackHTML)
 	for _, required := range []string{
 		`<title>账号授权 · ` + testBrandName + `</title>`,
-		`<span><strong>` + testBrandName + `</strong><small>ai-hub</small></span>`,
-		`<p class="eyebrow">BAICHUAN GE</p>`,
-		`<footer class="auth-footer">` + testBrandName + ` · ` + testBrandSlogan + `</footer>`,
+		`<strong>水源喵</strong><small>WaterMiao</small>`,
+		`吾水阁账号授权`,
+		`by MeowFox`,
 	} {
 		if !strings.Contains(callback, required) {
 			t.Fatalf("OIDC callback is missing brand markup %s", required)
@@ -75,10 +74,10 @@ func TestBrandNameAndMainSloganAreConsistent(t *testing.T) {
 	// The previous brand and the relay-station wording are gone from every
 	// user-facing page.
 	for name, content := range map[string]string{
-		"dashboard HTML": html, "dashboard JavaScript": javascript, "OIDC callback": callback,
+		"notices": string(noticesHTML), "dashboard HTML": html, "dashboard JavaScript": javascript, "OIDC callback": callback,
 		"OIDC callback JavaScript": string(oidcCallbackJS),
 	} {
-		for _, retired := range []string{"水源喵", "SHUIYUAN", "中转站", "AI RELAY"} {
+		for _, retired := range []string{"百川阁", "BAICHUAN", "众源成流", "聚流成渊", "使用本地账号", "中转站", "AI RELAY"} {
 			if strings.Contains(content, retired) {
 				t.Fatalf("%s still contains retired brand wording %q", name, retired)
 			}
@@ -90,8 +89,8 @@ func TestBrandIconViews(t *testing.T) {
 	t.Parallel()
 
 	svg := string(faviconSVG)
-	if strings.Contains(svg, "WaterMiao") {
-		t.Fatal("favicon still contains the retired WaterMiao brand")
+	if !strings.Contains(svg, "水源喵 · 青岚·听泉") || !strings.Contains(svg, "data:image/png;base64,") {
+		t.Fatal("legacy favicon path must serve the original WaterMiao mark")
 	}
 	for _, view := range []string{"mark", "logo", "night"} {
 		if !strings.Contains(svg, `<view id="`+view+`"`) {
@@ -104,13 +103,12 @@ func TestSellerAndBuyerPagesCarryTheirSubSlogans(t *testing.T) {
 	t.Parallel()
 
 	html := string(indexHTML)
-	seller := `<p class="page-slogan" data-page-role="seller">` + testSellerSlogan + `</p>`
 	buyer := `<p class="page-slogan user-only" data-page-role="buyer">` + testBuyerSlogan + `</p>`
 	for section, want := range map[string]string{
-		"providers": seller,
-		"my-plans":  seller,
+		"providers": `<p class="page-slogan" data-page-role="seller">接入上游账号，管理可用范围。</p>`,
+		"my-plans":  `<p class="page-slogan" data-page-role="seller">发布套餐，查看销售收入。</p>`,
 		// Owners share this view for the platform egress; only members see the seller slogan.
-		"egress-servers": `<p class="page-slogan member-market hidden" data-page-role="seller">` + testSellerSlogan + `</p>`,
+		"egress-servers": `<p class="page-slogan member-market hidden" data-page-role="seller">配置账号出口，测试节点连通性。</p>`,
 		"plans":          buyer,
 	} {
 		markup := dashboardSection(t, html, section)
@@ -121,8 +119,8 @@ func TestSellerAndBuyerPagesCarryTheirSubSlogans(t *testing.T) {
 			t.Fatalf("%s section must carry exactly one sub-slogan", section)
 		}
 	}
-	if got := strings.Count(html, testSellerSlogan); got != 3 {
-		t.Fatalf("seller sub-slogan appears %d times, want the three seller pages", got)
+	if got := strings.Count(html, `data-page-role="seller"`); got != 3 {
+		t.Fatalf("seller descriptions appear %d times, want only the three seller pages", got)
 	}
 	if got := strings.Count(html, testBuyerSlogan); got != 1 {
 		t.Fatalf("buyer sub-slogan appears %d times, want only the plans page", got)

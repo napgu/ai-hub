@@ -59,7 +59,7 @@ async function save(page, group, expected = 200) {
     const field = name => page.locator('#gateway-runtime [name="' + name + '"]');
     await page.locator("#runtime-add-app").click();
     await field("app_id").fill("writer");
-    await field("app_name").fill("百川阁写作助手");
+    await field("app_name").fill("水源喵写作助手");
     const other = await ctx.newPage();
     await other.goto(origin + "/manage#gateway-settings");
     await other.locator("#runtime-limits [name=user_concurrent]").fill("22");
@@ -78,7 +78,7 @@ async function save(page, group, expected = 200) {
     await page.locator("#gateway-settings-toggle").click();
     await page.locator("#gateway-maintenance").waitFor();
     assert.equal(await field("app_id").inputValue(), "writer");
-    assert.deepEqual((await save(page,"connect")).overrides.connect_apps, {writer:"百川阁写作助手"});
+    assert.deepEqual((await save(page,"connect")).overrides.connect_apps, {writer:"水源喵写作助手"});
     await page.locator("#gateway-settings-toggle").click();
     await page.locator("#gateway-maintenance").waitFor({state:"hidden"});
 

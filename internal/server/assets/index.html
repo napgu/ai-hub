@@ -3,10 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="百川阁：众源成流，聚流成渊。在一处连接 AI 模型，管理你的凭证、用量与额度。">
-  <meta name="theme-color" content="#f5f8fd">
-  <title>百川阁 · 众源成流，聚流成渊</title>
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <meta name="description" content="水源喵是喵狐旗下的多模型 AI 网关。一个入口，接入多个 AI 模型，在一处管理密钥、额度和用量。">
+  <meta name="theme-color" content="#f5fbfc">
+  <title>水源喵 · 多模型 AI 网关</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/art/watermiao-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/art/watermiao-180.png">
   <script src="/static/theme.js"></script>
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/app.js" defer></script>
@@ -37,6 +38,7 @@
       <symbol id="icon-panel-left" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></symbol>
       <symbol id="icon-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
       <symbol id="icon-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+      <symbol id="icon-display" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-4 0h8"/></symbol>
       <symbol id="icon-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
       <symbol id="icon-moon" viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></symbol>
       <symbol id="icon-bell" viewBox="0 0 24 24"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></symbol>
@@ -55,7 +57,7 @@
       <symbol id="icon-circle-user-round" viewBox="0 0 24 24"><path d="M17.925 20.056a6 6 0 0 0-11.851.001"/><circle cx="12" cy="11" r="4"/><circle cx="12" cy="12" r="10"/></symbol>
     </defs>
   </svg>
-  <dialog id="lake-art" aria-label="百川阁原画">
+  <dialog id="lake-art" aria-label="水源喵原画">
     <form method="dialog"><button type="submit" aria-label="关闭"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-x"/></svg></button></form>
     <div class="lake-art-view"></div>
   </dialog>
@@ -70,39 +72,45 @@
   <main id="main-content" tabindex="-1">
     <section id="auth" class="auth-page" aria-label="身份验证">
       <header class="auth-header">
-        <a class="auth-brand" href="/" aria-label="百川阁首页">
-          <img src="/static/favicon.svg#mark" width="42" height="42" alt="">
-          <span><strong>百川阁</strong><small>ai-hub</small></span>
+        <a class="auth-brand" href="/" aria-label="水源喵首页">
+          <img src="/static/art/watermiao-128.png" width="42" height="42" alt="">
+          <span><strong>水源喵</strong><small>WaterMiao</small></span>
         </a>
         <div class="auth-header-actions">
           <a class="notices-link" href="/notices" target="_blank" rel="noopener noreferrer">用户须知</a>
           <a id="account-center-link" class="account-center-link hidden" target="_blank" rel="noopener noreferrer">吾水阁账号中心 ↗</a>
           <div class="theme-switcher" role="group" aria-label="显示模式">
-            <button type="button" data-theme-choice="light" aria-label="浅色模式" aria-pressed="false">浅色</button>
-            <button type="button" data-theme-choice="dark" aria-label="深色模式" aria-pressed="false">深色</button>
-            <button type="button" data-theme-choice="system" aria-label="跟随系统" aria-pressed="true">自动</button>
+            <button type="button" data-theme-choice="light" aria-label="晴空模式" aria-pressed="false" title="晴空"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-sun"/></svg><span>晴空</span></button>
+            <button type="button" data-theme-choice="dark" aria-label="星夜模式" aria-pressed="false" title="星夜"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-moon"/></svg><span>星夜</span></button>
+            <button type="button" data-theme-choice="system" aria-label="跟随系统" aria-pressed="true" title="跟随系统"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-display"/></svg><span>跟随系统</span></button>
           </div>
         </div>
       </header>
       <div class="auth-layout">
         <div class="brand-story">
           <div class="story-copy">
-            <p class="eyebrow">BAICHUAN · AI GATEWAY</p>
-            <h2>众源成流，<br><span>聚流成渊。</span></h2>
-            <p class="story-intro">在一处接入 AI 模型，管理凭证、用量与额度。</p>
+            <p class="eyebrow">多模型 AI 网关</p>
+            <h2>一声喵，<span>百川应。</span></h2>
+            <p class="story-intro">一个入口，接入多个 AI 模型。</p>
+          </div>
+          <button id="login-picture" type="button" aria-label="欣赏原画" aria-haspopup="dialog" aria-controls="lake-art"></button>
+          <div class="story-caption">
+            <span class="day-title">晴空 · 这回看清了吧</span>
+            <span class="night-title">星夜 · 证据还在</span>
+            <button type="button" class="text-button" aria-controls="lake-art" aria-haspopup="dialog">欣赏原画 <svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-maximize-2"/></svg></button>
           </div>
         </div>
         <div class="auth-forms">
       <section id="login-view" class="panel auth-card hidden">
-        <p class="eyebrow">WELCOME BACK</p>
-        <h1>欢迎回到百川阁</h1>
-        <p id="connect-login-intro" class="auth-intro hidden">登录百川阁后，请核对应用信息并确认授权。</p>
+        <h1>欢迎回到水源喵。</h1>
+        <p id="connect-login-intro" class="auth-intro hidden">登录水源喵后，请核对应用信息，再决定是否授权。</p>
         <p id="login-error" class="form-message hidden" role="alert"></p>
         <p id="login-loading" class="auth-intro" role="status">正在加载登录方式…</p>
         <div id="oidc-login-panel" class="auth-actions hidden">
-          <p id="login-intro" class="auth-intro">登录后即可管理你的模型、密钥与用量。</p>
+          <p id="login-intro" class="auth-intro">登录后即可管理模型、密钥与用量。</p>
           <button id="oidc-login" type="button">通过吾水阁登录<svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-arrow-right"/></svg></button>
-          <button id="show-local-login" class="text-button login-switch" type="button" aria-controls="local-login-panel">使用本地账号或 Passkey 登录</button>
+          <div class="auth-divider"><span>或</span></div>
+          <button id="show-local-login" class="secondary login-switch" type="button" aria-controls="local-login-panel"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-key-round"/></svg><span>未绑定吾水阁？<wbr>使用密码或 Passkey 登录</span></button>
         </div>
         <div id="local-login-panel" class="hidden">
           <p id="oidc-link-guidance" class="auth-intro hidden">请用本站密码或 Passkey 登录已有账号，再到账号管理绑定吾水阁账号。</p>
@@ -122,23 +130,25 @@
             <p id="login-passkey-warning" class="muted hidden">此浏览器不支持 Passkey，请使用密码登录。</p>
             <button id="show-oidc-login" class="text-button login-switch hidden" type="button" aria-controls="oidc-login-panel">返回吾水阁登录</button>
           </div>
-          <p class="auth-card-footer"><a href="/join">已有邀请码</a><span>无法登录？ <a href="/recover">使用恢复码</a></span></p>
         </div>
+        <p class="auth-card-footer"><a href="/join">已有邀请码</a><a href="/recover">恢复账号</a></p>
       </section>
 
-      <section id="connect-view" class="panel auth-card hidden" aria-labelledby="connect-title">
-        <p class="eyebrow">百川阁 CONNECT · 应用授权</p>
-        <h1 id="connect-title" tabindex="-1"></h1>
+      <section id="connect-view" class="panel auth-card flow-card hidden" aria-labelledby="connect-title">
+        <div class="flow-heading">
+          <svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-waypoints"/></svg>
+          <div><p class="eyebrow">水源喵 Connect · 应用授权</p><h1 id="connect-title" tabindex="-1"></h1></div>
+        </div>
         <p id="connect-result" role="status"></p>
         <form id="connect-form" class="hidden" autocomplete="off">
-          <div class="connect-details">
-            <strong id="connect-identity"></strong>
-            <code id="connect-id"></code>
-            <span id="connect-destination"></span>
-          </div>
+          <dl class="flow-details">
+            <dt>应用身份</dt><dd id="connect-identity"></dd>
+            <dt>应用 ID</dt><dd><code id="connect-id"></code></dd>
+            <dt id="connect-destination-label">授权后返回</dt><dd id="connect-destination"></dd>
+            <dt>当前账号</dt><dd id="connect-user"></dd>
+          </dl>
           <p id="connect-warning" class="auth-registration-notice"></p>
           <div>
-            <strong id="connect-user"></strong>
             <p id="connect-summary"></p>
             <p id="connect-key" class="muted hidden"></p>
           </div>
@@ -157,9 +167,14 @@
         <p class="auth-card-footer"><a href="/#keys">管理授权与 API Key</a><span>可随时撤销授权</span></p>
       </section>
 
-      <section id="join-view" class="panel auth-card hidden">
-        <p class="eyebrow" id="join-eyebrow">接受邀请</p>
-        <h1 id="join-title" tabindex="-1" aria-describedby="join-help">加入百川阁</h1>
+      <section id="join-view" class="panel auth-card flow-card hidden" aria-labelledby="join-title">
+        <div class="flow-heading">
+          <svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-circle-user-round"/></svg>
+          <div>
+            <p class="eyebrow" id="join-eyebrow">接受邀请</p>
+            <h1 id="join-title" tabindex="-1" aria-describedby="join-help">加入水源喵</h1>
+          </div>
+        </div>
         <p id="join-help" role="status" aria-live="polite"></p>
         <button id="invitation-retry" type="button" class="secondary hidden">重新检查</button>
         <form id="invitation-entry" class="hidden" autocomplete="off" method="post">
@@ -169,38 +184,48 @@
           <p id="invitation-input-error" class="form-message hidden" role="alert"></p>
           <button type="submit">检查邀请</button>
         </form>
-        <form id="join-form" class="hidden">
-          <div id="join-username">
-            <label>用户名
-              <input name="username" required autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="例如：lin" aria-describedby="join-username-help join-username-error">
+        <form id="join-form" class="flow-columns hidden" method="post">
+          <div class="flow-stack">
+            <div class="flow-invitation"><strong>邀请已验证</strong><a href="/join">更换邀请</a></div>
+            <div id="join-username">
+              <label>用户名
+                <input name="username" required autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="例如：lin" aria-describedby="join-username-help join-username-error">
+              </label>
+              <small id="join-username-help" class="muted">3–32 位，以英文字母开头，只能使用英文字母、数字、下划线或短横线，不区分大小写。</small>
+              <small id="join-username-error" role="status" aria-live="polite"></small>
+            </div>
+            <label id="join-display">显示名称
+              <input name="display_name" required maxlength="80" autocomplete="name" placeholder="例如：林舟">
             </label>
-            <small id="join-username-help" class="muted">3–32 位，以英文字母开头，只能使用英文字母、数字、下划线或短横线，不区分大小写。</small>
-            <small id="join-username-error" role="status" aria-live="polite"></small>
+            <fieldset class="flow-methods">
+              <legend>登录方式</legend>
+              <label><input type="radio" name="login_method" value="passkey" checked>Passkey</label>
+              <label><input type="radio" name="login_method" value="password">用户名 + 密码</label>
+            </fieldset>
+            <div class="password-fields hidden">
+              <label>新密码
+                <input name="password" type="password" minlength="8" maxlength="512" autocomplete="new-password" disabled>
+              </label>
+              <label>再次输入新密码
+                <input name="password_confirmation" type="password" minlength="8" maxlength="512" autocomplete="new-password" disabled>
+              </label>
+            </div>
+            <p class="flow-tip">请离线保存新恢复码。每个恢复码只能使用一次。</p>
           </div>
-          <label id="join-display">显示名称
-            <input name="display_name" required maxlength="80" autocomplete="name" placeholder="例如：林舟">
-          </label>
-          <label>登录方式
-            <select name="login_method"><option value="passkey">Passkey</option><option value="password">用户名 + 密码</option></select>
-          </label>
-          <div class="password-fields hidden">
-            <label>新密码
-              <input name="password" type="password" minlength="8" maxlength="512" autocomplete="new-password" disabled>
-            </label>
-            <label>再次输入新密码
-              <input name="password_confirmation" type="password" minlength="8" maxlength="512" autocomplete="new-password" disabled>
-            </label>
+          <div class="flow-stack">
+            <div id="registration-notice"></div>
+            <p class="form-message hidden" role="alert"></p>
+            <button type="submit" disabled>完成注册</button>
           </div>
-          <div id="registration-notice"></div>
-          <p class="form-message hidden" role="alert"></p>
-          <button type="submit" disabled>完成注册</button>
         </form>
         <a class="back-link" href="/">返回登录</a>
       </section>
 
-      <section id="group-invitation-view" class="panel auth-card hidden" aria-labelledby="group-invitation-title">
-        <p class="eyebrow">群组邀请</p>
-        <h1 id="group-invitation-title">申请加入群组</h1>
+      <section id="group-invitation-view" class="panel auth-card flow-card hidden" aria-labelledby="group-invitation-title">
+        <div class="flow-heading">
+          <svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-circle-user-round"/></svg>
+          <div><p class="eyebrow">群组邀请</p><h1 id="group-invitation-title">申请加入群组</h1></div>
+        </div>
         <p id="group-invitation-name"></p>
         <p id="group-invitation-help">请先使用已有账号登录，再确认加入。</p>
         <p id="group-invitation-account" class="hidden"></p>
@@ -212,27 +237,33 @@
         </div>
       </section>
 
-      <section id="registration-pending-view" class="panel auth-card hidden" aria-labelledby="registration-pending-title">
-        <p class="eyebrow">申请已提交</p>
-        <h1 id="registration-pending-title">等待管理员审核</h1>
-        <p>请等待 Owner 批准。批准后，使用刚才设置的密码或 Passkey 登录。</p>
+      <section id="registration-pending-view" class="panel auth-card flow-card hidden" aria-labelledby="registration-pending-title">
+        <div class="flow-heading">
+          <svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-circle-user-round"/></svg>
+          <div><p class="eyebrow">申请已提交</p><h1 id="registration-pending-title">等待管理员审核</h1></div>
+        </div>
+        <p>管理员批准后，请使用刚才设置的密码或 Passkey 登录。</p>
         <a class="button secondary" href="/">返回登录</a>
       </section>
 
-      <section id="recover-view" class="panel auth-card hidden">
-        <p class="eyebrow">账号恢复</p>
-        <h1>使用一次性恢复码</h1>
-        <p>成功后，旧会话和整批旧恢复码都会失效；未选择的既有登录方式会保留。</p>
-        <form id="recover-form">
+      <section id="recover-view" class="panel auth-card flow-card hidden">
+        <div class="flow-heading">
+          <svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-key-round"/></svg>
+          <div><p class="eyebrow">账号恢复</p><h1>使用一次性恢复码</h1></div>
+        </div>
+        <p class="flow-caution">成功后，旧会话和整批旧恢复码都会失效。未选择的既有登录方式会保留。</p>
+        <form id="recover-form" method="post">
           <label>用户名
             <input name="username" required autocomplete="username">
           </label>
           <label>恢复码
-            <input name="recovery_code" required autocomplete="one-time-code" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX">
+            <input name="recovery_code" required autocomplete="one-time-code" spellcheck="false" placeholder="••••-••••-••••-••••-••••-••••">
           </label>
-          <label>新的登录凭据
-            <select name="login_method"><option value="passkey">新增 Passkey</option><option value="password">设置新密码</option></select>
-          </label>
+          <fieldset class="flow-methods">
+            <legend>新的登录凭据</legend>
+            <label><input type="radio" name="login_method" value="passkey" checked>新增 Passkey</label>
+            <label><input type="radio" name="login_method" value="password">设置新密码</label>
+          </fieldset>
           <div class="password-fields hidden">
             <label>新密码
               <input name="password" type="password" minlength="8" maxlength="512" autocomplete="new-password" disabled>
@@ -249,15 +280,14 @@
       <aside id="auth-community" class="panel site-community-card site-community-auth hidden" aria-label="交流群"></aside>
         </div>
       </div>
-      <footer class="auth-footer"><span>百川阁 · 众源成流，聚流成渊</span><span>由吾水阁连接彼此</span></footer>
     </section>
 
-    <section id="dashboard" class="app hidden" aria-label="百川阁控制台">
+    <section id="dashboard" class="app hidden" aria-label="水源喵控制台">
       <button id="navigation-backdrop" class="navigation-backdrop" type="button" tabindex="-1" aria-label="关闭导航菜单" hidden></button>
       <aside id="sidebar" aria-label="主导航">
         <div class="brand">
-          <img src="/static/favicon.svg#mark" width="40" height="40" alt="">
-          <div><strong>百川阁</strong><small>众源成流，聚流成渊</small></div>
+          <img src="/static/art/watermiao-128.png" width="40" height="40" alt="">
+          <div><strong>水源喵</strong><small>WaterMiao</small></div>
         </div>
         <button id="navigation-close" class="secondary navigation-close" type="button" aria-label="关闭菜单"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
         <div class="nav-tools">
@@ -338,11 +368,17 @@
                 <a href="#versions" data-view="versions" class="owner-only hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M6 8v8M18 8c0 5-12 1-12 8"/></svg>版本管理</a>
               </div>
             </div>
+            <div class="nav-group user-only" aria-labelledby="nav-more">
+              <button type="button" id="nav-more" class="nav-group-title quiet" aria-controls="links-more" aria-expanded="true">更多</button>
+              <div class="nav-links" id="links-more">
+                <a href="/notices" target="_blank" rel="noopener noreferrer"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-file-text"/></svg>用户须知</a>
+              </div>
+            </div>
             <p id="nav-empty" class="muted hidden">没有匹配的菜单，请换个关键词。</p>
           </nav>
           <div class="profile">
             <div><strong id="whoami">—</strong><small id="role">—</small></div>
-            <a href="#security" data-view="security">账号管理</a>
+            <a href="#security" data-view="security"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-circle-user-round"/></svg>账号管理</a>
             <a href="/manage" class="user-only switch-workspace hidden"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h17l-4-4m5 14H4l4 4"/></svg>管理中心</a>
             <a href="/" class="manage-only switch-workspace"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h17l-4-4m5 14H4l4 4"/></svg>返回用户中心</a>
             <button id="logout" class="quiet" type="button">退出</button>
@@ -351,9 +387,9 @@
       </aside>
 
       <div id="lake-rail" class="user-only">
-        <a href="/" class="lake-brand" aria-label="百川阁首页">
-          <img src="/static/favicon.svg#mark" width="37" height="37" alt="">
-          <strong>百川阁</strong>
+        <a href="/" class="lake-brand" aria-label="水源喵首页">
+          <img src="/static/art/watermiao-128.png" width="37" height="37" alt="">
+          <span><strong>水源喵</strong><small>WaterMiao</small></span>
         </a>
         <nav class="user-navigation" id="lake-links" aria-label="用户中心">
           <div class="lake-links">
@@ -379,20 +415,10 @@
           </div>
         </nav>
         <div class="lake-space" aria-hidden="true">
-          <svg viewBox="0 0 220 140" preserveAspectRatio="none" fill="none">
-            <path d="M-5 76Q35 33 94 70T225 58V150H-5" fill="currentColor" opacity=".08"/>
-            <path d="M-8 67C60 141 120 47 219 59V145H-8" fill="currentColor" opacity=".09"/>
-            <path d="M-5 80c74 57 140 -45 232 -41" stroke="currentColor" stroke-width=".75" opacity=".32"/>
-            <path d="M-5 85c74 47 140 -36 232 -33" stroke="currentColor" stroke-width=".75" opacity=".32"/>
-            <path d="M-5 90c74 37 140 -27 232 -25" stroke="currentColor" stroke-width=".75" opacity=".32"/>
-            <path d="M-5 95c74 27 140 -18 232 -17" stroke="currentColor" stroke-width=".75" opacity=".32"/>
-            <path d="M-5 100c74 17 140 -9 232 -9" stroke="currentColor" stroke-width=".75" opacity=".32"/>
-            <path d="M-5 105c74 7 140 0 232 -1" stroke="currentColor" stroke-width=".75" opacity=".32"/>
-            <path d="M-5 110c74 -3 140 9 232 7" stroke="currentColor" stroke-width=".75" opacity=".32"/>
-            <path d="M-5 115c74 -13 140 18 232 15" stroke="currentColor" stroke-width=".75" opacity=".32"/>
-            <path d="M-5 120c74 -23 140 27 232 23" stroke="currentColor" stroke-width=".75" opacity=".32"/>
-            <path d="M88 52c-7 7-3 14 6 10 16-6 13-24 2-16-14 10 16 20 36-17" stroke="currentColor" stroke-dasharray="3 3"/>
-            <path d="M126 17l33-10-16 28-5-11z" fill="currentColor"/><path d="M138 24l21-17-24 15 1 10 4-5z" fill="#85a9f9"/>
+          <svg viewBox="0 0 350 60" preserveAspectRatio="none" fill="none" stroke="currentColor" stroke-width=".6">
+            <path id="stream" d="M-2 16C68 -13 116 54 202 28S308 0 360 14"/>
+            <g id="ripples"><use href="#stream" y="3"/><use href="#stream" y="6"/><use href="#stream" y="9"/></g>
+            <use href="#ripples" y="9"/><use href="#ripples" y="18"/>
           </svg>
         </div>
         <a href="/manage" class="lake-admin user-only switch-workspace hidden" aria-label="管理中心" title="管理中心"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-settings"/></svg><span>管理中心</span><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-arrow-up-right"/></svg></a>
@@ -400,19 +426,24 @@
 
       <div class="workspace">
         <header class="workspace-header">
-          <button class="user-only lake-btn" id="lake-fold" type="button" aria-label="收起侧栏" title="收起侧栏" aria-controls="lake-rail" aria-expanded="true"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-panel-left"/></svg></button>
-          <button id="navigation-toggle" class="secondary navigation-toggle" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="打开导航菜单"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>菜单</button>
-          <a href="/" class="user-only user-brand"><img src="/static/favicon.svg#mark" width="40" height="40" alt="">百川阁</a>
+          <button class="lake-btn" id="lake-fold" type="button" aria-label="收起侧栏" title="收起侧栏" aria-controls="lake-rail" aria-expanded="true"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-panel-left"/></svg></button>
+          <button id="navigation-toggle" class="secondary navigation-toggle" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="打开导航菜单"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+          <a href="/" class="user-brand" aria-label="水源喵首页"><img src="/static/art/watermiao-128.png" width="40" height="40" alt="">水源喵</a>
           <div class="workspace-heading">
-            <p class="workspace-eyebrow"><span class="manage-only">百川阁 / <span id="workspace-center"></span></span><span class="user-only">控制台</span><span class="user-only"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-chevron-right"/></svg></span></p>
+            <p class="workspace-eyebrow"><span class="manage-only" id="workspace-center"></span><span class="user-only">用户中心</span><span><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-chevron-right"/></svg></span></p>
             <h1 id="page-title">概览</h1>
           </div>
           <div class="workspace-tools">
             <a href="/" class="manage-only switch-workspace">返回用户中心</a>
             <span id="connection" class="connection" role="status" data-state="loading">正在连接</span>
-            <div class="user-only lake-tools">
-              <button type="button" class="lake-btn" id="lake-theme" title="切换深浅模式" aria-label="切换深浅模式"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-sun"/></svg><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-moon"/></svg></button>
-              <button type="button" class="lake-btn read" id="lake-bell" title="到期提醒" aria-label="到期提醒" aria-expanded="false" aria-controls="lake-alerts"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-bell"/></svg></button>
+            <div class="lake-tools">
+              <button type="button" class="lake-btn" id="lake-theme" aria-controls="workspace-theme" aria-expanded="false" title="选择外观" aria-label="选择外观"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-sun"/></svg><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-moon"/></svg></button>
+              <div id="workspace-theme" class="theme-switcher hidden" role="group" aria-label="显示模式">
+                <button type="button" data-theme-choice="light" aria-label="晴空模式" aria-pressed="false" title="晴空"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-sun"/></svg><span>晴空</span></button>
+                <button type="button" data-theme-choice="dark" aria-label="星夜模式" aria-pressed="false" title="星夜"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-moon"/></svg><span>星夜</span></button>
+                <button type="button" data-theme-choice="system" aria-label="跟随系统" aria-pressed="true" title="跟随系统"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-display"/></svg><span>跟随系统</span></button>
+              </div>
+              <button type="button" class="user-only lake-btn read" id="lake-bell" title="到期提醒" aria-label="到期提醒" aria-expanded="false" aria-controls="lake-alerts"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-bell"/></svg></button>
               <section id="lake-alerts" class="hidden" aria-label="到期提醒">
                 <b>近期到期提醒</b>
                 <div id="lake-reminders"></div>
@@ -422,16 +453,13 @@
               <button id="page-menu" type="button" aria-label="搜索菜单与常用功能" title="搜索菜单与常用功能"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></svg></button>
               <button id="page-top" type="button" aria-label="返回顶部" title="返回顶部"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14M6 14l6-6 6 6m-6-6v13"/></svg></button>
             </div>
-            <div class="theme-switcher" role="group" aria-label="显示模式">
-              <button type="button" data-theme-choice="light" aria-label="浅色模式" aria-pressed="false">浅色</button>
-              <button type="button" data-theme-choice="dark" aria-label="深色模式" aria-pressed="false">深色</button>
-              <button type="button" data-theme-choice="system" aria-label="跟随系统" aria-pressed="true">自动</button>
-            </div>
-            <details class="user-only user-profile" id="profile-menu">
+
+            <details class="user-profile" id="profile-menu">
               <summary aria-label="账号菜单"><span id="user-avatar" aria-hidden="true"></span><span id="user-name"></span></summary>
               <div class="user-popover">
-                <a href="/account" data-view="security">账号管理</a>
-                <a href="/balance">账户余额 <strong id="user-balance">—</strong></a>
+                <a href="/account" class="user-only" data-view="security">账号管理</a>
+                <a href="/" class="manage-only">返回用户中心</a>
+                <a href="/balance" class="user-only">账户余额 <strong id="user-balance">—</strong></a>
                 <a href="/manage" id="profile-manage" class="hidden"></a>
                 <button id="profile-logout" class="quiet" type="button">退出登录</button>
               </div>
@@ -463,13 +491,13 @@
               <div class="lake-scene"></div>
               <div class="lake-copy">
                 <h2>欢迎回来，<span id="lake-name"></span><svg width="36" height="34" viewBox="0 0 36 34" aria-hidden="true"><path fill="#649aff" d="M13 4Q14 16 24 17Q14 18 13 30Q12 18 2 17Q12 16 13 4"/><path fill="#a884ff" d="M26 0Q27 7 33 8Q27 9 26 16Q25 9 19 8Q25 7 26 0"/><path fill="#ff99b7" d="M29 21Q30 25 34 26Q30 27 29 32Q28 27 24 26Q28 25 29 21"/></svg></h2>
-                <p>众源成流，聚流成渊。</p>
+                <p>一声喵，百川应。</p>
                 <div class="lake-actions">
                   <button type="button" id="lake-key" data-open="key-dialog"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-plus"/></svg>创建 API Key</button>
                   <a href="/guide" class="button secondary"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-book-open"/></svg>接入指南</a>
                 </div>
               </div>
-              <button type="button" class="lake-btn" id="lake-picture" title="欣赏原画" aria-label="欣赏原画"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-maximize-2"/></svg></button>
+              <button type="button" class="lake-btn" id="lake-picture" aria-controls="lake-art" aria-haspopup="dialog" title="欣赏原画" aria-label="欣赏原画"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-maximize-2"/></svg><span>欣赏原画</span></button>
             </div>
             <article id="overview-onboarding" class="panel overview-onboarding hidden" aria-labelledby="onboarding-heading">
               <div class="panel-heading">
@@ -531,15 +559,15 @@
               <div id="overview-recent-requests" class="overview-recent-list" aria-live="polite" aria-busy="true">正在加载请求…</div>
             </article>
             <section class="overview-management owner-only hidden" aria-labelledby="overview-management-title">
-              <div class="panel-heading"><h2 id="overview-management-title">管理概况</h2><button id="overview-admin-refresh" type="button" class="text-button">刷新概览</button><button id="overview-global-usage" class="text-button" type="button">查看全员本月用量</button></div>
-              <div class="metrics overview-management-metrics">
-                <article><span>本月全员 Token</span><strong id="metric-global-tokens">—</strong><small id="overview-global-updated">所有用户聚合</small></article>
-                <article><span>本月全员原价</span><strong id="metric-global-original">—</strong><small>不含模型和渠道倍率</small></article>
-                <article><span>本月全员实际扣款</span><strong id="metric-global-charged">—</strong><small>含适用的模型和渠道倍率</small></article>
+              <div class="panel-heading"><h2 id="overview-management-title">管理概览</h2><button id="overview-admin-refresh" type="button" class="text-button">刷新概览</button><button id="overview-global-usage" class="text-button" type="button">查看全员本月用量</button></div>
+              <div class="metrics overview-management-metrics role-metrics">
+                <article><span><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-layers"/></svg>本月全员 Token</span><strong id="metric-global-tokens">—</strong><small id="overview-global-updated">所有用户聚合</small></article>
+                <article><span><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-coins"/></svg>本月全员原价</span><strong id="metric-global-original">—</strong><small>不含模型和渠道倍率</small></article>
+                <article><span><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-wallet"/></svg>本月全员实际扣款</span><strong id="metric-global-charged">—</strong><small>含适用的模型和渠道倍率</small></article>
               </div>
               <div id="global-overview" class="summary-list overview-global-summary" aria-live="polite" aria-busy="true">正在加载全员统计…</div>
               <div class="overview-grid">
-                <article class="panel"><div class="panel-heading"><h3>上游账号可用情况</h3></div><div id="overview-codex-accounts" class="overview-provider" aria-live="polite">正在加载 Codex…</div><div id="overview-antigravity-accounts" class="overview-provider" aria-live="polite">正在加载 Antigravity…</div><div id="overview-anthropic-accounts" class="overview-provider" aria-live="polite">正在加载 Claude…</div></article>
+                <article class="panel"><div class="panel-heading"><h3>上游账号可用情况</h3><a href="#upstream-accounts" class="subtle-link">管理上游账号</a></div><div id="overview-codex-accounts" class="overview-provider" aria-live="polite">正在加载 Codex…</div><div id="overview-antigravity-accounts" class="overview-provider" aria-live="polite">正在加载 Antigravity…</div><div id="overview-anthropic-accounts" class="overview-provider" aria-live="polite">正在加载 Claude…</div></article>
                 <article class="panel"><div class="panel-heading"><h3>开放告警</h3></div><div id="alert-summary" class="summary-list" aria-live="polite" aria-busy="true">正在加载告警…</div><p id="overview-alerts-updated" class="overview-updated"></p></article>
               </div>
             </section>
@@ -1085,9 +1113,12 @@ cli_auth_credentials_store = "file"</code></pre>
           <section class="view hidden" data-section="cards" aria-labelledby="cards-title">
             <div class="section-head">
               <div><i class="lake-section-icon"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-cards"/></svg></i>
-                <h2 id="cards-title">我的卡包</h2><p>领卡后，确认使用才会生效。</p>
+                <h2 id="cards-title">我的卡包</h2><p>领卡后可稍后使用。每张卡片仅限本人使用一次。</p>
               </div>
-              <button type="button" id="cards-redeem"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-plus"/></svg>兑换领卡</button>
+              <div class="actions">
+                <a class="button secondary" href="/card-draw"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-card-star"/></svg>抽卡</a>
+                <button type="button" id="cards-redeem"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-plus"/></svg>兑换领卡</button>
+              </div>
             </div>
             <div class="rc-tabs" id="cards-filters" role="group" aria-label="卡片状态">
               <button type="button" data-status="available" aria-pressed="true">待使用<span></span></button>
@@ -1124,9 +1155,12 @@ cli_auth_credentials_store = "file"</code></pre>
           <section class="view hidden" data-section="card-draw" aria-labelledby="card-draw-title">
             <div class="section-head">
               <div><i class="lake-section-icon"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-card-star"/></svg></i>
-                <h2 id="card-draw-title">抽卡</h2><p>用 Guga 余额抽卡，奖品放入「我的卡包」后可自行激活。</p>
+                <h2 id="card-draw-title">抽卡</h2><p>用 Guga 余额抽取卡片，奖品自动放入「我的卡包」。确认使用后权益生效。</p>
               </div>
-              <button type="button" class="secondary" id="draw-refresh">刷新奖池</button>
+              <div class="actions">
+                <button type="button" class="secondary" id="draw-refresh">刷新奖池</button>
+                <a class="button secondary" href="/cards"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-cards"/></svg>我的卡包</a>
+              </div>
             </div>
             <div id="card-draw" aria-live="polite" hidden></div>
           </section>
@@ -1194,8 +1228,8 @@ cli_auth_credentials_store = "file"</code></pre>
                 <p class="manage-only">上架后用户即可购买。下架会停止新购，已购订阅仍可使用和续费。</p>
               </div>
               <div class="actions">
-                <button type="button" id="offer-compare-toggle" class="hidden" aria-controls="billing-plans">对比套餐</button>
-                <a href="/subscriptions" class="button secondary" id="plans-subscriptions-link">我的订阅</a>
+                <button type="button" id="offer-compare-toggle" class="secondary hidden" aria-controls="billing-plans">对比套餐</button>
+                <a href="/subscriptions" class="button" id="plans-subscriptions-link"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-layers"/></svg>我的订阅</a>
                 <button id="billing-plans-refresh" type="button" class="secondary">刷新套餐</button>
               </div>
             </div>
@@ -1211,9 +1245,12 @@ cli_auth_credentials_store = "file"</code></pre>
               </form>
             </details>
             <article id="billing-plans-panel" class="panel billing-plans-panel" aria-labelledby="billing-plans-title">
-              <div id="plan-catalog-picker" class="plan-catalog-picker hidden" role="group" aria-label="套餐分类">
-                <button type="button" data-catalog-tab="official" aria-pressed="false" aria-controls="billing-plans">官方订阅</button>
-                <button type="button" data-catalog-tab="regular" aria-pressed="false" aria-controls="billing-plans">普通套餐</button>
+              <div class="plan-catalog-tools">
+                <div id="plan-catalog-picker" class="plan-catalog-picker hidden" role="group" aria-label="套餐分类">
+                  <button type="button" data-catalog-tab="official" aria-pressed="false" aria-controls="billing-plans">官方订阅</button>
+                  <button type="button" data-catalog-tab="regular" aria-pressed="false" aria-controls="billing-plans">普通套餐</button>
+                </div>
+                <span class="hidden" id="plans-balance"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-wallet"/></svg>可用余额 <strong id="plans-balance-amount"></strong></span>
               </div>
               <div class="panel-heading plan-catalog-caption">
                 <div><h3 id="billing-plans-title">套餐目录</h3><p id="plan-catalog-help">使用咕嘎币余额购买，每份订阅独立生效。每期剩余额度不结转。</p></div>
@@ -2367,7 +2404,7 @@ cli_auth_credentials_store = "file"</code></pre>
           </section>
 
           <section class="view owner-only hidden" data-section="egress-servers" aria-labelledby="egress-title">
-            <div class="section-head"><div><h2 id="egress-title">出口服务器</h2><p class="page-slogan member-market hidden" data-page-role="seller">你出水源，我来汇流</p><p>为上游账号选择出口，多个账号可以共用节点。</p></div><div class="actions"><button id="egress-refresh" type="button" class="secondary">刷新状态</button><button id="egress-create" type="button">新增节点</button></div></div>
+            <div class="section-head"><div><h2 id="egress-title">出口服务器</h2><p class="page-slogan member-market hidden" data-page-role="seller">配置账号出口，测试节点连通性。</p><p>多个账号可以共用节点。</p></div><div class="actions"><button id="egress-refresh" type="button" class="secondary">刷新状态</button><button id="egress-create" type="button"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-plus"/></svg>新增节点</button></div></div>
             <p class="callout">未绑定的账号沿用全局出口。绑定节点故障时不会回退直连，可按现有调度规则换账号重试。</p>
             <p class="callout member-market hidden" id="egress-member-note">这里只显示你自己的出口服务器，只能绑定你自己的供应商账号。服务器地址须为公网 IPv4 地址；使用域名时，保存时会告知该域名是否被允许。</p>
             <details id="egress-domains" class="panel egress-domains collapsible owner-only hidden">
@@ -2392,9 +2429,9 @@ cli_auth_credentials_store = "file"</code></pre>
                 </div>
               </form>
             </details>
-            <div class="egress-probe-bar">
+            <div class="panel egress-probe-bar">
               <label>连通性测试目标<select id="egress-probe-target"><option value="codex">Codex · chatgpt.com</option><option value="antigravity">Antigravity · cloudcode-pa.googleapis.com</option><option value="anthropic">Anthropic · api.anthropic.com</option></select></label>
-              <button id="egress-test-all" type="button" class="secondary">全部测试</button>
+              <button id="egress-test-all" type="button" class="secondary"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-activity"/></svg>全部测试</button>
               <small class="muted">经节点与所选目标完成 TLS 握手即为连通，可验证地址、端口、加密方式与认证信息；不发送模型请求，也不消耗额度。</small>
             </div>
             <p id="egress-message" class="form-message hidden" role="alert"></p>
@@ -2403,16 +2440,16 @@ cli_auth_credentials_store = "file"</code></pre>
           </section>
 
           <section class="view hidden" data-section="providers" aria-labelledby="providers-title">
-            <div class="section-head"><div><h2 id="providers-title">我的供应商</h2><p class="page-slogan" data-page-role="seller">你出水源，我来汇流</p><p>上游账号归你所有，凭据由你管理。符合条件的账号可供你自用，也可为已售套餐提供服务。</p></div><button id="providers-refresh" type="button" class="secondary">刷新</button></div>
+            <div class="section-head"><div><h2 id="providers-title">我的供应商</h2><p class="page-slogan" data-page-role="seller">接入上游账号，管理可用范围。</p><p>上游账号归你所有，凭据由你管理。符合条件的账号可供你自用，也可为已售套餐提供服务。</p></div><button id="providers-refresh" type="button" class="secondary">刷新</button></div>
             <p class="callout">选好协议后，授权登录或导入凭据。<span id="provider-supplier-hint" class="hidden">你也可以添加 API Key 供应商。</span>默认使用全局出口，可在<a href="#egress-servers">我的出口</a>添加服务器。在<a href="#my-plans">我出售的套餐</a>选择为每款套餐提供服务的账号。</p>
             <p id="providers-summary" class="muted" aria-live="polite">正在加载…</p>
             <form id="provider-add-form" class="tool-block provider-add" autocomplete="off">
-              <h3>添加账号</h3>
+              <h3>接入方式</h3>
               <div class="provider-add-fields">
                 <label>协议<select name="provider" id="provider-add-provider"></select></label>
                 <label>出口<select name="egress_server_id" id="provider-add-egress" class="provider-egress-select"></select></label>
               </div>
-              <div class="actions"><button type="button" id="provider-oauth-start">授权登录</button><button type="button" id="provider-import-open" class="secondary">导入凭据</button><button type="button" id="provider-supplier-open" class="secondary hidden">添加 API Key 供应商</button><button type="button" id="provider-combination-open" class="secondary hidden" aria-haspopup="dialog">创建供应商组合</button></div>
+              <div class="actions"><button type="button" id="provider-oauth-start"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-key-round"/></svg>授权登录</button><button type="button" id="provider-import-open" class="secondary"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-file-text"/></svg>导入凭据</button><button type="button" id="provider-supplier-open" class="secondary hidden"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-waypoints"/></svg>添加 API Key 供应商</button><button type="button" id="provider-combination-open" class="secondary hidden" aria-haspopup="dialog"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-layers"/></svg>创建供应商组合</button></div>
               <p class="form-message hidden" role="alert"></p>
             </form>
             <section id="provider-oauth" class="tool-block hidden" aria-labelledby="provider-oauth-title">
@@ -2433,7 +2470,7 @@ cli_auth_credentials_store = "file"</code></pre>
           </section>
 
           <section class="view hidden" data-section="my-plans" aria-labelledby="my-plans-title">
-            <div class="section-head"><div><h2 id="my-plans-title">我出售的套餐</h2><p class="page-slogan" data-page-role="seller">你出水源，我来汇流</p><p>可以使用自己的额度发布套餐，无需额外挂载账号。审核通过并上架后，其他成员即可购买。成交款扣除抽成后记入你的咕嘎币余额。</p></div><div class="actions"><button id="my-plans-refresh" type="button" class="secondary">刷新</button><button id="my-plan-create" type="button">发布套餐</button></div></div>
+            <div class="section-head"><div><h2 id="my-plans-title">我出售的套餐</h2><p class="page-slogan" data-page-role="seller">发布套餐，查看销售收入。</p><p>可以使用自己的额度发布套餐，无需额外挂载账号。审核通过并上架后，其他成员即可购买。成交款扣除抽成后记入你的咕嘎币余额。</p></div><div class="actions"><button id="my-plans-refresh" type="button" class="secondary">刷新</button><button id="my-plan-create" type="button"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-plus"/></svg>发布套餐</button></div></div>
             <p class="callout">受信任卖家提交新套餐或修改价格、额度、周期、模型、名称或说明时可自动通过。其他卖家需等待 Owner 审核，审核期间暂停销售。请以套餐当前状态为准。调整供应商范围或上下架无需审核。额度用完后超出的部分由你承担，不会扣买家的咕嘎币余额。<span id="my-plans-buyer-visibility">你看不到买家身份，只看到买家编号。</span></p>
             <p id="my-plans-message" class="form-message hidden" role="status" aria-live="polite"></p>
             <section id="seller-plan-pending" class="billing-plan-pending hidden" aria-labelledby="seller-plan-pending-title" tabindex="-1">
@@ -2449,8 +2486,22 @@ cli_auth_credentials_store = "file"</code></pre>
                 <button id="seller-plan-finish" type="button" class="secondary hidden">已核对，结束确认</button>
               </div>
             </section>
-            <p id="my-plans-summary" class="muted" aria-live="polite">正在加载…</p>
-            <div id="my-plans-list" class="billing-plan-list" aria-live="polite"></div>
+            <div id="seller-metrics" class="metrics role-metrics hidden">
+              <article><span><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-store"/></svg>在售套餐</span><strong id="seller-on-sale"></strong><small id="seller-pending"></small></article>
+              <article><span><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-layers"/></svg>已售订阅</span><strong id="seller-sold"></strong><small id="seller-active"></small></article>
+              <article><span><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-wallet"/></svg>销售净收入</span><strong id="seller-net"></strong><small>咕嘎币（Guga）· 已扣除抽成和退款扣回</small></article>
+            </div>
+            <section class="panel seller-catalog" aria-labelledby="seller-catalog-title">
+              <div class="panel-heading">
+                <div><h3 id="seller-catalog-title">套餐列表</h3><p id="my-plans-summary" class="muted" aria-live="polite">正在加载…</p></div>
+                <div class="seller-filters" role="group" aria-label="套餐状态">
+                  <button type="button" data-seller-filter="all" aria-pressed="true">全部</button>
+                  <button type="button" data-seller-filter="live" aria-pressed="false">在售</button>
+                  <button type="button" data-seller-filter="pending" aria-pressed="false">待审核</button>
+                </div>
+              </div>
+              <div id="my-plans-list" class="billing-plan-list" aria-live="polite"></div>
+            </section>
             <article id="my-plan-usage" class="panel hidden" aria-labelledby="my-plan-usage-title">
               <div class="panel-heading"><div><h3 id="my-plan-usage-title">套餐用量</h3><p id="my-plan-usage-summary" class="muted"></p></div><button id="my-plan-usage-close" type="button" class="secondary">收起</button></div>
               <div class="table-wrap"><table><thead><tr><th>账号</th><th>协议</th><th>请求</th><th>输入 Token</th><th>输出 Token</th><th>扣除额度（USD）</th></tr></thead><tbody id="my-plan-usage-body"></tbody></table></div>
@@ -2539,7 +2590,6 @@ cli_auth_credentials_store = "file"</code></pre>
 
           <section class="view owner-only hidden" data-section="site-settings" aria-labelledby="site-settings-title">
             <div class="section-head"><div><p class="eyebrow">OWNER · INTERFACE</p><h2 id="site-settings-title">界面设置</h2><p>管理交流群与充值卡片的文字、联系方式和二维码。</p></div><button id="site-settings-refresh" type="button" class="secondary">刷新设置</button></div>
-            <p class="callout" role="note"><strong>人民币充值需要人工核款。</strong>请核对付款备注中的用户名和人民币实收金额，再到“账务管理”选择“按实际收款折算”。“管理员发放咕嘎币”不记录收款。</p>
             <p id="site-settings-status" class="muted" aria-live="polite">打开页面后加载界面设置。</p>
             <section id="site-settings-review" class="panel site-review hidden" aria-labelledby="site-review-title" tabindex="-1">
               <h3 id="site-review-title">核对未保存的文字设置</h3>
@@ -2553,19 +2603,20 @@ cli_auth_credentials_store = "file"</code></pre>
             </section>
             <form id="site-settings-form" class="site-settings-form" autocomplete="off">
               <fieldset class="panel site-settings-group" disabled>
-                <legend>交流群</legend>
+                <legend>交流群<span class="role-visibility">公开可见</span></legend>
                 <label class="check-label"><input name="community_enabled" type="checkbox">在登录页和概览页显示交流群卡片</label>
-                <label>卡片标题<input name="community_title" maxlength="40" placeholder="加入交流群"></label>
+                <label>卡片标题<input name="community_title" maxlength="40" placeholder="水源喵交流群"></label>
                 <label>QQ 群号<input name="community_qq_group" inputmode="numeric" pattern="[1-9][0-9]{4,11}" maxlength="12" placeholder="5–12 位数字"></label>
                 <label>加群链接（可选）<input name="community_join_url" type="url" maxlength="500" placeholder="https://qm.qq.com/…" spellcheck="false"></label>
                 <label>说明（可选）<textarea name="community_note" maxlength="500" rows="3" placeholder="例如：使用问题、公告与客服都在群里"></textarea></label>
                 <p class="muted">开启时至少填写 QQ 群号或加群链接。群二维码在登录页公开显示。</p>
               </fieldset>
               <fieldset class="panel site-settings-group" disabled>
-                <legend>充值</legend>
+                <legend>充值<span class="role-visibility">登录后可见</span></legend>
                 <label class="check-label"><input name="recharge_enabled" type="checkbox">在账户余额页显示充值卡片</label>
                 <p class="muted">仅已登录用户可查看收款码和人民币充值比例。可在“账务管理”更新充值比例，这不会改变余额按量抵扣 API 费用的比例。</p>
-                <label>客服联系方式（可选）<input name="recharge_contact" maxlength="80" placeholder="例如：群主 @百川阁"></label>
+                <label>客服联系方式（可选）<input name="recharge_contact" maxlength="80" placeholder="例如：群主 @水源喵"></label>
+                <p class="callout site-receipt-note" role="note"><strong>人民币充值需要人工核款。</strong>请核对付款备注中的用户名和人民币实收金额，再到「账务管理」选择「按实际收款折算」。「管理员发放咕嘎币」不记录收款。</p>
                 <label>补充说明（可选）<textarea name="recharge_note" maxlength="1000" rows="4" placeholder="例如：请注明用户名，管理员核实后到账"></textarea></label>
               </fieldset>
               <p class="form-message hidden" role="alert"></p>
@@ -2575,7 +2626,7 @@ cli_auth_credentials_store = "file"</code></pre>
               </div>
             </form>
             <article class="panel site-images-panel" aria-labelledby="site-images-title">
-              <div class="panel-heading"><div><h3 id="site-images-title">图片</h3><p>仅支持 PNG 或 JPEG，最大 5 MiB、4096×4096 像素。上传后立即生效；服务器会重新编码图片并去除 EXIF 等元数据。</p></div></div>
+              <div class="panel-heading"><div><h3 id="site-images-title">二维码图片</h3><p>仅支持 PNG 或 JPEG，最大 5 MiB、4096×4096 像素。上传后立即生效；服务器会重新编码图片并去除 EXIF 等元数据。</p></div></div>
               <div class="site-image-grid">
                 <div class="site-image-slot" data-site-image-slot="community_qr">
                   <h4>交流群二维码</h4>
@@ -2684,7 +2735,7 @@ cli_auth_credentials_store = "file"</code></pre>
               <div class="quota-freshness upstream-account-freshness"><time id="upstream-account-list-time" class="quota-freshness-time">数据时间：尚未加载</time><button id="upstream-account-list-refresh" type="button" class="text-button quota-refresh" aria-label="刷新账号列表、状态与近 24 小时原价">刷新</button></div>
             </div>
             <p id="upstream-concurrency-sampled" class="upstream-account-period muted" aria-live="polite">实时并发暂不可用 · 每 5 秒刷新</p>
-            <p id="upstream-deleted-history-hint" class="upstream-account-period muted hidden">已删除账号按所选区间统计。查更早的账务时，请在“历史统计区间与刷新”中选择“全部历史”。</p>
+            <p id="upstream-deleted-history-hint" class="upstream-account-period muted hidden">已删除账号仅供查账，不参与分流。统计范围为所选区间。查更早的账务时，请在“历史统计区间与刷新”中选择“全部历史”。</p>
             <p id="upstream-account-no-match" class="empty hidden" role="status">没有匹配的账号，试试其他名称或状态。</p>
             <div id="upstream-account-list" class="upstream-account-grid" aria-live="polite" aria-busy="true">
               <div class="empty">登录后加载上游账号。</div>
@@ -3226,7 +3277,7 @@ cli_auth_credentials_store = "file"</code></pre>
         <input name="slug" required maxlength="64" pattern="[a-z0-9_-]+" autocomplete="off" placeholder="gateway">
       </label>
       <label>名称
-        <input name="name" required maxlength="120" autocomplete="off" placeholder="百川阁">
+        <input name="name" required maxlength="120" autocomplete="off" placeholder="水源喵">
       </label>
       <p class="form-message hidden" role="alert"></p>
       <div class="actions"><button type="button" class="secondary" data-close>取消</button><button type="submit">添加项目</button></div>
@@ -3377,6 +3428,7 @@ cli_auth_credentials_store = "file"</code></pre>
   </dialog>
 
   <footer id="site-footer">
+    <span class="site-signature">水源喵 <span>by MeowFox</span></span>
     <span>本站不向位于中国大陆及港澳台地区的用户开放。模型服务由第三方提供。</span>
     <a class="notices-link" href="/notices" target="_blank" rel="noopener noreferrer">用户须知与服务协议</a>
   </footer>

@@ -1,16 +1,16 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/brand/readme-banner-dark.webp">
-  <img alt="百川阁：众源成流，聚流成渊" src="docs/screenshots/brand/readme-banner-light.webp" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/watermiao/banner-night.jpg">
+  <img alt="水源喵 · 一声喵，百川应。" src="docs/screenshots/watermiao/banner.jpg" width="100%">
 </picture>
 
-# 百川阁
+# 水源喵 WaterMiao
 
-**自托管的 AI 模型聚合网关**<br>
-把 Codex、Claude、Gemini 账号汇到一处，统一管理密钥、额度、计费与用量
+**可自托管的多模型 AI 网关**<br>
+接入 Codex、Claude 和 Gemini 账号，在一处管理密钥、额度、计费和用量。
 
-[![CI](https://github.com/yhx1415926/ai-hub/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yhx1415926/ai-hub/actions/workflows/ci.yml)
+[![CI](https://github.com/napgu/ai-hub/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/napgu/ai-hub/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-246555.svg)](LICENSE)
 ![Go 1.26](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)
 ![PostgreSQL 17](https://img.shields.io/badge/PostgreSQL-17-4169E1?logo=postgresql&logoColor=white)
@@ -31,7 +31,7 @@
 | 🌠 **[余额抽卡](docs/card-draw.md)** | 默认关闭。Owner 配置奖品、概率、期限和十连保底，成员在独立的「抽卡」页用 Guga 抽取并查看记录 |
 | 📊 **用量统计** | 按用户、Key、模型查看费用、Token、延迟和错误率，可导出 CSV |
 | 🗓️ **[数据维护](docs/operations.md#数据维护)** | Owner 可按类别设置全站保留期限、预览清理范围、暂停或恢复任务。删除用户需单独核对名单 |
-| 🏪 **套餐商城** | 默认关闭。开启后，成员可从头像菜单进入卖家中心，用自己的额度[发布套餐](docs/marketplace.md)，也可[接入供应商](docs/tenant-providers.md) |
+| 🏪 **套餐商城** | 默认关闭。开启后，成员可从侧栏或头像菜单进入卖家中心，用自己的额度[发布套餐](docs/marketplace.md)，也可[接入供应商](docs/tenant-providers.md) |
 
 > [!NOTE]
 > 正常转发时，网关临时处理请求和回复，不另存对话历史。账号、确认记录、用量、账务和安全记录会保留。上游服务商另有数据处理规则。
@@ -42,11 +42,11 @@
 个人概览显示余额、今日请求、Token 和实际费用。选择近 7、14 或 30 天查看用量趋势，点击模型名称即可查看对应的请求记录。展开「账户与计费明细」可查看精确金额及订阅额度。
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/baichuan/workspace-dark.webp">
-  <img alt="百川阁个人概览，展示每日用量和模型分布" src="docs/screenshots/baichuan/workspace.webp" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/watermiao/workspace-night.jpg">
+  <img alt="水源喵个人概览，展示每日用量和模型分布" src="docs/screenshots/watermiao/workspace.jpg" width="100%">
 </picture>
 
-[登录页](docs/screenshots/baichuan/login.webp) · [手机端概览](docs/screenshots/baichuan/mobile.webp) · [控制台验证记录](docs/baichuan-ui-validation.md)
+[登录页](docs/screenshots/watermiao/login.jpg) · [手机端概览](docs/screenshots/watermiao/mobile.jpg) · [手机导航](docs/screenshots/watermiao/drawer.jpg) · [界面与兼容性](docs/watermiao.md)
 
 ## 架构
 
@@ -75,7 +75,7 @@ flowchart LR
 **1. 配置站点**：在 `.env` 中填写域名、版本号和部署用户组
 
 ```sh
-git clone https://github.com/yhx1415926/ai-hub.git && cd ai-hub
+git clone https://github.com/napgu/ai-hub.git && cd ai-hub
 cp deploy/env.example .env && chmod 0600 .env
 ```
 
@@ -114,11 +114,11 @@ cp deploy/env.example .env && chmod 0600 .env
 
 ## 接入客户端
 
-1. 登录后在[「我的渠道」](docs/billing-channels-validation.md)比较公共渠道和获授权的专属渠道，查看自己的实际倍率。再到「API Keys」创建密钥，选择渠道并设置是否允许使用已购成员套餐。
+1. 登录后在[「我的渠道」](docs/billing-channels-validation.md)比较公共渠道和获授权的专属渠道，查看自己的实际倍率。再到「API 密钥」创建密钥，选择渠道并设置是否允许使用已购成员套餐。
 2. 打开「使用指导」，选择客户端和操作系统，复制配置命令到终端运行。
 3. 发送一条消息，在「使用统计」确认调用成功。
 
-手动配置见[客户端配置](docs/client-config.md)。应用开发者可用 [百川阁 Connect](docs/connect.md) 让用户一键授权。
+手动配置见[客户端配置](docs/client-config.md)。应用开发者可用 [水源喵 Connect](docs/connect.md) 让用户一键授权。
 
 ## 文档
 

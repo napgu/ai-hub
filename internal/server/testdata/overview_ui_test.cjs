@@ -218,7 +218,9 @@ test("sync failures expose unknown availability instead of claiming cached accou
   await loadBoth(ui);
   assert.match(ui.node("overview-codex-accounts").textContent, /同步失败.*未知/);
   assert.doesNotMatch(ui.node("overview-codex-accounts").textContent, /1 可用/);
+  assert.equal(ui.node("overview-codex-accounts").children.some((child) => child.tagName === "progress"), false);
   assert.match(ui.node("overview-antigravity-accounts").textContent, /1 不可用/);
+  assert.ok(ui.node("overview-antigravity-accounts").children.some((child) => child.tagName === "progress"));
 });
 
 test("identity changes discard every late overview response and invalidate API guards", async () => {

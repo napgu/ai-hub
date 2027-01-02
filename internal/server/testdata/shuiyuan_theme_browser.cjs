@@ -96,13 +96,13 @@ async function checkNotices(page, container) {
       const link = tab.locator(`nav a[href="#${id}"]`);
       await link.click();
       await tab.waitForURL(`${origin}/notices#${id}`);
-      assert.equal(await tab.locator(`article#${id}:target h2`).innerText(), await link.innerText());
+      assert.equal(await tab.locator(`article#${id}:target h2`).innerText(), (await link.innerText()).replace(/^0[1-4]\s*/, ""));
     }
   } finally {await tab.close();}
 }
-async function checkBrandImage(page, selector, view) {
+async function checkBrandImage(page, selector) {
   const image = page.locator(selector);
-  assert.equal(await image.getAttribute("src"), `/static/favicon.svg#${view}`);
+  assert.equal(await image.getAttribute("src"), "/static/art/watermiao-128.png");
   await image.evaluate((img) => img.decode());
   const box = await image.boundingBox();
   assert.ok(box && box.width > 0 && box.height > 0 && box.x >= 0 && box.x + box.width <= page.viewportSize().width,
@@ -118,12 +118,12 @@ async function checkArtwork(page, selector, pseudo = null) {
     await image.decode();
     return {src: image.src, pointerEvents: style.pointerEvents};
   }, pseudo);
-  assert.equal(image.src, origin + "/static/art/" + expected + ".webp");
+  assert.equal(image.src, origin + "/static/art/" + expected + ".webp?v=watermiao");
   if (pseudo) assert.equal(image.pointerEvents, "none");
 }
 async function checkAuthBrand(page) {
-  assert.equal(await page.locator('link[rel="icon"]').getAttribute("href"), "/static/favicon.svg");
-  await checkBrandImage(page, ".auth-brand img", "mark");
+  assert.equal(await page.locator('link[rel="icon"]').getAttribute("href"), "/static/art/watermiao-32.png");
+  await checkBrandImage(page, ".auth-brand img");
 }
 // Computed sRGB colors from the styles actually served to Chromium.
 const luminance = (color) => (color.match(/[\d.]+/g) || []).slice(0, 3)
@@ -185,11 +185,12 @@ const capture = async (page, name) => {
 };
 const select = async (page, value, expected = value) => {
   const openMenu = await page.locator("#profile-menu").isVisible();
-  if (openMenu) await page.click("#profile-menu summary");
+  if (openMenu) await page.click("#lake-theme");
   const button = choice(page, value);
   assert.equal(await button.evaluate((node) => node.tagName), "BUTTON", "theme choices are keyboard-operable native buttons");
   await button.click();
   assert.equal(await currentTheme(page), expected);
+  if (openMenu) await page.click("#lake-theme");
   assert.equal(await button.getAttribute("aria-pressed"), "true");
   for (const other of ["light", "dark", "system"].filter((name) => name !== value)) {
     assert.equal(await choice(page, other).getAttribute("aria-pressed"), "false");
@@ -204,15 +205,20 @@ async function main() {
     const {context, page, errors, writes} = await fixture(browser);
     await page.goto(origin);
     await page.locator("#oidc-login").waitFor({state: "visible"});
-    assert.match(await page.title(), /百川阁/);
-    assert.match(await page.locator("#auth").textContent(), /百川阁[\s\S]*众源成流，[\s\S]*聚流成渊/);
+    assert.match(await page.title(), /水源喵/);
+    assert.match(await page.locator("#auth").textContent(), /水源喵[\s\S]*一声喵，[\s\S]*百川应。/);
     await checkAuthBrand(page);
-    await checkArtwork(page, ".brand-story", "::after");
+    await checkArtwork(page, "#login-picture");
     assert.equal(await currentTheme(page), "light");
     assert.equal(await choice(page, "system").getAttribute("aria-pressed"), "true");
     assert.equal(await page.evaluate(() => localStorage.length), 0, "system default does not write storage");
     await checkNotices(page, ".auth-header");
 
+    assert.match(await page.locator("#show-local-login").textContent(), /未绑定吾水阁？使用密码或 Passkey 登录/);
+    await page.click("#login-picture");
+    await page.locator("#lake-art[open]").waitFor();
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#lake-art").isVisible(), false);
     // Follow system updates until the user explicitly chooses a mode.
     await page.emulateMedia({colorScheme: "dark"});
     await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
@@ -248,8 +254,8 @@ async function main() {
       for (const width of [320, 390, 768, 1024]) {
         await page.setViewportSize({width, height: 844});
         await noOverflow(page, `${width} ${theme} login fits`);
-        await checkBrandImage(page, ".auth-brand img", "mark");
-        await checkArtwork(page, ".brand-story", "::after");
+        await checkBrandImage(page, ".auth-brand img");
+        await checkArtwork(page, "#login-picture");
         const control = await choice(page, theme).boundingBox();
         assert.ok(control.width >= 44 && control.height >= 44, "mode controls have usable touch targets");
         if (width === 390) await capture(page, `login-${theme}-mobile.png`);
@@ -264,7 +270,7 @@ async function main() {
     // Windows-style high contrast should still show a keyboard focus indicator.
     await page.setViewportSize({width: 320, height: 600});
     await page.emulateMedia({forcedColors: "active", reducedMotion: "reduce"});
-    assert.equal(await page.locator(".brand-story").evaluate(node => getComputedStyle(node, "::after").display), "none");
+    assert.equal(await page.locator("#login-picture").evaluate(node => getComputedStyle(node).display), "none");
     await page.locator("#show-local-login").click();
     const username = page.locator('#password-login-form input[name="username"]');
     await username.focus();
@@ -281,7 +287,7 @@ async function main() {
     assert.equal(writes.length, 1);
     assert.equal(await currentTheme(page), "dark");
     await checkNotices(page, "#site-footer");
-    assert.match(await page.locator("#sidebar .brand").textContent(), /百川阁\s*众源成流，聚流成渊/);
+    assert.match(await page.locator("#sidebar .brand").textContent(), /水源喵\s*WaterMiao/);
     assert.match(await page.locator("#overview-cash button").getAttribute("title"), /12\.345678/);
     assert.match(await page.locator("#overview-subscriptions").textContent(), /标准月额度.*165\.25/);
     await page.locator('#overview-welcome a[href="/guide"]').click();
@@ -294,7 +300,7 @@ async function main() {
       for (const width of [1440, 1024, 851, 850, 390, 320]) {
         await page.setViewportSize({width, height: width < 600 ? 844 : 1080});
         await noOverflow(page, `${width} ${theme} overview fits`);
-        await checkBrandImage(page, width > 850 ? ".lake-brand img" : ".user-brand img", "mark");
+        await checkBrandImage(page, width > 850 ? ".lake-brand img" : ".user-brand img");
         if (width === 1440 || width === 390) await capture(page, `dashboard-${theme}-${width === 1440 ? "desktop" : "mobile"}.png`);
       }
       for (const section of ["resources", "guide", "billing", "security", "usage"]) {
@@ -311,7 +317,7 @@ async function main() {
     await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
     await page.reload();
     await page.locator("#dashboard").waitFor({state: "visible"});
-    await page.click("#profile-menu summary");
+    await page.click("#lake-theme");
     assert.equal(await choice(page, "system").getAttribute("aria-pressed"), "true");
     assert.equal(await currentTheme(page), "dark");
     await page.goto(`${origin}/recover`);

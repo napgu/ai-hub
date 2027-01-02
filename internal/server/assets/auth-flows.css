@@ -1,0 +1,141 @@
+/* Registration, recovery and application consent share the same form shell. */
+#auth .auth-layout:has(.flow-card:not(.hidden)) { max-width: 550px; grid-template-columns: minmax(0, 1fr); }
+/* An unauthenticated group invitation must show its context above the login form. */
+#auth .auth-layout:has(#group-invitation-view:not(.hidden)) .brand-story { display: none; }
+#group-invitation-view { order: -1; }
+.oidc-page > .auth-shell { grid-template-columns: minmax(0, 1fr); }
+.oidc-page > .auth-shell > .flow-card { width: min(550px, 100%); }
+.oidc-page .auth-header, .notices-page .auth-header { border: 0; }
+:is(.oidc-page, .notices-page) .auth-brand small {
+  font: 550 11px/1.4 var(--sans);
+  letter-spacing: .02em;
+}
+:is(.oidc-page, .notices-page) .auth-brand img { width: 46px; height: 46px; }
+.auth-page .flow-card { min-width: 0; overflow-wrap: anywhere; }
+.flow-heading { display: flex; align-items: center; gap: 15px; margin-bottom: 20px; }
+.flow-heading .li {
+  flex: none;
+  width: 52px;
+  height: 52px;
+  padding: 13px;
+  border-radius: 16px;
+  color: var(--accent);
+  background: var(--selected);
+}
+.flow-heading .eyebrow { color: var(--accent); margin: 0 0 3px; letter-spacing: .05em; }
+#auth .flow-heading h1, .oidc-page .flow-heading h1 {
+  margin: 0;
+  font: 700 clamp(22px, 2.5vw, 27px)/1.35 var(--sans);
+}
+.flow-stack, .flow-card .password-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  min-width: 0;
+  gap: 1rem;
+}
+.flow-stack p, .flow-tip p { margin: 0; }
+.flow-card .flow-columns { grid-template-columns: minmax(0, 1fr); }
+.flow-card .back-link { display: inline-flex; align-items: center; margin-top: .7rem; min-height: 44px; }
+.flow-card .button-row { margin-top: 1rem; }
+.flow-card .button-row button { flex: 1 1 auto; }
+.flow-invitation { display: flex; align-items: center; justify-content: space-between; font-size: .86rem; }
+.flow-invitation strong { color: var(--accent); }
+.flow-invitation a { padding-block: .35rem; }
+.flow-card .flow-tip, .flow-caution, #registration-notice .flow-caution, #connect-form #connect-warning {
+  background: var(--hover);
+  color: var(--accent);
+  font-size: .87rem;
+  line-height: 1.7;
+  border-radius: 12px;
+  padding: .75rem .9rem;
+}
+:is(.flow-card, .notices-intro, #registration-notice) .flow-caution, #connect-form #connect-warning {
+  background: rgb(var(--warning-rgb) / 9%);
+  color: var(--warning);
+  border: 1px solid rgb(var(--warning-rgb) / 25%);
+}
+.flow-details {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: .65rem 1rem;
+  padding: 1rem;
+  margin: 0;
+  background: var(--surface-soft);
+  border-radius: 14px;
+  font-size: .87rem;
+}
+.flow-details dt { color: var(--muted); }
+.flow-details dd { text-align: right; font-weight: 600; margin: 0; }
+.flow-details code { white-space: normal; overflow-wrap: anywhere; }
+#oidc-register-form small { display: block; margin-top: .4rem; line-height: 1.65; }
+#oidc-register-form .button-row { margin-top: 0; }
+
+/* Native radio groups keep keyboard navigation and form submission semantics. */
+.flow-methods {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin: 0;
+  padding: 4px;
+  min-width: 0;
+  border: 0;
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+.flow-methods legend { float: left; grid-column: 1 / -1; font-size: .88rem; font-weight: 600; padding: .2rem .4rem; }
+.flow-methods label {
+  display: grid;
+  place-items: center;
+  position: relative;
+  min-height: 44px;
+  padding: 4px;
+  border-radius: 9px;
+  color: var(--muted);
+  font-size: .85rem;
+  text-align: center;
+}
+.flow-methods label:has(:checked) { background: var(--surface); color: var(--accent); box-shadow: var(--shadow); }
+.flow-methods label:has(:enabled):hover { color: var(--accent); }
+.flow-methods label:has(:focus-visible) { outline: 2px solid var(--accent); }
+.flow-methods label:has(:disabled) { opacity: .65; }
+.flow-methods input[type="radio"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  min-height: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.flow-methods input:disabled { cursor: not-allowed; }
+@media (forced-colors: active) {
+  .flow-methods label:has(:checked) { border: 2px solid Highlight; }
+}
+@media (min-width: 801px) {
+  #auth .auth-layout:has(#join-view:not(.hidden) #join-form:not(.hidden) #registration-notice:not(.hidden)) {
+    max-width: 980px;
+  }
+  .oidc-page > .auth-shell > .flow-card:has(#oidc-registration:not(.hidden)) { width: min(980px, 100%); }
+  .flow-columns:has(#registration-notice:not(.hidden)) {
+    --column-gap: clamp(20px, 3vw, 38px);
+    grid-template-columns: minmax(0, .9fr) minmax(0, 1.13fr);
+    gap: var(--column-gap);
+  }
+  .flow-columns:has(#registration-notice:not(.hidden)) .flow-stack + .flow-stack {
+    border-left: 1px solid var(--line);
+    padding-left: var(--column-gap);
+  }
+}
+@media (max-width: 680px) {
+  .oidc-page > .auth-shell { padding-block: 1rem 2rem; }
+  :is(.oidc-page, .notices-page) .auth-header { flex-wrap: wrap; }
+  :is(.oidc-page, .notices-page) .auth-brand img { width: 36px; height: 36px; }
+  :is(.oidc-page, .notices-page) .auth-brand strong { font-size: 19px; }
+  .flow-heading { gap: 12px; margin-bottom: 16px; }
+  .flow-heading .li { width: 44px; height: 44px; padding: 11px; border-radius: 13px; }
+  .flow-details { gap: .65rem; padding: .8rem; }
+  .flow-card .button-row button { padding-inline: .7rem; }
+}

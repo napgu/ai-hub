@@ -7,22 +7,22 @@
 
 :root {
   color-scheme: light;
-  --bg: #f5f8fd;
+  --bg: #f5fbfc;
   --bg-elevated: #fff;
   --surface: #fff;
-  --surface-strong: #eaf1ff;
-  --surface-soft: #f5f8fd;
-  --line: #e5ebf5;
-  --line-strong: #d5deee;
-  --text: #142443;
-  --muted: #536480;
-  --faint: #60708b;
-  --accent: #3064ec;
+  --surface-strong: #e0f5f4;
+  --surface-soft: #f5fbfc;
+  --line: #cfe4e9;
+  --line-strong: #b6d5dc;
+  --text: #132f4b;
+  --muted: #516d81;
+  --faint: #536f83;
+  --accent: #006f78;
   --clay: #6241d3;
-  --accent-text: #2859d8;
-  --accent-strong: #194dda;
+  --accent-text: #285adb;
+  --accent-strong: #005961;
   --accent-ink: #fff;
-  --accent-rgb: 48 100 236;
+  --accent-rgb: 0 111 120;
   --info: #3567be;
   --info-rgb: 53 103 190;
   --warning: #965612;
@@ -31,7 +31,7 @@
   --danger-rgb: 185 55 76;
   --success: #057759;
   --success-rgb: 5 119 89;
-  --code-bg: #f4f7ff;
+  --code-bg: #eff7f9;
   --shadow: 0 14px 40px rgb(38 60 108 / 7%);
   --sans: Inter, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
   --serif: var(--sans);
@@ -49,8 +49,8 @@
   --selected: rgb(var(--accent-rgb) / 11%);
   --header-bg: rgb(255 255 255 / 96%);
   --backdrop: rgb(15 28 61 / 38%);
-  --hero-bg: #e6f2ff;
-  --art: url("/static/art/day.webp");
+  --hero-bg: #e2f6f5;
+  --art: url("/static/art/day.webp?v=watermiao");
   font: 15px/1.6 var(--sans);
   font-synthesis: weight;
   text-rendering: optimizeLegibility;
@@ -59,22 +59,22 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0b1124;
-  --bg-elevated: #141d34;
-  --surface: #151e36;
-  --surface-strong: #203564;
-  --surface-soft: #1b2845;
-  --line: #263454;
-  --line-strong: #3c4c71;
-  --text: #edf3ff;
-  --muted: #bfcae1;
-  --faint: #95a6c6;
-  --accent: #7ea3ff;
+  --bg: #0d1730;
+  --bg-elevated: #152440;
+  --surface: #152440;
+  --surface-strong: #203c52;
+  --surface-soft: #192f4d;
+  --line: #304966;
+  --line-strong: #456382;
+  --text: #f1f7ff;
+  --muted: #afbfdd;
+  --faint: #a2b5d3;
+  --accent: #6ae7d7;
   --clay: #cfc1ff;
-  --accent-text: #93b3ff;
-  --accent-strong: #aac6ff;
-  --accent-ink: #101d36;
-  --accent-rgb: 126 163 255;
+  --accent-text: #a9c4ff;
+  --accent-strong: #85f6e3;
+  --accent-ink: #0d1730;
+  --accent-rgb: 106 231 215;
   --info: #92bafa;
   --info-rgb: 146 186 250;
   --warning: #ffbf71;
@@ -91,14 +91,10 @@
   --ring: 0 0 0 3px rgb(var(--accent-rgb) / 30%);
   --hover: rgb(var(--accent-rgb) / 8%);
   --selected: rgb(var(--accent-rgb) / 14%);
-  --header-bg: rgb(20 29 52 / 96%);
+  --header-bg: rgb(21 36 64 / 96%);
   --backdrop: rgb(2 6 19 / 68%);
-  --hero-bg: #101f4a;
-  --art: url("/static/art/night.webp");
-}
-
-:root[data-theme="dark"] img[src="/static/favicon.svg#mark"] {
-  content: url("/static/favicon.svg#night");
+  --hero-bg: #112b44;
+  --art: url("/static/art/night.webp?v=watermiao");
 }
 
 * {
