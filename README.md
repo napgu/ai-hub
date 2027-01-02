@@ -120,7 +120,7 @@ cp deploy/env.example .env && chmod 0600 .env
 2. 打开「使用指导」，选择客户端和操作系统，复制配置命令到终端运行。
 3. 发送一条消息，在「使用统计」确认调用成功。
 
-用现有 Key 调用 [`GET /v1/usage`](docs/usage-api.md)，可查看钱包、逐份订阅、本人共享额度和今日用量。终端命令和 CC Switch 模板见「使用指导」。
+用现有 Key 调用 [`GET /v1/usage`](docs/usage-api.md)，可查看钱包、逐份订阅、本人共享额度和今日用量。终端命令、CC Switch 模板和可选的 Codex 月消费配置见「使用指导」。还支持 [New API 和 One API 余额查询](docs/usage-api.md#中转客户端读取余额)。
 
 手动配置见[客户端配置](docs/client-config.md)。应用开发者可用 [水源喵 Connect](docs/connect.md) 让用户一键授权。
 

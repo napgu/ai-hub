@@ -269,7 +269,9 @@ func (s *Server) browserClientCORS(next http.Handler) http.Handler {
 		switch path {
 		case "/browser-handoffs/exchange", "/v1/responses":
 			method = http.MethodPost
-		case "/v1/usage", "/v1/usage/me":
+		case "/v1/usage", "/v1/usage/me", "/api/status", "/api/usage/token", "/api/usage/token/",
+			"/dashboard/billing/subscription", "/dashboard/billing/usage",
+			"/v1/dashboard/billing/subscription", "/v1/dashboard/billing/usage":
 			w.Header().Set("Cache-Control", "no-store")
 			method = http.MethodGet
 		case "/v1/models":

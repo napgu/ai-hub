@@ -34,3 +34,19 @@ node internal/server/testdata/key_usage_browser.cjs
 - 另用固定金额检查显示精度。0.009 显示为小于 0.01 USD，12.345678901 在终端显示 12.35，app-server 保留九位小数。
 
 配置器用隔离目录对真实 Codex 0.180.0 重复运行两次，确认只写入供应商设置和环境变量名，保留登录数据。见[可选配置截图](screenshots/codex-usage-guide.png)。
+
+## 中转余额兼容
+
+```sh
+go test -count=1 -tags=integration -run 'TestRelayUsage|TestUsageBalanceComposition' ./internal/store ./internal/server
+```
+
+使用相同的 PostgreSQL 账号，按客户端读取的字段解码真实网关响应，并复现两种计算。测试无需部署外部中转站。
+
+| 读取方式 | 测试数据 | 预期余额 |
+| --- | --- | --- |
+| 完整查询 | `remaining` | 21.50 USD |
+| New API | `user_quota.total_available` 为 10750000，`quota_per_unit` 为 500000 | 21.50 USD |
+| 旧 billing | 动态基数为 33.85 美元，当月实扣为 1235 美分 | 21.50 USD |
+
+另测零值、负钱包、纯钱包、同款两份独立订阅、混合与纯共享、单位向下取整、极小金额、溢出、日期参数、两次读取跨月、路径与鉴权。模拟本月汇总已部分清理时，月消费与旧 billing 返回 `usage_history_incomplete`，完整参考额度和令牌接口仍可用。

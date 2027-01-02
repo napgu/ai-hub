@@ -15,6 +15,7 @@ import (
 func (s *Server) usageRoutes() {
 	s.mux.Handle("GET /v1/usage", s.usageEndpoint(s.keyUsage))
 	s.mux.Handle("GET /v1/usage/me", s.usageEndpoint(s.codexUsage))
+	s.relayUsageRoutes()
 }
 
 // A real, active API key can always inspect its own usage, even with no
@@ -38,6 +39,10 @@ func (s *Server) usageEndpoint(handler http.HandlerFunc) http.Handler {
 		defer cancel()
 		handler(w, r.WithContext(ctx))
 	}))
+	return s.usageGate(authenticated)
+}
+
+func (s *Server) usageGate(next http.Handler) http.Handler {
 	return httpx.NoStore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.config.UsageAPIDisabled {
 			httpx.WriteError(w, r, http.StatusServiceUnavailable, "server_error", "usage_api_disabled", "本站已暂停 API 用量查询")
@@ -47,11 +52,11 @@ func (s *Server) usageEndpoint(handler http.HandlerFunc) http.Handler {
 			httpx.WriteError(w, r, http.StatusForbidden, "permission_error", "usage_requires_key", "请使用本人的 API Key 查询用量")
 			return
 		}
-		if r.URL.RawQuery != "" || r.URL.ForceQuery {
-			httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid_usage_query", "用量查询不接受查询参数")
+		if !validUsageQuery(r.URL) {
+			httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid_usage_query", "用量查询参数无效")
 			return
 		}
-		authenticated.ServeHTTP(w, r)
+		next.ServeHTTP(w, r)
 	}))
 }
 
