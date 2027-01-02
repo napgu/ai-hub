@@ -52,7 +52,8 @@ window.addEventListener("pageshow", (event) => {
     oidcPreview.classList.add("hidden");
     oidcRegistration.classList.add("hidden");
     oidcGroupReturn.classList.remove("hidden");
-    oidcMessage.textContent = "授权页面已失效，请返回百川阁重新开始。";
+    document.getElementById("oidc-title").textContent = "授权页面已失效";
+    oidcMessage.textContent = "授权页面已失效。请返回水源喵重新发起授权。";
   }
 });
 async function oidcPost(path, body) {
@@ -62,7 +63,7 @@ async function oidcPost(path, body) {
   });
   const result = await response.json();
   if (!oidcPageActive) throw new Error("授权页面已关闭，请重新开始。");
-  if (!response.ok) throw Object.assign(new Error(result?.error?.message || "授权未完成，请返回百川阁重新开始。"), {
+  if (!response.ok) throw Object.assign(new Error(result?.error?.message || "授权未完成。请返回水源喵重新发起授权。"), {
     status: response.status, code: result?.error?.code, flowID: result.flow_id, expiresAt: result.expires_at,
   });
   return result;
@@ -74,7 +75,8 @@ function oidcFail(error) {
   oidcRegistration.classList.add("hidden");
   try { sessionStorage.removeItem("cg_oidc_reauth_return"); } catch (_) { /* Navigation metadata is optional. */ }
   if (oidcPageActive) {
-    oidcMessage.textContent = error.message || "授权未完成，请返回百川阁重新开始。";
+    document.getElementById("oidc-title").textContent = "授权未完成";
+    oidcMessage.textContent = error.message || "授权未完成。请返回水源喵重新发起授权。";
     if (oidcFlowKind !== "registration" || oidcGroupLogin) oidcGroupReturn.classList.remove("hidden");
   }
 }
@@ -125,7 +127,7 @@ function finishLogin(result) {
   window.addEventListener("hashchange", () => {
     if (location.hash && location.hash !== "#oidc-title") location.reload();
   });
-  document.title = "确认入群 · 百川阁";
+  document.title = "确认入群 · 水源喵";
   document.getElementById("oidc-title").textContent = "申请加入群组";
   const done = document.getElementById("oidc-return");
   done.href = "/#overview";
@@ -186,7 +188,8 @@ async function oidcFinish(action) {
     await oidcPost(`/admin/identity-link/${action}`, {flow_id: flowID});
     oidcFinished = true;
     oidcPreview.classList.add("hidden");
-    oidcMessage.textContent = action === "confirm" ? "绑定成功。原百川阁账号及业务数据保持不变。" : "已取消绑定。";
+    document.getElementById("oidc-title").textContent = action === "confirm" ? "绑定成功" : "绑定已取消";
+    oidcMessage.textContent = action === "confirm" ? "绑定成功。你的水源喵账号和业务数据保持不变。" : "已取消绑定。";
   } catch (error) { oidcFail(error); }
 }
 
@@ -200,7 +203,7 @@ async function oidcRegister(action) {
   if (action === "create") {
     if (!notice || !oidcRegisterForm.reportValidity()) return;
     if (!(Date.parse(oidcRegistrationExpiresAt) > Date.now())) {
-      oidcFail(new Error("开通授权已过期，请返回百川阁重新通过吾水阁登录。"));
+      oidcFail(new Error("开通授权已过期。请返回水源喵，重新通过吾水阁登录。"));
       return;
     }
   }
@@ -222,12 +225,13 @@ async function oidcRegister(action) {
       finishLogin(result);
       return;
     }
-    oidcMessage.textContent = "已取消开通，未创建百川阁账号。已有账号请先登录，再到账号管理绑定吾水阁账号。";
+    document.getElementById("oidc-title").textContent = "开通已取消";
+    oidcMessage.textContent = "已取消开通，未创建水源喵账号。已有账号请先登录，再到「账号管理」绑定吾水阁账号。";
     if (oidcGroupLogin) oidcGroupReturn.classList.remove("hidden");
     document.getElementById("oidc-return").href = "/";
   } catch (error) {
     if (error.status === 400 && error.code === "registration_notice_required") {
-      oidcFail(new Error("用户须知已更新或确认不完整，请返回百川阁重新登录，阅读最新版并勾选确认。"));
+      oidcFail(new Error("用户须知已更新或尚未全部确认。请返回水源喵重新登录，阅读最新版并逐项勾选确认。"));
       return;
     }
     const retryable = action === "create" && ((error.status === 400 && error.code === "invalid_profile") ||
@@ -277,16 +281,17 @@ oidcRegisterForm.addEventListener("submit", (event) => { event.preventDefault();
     oidcRegistrationExpiresAt = result.expires_at;
     oidcFlowKind = "registration";
     oidcGroupLogin = result.group_login === true;
+    document.getElementById("oidc-title").textContent = "设置水源喵账号资料";
     oidcMessage.textContent = oidcGroupLogin
-      ? "首次使用吾水阁账号登录，将为你开通新的百川阁账号。开通后返回入群确认。"
-      : "首次使用吾水阁账号登录，将为你开通新的百川阁账号。";
-    document.getElementById("oidc-registration-account").textContent = `已验证吾水阁账号 ${result.masked_email || "（邮箱未提供）"}。请设置百川阁账号资料。`;
+      ? "首次使用吾水阁账号登录，请确认是否开通水源喵账号。开通后返回入群确认。"
+      : "首次使用吾水阁账号登录，请确认是否开通水源喵账号。";
+    document.getElementById("oidc-registration-account").textContent = `已验证吾水阁账号 ${result.masked_email || "（邮箱未提供）"}。`;
     oidcRegisterForm.elements.username.value = result.suggested_username || "";
     oidcRegisterForm.elements.display_name.value = result.suggested_display_name || "";
     const noticeHost = document.getElementById("registration-notice");
     oidcNotice = window.RegistrationNotice?.mount(noticeHost);
     if (oidcNotice) noticeHost.addEventListener("noticechange", syncOIDCRegistrationSubmit);
-    else noticeHost.textContent = "用户须知加载失败，请返回百川阁重新登录。";
+    else noticeHost.textContent = "用户须知加载失败。请返回水源喵重新登录。";
     syncOIDCRegistrationSubmit();
     document.getElementById("oidc-return").href = "/";
     document.getElementById("oidc-registration-expiry").textContent = `请在 ${new Date(result.expires_at).toLocaleTimeString("zh-CN")} 前完成设置，重试不会延长有效期。`;
@@ -296,8 +301,10 @@ oidcRegisterForm.addEventListener("submit", (event) => { event.preventDefault();
   }
   if (result.result !== "confirm" || !result.flow_id || !result.user?.username) throw new Error("授权结果无效，请重新开始。");
   oidcFlowID = result.flow_id;
-  oidcMessage.textContent = "请确认账号绑定";
-  document.getElementById("oidc-accounts").textContent = `百川阁账号 ${result.user.username} 将绑定吾水阁账号 ${result.masked_email || "（邮箱未提供）"}。`;
-  document.getElementById("oidc-expiry").textContent = `请在 ${new Date(result.expires_at).toLocaleTimeString("zh-CN")} 前确认，过期后需重新验证身份。`;
+  document.getElementById("oidc-title").textContent = "确认账号绑定";
+  oidcMessage.textContent = "请核对即将绑定的两个账号。绑定后，你可以使用这个吾水阁账号登录已有的水源喵账号。";
+  document.getElementById("oidc-gateway-username").textContent = result.user.username;
+  document.getElementById("oidc-verified-email").textContent = result.masked_email || "（邮箱未提供）";
+  document.getElementById("oidc-expiry").textContent = `请在 ${new Date(result.expires_at).toLocaleTimeString("zh-CN")} 前确认，过期后需重新验证身份。如有误，请取消并重新开始。`;
   oidcPreview.classList.remove("hidden");
 })().catch(oidcFail);

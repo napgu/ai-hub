@@ -86,6 +86,16 @@ async function main() {
     };
     await go();
     assert.equal(await selected(), plans[0].name);
+    await page.locator("#plans-balance").waitFor();
+    assert.equal(await page.locator("#plans-balance-amount").textContent(), "Guga\u00a0258.00");
+    assert.deepEqual(await deck.locator("[data-billing-buy]").evaluateAll(buttons =>
+      buttons.map(button => button.dataset.billingBuy)), ["plan-0", "plan-1", "plan-2"]);
+    await deck.locator('[data-billing-buy="plan-2"]').click();
+    await page.locator("#billing-purchase-dialog").waitFor();
+    assert.match(await page.locator("#billing-purchase-plan").innerText(), /云梦进阶/);
+    assert.equal(await page.locator('#billing-purchase-form [name="confirmed"]').isChecked(), false);
+    await page.keyboard.press("Escape");
+    assert.equal(purchases.length, 0);
     await page.getByRole("button", {name: "下一款"}).click();
     assert.equal(await selected(), plans[1].name);
     const activeCard = deck.locator('[data-slot="0"]');
@@ -223,7 +233,7 @@ async function main() {
           return {
             quota: quota.textContent, price: price.textContent,
             quotaSize: size(quota), priceSize: size(price), titleSize: size(card.querySelector(".art-name")),
-            fits: fits(price) && fits(quota) && price.getBoundingClientRect().bottom <= quota.getBoundingClientRect().top,
+            fits: fits(price) && fits(quota) && quota.getBoundingClientRect().bottom <= price.getBoundingClientRect().top,
           };
         });
         assert.equal(metrics.quota, `每期额度 US$${Number(plan.allowance_usd).toLocaleString("en-US")}.00`);
@@ -326,9 +336,9 @@ async function main() {
     await go();
     for (let i = 0; i < 7; i++) {
       await deck.press("ArrowLeft");
-      const shown = await deck.locator(".subscription-art-card").evaluateAll(cards => cards
+      const shown = await deck.locator(".offer-tile").evaluateAll(cards => cards
         .filter(card => getComputedStyle(card).opacity === "1").map(card => card.dataset.index));
-      assert.deepEqual(shown.sort(), ["0", "1", "2"]);
+      assert.deepEqual(shown, ["0", "1", "2"], "keyboard order follows the visible offers");
       assert.equal(await selected(), plans[2 - i % 3].name);
     }
     offers = Array.from({length: 14}, (_, i) => ({...plans[0], name: "同级订阅 " + i, id: "many-" + i}));

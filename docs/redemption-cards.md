@@ -4,7 +4,7 @@
 
 Owner 发布奖池后，成员还可以在「抽卡」页 `/card-draw` 用 Guga 单抽或十连。详见[余额抽卡与十连保底](card-draw.md)。
 
-![百川阁卡包中的四种卡片](screenshots/cards-wallet.jpg)
+![水源喵卡包中的四种卡片](screenshots/cards-wallet.jpg)
 
 [深色主题](screenshots/cards-wallet-dark.jpg) · [手机卡包](screenshots/cards-mobile.jpg) · [批量直发](screenshots/cards-direct.jpg)。截图采用测试数据。
 

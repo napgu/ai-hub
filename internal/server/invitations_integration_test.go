@@ -374,6 +374,10 @@ func TestInvitationGroupHTTPPostgresIntegration(t *testing.T) {
 		"invitation_token": memberInvite["token"], "username": "group-member", "display_name": "Group Member", "password": "test-password-123",
 	}
 	assertRegistrationNoticeRequired(t, f.send(t, "POST", "/auth/password/register", input, "", 400))
+	expired := acceptedNoticeInput()
+	expired["version"] = "1.0"
+	input["notice"] = expired
+	assertRegistrationNoticeRequired(t, f.send(t, "POST", "/auth/password/register", input, "", 400))
 	input["notice"] = acceptedNoticeInput()
 	registered := f.send(t, "POST", "/auth/password/register", input, "", 201)
 	if result := invitationResponse(t, registered); result["status"] != "approved" || len(registered.Result().Cookies()) != 1 {

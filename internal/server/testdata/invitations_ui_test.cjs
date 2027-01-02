@@ -40,7 +40,7 @@ class Element {
 }
 function deferred() { let resolve, reject; const promise = new Promise((yes, no) => {resolve = yes; reject = no;}); return {promise, resolve, reject}; }
 const invitation = {id: "invite-one", kind: "member", status: "active", max_uses: 5, used_count: 2, requires_approval: true, expires_at: "2099-10-01T12:00:00Z"};
-const registrationNotice = {version: "1.0", documents: ["terms", "privacy", "providers", "billing"],
+const registrationNotice = {version: "1.1", documents: ["terms", "privacy", "providers", "billing"],
   region_confirmed: true, terms_accepted: true, privacy_acknowledged: true};
 const pending = (id = "app-one") => ({id, invitation_id: invitation.id, user_id: `user-${id}`, username: `name-${id}`, display_name: "申请人", status: "pending", registered_at: "2099-09-01T12:00:00Z", applied_at: "2099-09-01T12:00:00Z"});
 function dashboard(handler = () => ({})) {

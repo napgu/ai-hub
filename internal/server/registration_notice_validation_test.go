@@ -31,7 +31,7 @@ func TestRegistrationNoticeValidation(t *testing.T) {
 		field string
 		value any
 	}{
-		{"version", "old"}, {"region_confirmed", false}, {"terms_accepted", false}, {"privacy_acknowledged", false},
+		{"version", "1.0"}, {"version", "old"}, {"region_confirmed", false}, {"terms_accepted", false}, {"privacy_acknowledged", false},
 		{"terms_accepted", "true"}, {"unknown", true}, {"documents", nil},
 		{"documents", []string{"terms", "privacy", "providers"}},
 		{"documents", []string{"terms", "privacy", "providers", "privacy"}},

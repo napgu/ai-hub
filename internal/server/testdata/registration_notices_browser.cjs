@@ -4,7 +4,7 @@
 // independent of the page script so that a version or document mismatch fails.
 const assert = require("node:assert/strict");
 const notice = {
-  version: "1.0", documents: ["terms", "privacy", "providers", "billing"],
+  version: "1.1", documents: ["terms", "privacy", "providers", "billing"],
   region_confirmed: true, terms_accepted: true, privacy_acknowledged: true,
 };
 
@@ -25,6 +25,7 @@ async function acceptNotices(page, form) {
   await form.locator('button[type="submit"]:enabled').waitFor();
   assert.equal(await page.locator("#notice-reader").isVisible(), false);
   assert.equal(await block.getByText("已确认 3 / 3").isVisible(), true);
+  assert.equal(await block.locator(".notice-version").textContent(), "v" + notice.version);
   assert.equal(await block.getByRole("button", {name: "重新加载须知"}).isVisible(), false);
   for (const box of await boxes.all()) {
     await box.uncheck();

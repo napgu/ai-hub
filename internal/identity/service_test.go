@@ -5,7 +5,24 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/wsw/codex-gateway/internal/store"
 )
+
+func TestPasskeyRelyingParty(t *testing.T) {
+	service, err := New(&store.Store{}, Config{
+		RPID: "gateway.example", RPOrigins: []string{"https://gateway.example"},
+		TokenPepper: make([]byte, 32),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rp := service.webAuthn.Config
+	if rp.RPDisplayName != "水源喵" || rp.RPID != "gateway.example" ||
+		len(rp.RPOrigins) != 1 || rp.RPOrigins[0] != "https://gateway.example" {
+		t.Fatalf("unexpected Passkey relying party %q, %q, %v", rp.RPDisplayName, rp.RPID, rp.RPOrigins)
+	}
+}
 
 func TestChallengeIsSingleUse(t *testing.T) {
 	challenges := newChallengeStore(time.Minute)

@@ -3,7 +3,7 @@
 // These panels always show personal usage, even for an Owner. Keep applied
 // usage filters independent so a dashboard refresh cannot change an export.
 globalThis.overviewCharts = (() => {
-  const colors = ["#407bff", "#9671f8", "#34c6bc", "#ffb35b", "#f585a4"];
+  const colors = ["var(--accent)", "var(--accent-text)", "#ba81cb", "#db9638", "#e4648b"];
   const measures = {tokens: "Token 总量", requests: "总请求数", charged_usd: "总费用"};
   const daysInWindow = 30;
   let session = null;

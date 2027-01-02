@@ -5,71 +5,85 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#f5f8fd">
-  <title>账号授权 · 百川阁</title>
-  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <meta name="theme-color" content="#f5fbfc">
+  <title>账号授权 · 水源喵</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/art/watermiao-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/art/watermiao-180.png">
   <script src="/static/theme.js"></script>
   <script src="/static/oidc-callback.js" defer></script>
   <link rel="stylesheet" href="/static/style.css">
 </head>
-<body class="auth-page">
+<body class="auth-page oidc-page">
   <a class="skip-link" href="#oidc-title">跳到授权内容</a>
   <header class="auth-header">
-    <a class="auth-brand" href="/" aria-label="百川阁首页">
-      <img class="brand-mark" src="/static/favicon.svg#mark" width="40" height="40" alt="">
-      <span><strong>百川阁</strong><small>ai-hub</small></span>
+    <a class="auth-brand" href="/" aria-label="水源喵首页">
+      <img class="brand-mark" src="/static/art/watermiao-128.png" width="46" height="46" alt="">
+      <span><strong>水源喵</strong><small>WaterMiao</small></span>
     </a>
     <div class="theme-switcher" role="group" aria-label="显示模式">
-      <button type="button" data-theme-choice="light" aria-label="浅色模式" aria-pressed="false">浅色</button>
-      <button type="button" data-theme-choice="dark" aria-label="深色模式" aria-pressed="false">深色</button>
-      <button type="button" data-theme-choice="system" aria-label="跟随系统显示模式" aria-pressed="true">自动</button>
+      <button type="button" data-theme-choice="light" aria-label="晴空模式" aria-pressed="false" title="晴空"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span>晴空</span></button>
+      <button type="button" data-theme-choice="dark" aria-label="星夜模式" aria-pressed="false" title="星夜"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg><span>星夜</span></button>
+      <button type="button" data-theme-choice="system" aria-label="跟随系统" aria-pressed="true" title="跟随系统"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-4 0h8"/></svg><span>跟随系统</span></button>
     </div>
   </header>
   <main class="auth-shell">
-    <section class="panel auth-card" aria-labelledby="oidc-title">
-      <p class="eyebrow">BAICHUAN GE</p>
-      <h1 id="oidc-title" tabindex="-1">吾水阁账号授权</h1>
+    <section class="panel auth-card flow-card" aria-labelledby="oidc-title">
+      <div class="flow-heading">
+        <svg class="li" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="10" r="3"/><path d="M5 19a8 8 0 0 1 14 0"/></svg>
+        <div><p class="eyebrow">水源喵 WaterMiao</p><h1 id="oidc-title" tabindex="-1">吾水阁账号授权</h1></div>
+      </div>
       <p id="oidc-message" role="status" aria-live="polite">正在验证授权结果…</p>
       <div id="oidc-group" class="hidden">
-        <p id="oidc-group-name"></p>
-        <p id="oidc-group-account"></p>
+        <div class="flow-tip">
+          <p id="oidc-group-name"></p>
+          <p id="oidc-group-account"></p>
+        </div>
         <p id="oidc-group-help" class="muted"></p>
         <div class="button-row">
-          <button id="oidc-group-confirm" type="button">确认申请加入</button>
           <button id="oidc-group-cancel" type="button" class="secondary">取消</button>
+          <button id="oidc-group-confirm" type="button">确认申请加入</button>
         </div>
       </div>
       <p id="oidc-group-return" class="muted hidden">若从群组邀请进入，请重新打开原邀请链接继续。</p>
       <div id="oidc-registration" class="hidden">
-        <p id="oidc-registration-account"></p>
-        <p>这次授权将为你开通一个新的百川阁普通会员账号，余额为零。已有百川阁账号请取消后先登录，再从账号管理绑定吾水阁账号。密码和 Passkey 可稍后添加。</p>
-        <form id="oidc-register-form">
-          <h2>设置百川阁资料</h2>
-          <label>用户名（可选）<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" pattern="[A-Za-z][A-Za-z0-9_-]{2,31}" aria-describedby="oidc-username-help"></label>
-          <p id="oidc-username-help" class="muted">已根据邮箱前缀生成建议用户名，可修改或留空由系统重新生成。3–32 位，以英文字母开头，仅含字母、数字、_ 或 -，不区分大小写且不能重名。</p>
-          <label>显示名称<input name="display_name" autocomplete="nickname" maxlength="80" required aria-describedby="oidc-display-help"></label>
-          <p id="oidc-display-help" class="muted">去除首尾空白后为 1–80 个字符，支持中文，可以重名。</p>
-          <p id="oidc-registration-expiry" class="muted"></p>
-          <div id="registration-notice"></div>
-          <p id="oidc-register-message" class="form-message hidden" role="alert" aria-live="polite"></p>
-          <div class="button-row">
-            <button id="oidc-register-submit" type="submit" disabled>创建百川阁账号</button>
-            <button id="oidc-register-cancel" type="button" class="secondary">取消开通</button>
+        <form id="oidc-register-form" class="flow-columns" method="post">
+          <div class="flow-stack">
+            <p id="oidc-registration-account"></p>
+            <p class="flow-tip">确认后将开通水源喵普通会员账号，初始余额为零。已有水源喵账号？请取消开通，先登录已有账号，再到「账号管理」绑定吾水阁账号。密码和 Passkey 可稍后添加。</p>
+            <div>
+              <label>用户名（可选）<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" pattern="[A-Za-z][A-Za-z0-9_\-]{2,31}" aria-describedby="oidc-username-help"></label>
+              <small id="oidc-username-help" class="muted">已根据邮箱前缀生成建议用户名，可修改或留空由系统重新生成。3–32 位，以英文字母开头，仅含字母、数字、下划线或短横线，不区分大小写且不能重名。</small>
+            </div>
+            <div>
+              <label>显示名称<input name="display_name" autocomplete="nickname" maxlength="80" required aria-describedby="oidc-display-help"></label>
+              <small id="oidc-display-help" class="muted">去除首尾空白后为 1–80 个字符，支持中文，可以重名。</small>
+            </div>
+            <p id="oidc-registration-expiry" class="muted"></p>
+          </div>
+          <div class="flow-stack">
+            <div id="registration-notice"></div>
+            <p id="oidc-register-message" class="form-message hidden" role="alert" aria-live="polite"></p>
+            <div class="button-row">
+              <button id="oidc-register-cancel" type="button" class="secondary">取消开通</button>
+              <button id="oidc-register-submit" type="submit" disabled>创建水源喵账号</button>
+            </div>
           </div>
         </form>
       </div>
       <div id="oidc-preview" class="hidden">
-        <p id="oidc-accounts"></p>
-        <p>确认后可使用该吾水阁账号登录原百川阁账号。请核对两个账号；如有误，请取消并重新开始。</p>
-        <p id="oidc-expiry" class="muted"></p>
+        <dl id="oidc-accounts" class="flow-details">
+          <dt>水源喵账号</dt><dd id="oidc-gateway-username"></dd>
+          <dt>吾水阁账号</dt><dd id="oidc-verified-email"></dd>
+        </dl>
+        <p id="oidc-expiry" class="flow-tip"></p>
         <div class="button-row">
-          <button id="oidc-confirm" type="button">确认绑定</button>
           <button id="oidc-cancel" type="button" class="secondary">取消绑定</button>
+          <button id="oidc-confirm" type="button">确认绑定</button>
         </div>
       </div>
-      <p><a id="oidc-return" href="/#security">返回百川阁</a></p>
+      <a class="back-link" id="oidc-return" href="/#security">返回水源喵</a>
     </section>
   </main>
-  <footer class="auth-footer">百川阁 · 众源成流，聚流成渊</footer>
+  <footer class="auth-footer"><span>水源喵 · 多模型 AI 网关</span><span>by MeowFox</span></footer>
 </body>
 </html>

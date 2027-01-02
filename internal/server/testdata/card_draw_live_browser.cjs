@@ -15,6 +15,7 @@ async function shot(page, name) {
 async function configure(owner) {
   await owner.click("#rc-pool");
   const editor = owner.locator("#rc-pool-editor"), tiers = editor.locator(".da-tier"), dialog = owner.locator("#rc-confirm");
+  assert.equal(await editor.locator('[name="name"]').inputValue(), "喵湖映月");
   const click = (scope, name) => scope.getByRole("button", {name, exact: true}).click();
   const field = name => dialog.locator('[name="' + name + '"]');
   const add = async (tier, gift, days = 0) => {
@@ -49,7 +50,7 @@ async function configure(owner) {
   await editor.locator("[name=reason]").fill("核对十连抽奖池");
   await click(editor, "保存草稿");
   await owner.waitForFunction(() => document.querySelector("#rc-pool-editor [name=reason]")?.value === "");
-  await editor.locator("[name=reason]").fill("开放百川映月奖池");
+  await editor.locator("[name=reason]").fill("开放喵湖映月奖池");
   await click(editor, "预览并发布");
   await click(dialog, "确认发布");
   await editor.getByRole("button", {name: "暂停抽卡"}).waitFor();
@@ -91,6 +92,23 @@ async function run(browser) {
     await member.waitForSelector("#draw-ten:enabled");
     assert.equal(member.url(), origin + "/card-draw");
     assert.equal(await member.locator('#cards-list:visible').count(), 0);
+    const preview = member.locator("#draw-preview");
+    assert.equal(await member.locator(".draw-copy h3").textContent(), "喵湖映月");
+    assert.match(await preview.locator(".draw-preview-back").evaluate(el => getComputedStyle(el).backgroundImage),
+      /watermiao-draw-back\.svg/);
+    const readsBeforePreview = drawReads;
+    await preview.click();
+    assert.equal(await preview.getAttribute("aria-pressed"), "true");
+    assert.equal(await member.locator("#draw-dialog").isVisible(), false);
+    await preview.press("Enter");
+    assert.equal(await preview.getAttribute("aria-pressed"), "false");
+    assert.equal(drawReads, readsBeforePreview, "flipping the preview must not submit an order");
+    for (const width of [320, 390, 850, 851, 1440]) {
+      await member.setViewportSize({width, height: width < 850 ? 844 : 1000});
+      assert(await member.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "pool overflow at " + width);
+      if (width === 390) await shot(member, "draw-offer-mobile");
+    }
+    await member.evaluate(() => { document.activeElement?.blur(); window.scrollTo(0, 0); });
     await shot(member, "draw-wallet");
     await member.click("#draw-odds");
     assert.match(await member.locator("#draw-dialog").innerText(), /38\.74%/);

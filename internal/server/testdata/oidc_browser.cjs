@@ -219,7 +219,8 @@ async function main() {
       assert.deepEqual(await page.evaluate(() => window.oidcLocationsAtFetch), [`${gateway}/auth/oidc/callback`]);
       assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-      assert.match(await page.locator("#oidc-accounts").textContent(), /lin.*l\*\*\*@example.com/);
+      assert.equal(await page.locator("#oidc-gateway-username").textContent(), "lin");
+      assert.equal(await page.locator("#oidc-verified-email").textContent(), "l***@example.com");
       await page.screenshot({path: path.join(screenshots, `confirmation-${width}.png`), fullPage: true});
       const cancels = count("/admin/identity-link/cancel"), confirms = count("/admin/identity-link/confirm");
       await page.locator("#oidc-cancel").click();
@@ -288,8 +289,11 @@ async function main() {
       for (const selector of ["#oidc-login", "#show-local-login"]) {
         assert.equal(await loginCard.locator(selector).isVisible(), mode === "water5", selector);
       }
-      for (const selector of ["#password-login-form", "#login", 'a[href="/join"]', 'a[href="/recover"]']) {
+      for (const selector of ["#password-login-form", "#login"]) {
         assert.equal(await loginCard.locator(selector).isVisible(), mode !== "water5", selector);
+      }
+      for (const link of ["已有邀请码", "恢复账号"]) {
+        assert.ok(await loginCard.getByRole("link", {name: link, exact: true}).isVisible(), link);
       }
       assert.equal(await loginCard.locator("#show-oidc-login").isVisible(), mode === "local");
     };
@@ -299,10 +303,10 @@ async function main() {
     for (const width of [1440, 390]) {
       await page.setViewportSize({width, height: width < 600 ? 844 : 1000});
       await checkLogin("water5");
-      assert.equal(await loginCard.locator("#login-intro").innerText(), "登录后即可管理你的模型、密钥与用量。");
+      assert.equal(await loginCard.locator("#login-intro").innerText(), "登录后即可管理模型、密钥与用量。");
       assert.ok(await loginCard.getByRole("button", {name: "通过吾水阁登录", exact: true}).isVisible());
       await page.screenshot({path: path.join(screenshots, `login-${width}.png`), fullPage: true});
-      await loginCard.getByText("使用本地账号或 Passkey 登录", {exact: true}).click();
+      await loginCard.getByRole("button", {name: "未绑定吾水阁？使用密码或 Passkey 登录", exact: true}).click();
       await checkLogin("local");
       assert.ok(await loginCard.locator('input[name="username"]').evaluate((field) => field === document.activeElement));
       const password = loginCard.locator('input[name="password"]');
@@ -413,7 +417,7 @@ async function main() {
       await page.screenshot({path: path.join(screenshots, `registration-${width}.png`), fullPage: true});
       const cancels = count("/auth/oidc/cancel");
       await page.locator("#oidc-register-cancel").click();
-      await page.waitForFunction(() => document.getElementById("oidc-message").textContent.includes("未创建百川阁账号"));
+      await page.waitForFunction(() => document.getElementById("oidc-message").textContent.includes("未创建水源喵账号"));
       assert.equal(count("/auth/oidc/cancel"), cancels + 1);
       assert.deepEqual(requests.filter((value) => value.path === "/auth/oidc/cancel").at(-1).body, {flow_id: "synthetic-state"});
       await goCallback();
@@ -513,7 +517,7 @@ async function main() {
     // Callback appearance shares the preference without retaining OAuth data.
     state = initial(); signedIn = true; completeMode = "confirm";
     await goCallback(); await preview();
-    assert.match(await page.title(), /百川阁/);
+    assert.match(await page.title(), /水源喵/);
     for (const theme of ["dark", "light"]) {
       await page.locator(`[data-theme-choice="${theme}"]`).click();
       assert.equal(await page.locator("html").getAttribute("data-theme"), theme);

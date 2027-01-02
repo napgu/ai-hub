@@ -460,8 +460,8 @@ function createCardUI() {
       input.addEventListener("change", () => selectCards([card], input.checked));
       pick = element("label", {className: "rc-pick"}, input);
     }
-    return element("article", {className: "rc-tile lake-card", dataset: {status}}, cardArtwork(card.benefit), pick,
-      row(element("span", {className: "rc-status" + (soon ? " rc-soon" : ""), attributes: {title: deadline && formatDataTime(deadline)}},
+    return element("article", {className: "rc-tile lake-card", dataset: {status}}, cardArtwork(card.benefit),
+      row(pick, element("span", {className: "rc-status" + (soon ? " rc-soon" : ""), attributes: {title: deadline && formatDataTime(deadline)}},
         lakeIcon(!deadline && status === "available" ? "card-infinity" : "card-clock"),
         element("span", {}, text, status === "used" && deadline && element("small", {text: "权益截止 " + formatDateTime(deadline)}))), action));
   }

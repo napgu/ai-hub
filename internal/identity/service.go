@@ -76,7 +76,7 @@ func New(repository *store.Store, config Config) (*Service, error) {
 	requireResident := true
 	web, err := webauthn.New(&webauthn.Config{
 		RPID:          config.RPID,
-		RPDisplayName: "百川阁",
+		RPDisplayName: "水源喵",
 		RPOrigins:     append([]string(nil), config.RPOrigins...),
 		AuthenticatorSelection: protocol.AuthenticatorSelection{
 			RequireResidentKey: &requireResident,

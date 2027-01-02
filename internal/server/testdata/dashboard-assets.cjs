@@ -7,7 +7,7 @@ function dashboardAsset(name) {
   const parts = {
     "app.js": ["notices.js", "gallery.js", "icons.js", "overview-charts.js", "cards.js", "card-draw.js", "card-draw-admin.js", "app.js"],
     "oidc-callback.js": ["notices.js", "oidc-callback.js"],
-    "style.css": ["style.css", "shell.css", "plan-admin.css", "gallery.css", "notices.css", "lake.css", "cards.css", "card-draw.css", "card-draw-admin.css"],
+    "style.css": ["style.css", "shell.css", "plan-admin.css", "gallery.css", "notices.css", "lake.css", "cards.css", "card-draw.css", "card-draw-admin.css", "watermiao.css", "auth-flows.css", "role-pages.css"],
   };
   return (parts[name] || [name]).map(part => fs.readFileSync(path.join(__dirname, "../assets", part), "utf8")).join("\n");
 }
@@ -23,10 +23,11 @@ module.exports = {dashboardAsset, keyChannels};
 // Register after a catch-all route. Browser tests must not fetch outside the
 // local fixture, and the web font and both background images are binary.
 async function serveDashboardArt(page) {
-  for (const name of ["day.webp", "night.webp", "cards.webp", "draw-lake.webp", "draw-back.webp", "inter.woff2"]) {
-    await page.route("**/static/art/" + name, route => route.fulfill({
+  for (const name of ["day.webp", "night.webp", "cards.webp", "draw-lake.webp", "watermiao-draw-back.svg", "watermiao-32.png", "watermiao-128.png", "watermiao-180.png", "inter.woff2"]) {
+    await page.route(url => url.pathname === "/static/art/" + name, route => route.fulfill({
       path: path.join(__dirname, "../assets/art", name),
-      contentType: name.endsWith(".woff2") ? "font/woff2" : "image/webp",
+      contentType: name.endsWith(".woff2") ? "font/woff2" : name.endsWith(".svg") ? "image/svg+xml" :
+        name.endsWith(".png") ? "image/png" : "image/webp",
     }));
   }
 }

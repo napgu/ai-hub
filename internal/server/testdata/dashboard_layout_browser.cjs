@@ -57,14 +57,18 @@ function drawerSnapshot() {
 
 async function checkDrawer(page, manage) {
   const measured = {};
-  for (const [width, height, minimum] of [[320, 568, 7], [360, 640, 9], [390, 844, 13]]) {
+  // Single-column rows keep each label beside its icon and a 44px touch target.
+  for (const [width, height, minimum] of [[320, 568, 5], [360, 640, 6], [390, 844, 10]]) {
     await page.setViewportSize({width, height});
     await page.click("#navigation-toggle");
     const result = await page.evaluate(drawerSnapshot);
     measured[width] = result.views.length;
-    assert.ok(result.views.length >= (manage ? minimum : 7), `${width}×${height} fully visible: ${result.views}`);
-    assert.equal(await page.locator("#nav-sections a[data-view]:visible").count(), manage ? 22 : 8);
-    assert.equal(result.views.includes("channels"), !manage);
+    assert.ok(result.views.length >= minimum, `${width}×${height} fully visible: ${result.views}`);
+    assert.equal(await page.locator("#nav-sections a[data-view]:visible").count(), manage ? 23 : 11);
+    if (!manage) {
+      const links = await page.locator("#nav-sections a[data-view]:visible").allTextContents();
+      assert.deepEqual(links, ["概览", "API 密钥", "我的渠道", "使用统计", "选购套餐", "我的订阅", "账户余额", "我的卡包", "抽卡", "接入指南", "账号管理"]);
+    }
     assert.deepEqual(await page.locator('#links-operations a:is([data-view="site-settings"],[data-view="gateway-settings"]):visible').allTextContents(),
       manage ? ["界面设置", "网关设置"] : []);
     assert.deepEqual(result.switches, manage ? ["/"] : []);
@@ -172,6 +176,13 @@ async function main() {
     const capture = async (options) => { await page.evaluate(() => { document.activeElement?.blur(); window.scrollTo(0, 0); }); await page.screenshot(options); };
     const noOverflow = async (label) => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, label);
     const navigate = async (hash) => { await page.evaluate((value) => { location.hash = value; }, hash); await page.waitForFunction((value) => document.querySelector(`[data-section="${value}"]`)?.classList.contains("hidden") === false, hash); };
+    // Owner login consumes the marker in this document, before laying out the sidebar.
+    await page.goto(`${origin}/#signed-in`); await initialize(); await overviewSettled();
+    assert.equal(page.url(), origin + "/manage");
+    assert.equal(await page.locator("#lake-fold").getAttribute("aria-controls"), "sidebar");
+    assert.equal(await page.locator('#sidebar .profile [data-view="security"]').isVisible(), true);
+    assert.equal(await page.locator('#links-billing [data-view="usage"]').isVisible(), true);
+    reads.length = 0;
     await page.goto(`${origin}/#overview`); await initialize(); await overviewSettled();
     assert.equal(await page.locator(".overview-request-row").count(), 5);
     assert.match(await page.locator("#overview-cash button").getAttribute("title"), /123\.456789/);
@@ -204,12 +215,20 @@ async function main() {
     assert.deepEqual(await page.locator("#profile-menu a[href='/manage']:visible").allTextContents(), ["管理中心"]);
     await page.keyboard.press("Escape");
     await page.setViewportSize({width: 1440, height: 1080});
+    await page.click("#lake-fold");
+    assert.equal(await page.locator("#lake-fold").getAttribute("aria-expanded"), "false");
+    assert.equal(await page.locator("#lake-links a span").first().isVisible(), false);
+    await page.click("#lake-fold");
     await page.locator("#lake-rail").getByRole("link", {name: "管理中心"}).click();
     await page.waitForURL(origin + "/manage"); await initialize(); await overviewSettled();
     assert.equal(await page.locator(".overview-personal-metrics").isVisible(), false);
     assert.match(await page.locator("#overview-codex-accounts").textContent(), /1 可用/);
     assert.equal(await page.locator("#onboarding").isVisible(), false);
     await noOverflow("desktop overview");
+    await page.click("#lake-fold");
+    assert.equal(await page.locator("#sidebar").isVisible(), false);
+    await page.click("#lake-fold");
+    assert.equal(await page.locator("#sidebar").isVisible(), true);
     await capture({path: path.join(screenshots, "overview-owner-desktop.png"), fullPage: true});
     const search = page.locator("#nav-search");
     assert.deepEqual(await page.locator(".nav-group-title:visible").allTextContents(),
@@ -313,6 +332,7 @@ async function main() {
     const summary = page.locator('[data-account-id="codex-1"]');
     await noOverflow("mobile account summary");
     await capture({path: path.join(screenshots, "accounts-mobile.png")});
+    assert.ok((await page.locator("#upstream-accounts-title").boundingBox()).height >= 20);
     const firstCard = await summary.boundingBox();
     assert.ok(firstCard && firstCard.y < 650, `first account starts below the expected position: ${JSON.stringify(firstCard)}`);
     await page.locator('[data-upstream-provider="antigravity"]').click(); await accountSettled();
@@ -450,11 +470,11 @@ async function main() {
       await page.evaluate(value => renderState(value), seller); await overviewSettled();
       if (name === "mobile") {
         await page.click("#navigation-toggle");
-        assert.deepEqual((await page.evaluate(drawerSnapshot)).switches, []);
+        assert.deepEqual((await page.evaluate(drawerSnapshot)).switches, ["/manage"]);
         await page.click("#navigation-close");
       }
       await page.click("#profile-menu summary");
-      assert.deepEqual(await page.locator("a[href='/manage']:visible").allTextContents(), ["卖家中心"]);
+      assert.deepEqual(await page.locator("#profile-menu a[href='/manage']:visible").allTextContents(), ["卖家中心"]);
       await page.screenshot({path: path.join(screenshots, `seller-menu-${name}.png`)});
       await page.locator("#profile-menu").getByRole("link", {name: "卖家中心"}).click();
       await page.waitForURL(origin + "/manage"); await initialize(seller);
@@ -502,10 +522,11 @@ async function main() {
     await page.keyboard.press("Escape");
     await page.click("#page-top");
     assert.equal(await page.evaluate(() => window.scrollY), 0);
-    await page.click("#profile-menu summary");
-    await page.locator(".workspace-header .theme-switcher").waitFor();
+    await page.click("#lake-theme");
+    await page.locator("#workspace-theme").waitFor();
     await page.keyboard.press("Escape");
-    assert.equal(await page.locator("#profile-menu").evaluate(node => node.open), false);
+    assert.equal(await page.locator("#workspace-theme").isVisible(), false);
+    assert.equal(await page.evaluate(() => document.activeElement.id), "lake-theme");
     const action = page.locator("#overview-refresh");
     await action.evaluate((button) => runButton(button, () => { throw new Error("模拟操作失败"); }));
     await page.locator(".action-feedback").waitFor();

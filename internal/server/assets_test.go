@@ -115,7 +115,7 @@ func TestDashboardAssetsRemainDependencyFreeAndCSPCompatible(t *testing.T) {
 	}
 	stylesheet = strings.Replace(stylesheet, gugaClip, "", 1)
 	// Allow only these exact same-origin artwork and font references.
-	for _, path := range []string{"/static/art/inter.woff2", "/static/art/day.webp", "/static/art/night.webp", "/static/art/cards.webp", "/static/art/draw-lake.webp", "/static/art/draw-back.webp", "/static/favicon.svg#night"} {
+	for _, path := range []string{"/static/art/inter.woff2", "/static/art/day.webp?v=watermiao", "/static/art/night.webp?v=watermiao", "/static/art/cards.webp", "/static/art/draw-lake.webp", "/static/art/watermiao-draw-back.svg"} {
 		ref := `url("` + path + `")`
 		if strings.Count(stylesheet, ref) != 1 {
 			t.Fatalf("dashboard stylesheet must reference %s once", path)
@@ -144,7 +144,10 @@ func TestDashboardArtRoutes(t *testing.T) {
 		{"night.webp", "image/webp", "RIFF"},
 		{"cards.webp", "image/webp", "RIFF"},
 		{"draw-lake.webp", "image/webp", "RIFF"},
-		{"draw-back.webp", "image/webp", "RIFF"},
+		{"watermiao-32.png", "image/png", "\x89PNG"},
+		{"watermiao-128.png", "image/png", "\x89PNG"},
+		{"watermiao-180.png", "image/png", "\x89PNG"},
+		{"watermiao-draw-back.svg", "image/svg+xml", "<svg"},
 		{"inter.woff2", "font/woff2", "wOF2"},
 		{"index.html", "", ""},
 		{"app.js", "", ""},

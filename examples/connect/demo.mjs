@@ -12,7 +12,7 @@ const host = "127.0.0.1:" + port;
 const origin = "http://" + host;
 const client = createClient({
   gateway: process.argv[2], redirectURI: origin + "/",
-  id: "thirdparty_connect_demo", name: "百川阁接入示例",
+  id: "thirdparty_connect_demo", name: "水源喵接入示例",
 });
 const page = readFileSync(new URL("./index.html", import.meta.url));
 const script = readFileSync(new URL("./page.js", import.meta.url));

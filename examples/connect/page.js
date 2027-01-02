@@ -4,7 +4,7 @@ const statusText = document.querySelector('[role="status"]');
 
 async function connect(fragment) {
   button.disabled = true;
-  statusText.textContent = fragment ? "正在验证连接…" : "正在前往百川阁…";
+  statusText.textContent = fragment ? "正在验证连接…" : "正在前往水源喵…";
   try {
     const response = await fetch(fragment ? "/finish" : "/start", {
       method: "POST", body: fragment, cache: "no-store", redirect: "error",

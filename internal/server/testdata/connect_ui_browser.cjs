@@ -33,7 +33,7 @@ async function main() {
       if (pathname === "/api/connect/info") {
         if (!signedIn) return route.fulfill({status: 401, json: {error: {code: "session_required"}}});
         const id = searchParams.get("id"), name = searchParams.get("name"), official = id === "baichuan_writer";
-        return route.fulfill({json: {id, name, user_id: user.id, official, official_name: official ? "百川阁写作助手" : "", key: official ? key : null}});
+        return route.fulfill({json: {id, name, user_id: user.id, official, official_name: official ? "水源喵写作助手" : "", key: official ? key : null}});
       }
       if (pathname === "/admin/api-keys/channels") return route.fulfill({json: keyChannels});
       if (pathname === "/admin/state") return route.fulfill({json: {user, recently_verified: verified, recent_verification_required: true, login_methods: {password: true}}});
@@ -47,6 +47,9 @@ async function main() {
     page.setDefaultTimeout(5000);
     await open("thirdparty_writer", "墨笺写作");
     await page.locator("#connect-confirm").waitFor();
+    assert.match(await page.locator("#connect-warning").textContent(), /未经水源喵官方认证.*费用由你承担/);
+    assert.equal(await page.locator("#connect-destination").textContent(), new URL(callback).origin);
+    assert.equal(await page.locator("#connect-user").textContent(), user.username);
     await page.screenshot({path: path.join(screenshots, "third-party-desktop.png"), fullPage: true});
     await page.locator("#connect-cancel").click();
     await page.waitForURL(callback + "#error=access_denied&state=request");
@@ -54,6 +57,8 @@ async function main() {
     await page.setViewportSize({width: 390, height: 844});
     await open("baichuan_writer", "写作助手");
     await page.locator("#connect-confirm").waitFor();
+    assert.equal(await page.locator("#connect-id").textContent(), "baichuan_writer");
+    assert.match(await page.locator("#connect-identity").textContent(), /水源喵写作助手/);
     assert.equal(await page.locator("#connect-days").isVisible(), false);
     assert.equal(await page.locator("#connect-channel").isVisible(), false);
     await page.screenshot({path: path.join(screenshots, "reuse-mobile.png"), fullPage: true});

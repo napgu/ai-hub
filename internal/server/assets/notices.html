@@ -3,41 +3,50 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f5f8fd">
-  <title>用户须知与服务协议 · 百川阁</title>
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f5fbfc">
+  <title>用户须知与服务协议 · 水源喵</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/art/watermiao-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/art/watermiao-180.png">
   <script src="/static/theme.js"></script>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body class="notices-page">
   <header class="auth-header">
-    <a class="auth-brand" href="/" aria-label="百川阁首页">
-      <img src="/static/favicon.svg#mark" width="42" height="42" alt="">
-      <span><strong>百川阁</strong><small>ai-hub</small></span>
+    <a class="auth-brand" href="/" aria-label="水源喵首页">
+      <img src="/static/art/watermiao-128.png" width="46" height="46" alt="">
+      <span><strong>水源喵</strong><small>WaterMiao</small></span>
     </a>
-    <a class="notices-link" href="/">返回首页</a>
+    <div class="theme-switcher" role="group" aria-label="显示模式">
+      <button type="button" data-theme-choice="light" aria-label="晴空模式" aria-pressed="false" title="晴空"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span>晴空</span></button>
+      <button type="button" data-theme-choice="dark" aria-label="星夜模式" aria-pressed="false" title="星夜"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg><span>星夜</span></button>
+      <button type="button" data-theme-choice="system" aria-label="跟随系统" aria-pressed="true" title="跟随系统"><svg class="li" aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-4 0h8"/></svg><span>跟随系统</span></button>
+    </div>
   </header>
-  <main id="notices" data-notice-version="1.0">
+  <main id="notices" data-notice-version="1.1">
     <div class="notices-intro">
-      <p class="eyebrow">百川阁　/　版本 1.0</p>
+      <div class="notices-meta">
+        <p class="eyebrow">水源喵　/　版本 1.1</p>
+        <a class="notices-link" href="/">返回首页</a>
+      </div>
       <h1>用户须知与服务协议</h1>
-      <p>本站不向位于中国大陆及港澳台地区的用户开放。模型服务由第三方提供。</p>
+      <p class="flow-caution">本站不向位于中国大陆及港澳台地区的用户开放。模型服务由第三方提供。</p>
     </div>
     <nav aria-label="用户须知目录">
-      <a href="#terms">用户服务协议</a>
-      <a href="#privacy">隐私与数据处理说明</a>
-      <a href="#providers">上游服务与风险提示</a>
-      <a href="#billing">计费与退款说明</a>
+      <a href="#terms"><span aria-hidden="true">01</span>用户服务协议</a>
+      <a href="#privacy"><span aria-hidden="true">02</span>隐私与数据处理说明</a>
+      <a href="#providers"><span aria-hidden="true">03</span>上游服务与风险提示</a>
+      <a href="#billing"><span aria-hidden="true">04</span>计费与退款说明</a>
     </nav>
     <div class="notices-content">
       <article id="terms" class="notice-document">
         <h2>用户服务协议</h2>
-        <p>本协议适用于百川阁网站及 API 服务，自您同意并开通账号时生效。咨询、申诉或处理已有权益，请直接联系本站管理员。若您通过邀请加入，也可向邀请人索取管理员的联系方式。请勿提供密码或完整密钥。</p>
+        <p>本协议适用于水源喵网站及 API 服务，自您同意并开通账号时生效。咨询、申诉或处理已有权益，请直接联系本站管理员。若您通过邀请加入，也可向邀请人索取管理员的联系方式。请勿提供密码或完整密钥。</p>
         <h3>1　哪些地区不能使用</h3>
         <p><strong>中国大陆、香港特别行政区、澳门特别行政区及台湾地区为限制地区。</strong> 本条以用户注册、登录或实际使用服务时的所在地为准。即使账号在其他地区开通，进入限制地区后也应暂停使用，包括通过客户端、自动化程序或境外服务器发起调用。</p>
         <p>不得利用代理、虚假所在地、借用账号或代为转发等方式规避限制，也不得向实际位于限制地区的他人提供本服务。其他地区的用户仍须遵守适用法律和所用上游服务的地域要求。地区限制不影响您提出申诉或依法主张已有权益。</p>
         <h3>2　我们提供什么服务</h3>
-        <p>百川阁负责身份验证、权限与额度管理、请求转发、用量统计和费用结算。模型推理和内容生成由上游服务商完成。本站展示的模型名称仅用于识别服务，不代表相关厂商运营本站或授予本站代理资格。</p>
+        <p>水源喵负责身份验证、权限与额度管理、请求转发、用量统计和费用结算。模型推理和内容生成由上游服务商完成。本站展示的模型名称仅用于识别服务，不代表相关厂商运营本站或授予本站代理资格。</p>
         <h3>3　账号和使用规范</h3>
         <p>请提供真实有效的注册资料，妥善保管登录凭据、恢复码和 API Key。代表组织使用时，请先取得授权。发现账号被盗用或密钥泄露，请立即停用相关密钥、撤销可疑授权并联系我们。</p>
         <p>您应有权提交相关内容并允许为本次调用进行必要处理。不得利用本站实施欺诈、侵权、非法收集个人信息、恶意攻击或干扰服务，不得盗用他人账号、绕过权限或逃避计费。未经授权不得转售服务。</p>
@@ -77,7 +86,7 @@
       <article id="providers" class="notice-document">
         <h2>上游服务与风险提示</h2>
         <h3>谁能看到我发出的内容</h3>
-        <p>百川阁会按您选择的模型、渠道、可用账号和订阅规则分配请求。为传输和处理请求，网络接入服务商、提供转发的 API 供应商和最终运行模型的服务商可能接触必要内容。<strong>经手请求的 API 供应商可能看到完整输入和回复。</strong></p>
+        <p>水源喵会按您选择的模型、渠道、可用账号和订阅规则分配请求。为传输和处理请求，网络接入服务商、提供转发的 API 供应商和最终运行模型的服务商可能接触必要内容。<strong>经手请求的 API 供应商可能看到完整输入和回复。</strong></p>
         <p>同一模型可能有多个服务渠道。例如，选择 OpenAI、Anthropic 或 Google 的模型时，请同时核对接收请求的中间服务商。发生故障或限流时，系统可能在允许的范围内换用其他上游重试，同一次请求因此可能发给多个接收方。请在调用前向本站管理员确认所用渠道的接收方、处理地点、数据处理规则和使用限制。</p>
         <h3>上游会保存内容或用于训练吗</h3>
         <p>不同服务商、账号类型和设置可能对应不同的缓存、留存、人工审查及模型改进规则。数据也可能在您所在国家或地区以外处理。<strong>本网关不能替上游承诺零留存或不用于训练。</strong> 如您的资料受保密、数据出境或存放地点限制，请先确认所选渠道符合要求。</p>
@@ -85,7 +94,7 @@
         <p>如本站开放成员套餐，卖家可以查看买家编号、订阅剩余额度、所用模型及消耗等信息。若卖家还可查看您的显示名称，购买页面会提前提示。</p>
         <p>含卖家第三方 API 供应商的套餐，在购买或续费时需另行确认。该确认仅针对相应订阅，也可能覆盖卖家以后加入该订阅的供应商。您可在「我的订阅」撤回，从下一次请求起生效。撤回不会删除此前已发给上游的内容。</p>
         <h3>授权应用或接入自己的账号前</h3>
-        <p>通过百川阁 Connect 授权后，应用可取得专属 API Key 并产生费用。请核对应用来源与返回地址，仅凭名称或 ID 无法确认开发者身份。误授权请立即在「API Keys」撤销。使用网页工作台时，请勿在共用设备上选择记住密钥。</p>
+        <p>通过水源喵 Connect 授权后，应用可取得专属 API Key 并产生费用。请核对应用来源与返回地址，仅凭名称或 ID 无法确认开发者身份。误授权请立即在「API Keys」撤销。使用网页工作台时，请勿在共用设备上选择记住密钥。</p>
         <p>若您使用「我的供应商」接入自己的上游账号，本站需托管相关凭据以代为调用。请先核实您有权授权本站使用该账号，向其他用户提供服务时还须取得相应许可。</p>
         <h3>收到模型回复后</h3>
         <p>模型可能编造事实、产生侵权内容或给出危险指令。涉及医疗、法律、投资等重要决定时，请向具备相应资质的专业人士核实。允许客户端执行命令、读写文件或发送数据前，请逐项检查操作及目标地址。</p>

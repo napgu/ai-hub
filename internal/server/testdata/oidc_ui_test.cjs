@@ -10,7 +10,7 @@ const source = fs.readFileSync(path.join(__dirname, "../assets/app.js"), "utf8")
 const application = source.slice(0, source.lastIndexOf("\nstart().catch("));
 const deferred = () => {let resolve; const promise = new Promise((value) => {resolve = value;}); return {promise, resolve};};
 const settle = () => new Promise((resolve) => setImmediate(resolve));
-const registrationNotice = {version: "1.0", documents: ["terms", "privacy", "providers", "billing"],
+const registrationNotice = {version: "1.1", documents: ["terms", "privacy", "providers", "billing"],
   region_confirmed: true, terms_accepted: true, privacy_acknowledged: true};
 class Element {
   constructor() {
@@ -179,8 +179,8 @@ test("username may be left blank and callback directs existing users to account 
   const cancel = setup(callback, (pathname) => pathname === "/auth/oidc/complete" ? registration : {ok: true});
   await settle(); await cancel.node("oidc-register-cancel").listeners.click();
   assert.equal(cancel.calls.at(-1).pathname, "/auth/oidc/cancel");
-  assert.match(cancel.node("oidc-message").textContent, /账号管理绑定吾水阁账号/);
-  assert.match(callbackHTML, /账号管理绑定吾水阁账号/);
+  assert.match(cancel.node("oidc-message").textContent, /「账号管理」绑定吾水阁账号/);
+  assert.match(callbackHTML, /「账号管理」绑定吾水阁账号/);
   assert.doesNotMatch(callbackHTML, /绑定已有账号/);
   assert.match(fs.readFileSync(path.join(__dirname, "../assets/index.html"), "utf8"), /identity-link-begin/);
 });
@@ -194,7 +194,7 @@ test("explicit cancellation leaves no account and never retries a consumed flow"
   ui.node("oidc-register-form").listeners.submit({preventDefault() {}});
   assert.equal(ui.calls.at(-1).pathname, "/auth/oidc/cancel");
   assert.equal(ui.calls.length, 2);
-  assert.match(ui.node("oidc-message").textContent, /未创建百川阁账号/);
+  assert.match(ui.node("oidc-message").textContent, /未创建水源喵账号/);
   assert.equal(ui.navigation.length, 0);
 });
 

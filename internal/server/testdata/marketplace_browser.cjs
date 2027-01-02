@@ -245,9 +245,9 @@ async function sellerRecovery(page, name) {
       await page.locator(".billing-plan-card", {hasText: "卖家：Bob"}).waitFor();
       await page.locator(".billing-plan-card", {hasText: "含第三方 API 供应商"}).waitFor();
       // The buyer page carries the buyer sub-slogan.
-      assert.equal(await page.locator('[data-section="plans"] .page-slogan').textContent(), "一处接入，百家模型");
+      assert.equal(await page.locator('[data-section="plans"] .page-slogan').textContent(), "按使用量和模型范围，选择适合你的套餐。");
       assert.ok(await page.locator('[data-section="plans"] .page-slogan').isVisible());
-      assert.equal(await page.title(), "选购套餐 · 百川阁");
+      assert.equal(await page.title(), "选购套餐 · 水源喵");
       await page.screenshot({path: path.join(output, `marketplace-member-${name}.png`), fullPage: true});
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await page.locator(".billing-plan-card", {hasText: "Bob 的 GPT 日卡"}).getByRole("button", {name: "购买订阅"}).click();
@@ -284,9 +284,20 @@ async function sellerRecovery(page, name) {
         return undefined;
       });
       await page.locator(".billing-plan-card", {hasText: "驳回原因"}).waitFor();
-      assert.equal(await page.title(), "我出售的套餐 · 百川阁");
+      assert.equal(await page.title(), "我出售的套餐 · 水源喵");
       assert.equal(await page.locator("#my-plans-title").textContent(), "我出售的套餐");
       assert.match(await page.locator('[data-section="my-plans"] .callout').innerText(), /受信任.*自动通过/);
+      assert.equal(await page.locator("#seller-on-sale").textContent(), "1 款");
+      assert.equal(await page.locator("#seller-sold").textContent(), "3 份");
+      assert.equal(await page.locator("#seller-net .guga-mark").count(), 1);
+      const filters = page.getByRole("group", {name: "套餐状态", exact: true});
+      await filters.getByRole("button", {name: "在售"}).click();
+      assert.equal(await page.locator("#my-plans-list .seller-plan").count(), 1);
+      assert.equal(await filters.getByRole("button", {name: "在售"}).getAttribute("aria-pressed"), "true");
+      await filters.getByRole("button", {name: "待审核"}).click();
+      assert.match(await page.locator("#my-plans-list").textContent(), /没有符合当前状态的套餐/);
+      await filters.getByRole("button", {name: "全部"}).click();
+      assert.equal(await page.locator("#my-plans-list .seller-plan").count(), 3);
       await page.locator("#my-sales-body", {hasText: "买家 #2"}).waitFor();
       await page.locator(".billing-plan-card", {hasText: "Alice 的 Claude 周卡"}).getByRole("button", {name: "查看用量"}).click();
       await page.locator("#my-plan-usage-body", {hasText: "Claude Max 主号"}).waitFor();
@@ -305,7 +316,7 @@ async function sellerRecovery(page, name) {
       assert.equal(await page.locator("#my-sold-list", {hasText: "Carol"}).count(), 0);
       assert.equal(await page.locator("#my-sold-archive-summary").textContent(), "归档（1）");
       // Seller pages carry the seller sub-slogan.
-      assert.equal(await page.locator('[data-section="my-plans"] .page-slogan').textContent(), "你出水源，我来汇流");
+      assert.equal(await page.locator('[data-section="my-plans"] .page-slogan').textContent(), "发布套餐，查看销售收入。");
       assert.ok(await page.locator('[data-section="my-plans"] .page-slogan').isVisible());
       await page.screenshot({path: path.join(output, `marketplace-my-plans-${name}.png`), fullPage: true});
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));

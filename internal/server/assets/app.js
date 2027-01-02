@@ -2,7 +2,7 @@
 
 const byId = (id) => document.getElementById(id);
 const all = (selector, root = document) => Array.from(root.querySelectorAll(selector));
-const brandName = "百川阁";
+const brandName = "水源喵";
 const sectionTitles = {
   overview: "概览",
   resources: "API Keys 与项目",
@@ -2106,7 +2106,7 @@ function connectMessage(title, message) {
 
 async function loadConnect() {
   const current = loginRequestCurrent();
-  document.title = "应用授权 · 百川阁";
+  document.title = `应用授权 · ${brandName}`;
   try {
     const params = connectParameters();
     const target = connectCallback(params);
@@ -2124,10 +2124,13 @@ async function loadConnect() {
     form.dataset.thirdParty = String(!official);
     byId("connect-identity").textContent = official ? `官方应用 ID · ${official_name}` : "非官方应用 · 第三方开发";
     byId("connect-id").textContent = id;
-    byId("connect-destination").textContent = target ? `授权后返回 ${target.origin}` : "授权后手动复制一次性领取码";
-    byId("connect-warning").textContent = (official ? "" : "此应用未经百川阁官方认证。") +
-      "名称和 ID 不能证明来源，请确认应用来自开发者的官方渠道。授权后，应用将获得 API Key，费用由您承担。";
-    byId("connect-user").textContent = `当前账号 · ${state.user.username}`;
+    byId("connect-destination-label").textContent = target ? "授权后返回" : "领取方式";
+    byId("connect-destination").textContent = target ? target.origin : "手动复制一次性领取码";
+    byId("connect-warning").textContent = (official ? "" : `此应用未经${brandName}官方认证。`) +
+      "名称和 ID 不能证明应用来源。请确认应用来自开发者的官方渠道。" +
+      (target ? "请核对返回地址。" : "请勿将领取码转发给他人。") +
+      "授权后，应用将获得 API Key，产生的费用由你承担。";
+    byId("connect-user").textContent = state.user.username;
     byId("connect-summary").textContent = !key ? "将为此应用创建专属 API Key。" :
       key.channel_revoked ? "此应用的 Key 已失去渠道权限，请在 API Keys 中重新选择渠道后再授权。" :
       key.status !== "active" ? "此应用的 Key 已停用，请先在授权管理中启用。" :
@@ -2894,8 +2897,12 @@ function renderOverviewAccounts(provider, result) {
   const counts = {available: 0, unavailable: 0, unknown: 0};
   for (const account of accounts) counts[result.sync_warning ? "unknown" : upstreamFinalStatus(account)]++;
   const link = element("a", {className: "subtle-link", text: name, attributes: {href: provider === "codex" ? "#upstream-accounts" : `#${provider}-accounts`}});
+  const meter = !result.sync_warning && accounts.length ? element("progress", {attributes: {
+    value: counts.available, max: accounts.length, "aria-label": `${name} 可用账号占比`,
+  }}) : null;
   byId(`overview-${provider}-accounts`).replaceChildren(
     element("div", {className: "overview-provider-heading"}, link, element("small", {text: overviewUpdated()})),
+    ...(meter ? [meter] : []),
     result.sync_warning ? element("p", {className: "overview-snapshot-error", text: "同步失败，账号可用情况未知；请进入上游账号刷新。"}) :
       element("p", {text: `${formatInteger(counts.available)} 可用 / ${formatInteger(accounts.length)} 个账号 · ${formatInteger(counts.unavailable)} 不可用 · ${formatInteger(counts.unknown)} 未知`}),
   );
@@ -3101,7 +3108,7 @@ function renderAPIKeys() {
       return;
     }
     if (filter === "apps") {
-      container.replaceChildren(emptyState("尚未授权应用。请在应用中选择「一键连接百川阁」。"));
+      container.replaceChildren(emptyState(`尚未授权应用。请在应用中选择「一键连接${brandName}」。`));
       return;
     }
     container.replaceChildren(emptyState(
@@ -8269,6 +8276,12 @@ function syncBillingPlanControls() {
   const self = Boolean(state?.user?.id) && selectedBillingUserID() === state.user.id;
   const owner = !loggingOut && isManagementOwner();
   const pending = billingPlanOperation;
+  const balance = byId("plans-balance");
+  if (balance) {
+    const cash = self && !owner && billingSourceReady() ? billingDetail.cash_balance_usd ?? billingDetail.account?.cash_balance_usd : null;
+    balance.classList.toggle("hidden", cash == null);
+    setMoneyText(byId("plans-balance-amount"), cash == null ? "" : formatGuga(cash));
+  }
   all(".purchase-balance button").forEach((button) => { button.disabled = Boolean(pending) || billingDetailLoading; });
   all("[data-billing-buy], [data-billing-renew], [data-billing-refund]").forEach((button) => {
     button.classList.toggle("hidden", !self);
@@ -20660,10 +20673,11 @@ function filterNavigation() {
     const title = group.querySelector(".nav-group-title");
     const links = group.querySelector(".nav-links");
     const start = matches.length;
-    for (const link of all("a[data-view]", links)) {
+    for (const link of all('a[data-view], a[href="/notices"]', links)) {
       const section = link.dataset.view;
-      const visible = !link.classList.contains("hidden") && sectionAllowed(section) &&
-        (!term || [title.textContent, link.textContent, section, aliases[section] || ""].some((s) => normalize(s).includes(term)));
+      const allowed = section ? sectionAllowed(section) : !isManagePage();
+      const visible = allowed && !link.classList.contains("hidden") &&
+        (!term || [title.textContent, link.textContent, section || "", aliases[section] || ""].some((s) => normalize(s).includes(term)));
       link.classList.toggle("nav-unmatched", !visible);
       if (visible) matches.push(link);
     }
@@ -20674,7 +20688,7 @@ function filterNavigation() {
     links.classList.toggle("hidden", !open);
   }
   const account = byId("sidebar").querySelector('[data-view="security"]');
-  if (term && sectionAllowed("security") && normalize(account.textContent).includes(term)) matches.push(account);
+  if (term && isManagePage() && sectionAllowed("security") && normalize(account.textContent).includes(term)) matches.push(account);
   byId("sidebar").classList.toggle("is-searching", Boolean(term));
   account.classList.toggle("nav-unmatched", Boolean(term) && !matches.includes(account));
   byId("nav-empty").classList.toggle("hidden", !term || matches.length > 0);
@@ -20744,6 +20758,7 @@ function bindNavigationSearch() {
   }));
   byId("page-menu").addEventListener("click", (event) => {
     if (navigationMedia.matches) return openNavigationDrawer(event.currentTarget);
+    if (document.body.classList.contains("folded")) byId("lake-fold").click();
     byId("sidebar").scrollTop = 0;
     search.focus({preventScroll: true});
   });
@@ -20836,12 +20851,24 @@ function bindUserMenu() {
     rail.title = folded ? "展开侧栏" : "收起侧栏";
     rail.setAttribute("aria-label", rail.title);
   });
-  byId("lake-theme").addEventListener("click", () => {
-    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-    document.querySelector(`.workspace-header [data-theme-choice="${next}"]`).click();
+  const appearance = byId("workspace-theme");
+  const themeButton = byId("lake-theme");
+  function toggleAppearance(open) {
+    appearance.classList.toggle("hidden", !open);
+    themeButton.setAttribute("aria-expanded", String(open));
+  }
+  themeButton.addEventListener("click", () => {
+    toggleAppearance(appearance.classList.contains("hidden"));
+  });
+  appearance.addEventListener("click", (event) => {
+    if (!event.target.closest("[data-theme-choice]")) return;
+    toggleAppearance(false);
+    themeButton.focus({preventScroll: true});
   });
   const artwork = byId("lake-art");
-  byId("lake-picture").addEventListener("click", () => artwork.showModal());
+  for (const control of all('[aria-controls="lake-art"]')) {
+    control.addEventListener("click", () => artwork.showModal());
+  }
   artwork.addEventListener("click", event => {
     if (event.target === artwork) artwork.close();
   });
@@ -20857,7 +20884,8 @@ function bindUserMenu() {
     show("lake-alerts");
     bell.setAttribute("aria-expanded", "true");
   });
-  function dismissReminders(event) {
+  function dismissPopovers(event) {
+    if (!themeButton.contains(event.target) && !appearance.contains(event.target)) toggleAppearance(false);
     if (!bell.contains(event.target) && !reminders.contains(event.target)) closeReminders();
   }
   const menu = byId("profile-menu");
@@ -20865,6 +20893,10 @@ function bindUserMenu() {
   byId("overview-admin-refresh").addEventListener("click", (event) =>
     runButton(event.currentTarget, () => refreshState({waitForOverview: true}), "刷新中…"));
   document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !appearance.classList.contains("hidden")) {
+      toggleAppearance(false);
+      themeButton.focus();
+    }
     if (event.key === "Escape" && !reminders.classList.contains("hidden")) {
       closeReminders();
       bell.focus();
@@ -20875,12 +20907,12 @@ function bindUserMenu() {
     }
   });
   document.addEventListener("focusin", (event) => {
-    dismissReminders(event);
+    dismissPopovers(event);
     if (menu.open && !menu.contains(event.target)) menu.open = false;
   });
   document.addEventListener("click", (event) => {
     const link = event.target.closest("a[href]");
-    dismissReminders(event);
+    dismissPopovers(event);
     if (menu.open && (!menu.contains(event.target) || link)) menu.open = false;
     // Keep in-page filters and pending transactions intact. Crossing the
     // workspace boundary is a full navigation, including the unload guard.
@@ -20988,33 +21020,60 @@ function sectionAllowed(section) {
   return section === "overview" || managementOnlySection(section) || (isManagementOwner() && Object.hasOwn(managementNames, section));
 }
 
+// The session can resolve /#signed-in or a legacy deep link to /manage
+// without a reload. Group links only once the destination is known.
+function arrangeWorkspaceLinks(manage) {
+  const sidebar = byId("sidebar");
+  const workspace = manage ? "manage" : "user";
+  if (sidebar.dataset.layout === workspace) return;
+  sidebar.dataset.layout = workspace;
+  byId("lake-fold").setAttribute("aria-controls", manage ? "sidebar" : "lake-rail");
+  const link = key => sidebar.querySelector('[data-view="' + key + '"]');
+  if (manage) {
+    sidebar.querySelector(".profile > div").after(link("security"));
+    byId("links-billing").prepend(link("usage"), link("billing"), link("subscriptions"));
+    byId("links-billing").append(link("plans"));
+    return;
+  }
+  link("channels").after(link("usage"));
+  byId("links-billing").prepend(link("plans"), link("subscriptions"), link("billing"));
+  byId("links-more").prepend(link("guide"), link("security"));
+  for (const item of all("#lake-links [data-view]")) {
+    link(item.dataset.view).replaceChildren(item.querySelector("svg").cloneNode(true), item.title);
+  }
+}
+
 function renderWorkspace() {
   const manage = isManagePage();
+  arrangeWorkspaceLinks(manage);
   const owner = state.user.role === "owner";
   const seller = manage && !owner;
   const centerName = owner ? "管理中心" : sellerNames.overview;
   byId("workspace-center").textContent = centerName;
-  const theme = document.querySelector(".workspace-header .theme-switcher");
-  if (manage && theme.closest("#profile-menu")) byId("profile-menu").before(theme);
-  else if (!manage && !theme.closest("#profile-menu")) byId("profile-logout").before(theme);
-  // Owners keep the workspace switch. Members enter only from the profile menu.
-  all(".user-only.switch-workspace").forEach(link => link.classList.toggle("hidden", !owner));
+  const canSwitch = owner || marketplaceMember();
+  for (const link of all(".user-only.switch-workspace")) {
+    link.classList.toggle("hidden", !canSwitch);
+    link.setAttribute("aria-label", centerName);
+    link.title = centerName;
+    (link.querySelector("span") || link.lastChild).textContent = centerName;
+  }
   const entry = byId("profile-manage");
   entry.textContent = centerName;
-  entry.classList.toggle("hidden", !owner && !marketplaceMember());
+  entry.classList.toggle("hidden", manage || !canSwitch);
   byId("member-management").classList.toggle("hidden", !seller);
   byId("seller-disabled").classList.toggle("hidden", marketplaceMember());
   byId("group-billing").classList.toggle("hidden", seller);
-  byId("nav-billing").textContent = manage ? "用量与套餐" : "用量与账务";
+  byId("nav-billing").textContent = manage ? "用量与套餐" : "订阅与账务";
   byId("nav-workspace").textContent = manage ? centerName : "工作台";
   for (const link of all("#sidebar [data-view]")) {
     const key = link.dataset.view;
     link.classList.toggle("hidden", !sectionAllowed(key) || (link.classList.contains("owner-only") && !isManagementOwner()));
     if (Object.hasOwn(userRoutes, key)) {
       link.href = manage ? "#" + key : userRoutes[key];
-      link.lastChild.textContent = (manage && owner && managementNames[key]) || sectionTitles[key];
+      if (manage) link.lastChild.textContent = (owner && managementNames[key]) || sectionTitles[key];
     }
   }
+  byId("egress-title").textContent = (seller ? sellerNames : sectionTitles)["egress-servers"];
   byId("security-title").textContent = manage ? managementNames.security : sectionTitles.security;
   byId("security-title").nextElementSibling.textContent = manage ?
     "管理成员邀请与账号恢复。" : "管理个人资料、登录方式和敏感操作验证。";
@@ -21359,10 +21418,10 @@ function applyWebAuthnSupport() {
   show("webauthn-warning");
   for (const id of ["login", "add-passkey"]) byId(id).disabled = true;
   byId("passkey-form").querySelector("button[type=submit]").disabled = true;
-  all("#join-form select[name=login_method], #recover-form select[name=login_method]").forEach((select) => {
-    select.querySelector('option[value="passkey"]').disabled = true;
-    select.value = "password";
-    select.dispatchEvent(new Event("change"));
+  all('.flow-methods [value="passkey"]').forEach((passkey) => {
+    passkey.disabled = true;
+    passkey.form.elements.login_method.value = "password";
+    syncPasswordFields(passkey.form, true);
   });
 }
 
@@ -21378,6 +21437,7 @@ let mySellerPlans = null;
 let mySales = null;
 let mySoldSubscriptions = null;
 let mySellerPlansSequence = 0;
+let sellerPlanFilter = "all";
 let sellerPlanEdit = null;
 // Kept until the server answers, so a retry of an unconfirmed write reuses
 // the same operation ID instead of publishing a second plan.
@@ -21441,11 +21501,20 @@ function mySellerPlansCurrent() {
   return () => generation === identityGeneration && state?.user?.id === userID && !loggingOut && marketplaceMember();
 }
 
+function selectSellerPlanFilter(filter) {
+  sellerPlanFilter = filter;
+  for (const button of all("[data-seller-filter]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.sellerFilter === filter));
+  }
+}
+
 function resetMySellerPlans() {
   mySellerPlansSequence++;
   mySellerPlans = null;
   mySales = null;
   mySoldSubscriptions = null;
+  selectSellerPlanFilter("all");
+  hide("seller-metrics");
   sellerPlanEdit = null;
   sellerPlanOperation = null;
   clearPlanDraft("seller");
@@ -21466,7 +21535,8 @@ function resetMySellerPlans() {
   byId("my-sold-archive-list")?.replaceChildren();
   byId("my-sold-archive")?.classList.add("hidden");
   byId("my-plan-usage")?.classList.add("hidden");
-  for (const id of ["my-plans-summary", "my-sales-summary", "my-sold-summary", "my-plan-usage-title", "my-plan-usage-summary", "my-plan-usage-body"]) {
+  for (const id of ["seller-on-sale", "seller-pending", "seller-sold", "seller-active", "seller-net",
+    "my-plans-summary", "my-sales-summary", "my-sold-summary", "my-plan-usage-title", "my-plan-usage-summary", "my-plan-usage-body"]) {
     byId(id)?.replaceChildren();
   }
   mySellerPlansMessage();
@@ -21512,13 +21582,18 @@ function renderMySellerPlans() {
   const plans = mySellerPlans.plans;
   const limit = state?.marketplace?.max_plans_per_user ?? 0;
   const summary = byId("my-plans-summary");
-  if (summary) summary.textContent = `已发布 ${plans.length} / ${limit} 个套餐 · 在售 ${plans.filter((plan) => plan.on_sale).length} 个`;
-  if (!plans.length) {
-    host.replaceChildren(element("p", {className: "muted", text: "还没有发布套餐。创建套餐后可提交审核。"}));
+  const live = plans.filter((plan) => plan.on_sale);
+  const pending = plans.filter((plan) => plan.review_status === "pending" && !plan.admin_suspended);
+  if (summary) summary.textContent = `已发布 ${plans.length} / ${limit} 个套餐 · 在售 ${live.length} 个`;
+  byId("seller-on-sale").textContent = `${formatInteger(live.length)} 款`;
+  byId("seller-pending").textContent = `${formatInteger(pending.length)} 款待审核`;
+  const visible = sellerPlanFilter === "live" ? live : sellerPlanFilter === "pending" ? pending : plans;
+  if (!visible.length) {
+    host.replaceChildren(element("p", {className: "muted", text: plans.length ? "没有符合当前状态的套餐。" : "还没有发布套餐。创建套餐后可提交审核。"}));
     syncSellerPlanControls();
     return;
   }
-  host.replaceChildren(...plans.map((plan) => {
+  host.replaceChildren(...visible.map((plan) => {
     const actions = element("div", {className: "actions"},
       sellerPlanAction("编辑", () => openSellerPlanEditor(plan)),
       ["draft", "rejected"].includes(plan.review_status) ? sellerPlanAction("提交审核", () => submitMySellerPlan(plan), "") : null,
@@ -21529,15 +21604,17 @@ function renderMySellerPlans() {
       sellerPlanAction("重置已购", () => resetMySellerPlanPurchases(plan)),
       sellerPlanAction("删除", () => deleteMySellerPlan(plan), "danger"));
     return element("article", {className: "billing-plan-card seller-plan", dataset: {planID: plan.id}},
-      element("header", {}, element("h4", {text: plan.name}),
-        element("span", {className: "status-badge", text: sellerPlanStatusText(plan), dataset: {status: sellerPlanStatusKind(plan)}}),
-        planSoldOut(plan) ? element("span", {className: "status-badge", text: "已售罄", dataset: {status: "disabled"}}) : null),
-      plan.description ? element("p", {className: "seller-plan-description", text: plan.description}) : null,
+      element("div", {className: "seller-plan-info"},
+        element("header", {}, element("h4", {text: plan.name}),
+          element("span", {className: "status-badge", text: sellerPlanStatusText(plan), dataset: {status: sellerPlanStatusKind(plan)}}),
+          planSoldOut(plan) ? element("span", {className: "status-badge", text: "已售罄", dataset: {status: "disabled"}}) : null),
+        plan.description ? element("p", {className: "seller-plan-description", text: plan.description}) : null,
+        element("p", {className: "billing-plan-scope", text: sellerScopeText(mySellerPlans.scopes[plan.id])})),
       element("strong", {className: "billing-plan-price", moneyText: `${formatGuga(plan.price_usd)} / 期`}),
-      element("p", {text: `每期 ${billingPeriodDays(plan)} 天 · ${billingModelText(billingModels(plan))}`}),
-      element("p", {text: `每期额度 ${formatUSD(plan.allowance_usd)} · 每份 1 期 · 有效订阅 ${formatInteger(plan.subscribers)} 个`}),
-      element("p", {className: "billing-plan-limit", text: planPurchaseLimitText(plan, true)}),
-      element("p", {className: "billing-plan-scope", text: sellerScopeText(mySellerPlans.scopes[plan.id])}),
+      element("div", {className: "seller-plan-info"},
+        element("p", {text: `每期 ${billingPeriodDays(plan)} 天 · ${billingModelText(billingModels(plan))}`}),
+        element("p", {text: `每期额度 ${formatUSD(plan.allowance_usd)} · 每份 1 期 · 有效订阅 ${formatInteger(plan.subscribers)} 个`}),
+        element("p", {className: "billing-plan-limit", text: planPurchaseLimitText(plan, true)})),
       plan.review_status === "rejected" && plan.review_note ? element("p", {className: "billing-purchase-warning", text: `驳回原因：${plan.review_note}`}) : null,
       plan.review_status === "pending" ? element("p", {className: "muted", text: "等待 Owner 审核，审核通过前不会出现在商城。"}) : null,
       plan.admin_suspended ? element("p", {className: "billing-purchase-warning", text: "Owner 已下架此套餐，已售订阅照常服务。"}) : null,
@@ -21574,7 +21651,9 @@ function sellerSaleRow(sale, mobile, namesVisible) {
 function renderMySales() {
   const body = byId("my-sales-body");
   if (!body || !mySales) return;
-  setMoneyText(byId("my-sales-summary"), marketSalesSummaryText(mySales.summary));
+  const totals = mySales.summary;
+  setMoneyText(byId("my-sales-summary"), marketSalesSummaryText(totals));
+  byId("seller-net").replaceChildren(moneySummary(totals.actual_net_usd ?? totals.net_usd, "Guga"));
   if (!mySales.sales.length) {
     body.replaceChildren(element("p", {className: "muted", text: "还没有成交记录。"}));
     return;
@@ -21651,6 +21730,9 @@ function renderMySoldSubscriptions() {
   if (!host || !mySoldSubscriptions) return;
   const all = mySoldSubscriptions.subscriptions;
   const live = all.filter((item) => !item.archived), archived = all.filter((item) => item.archived);
+  byId("seller-sold").textContent = `${formatInteger(all.length)} 份`;
+  byId("seller-active").textContent = `${formatInteger(live.length)} 份使用中${mySoldSubscriptions.truncated ? " · 仅统计最近 500 份" : ""}`;
+  show("seller-metrics");
   const visibility = byId("my-plans-buyer-visibility");
   if (visibility) visibility.textContent = mySoldSubscriptions.buyer_names_visible
     ? "Owner 已允许你看到买家名称。" : "你看不到买家身份，只看到买家编号。";
@@ -22129,6 +22211,11 @@ async function saveMarketSettings() {
 
 function bindMarketplaceUI() {
   bindAsync("my-plans-refresh", "click", () => loadMySellerPlans(), "刷新中…", mySellerPlansCurrent);
+  for (const button of all("[data-seller-filter]")) button.addEventListener("click", () => {
+    if (!mySellerPlans || !marketplaceMember()) return;
+    selectSellerPlanFilter(button.dataset.sellerFilter);
+    renderMySellerPlans();
+  });
   byId("seller-plan-check")?.addEventListener("click", checkSellerPlanOperation);
   byId("seller-plan-finish")?.addEventListener("click", finishSellerPlanCheck);
   byId("seller-plan-retry")?.addEventListener("click", async () => {
@@ -22492,8 +22579,8 @@ function bindUI() {
     if (!event.isComposing) checkJoinUsername(joinUsername);
   });
   joinUsername.addEventListener("compositionend", () => checkJoinUsername(joinUsername));
-  all("#join-form select[name=login_method], #recover-form select[name=login_method]").forEach((select) => {
-    select.addEventListener("change", () => syncPasswordFields(select.form, select.value === "password"));
+  all(".flow-methods [name=login_method]").forEach((method) => {
+    method.addEventListener("change", () => syncPasswordFields(method.form, method.value === "password"));
   });
   byId("personal-tab").addEventListener("click", () => showUsageTab("personal"));
   byId("global-tab").addEventListener("click", () => showUsageTab("global"));
