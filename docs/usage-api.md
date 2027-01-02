@@ -94,3 +94,59 @@ curl -fsS "$AI_HUB_ORIGIN/v1/usage/me" -H "Authorization: Bearer $GATEWAY_API_KE
 - 汇总本账号所有 Key 和模型已经结算的 `usage_charge.charged_usd`，包括已归档的完整 UTC 日。混合支付的群组、订阅与钱包只算一次，不加充值、套餐买卖、退款、自用免扣或未覆盖费用。月末请求次月结算仍归上月。先对账本精度求和，再四舍五入到最多 9 位小数，最少显示 2 位。
 - 本站没有独立的全账号自然月美元上限，因此 `effective_usage_limit=null` 且 `reached=false`。Codex 的 `No limit` 仅指这一项。滚动 31 天的套餐、钱包和共享池仍各有约束，剩余额度与到期日查 `GET /v1/usage`。
 - 不接受查询参数。已关闭账号查询返回 403 `account_usage_disabled`。若清理影响本月汇总，返回 503 `usage_history_incomplete`，不返回部分合计。此时仍可查询当前参考额度。
+
+## 中转客户端读取余额
+
+如需单次获取余额与订阅明细，优先选择 `/v1/usage`。以下地址只兼容余额查询。除公开换算比例外，都需要本站 Bearer Key、可用渠道和账号查询权限，共享查询限流。关闭账号查询时返回 403 `account_usage_disabled`。
+
+### New API
+
+客户端以本站根地址为起点。带上 Bearer 查询令牌，匿名读取单位比例。
+
+```sh
+curl -fsS "$AI_HUB_ORIGIN/api/usage/token/" -H "Authorization: Bearer $GATEWAY_API_KEY"
+curl -fsS "$AI_HUB_ORIGIN/api/status"
+```
+
+`GET /api/usage/token` 和 `GET /api/usage/token/` 均直接返回相同结构。`unlimited_quota=true` 仅表示 Key 没有独立的美元上限，日请求限制照常生效。`expires_at` 是 Key 到期的 Unix 秒，0 表示永久。
+
+```json
+{
+  "code": true,
+  "message": "ok",
+  "data": {
+    "object": "token_usage",
+    "unlimited_quota": true,
+    "expires_at": 0,
+    "user_quota": {"total_available": 10750000}
+  }
+}
+```
+
+`GET /api/status` 只给本站静态换算比例。此地址也受全站用量查询开关控制，不能用作模型服务健康检查。
+
+```json
+{"success": true, "data": {"quota_per_unit": 500000}}
+```
+
+将账号参考额度乘 500000，向下取整为 `user_quota.total_available`。示例中 10750000 ÷ 500000 = 21.50 USD，换算误差小于一个配额单位。此比例只供客户端显示。旧版只读取令牌自身美元额度的客户端请改用完整查询或 CC Switch 模板。本站未提供 `/api/user/self`。
+
+### One API 与 New API 的 OpenAI / Custom 渠道
+
+以下两个地址都可加 `/v1` 前缀。旧客户端按 `hard_limit_usd − total_usage / 100` 得到余额。
+
+```sh
+curl -fsS "$AI_HUB_ORIGIN/dashboard/billing/subscription" -H "Authorization: Bearer $GATEWAY_API_KEY"
+curl -fsS "$AI_HUB_ORIGIN/dashboard/billing/usage" -H "Authorization: Bearer $GATEWAY_API_KEY"
+```
+
+| 接口 | 字段 | UTC 本月已实扣 12.35 USD、参考额度 21.50 USD |
+| --- | --- | --- |
+| `GET /dashboard/billing/subscription` | `object="billing_subscription"`，`hard_limit_usd` | 本月实扣加当前参考额度，返回 33.85 美元 |
+| `GET /dashboard/billing/usage` | `object="list"`，`total_usage` | 本月实扣乘 100，返回 1235 美分，允许小数 |
+
+示例客户端算得 33.85 − 1235 ÷ 100 = 21.50 USD。`hard_limit_usd` 是配合该减法的动态基数，不能视为授信、总充值或套餐总额。保留原有扣费、推理准入和 Codex 月限语义。
+
+- 两个响应都带 `as_of`、`period_start`、`period_end`、`balance_basis="account_reference"` 和 `date_filter_applied=false`。周期起止为 UTC 月初 Unix 秒。两次读数之间发生跨月、充值、消费、续期或共享池变化时可能有偏差。周期不一致请重新读取。
+- `usage` 可以不传参数，也可传一对 `start_date` 和 `end_date`。仅校验 YYYY-MM-DD 格式与先后顺序，两端同日有效。两条接口始终使用同一个自然月口径。需要任意区间的报表请使用控制台。
+- 月度汇总缺失时，两条旧接口均返回 503 `usage_history_incomplete`。此时 New API 令牌查询仍可用。配额整数或旧接口折算美分超出安全整数范围时返回 503 `usage_unavailable`。请勿把错误或零值用于自动停用渠道。

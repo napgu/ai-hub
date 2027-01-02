@@ -77,11 +77,13 @@ Go 层只开放以下跨域路由，精确匹配配置 URL 的 Origin（协议�
 | 路径 | 预检允许的方法 | 允许的请求头 |
 | --- | --- | --- |
 | `/browser-handoffs/exchange` | `POST` | `Content-Type` |
+| `/api/status`、`/api/usage/token`、`/api/usage/token/` | `GET` | `Authorization, Content-Type` |
+| `/dashboard/billing/subscription`、`/dashboard/billing/usage` 及其 `/v1` 前缀版本 | `GET` | `Authorization, Content-Type` |
 | `/v1/usage`、`/v1/usage/me` | `GET` | `Authorization, Content-Type` |
 | `/v1/models` | `GET` | `Authorization, Content-Type` |
 | `/v1/responses` | `POST` | `Authorization, Content-Type` |
 
-预检直接返回 204，无需 API Key；实际请求仍验证 Key 和权限。错误响应、流式
+预检直接返回 204，无需 API Key；除公开的单位比例接口 `/api/status` 外，实际 API 请求仍验证 Key 和权限。错误响应、流式
 响应均带允许来源头与 `Vary: Origin`。不启用 `Access-Control-Allow-Credentials`，
 客户端使用 `credentials: 'omit'`。管理、登录、`/v1/responses/compact` 和
 Gemini 原生接口不在白名单中。命令行不带 Origin 的模型请求继续使用 Bearer Key。
