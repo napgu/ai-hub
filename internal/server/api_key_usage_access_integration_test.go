@@ -112,3 +112,41 @@ func TestConnectUsageAccessHTTP(t *testing.T) {
 		t.Fatal("Connect ignored explicit opt-out on creation")
 	}
 }
+
+func TestConnectUsageAccessStaleConfirmation(t *testing.T) {
+	f := newInvitationHTTPFixture(t)
+	f.s.config.KeyPepper = []byte(strings.Repeat("k", 32))
+	f.s.config.APIKeyEncryptionKey = []byte(strings.Repeat("e", 32))
+	const confirm = "/api/connect/confirm"
+	const info = "/api/connect/info?id=thirdparty_reader&name=reader"
+	const exchange = "/api/connect/exchange"
+	input := map[string]any{"id": "thirdparty_reader", "name": "reader", "user_id": f.owner.ID}
+	preview := func() any {
+		return invitationResponse(t, f.send(t, "GET", info, nil, f.cookie, 200))["key"]
+	}
+	if preview() != nil {
+		t.Fatal("expected a first-time authorization")
+	}
+	// A separate tab has already issued an unrestricted key for this app.
+	f.send(t, "POST", confirm, input, f.cookie, 200)
+	input["allow_account_usage"], input["name"] = false, "stale"
+	f.send(t, "POST", confirm, input, f.cookie, 409)
+	key := preview().(map[string]any)
+	if key["name"] != "reader" || key["allow_account_usage"] != true {
+		t.Fatal("stale confirmation changed the new grant")
+	}
+
+	// A later preview was restricted. Widening access in another tab must
+	// invalidate both that preview and any unredeemed restricted code.
+	path := "/admin/api-keys/" + key["id"].(string) + "/usage-access"
+	f.send(t, "PUT", path, map[string]bool{"allow_account_usage": false}, f.cookie, 200)
+	key = preview().(map[string]any)
+	input["expected_key_id"], input["allow_account_usage"], input["name"] = key["id"], key["allow_account_usage"], key["name"]
+	pending := invitationResponse(t, f.send(t, "POST", confirm, input, f.cookie, 200))
+	f.send(t, "PUT", path, map[string]bool{"allow_account_usage": true}, f.cookie, 200)
+	f.send(t, "POST", confirm, input, f.cookie, 409)
+	f.send(t, "POST", exchange, map[string]any{"code": pending["code"]}, "", 410)
+	input["allow_account_usage"] = true
+	fresh := invitationResponse(t, f.send(t, "POST", confirm, input, f.cookie, 200))
+	f.send(t, "POST", exchange, map[string]any{"code": fresh["code"]}, "", 200)
+}

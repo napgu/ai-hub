@@ -55,10 +55,10 @@ Gemini 提示当前仅支持文本。模型检查失败可以重试，且不重�
 
 | 接口 | 授权与结果 |
 | --- | --- |
-| `POST /admin/browser-handoffs` | 管理台同源、登录（开启二次验证时须近期验证）；接收 `api_key_id`、`remember_key`，返回 `launch_url`、`expires_at`。 |
+| `POST /admin/browser-handoffs` | 管理台同源、登录（开启二次验证时须近期验证）；接收 `api_key_id`、`remember_key` 和可选的 `allow_account_usage` 预览值，返回 `launch_url`、`expires_at`。 |
 | `POST /browser-handoffs/exchange` | 仅固定工作台 Origin；接收 `code`，返回 `base_url`、`api_key`、`api_key_id`、`remember_key`、`protocol: "responses"`。 |
 
-工作台拿到的 Key 默认允许[查看账号额度和汇总用量](usage-api.md)。可在授权前逐把关闭，只允许查看自身统计。
+工作台拿到的 Key 默认允许[查看账号额度和汇总用量](usage-api.md)。可在授权前逐把关闭，只允许查看自身统计。工作台授权提交预览值为 false 时，若签发或兑换连接码时权限扩大，流程会拒绝交付，用户须重新确认。
 
 跳转片段只有协议版本和连接码，不含 API Key。连接码使用 `cgb_v1_` 前缀与
 256 位随机数，120 秒有效，单次原子消费。服务内存只保存 SHA-256 摘要、

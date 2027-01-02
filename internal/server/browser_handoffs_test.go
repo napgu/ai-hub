@@ -151,6 +151,7 @@ func TestBrowserHandoffRejectsInvalidReferencesAtIssueAndExchange(t *testing.T) 
 		"key expired":        func(r *browserHandoffTestRepository) { r.key.ExpiresAt = time.Now().Add(-time.Second) },
 		"key ownership":      func(r *browserHandoffTestRepository) { r.key.UserID = "other" },
 		"key missing":        func(r *browserHandoffTestRepository) { r.key.ID = "other" },
+		"usage widened":      func(r *browserHandoffTestRepository) { r.key.AllowAccountUsage = true },
 		"channel revoked":    func(r *browserHandoffTestRepository) { r.key.ChannelID = "revoked"; r.key.ChannelName = "" },
 		"secret unavailable": func(r *browserHandoffTestRepository) { r.key.SecretAvailable = false },
 		"secret ownership":   func(r *browserHandoffTestRepository) { r.secret.UserID = "other" },
@@ -362,7 +363,7 @@ func newBrowserHandoffTestServer(t *testing.T) (*Server, *browserHandoffTestRepo
 }
 
 func newBrowserHandoffIssueRequest(user store.User, session store.Session, keyID string, remember bool) *http.Request {
-	body, _ := json.Marshal(map[string]any{"api_key_id": keyID, "remember_key": remember})
+	body, _ := json.Marshal(map[string]any{"api_key_id": keyID, "remember_key": remember, "allow_account_usage": false})
 	request := httptest.NewRequest("POST", "/admin/browser-handoffs", bytes.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	ctx := context.WithValue(request.Context(), userContextKey, user)

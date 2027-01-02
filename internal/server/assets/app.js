@@ -2194,10 +2194,10 @@ async function confirmConnect(event) {
   const form = event.currentTarget;
   const active = identityLinkCurrent();
   const current = () => draft === connectDraft && active();
-  let channel;
-  try { channel = draft.key ? {} : newKeyPermissions("connect"); }
+  let permissions;
+  try { permissions = draft.key ? {allow_account_usage: draft.key.allow_account_usage} : newKeyPermissions("connect"); }
   catch (error) { setLocalMessage(form, friendlyError(error)); return; }
-  const body = JSON.stringify({...channel, id: draft.id, name: draft.name, user_id: state.user.id, expected_key_id: draft.key?.id,
+  const body = JSON.stringify({...permissions, id: draft.id, name: draft.name, user_id: state.user.id, expected_key_id: draft.key?.id,
     code_challenge: draft.params.code_challenge, expires_days: Number(byId("connect-days").value),
     reset_expiry: byId("connect-reset").checked});
   draft.busy = true;
@@ -3269,6 +3269,7 @@ function renderBrowserHandoff() {
   keySelect.replaceChildren(...keys.map((key) => option(key.id, `${key.name} · ${key.key_prefix} · 到期 ${formatDateTime(key.expires_at, "长期有效")}`)));
   keySelect.value = draft.keyID;
   const selected = keys.find((key) => key.id === draft.keyID);
+  draft.usagePreview = selected?.allow_account_usage;
   byId("browser-handoff-usage-existing").textContent = selected ? existingKeyUsageNotice(selected, "工作台") : "";
   byId("browser-handoff-key-detail").textContent = selected ? `${selected.name} · ${selected.key_prefix} · 到期：${formatDateTime(selected.expires_at, "长期有效")} · ${keyChannelLabel(selected)}` : "";
   byId("browser-handoff-existing").classList.toggle("hidden", draft.create || !keys.length);
@@ -3409,6 +3410,9 @@ async function submitBrowserHandoff(event) {
   const current = () => browserHandoffCurrent(draft);
   const form = byId("browser-handoff-form");
   const creating = draft.create;
+  // Rendering may replace a newly expired key with the next available key.
+  // Keep the exact selection and scope shown before this confirmation.
+  let keyID = draft.keyID, allowAccountUsage = draft.usagePreview;
   const name = byId("browser-handoff-name").value.trim();
   const days = Number(byId("browser-handoff-days").value);
   if (creating && (!name || !Number.isInteger(days) || days < 0 || days > 365)) {
@@ -3421,15 +3425,16 @@ async function submitBrowserHandoff(event) {
   try {
     if (creating) {
       const channel = newKeyPermissions("browser-handoff");
+      allowAccountUsage = channel.allow_account_usage;
       // Verify before creating the key so cancelling leaves the account untouched.
       await sensitiveAction(async () => {}, current);
       requireCurrentRequest(current);
-      await createBrowserHandoffResource(draft, "api-keys", {...channel, name, expires_days: days, model_scope: "unrestricted", models: []});
+      keyID = await createBrowserHandoffResource(draft, "api-keys", {...channel, name, expires_days: days, model_scope: "unrestricted", models: []});
     }
     requireCurrentRequest(current);
-    if (!browserHandoffKeys().some((key) => key.id === draft.keyID)) throw new Error("该密钥已不可用，请刷新资源后重新选择。");
-    const result = await sensitiveAction(() => api("/admin/browser-handoffs", {method: "POST",
-      body: JSON.stringify({api_key_id: draft.keyID, remember_key: draft.remember})}, current), current);
+    if (!browserHandoffKeys().some((key) => key.id === keyID)) throw new Error("该密钥已不可用，请刷新资源后重新选择。");
+    const body = JSON.stringify({api_key_id: keyID, remember_key: draft.remember, allow_account_usage: allowAccountUsage});
+    const result = await sensitiveAction(() => api("/admin/browser-handoffs", {method: "POST", body}, current), current);
     requireCurrentRequest(current);
     if (typeof result.launch_url !== "string" || !result.launch_url) throw new Error("未收到工作台接入链接，请重试。");
     location.assign(result.launch_url);

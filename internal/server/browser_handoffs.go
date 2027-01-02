@@ -35,6 +35,7 @@ type browserHandoff struct {
 	SessionID   string
 	APIKeyID    string
 	RememberKey bool
+	KeyOnly     bool
 	ExpiresAt   time.Time
 }
 
@@ -155,6 +156,7 @@ func (s *Server) browserHandoffKey(ctx context.Context, entry browserHandoff, no
 	}
 	key, err := repo.GetAPIKey(ctx, entry.UserID, entry.APIKeyID)
 	if err != nil || key.ID != entry.APIKeyID || key.UserID != entry.UserID || key.Status != store.StatusActive ||
+		(entry.KeyOnly && key.AllowAccountUsage) ||
 		(!key.ExpiresAt.IsZero() && !key.ExpiresAt.After(now)) || !key.SecretAvailable || revokedKeyChannel(key) {
 		return "", errBrowserHandoffInvalid
 	}
@@ -173,8 +175,9 @@ func (s *Server) createBrowserHandoff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		APIKeyID    string `json:"api_key_id"`
-		RememberKey bool   `json:"remember_key"`
+		APIKeyID          string            `json:"api_key_id"`
+		RememberKey       bool              `json:"remember_key"`
+		AllowAccountUsage newKeyUsageAccess `json:"allow_account_usage"`
 	}
 	if err := decodeJSON(w, r, &input, 4<<10); err != nil {
 		badJSON(w, r, err)
@@ -185,8 +188,11 @@ func (s *Server) createBrowserHandoff(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid_api_key", "请选择有效的 API Key")
 		return
 	}
+	// Recheck the preview at both issuance and redemption. A handoff
+	// must not change the key's access or silently grant broader access.
+	allow := input.AllowAccountUsage.allow
 	entry := browserHandoff{UserID: userFrom(r.Context()).ID, SessionID: sessionFrom(r.Context()).ID,
-		APIKeyID: input.APIKeyID, RememberKey: input.RememberKey}
+		APIKeyID: input.APIKeyID, RememberKey: input.RememberKey, KeyOnly: allow != nil && !*allow}
 	now := time.Now().UTC()
 	if _, err := s.browserHandoffKey(r.Context(), entry, now, true); err != nil {
 		httpx.WriteError(w, r, http.StatusForbidden, "authentication_error", "browser_handoff_unavailable", "会话或密钥不可用，请刷新后重新接入")

@@ -92,7 +92,7 @@ test("reusable Key keeps its expiry and shows both names and the official listin
   assert.equal(ui.calls.at(-1).body.expected_key_id, key.id);
   assert.equal(ui.calls.at(-1).body.channel_id, undefined);
   assert.equal(ui.calls.at(-1).body.allow_member_channel, undefined);
-  assert.equal(ui.calls.at(-1).body.allow_account_usage, undefined);
+  assert.equal(ui.calls.at(-1).body.allow_account_usage, false);
   assert.equal(ui.calls.at(-1).body.reset_expiry, false);
 });
 

@@ -479,6 +479,13 @@ func (s *Store) SetAPIKeyUsageAccess(ctx context.Context, actor BillingWritePara
 			WHERE id=$1 AND user_id=$2`, keyID, actor.ActorUserID, allow); err != nil {
 			return mapAPIKeyWriteError("change API key usage access", err)
 		}
+		if allow {
+			// Pending Connect codes were issued for a key-only grant.
+			if _, err := tx.ExecContext(ctx, `DELETE FROM one_time_codes
+				WHERE app_key_id=$1 AND used_at IS NULL`, keyID); err != nil {
+				return mapDBError("invalidate restricted app grants", err)
+			}
+		}
 		return appendBillingAuditTx(ctx, tx, actor, "api_key.usage_access_changed", "api_key", keyID, map[string]any{
 			"previous_allow_account_usage": current, "allow_account_usage": allow,
 		})

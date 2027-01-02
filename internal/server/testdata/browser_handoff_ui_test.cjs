@@ -100,8 +100,19 @@ test("handoff with a restricted existing key explains and preserves its scope", 
   await ui.run("openBrowserHandoff()");
   assert.match(ui.node("browser-handoff-usage-existing").textContent, /只能查询本 Key/);
   await ui.submit();
-  assert.deepEqual(JSON.parse(ui.calls.at(-1).options.body), {api_key_id: key.id, remember_key: false});
+  assert.deepEqual(JSON.parse(ui.calls.at(-1).options.body), {api_key_id: key.id, remember_key: false, allow_account_usage: false});
   assert.equal(ui.calls.some(c => c.pathname.endsWith("/usage-access")), false);
+});
+
+test("expiry during review never silently selects a different key for handoff", async () => {
+  const chosen = {...key, allow_account_usage: false};
+  const other = {...key, id: "other", allow_account_usage: true};
+  const ui = setup(initial({api_keys: [chosen, other]}));
+  await ui.run("openBrowserHandoff()");
+  chosen.expires_at = "2020-01-01";
+  await ui.submit();
+  assert.equal(ui.calls.some(c => c.pathname === "/admin/browser-handoffs"), false);
+  assert.match(ui.messages.at(-1), /重新选择/);
 });
 
 test("key creation does not require a device; verification cancellation creates nothing", async () => {

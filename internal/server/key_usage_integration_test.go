@@ -21,7 +21,7 @@ func queryUsage(t *testing.T, s *Server, token, path string, status int) *httpte
 	}
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, req)
-	if w.Code != status || !strings.Contains(w.Header().Get("Cache-Control"), "no-store") || (token != "" && strings.Contains(w.Body.String(), token)) {
+	if (status != 0 && w.Code != status) || !strings.Contains(w.Header().Get("Cache-Control"), "no-store") || (token != "" && strings.Contains(w.Body.String(), token)) {
 		t.Fatalf("usage %s: status %d, expected %d, cache %q", path, w.Code, status, w.Header().Get("Cache-Control"))
 	}
 	return w
@@ -86,6 +86,7 @@ func TestKeyUsageHTTP(t *testing.T) {
 		}
 		return result
 	}
+	window := time.Now().Truncate(time.Minute)
 	a, b := read(f.token), read(second)
 	if a.Object != "watermiao.usage" || a.Scope != "account" || a.Key.ExpiresAt == nil || a.Account == nil || b.Account == nil ||
 		a.Account.Today != b.Account.Today || a.Account.Today.Requests != 2 || a.Account.Today.InputTokens != 120 || a.Account.Today.OutputTokens != 10 ||
@@ -103,8 +104,15 @@ func TestKeyUsageHTTP(t *testing.T) {
 	for range 10 {
 		read(f.token)
 	}
-	limited := queryUsage(t, f.s, f.token, "/v1/usage", 429)
-	if limited.Header().Get("Retry-After") == "" || !strings.Contains(limited.Body.String(), "usage_rate_limited") {
+	limited := queryUsage(t, f.s, f.token, "/v1/usage", 0)
+	// This limiter uses aligned wall-clock minutes. A new minute can
+	// start after the first read but before the thirteenth.
+	if !time.Now().Truncate(time.Minute).Equal(window) {
+		for i := 0; i < 12 && limited.Code == http.StatusOK; i++ {
+			limited = queryUsage(t, f.s, f.token, "/v1/usage", 0)
+		}
+	}
+	if limited.Code != http.StatusTooManyRequests || limited.Header().Get("Retry-After") == "" || !strings.Contains(limited.Body.String(), "usage_rate_limited") {
 		t.Fatal("missing retry information")
 	}
 	if after := state(); before != after {
