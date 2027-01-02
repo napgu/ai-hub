@@ -83,6 +83,7 @@ services:
     environment:
       GATEWAY_LISTEN: ":8080"
       GATEWAY_PUBLIC_URL: https://${GATEWAY_DOMAIN:?Set GATEWAY_DOMAIN in .env}
+      GATEWAY_DISABLE_USAGE_API: ${GATEWAY_DISABLE_USAGE_API:-false}
       GATEWAY_BROWSER_CLIENT_URL: ${GATEWAY_BROWSER_CLIENT_URL:-}
       GATEWAY_CONNECT_APPS: ${GATEWAY_CONNECT_APPS:-}
       # The optional deploy/oidc.override.yml mounts its dedicated client secret.

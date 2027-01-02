@@ -46,6 +46,7 @@ func (s *Server) connectInfo(w http.ResponseWriter, r *http.Request) {
 			"id": key.ID, "name": key.Name, "status": key.Status, "created_at": key.CreatedAt,
 			"expires_at": apiKeyExpiryJSON(key.ExpiresAt),
 			"channel_id": key.ChannelID, "channel_name": key.ChannelName, "allow_member_channel": key.AllowMemberChannel,
+			"allow_account_usage": key.AllowAccountUsage,
 		}
 		if revokedKeyChannel(key) {
 			previous["channel_revoked"] = true
@@ -63,15 +64,16 @@ func (s *Server) connectInfo(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) connectConfirm(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		ID                 string          `json:"id"`
-		Name               string          `json:"name"`
-		UserID             string          `json:"user_id"`
-		ExpiresDays        int             `json:"expires_days"`
-		ResetExpiry        bool            `json:"reset_expiry"`
-		ExpectedKeyID      string          `json:"expected_key_id"`
-		CodeChallenge      string          `json:"code_challenge"`
-		ChannelID          json.RawMessage `json:"channel_id"`
-		AllowMemberChannel json.RawMessage `json:"allow_member_channel"`
+		ID                 string            `json:"id"`
+		Name               string            `json:"name"`
+		UserID             string            `json:"user_id"`
+		ExpiresDays        int               `json:"expires_days"`
+		ResetExpiry        bool              `json:"reset_expiry"`
+		ExpectedKeyID      string            `json:"expected_key_id"`
+		CodeChallenge      string            `json:"code_challenge"`
+		ChannelID          json.RawMessage   `json:"channel_id"`
+		AllowMemberChannel json.RawMessage   `json:"allow_member_channel"`
+		AllowAccountUsage  newKeyUsageAccess `json:"allow_account_usage"`
 	}
 	if err := decodeJSON(w, r, &input, 4<<10); err != nil {
 		badJSON(w, r, err)
@@ -105,6 +107,7 @@ func (s *Server) connectConfirm(w http.ResponseWriter, r *http.Request) {
 	if !s.setNewKeyChannel(w, r, &params, input.ChannelID, input.AllowMemberChannel) {
 		return
 	}
+	params.AllowAccountUsage = input.AllowAccountUsage.allow
 	code, err := security.GenerateOpaqueToken(security.ConnectToken)
 	if err != nil {
 		internalError(s, w, r, "generate app authorization code", err)
@@ -134,8 +137,12 @@ func (s *Server) connectConfirm(w http.ResponseWriter, r *http.Request) {
 		s.notifyAPIKeyCreated(r, key)
 	}
 	s.audit(r, userID, sessionFrom(r.Context()).ID, "api_key.app_authorized", true, "api_key", key.ID,
-		map[string]any{"app_id": key.AppID, "created": created, "expires_at": apiKeyExpiryJSON(key.ExpiresAt)})
-	writeJSON(w, http.StatusOK, map[string]any{"code": code.Token, "expires_in": int(store.AppCodeTTL.Seconds()), "channel_id": key.ChannelID, "channel_name": key.ChannelName, "allow_member_channel": key.AllowMemberChannel})
+		map[string]any{"app_id": key.AppID, "created": created, "expires_at": apiKeyExpiryJSON(key.ExpiresAt), "allow_account_usage": key.AllowAccountUsage})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"code": code.Token, "expires_in": int(store.AppCodeTTL.Seconds()),
+		"channel_id": key.ChannelID, "channel_name": key.ChannelName, "allow_member_channel": key.AllowMemberChannel,
+		"allow_account_usage": key.AllowAccountUsage,
+	})
 }
 
 var connectVerifier = regexp.MustCompile(`^[a-zA-Z0-9._~-]{43,128}$`)

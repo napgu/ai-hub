@@ -109,6 +109,8 @@ cp deploy/env.example .env && chmod 0600 .env
 >
 > 升级到 [`0096`](docs/operations.md#上游账号与供应商删除0096) 时，请在同一维护窗口更新 Gateway 和 CPA 插件，提前分别备份数据库与凭据卷。已删除的上游账号和 API Key 供应商默认隐藏。勾选「查看已删除」可查留存账务，重新添加会创建新账号。没有关联用量或账务时，系统会永久删除该账号记录。
 
+> 升级至 [`0097`](docs/operations.md#账号额度查询0097) 后，**新旧 API Key 默认可查所属账号的额度和汇总用量**，包括已授权的第三方应用。请提前通知用户，按需在「API Keys」逐把关闭。
+
 > [!CAUTION]
 > 不要执行 `./scripts/compose.sh down -v`，它会删除生产数据库。
 
@@ -117,6 +119,8 @@ cp deploy/env.example .env && chmod 0600 .env
 1. 登录后在[「我的渠道」](docs/billing-channels-validation.md)比较公共渠道和获授权的专属渠道，查看自己的实际倍率。再到「API 密钥」创建密钥，选择渠道并设置是否允许使用已购成员套餐。
 2. 打开「使用指导」，选择客户端和操作系统，复制配置命令到终端运行。
 3. 发送一条消息，在「使用统计」确认调用成功。
+
+用现有 Key 调用 [`GET /v1/usage`](docs/usage-api.md)，可查看钱包、逐份订阅、本人共享额度和今日用量。终端命令和 CC Switch 模板见「使用指导」。
 
 手动配置见[客户端配置](docs/client-config.md)。应用开发者可用 [水源喵 Connect](docs/connect.md) 让用户一键授权。
 

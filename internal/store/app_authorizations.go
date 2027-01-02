@@ -65,6 +65,10 @@ func (s *Store) ConfirmAppAuthorization(ctx context.Context, p ConfirmAppAuthori
 			return mapDBError("lock app API key", err)
 		case current.Status != StatusActive || !current.SecretAvailable:
 			return ErrConflict
+		case p.Key.AllowAccountUsage != nil && !*p.Key.AllowAccountUsage && current.AllowAccountUsage:
+			// Another tab may have created this grant or widened its scope
+			// after the preview. Never hand out more access than confirmed.
+			return ErrConflict
 		case current.ChannelName == "":
 			return ErrChannelRevoked
 		default:

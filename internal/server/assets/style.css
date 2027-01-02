@@ -903,13 +903,21 @@ nav a.active {
 .key-card .list-title code { color: var(--muted); font-size: .81rem; }
 .key-main { display: grid; gap: .35rem; min-width: 0; }
 .key-main > span { font-size: .88rem; font-variant-numeric: tabular-nums; }
+.key-usage-note { margin: 0 0 .8rem; color: var(--muted); font-size: .86rem; }
+#resources-keys a[href="#usage-query"] { white-space: nowrap; }
+.key-main .key-usage-edit { justify-self: start; padding: .2rem 0; min-height: 1.7rem; font-size: .84rem; }
+.key-usage-choice { display: grid; gap: .3rem; background: var(--surface-soft); padding: .8rem 1rem; border-radius: var(--radius-md); }
+.key-usage-choice label { cursor: pointer; }
+.key-usage-choice small { line-height: 1.6; }
+#key-usage-name { overflow-wrap: anywhere; }
+#key-usage-form > .muted { margin: 0; font-size: .88rem; }
 .key-main small, .key-card .status-badge[data-status="expired"] { color: var(--danger); }
 .key-details { grid-column: 1 / -1; min-width: 0; border-top: 1px solid var(--line); margin-top: .25rem; }
 .key-details summary { color: var(--accent-text); padding: .65rem 0 .25rem; cursor: pointer; font-size: .87rem; }
 .key-details .list-detail { display: grid; margin: .5rem 0 .8rem; overflow-wrap: anywhere; }
 @media (max-width: 600px) {
   #keys.list.panel { padding: .55rem; }
-  .key-card .list-actions button, .key-details summary { min-height: 44px; }
+  .key-card .list-actions button, .key-details summary, .key-main .key-usage-edit { min-height: 44px; }
 }
 
 .list-actions {
@@ -1201,6 +1209,14 @@ code {
 
 .guide-command > p { margin: 0 1rem .85rem; }
 .guide-fields dt { overflow-wrap: anywhere; }
+#guide-usage-query { scroll-margin-top: 5.5rem; }
+#guide-usage-query .guide-step-body { margin-top: .65rem; overflow-wrap: anywhere; }
+#guide-usage-query h3 { margin: 1.1rem 0 .5rem; }
+#guide-usage-query .code-toolbar { flex-wrap: wrap; gap: .4rem; }
+#guide-usage-query pre { max-height: 20rem; }
+#guide-usage-query > .panel > .code-card code { white-space: pre-wrap; }
+#guide-usage-query > .panel > .guide-note { margin: .9rem 0 0; }
+.guide-usage-templates { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 23rem), 1fr)); gap: .8rem; align-items: start; }
 
 .guide-client-steps {
   margin-top: 1rem;

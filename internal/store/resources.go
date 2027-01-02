@@ -121,6 +121,7 @@ func mapAPIKeyWriteError(operation string, err error) error {
 type CreateAPIKeyParams struct {
 	ChannelID          string // Empty selects the default at insertion.
 	AllowMemberChannel *bool  // nil is enabled for clients predating channel selection.
+	AllowAccountUsage  *bool  // nil enables account summaries on new credentials.
 	ID                 string
 	PublicID           string
 	KeyPrefix          string
@@ -146,7 +147,7 @@ const apiKeyCoreColumns = `id, public_id, key_prefix, key_hash, user_id,
 	default_project_id, name, status, to_json(model_allowlist)::text,
 	rpm_limit, concurrent_limit, daily_request_limit, daily_token_limit,
 	created_at, expires_at, last_used_at, secret_ciphertext IS NOT NULL, rotated_from_id, COALESCE(app_id, ''),
-	channel_id, COALESCE((SELECT c.name FROM billing_channels c WHERE c.id=k.channel_id AND ` + visibleBillingChannelSQL + `), ''), allow_member_channel`
+	channel_id, COALESCE((SELECT c.name FROM billing_channels c WHERE c.id=k.channel_id AND ` + visibleBillingChannelSQL + `), ''), allow_member_channel, allow_account_usage`
 
 func scanAPIKeyCore(row rowScanner, extra ...any) (APIKey, error) {
 	var key APIKey
@@ -157,7 +158,7 @@ func scanAPIKeyCore(row rowScanner, extra ...any) (APIKey, error) {
 		&key.DefaultProjectID, &key.Name, &key.Status, &allowlist, &key.RPMLimit,
 		&key.ConcurrentLimit, &key.DailyRequestLimit, &key.DailyTokenLimit,
 		&key.CreatedAt, &expiresAt, &key.LastUsedAt, &key.SecretAvailable,
-		&key.RotatedFromID, &key.AppID, &key.ChannelID, &key.ChannelName, &key.AllowMemberChannel,
+		&key.RotatedFromID, &key.AppID, &key.ChannelID, &key.ChannelName, &key.AllowMemberChannel, &key.AllowAccountUsage,
 	}
 	err := row.Scan(append(fields, extra...)...)
 	if err == nil {
@@ -228,6 +229,17 @@ func insertAPIKeyTx(ctx context.Context, tx *sql.Tx, params CreateAPIKeyParams, 
 	if err != nil {
 		return APIKey{}, err
 	}
+	if params.RotatedFromID != "" {
+		// Rotation must never widen the source credential's visibility.
+		var allowed bool
+		if err := tx.QueryRowContext(ctx, `SELECT allow_account_usage FROM api_keys
+			WHERE id=$1 AND user_id=$2 FOR SHARE`, params.RotatedFromID, params.UserID).Scan(&allowed); err != nil {
+			return APIKey{}, mapDBError("read previous API key usage access", err)
+		}
+		if !allowed {
+			params.AllowAccountUsage = &allowed
+		}
+	}
 	allowlist, err := marshalStringArray(params.ModelAllowlist)
 	if err != nil {
 		return APIKey{}, err
@@ -244,17 +256,17 @@ func insertAPIKeyTx(ctx context.Context, tx *sql.Tx, params CreateAPIKeyParams, 
 			(id, public_id, key_prefix, key_hash, secret_ciphertext, user_id,
 			 default_project_id, name, model_allowlist, rpm_limit, concurrent_limit,
 			 daily_request_limit, daily_token_limit, created_at, expires_at, rotated_from_id, app_id,
-			 channel_id, allow_member_channel)
+			 channel_id, allow_member_channel, allow_account_usage)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
 			ARRAY(SELECT jsonb_array_elements_text($9::jsonb)), $10, $11, $12, $13, $14, $15, $16, $17,
-			$18, COALESCE($19::boolean,true))
+			$18, COALESCE($19::boolean,true), COALESCE($20::boolean,true))
 		RETURNING `+apiKeyCoreColumns,
 		params.ID, params.PublicID, params.KeyPrefix, params.KeyHash,
 		params.SecretCiphertext, params.UserID,
 		valueOrNil(params.DefaultProjectID), params.Name, allowlist,
 		params.RPMLimit, params.ConcurrentLimit, params.DailyRequestLimit,
 		params.DailyTokenLimit, params.CreatedAt, valueOrNilTime(params.ExpiresAt),
-		valueOrNil(params.RotatedFromID), valueOrNil(appID), channelID, params.AllowMemberChannel,
+		valueOrNil(params.RotatedFromID), valueOrNil(appID), channelID, params.AllowMemberChannel, params.AllowAccountUsage,
 	))
 	return key, mapAPIKeyWriteError("create API key", err)
 }
@@ -271,7 +283,7 @@ func (s *Store) LookupAPIKey(ctx context.Context, publicID string) (APIKey, erro
 			k.default_project_id, k.name, k.status, to_json(k.model_allowlist)::text,
 			k.rpm_limit, k.concurrent_limit, k.daily_request_limit, k.daily_token_limit,
 			k.created_at, k.expires_at, k.last_used_at,
-			k.secret_ciphertext IS NOT NULL, k.rotated_from_id, u.status, p.slug, k.channel_id, k.allow_member_channel
+			k.secret_ciphertext IS NOT NULL, k.rotated_from_id, u.status, p.slug, k.channel_id, k.allow_member_channel, k.allow_account_usage
 		FROM api_keys k
 		JOIN users u ON u.id = k.user_id
 		LEFT JOIN projects p ON p.id = k.default_project_id AND p.user_id = k.user_id
@@ -282,7 +294,7 @@ func (s *Store) LookupAPIKey(ctx context.Context, publicID string) (APIKey, erro
 		&key.ConcurrentLimit, &key.DailyRequestLimit, &key.DailyTokenLimit,
 		&key.CreatedAt, &expiresAt, &key.LastUsedAt, &key.SecretAvailable,
 		&key.RotatedFromID, &key.UserStatus,
-		&key.DefaultProjectSlug, &key.ChannelID, &key.AllowMemberChannel,
+		&key.DefaultProjectSlug, &key.ChannelID, &key.AllowMemberChannel, &key.AllowAccountUsage,
 	)
 	if err == nil && expiresAt.Valid {
 		key.ExpiresAt = expiresAt.Time
@@ -442,6 +454,42 @@ func (s *Store) SetAPIKeyChannel(ctx context.Context, actor BillingWriteParams, 
 		})
 	})
 	return key, err
+}
+
+// SetAPIKeyUsageAccess only changes the caller's own key. The audit and
+// permission changes commit together, including when the key is disabled.
+func (s *Store) SetAPIKeyUsageAccess(ctx context.Context, actor BillingWriteParams, keyID string, allow bool) error {
+	if !validUUIDText(actor.ActorUserID) || !validUUIDText(keyID) {
+		return fmt.Errorf("%w: invalid API key usage access", ErrInvalid)
+	}
+	actor.At = normalizedBillingTime(actor.At, s.now)
+	return s.withTx(ctx, nil, func(tx *sql.Tx) error {
+		if err := lockAPIKeyOwnerTx(ctx, tx, actor.ActorUserID, true); err != nil {
+			return err
+		}
+		var current bool
+		if err := tx.QueryRowContext(ctx, `SELECT allow_account_usage FROM api_keys
+			WHERE id=$1 AND user_id=$2 FOR UPDATE`, keyID, actor.ActorUserID).Scan(&current); err != nil {
+			return mapDBError("lock API key usage access", err)
+		}
+		if current == allow {
+			return nil
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE api_keys SET allow_account_usage=$3
+			WHERE id=$1 AND user_id=$2`, keyID, actor.ActorUserID, allow); err != nil {
+			return mapAPIKeyWriteError("change API key usage access", err)
+		}
+		if allow {
+			// Pending Connect codes were issued for a key-only grant.
+			if _, err := tx.ExecContext(ctx, `DELETE FROM one_time_codes
+				WHERE app_key_id=$1 AND used_at IS NULL`, keyID); err != nil {
+				return mapDBError("invalidate restricted app grants", err)
+			}
+		}
+		return appendBillingAuditTx(ctx, tx, actor, "api_key.usage_access_changed", "api_key", keyID, map[string]any{
+			"previous_allow_account_usage": current, "allow_account_usage": allow,
+		})
+	})
 }
 
 // SetAPIKeyExpiry changes the expiry without changing the key's enabled state.

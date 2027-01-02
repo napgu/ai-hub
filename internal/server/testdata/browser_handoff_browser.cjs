@@ -35,7 +35,7 @@ async function main() {
         if (url.pathname === "/admin/api-keys") {
           creates++;
           const body = route.request().postDataJSON();
-          assert.deepEqual(body, {name: "网页工作台", channel_id: "standard", allow_member_channel: true, expires_days: 0, model_scope: "unrestricted", models: []});
+          assert.deepEqual(body, {name: "网页工作台", channel_id: "standard", allow_member_channel: true, allow_account_usage: true, expires_days: 0, model_scope: "unrestricted", models: []});
           state.api_keys.push({id: "created-key", name: body.name, key_prefix: "gw_created", status: "active", secret_available: true, expires_at: null});
           return send({id: "created-key", api_key: "synthetic_secret", prefix: "gw_created", expires_at: null}, 201);
         }

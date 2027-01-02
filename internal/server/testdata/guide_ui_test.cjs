@@ -234,3 +234,84 @@ test("OpenCode download replaces the marker with a BOM-prefixed UTF-8 setup scri
   assert.deepEqual(JSON.parse(Buffer.from(match[1], "base64").toString("utf8")), {origin, plan, build, models});
   assert.throws(() => run('openCodeSetupScript("missing marker", "", {}, {})'));
 });
+
+function usageTemplate(name, base = "https://ai.xxx.xx") {
+  const ui = dashboard();
+  ui.run("state = null; renderGuide()");
+  const script = ui.node("guide-usage-" + name).textContent;
+  assert.doesNotMatch(script, /cgk_v1_|document\.|location\.|state\./);
+  assert.equal(ui.node("guide-usage-origin").textContent, "https://ai.xxx.xx");
+  // Execute the actual clipboard content with CC Switch's local placeholders
+  // replaced, in a fresh context with no dashboard helpers or network APIs.
+  const config = vm.runInNewContext(script.replace("{{baseUrl}}", base).replace("{{apiKey}}", "sample-key"));
+  assert.equal(config.request.url, "https://ai.xxx.xx/v1/usage");
+  assert.equal(config.request.method, "GET");
+  assert.equal(config.request.headers.Authorization, "Bearer sample-key");
+  return response => JSON.parse(JSON.stringify(config.extractor(response)));
+}
+
+const today = {requests: 120, input_tokens: 40000, output_tokens: 8000, charged_usd: "1.250000000000"};
+const keyUsage = {object: "watermiao.usage", scope: "key", isValid: true, planName: "仅当前 Key",
+  key: {today, daily_requests: {limit: 1000, used: 120, remaining: 880, unlimited: false}}};
+const week = {name: "周套餐", allowance_usd: "10", charge_enabled: true, expires_at: "2027-01-08T00:00:00Z"};
+const accountUsage = {...keyUsage, scope: "account", planName: "账号参考额度（含共享）", unit: "USD", remaining: 21.5,
+  account: {
+    wallet: {charge_enabled: true, available_usd: "8.50", balance_guga: "8.500000000000"},
+    personal_remaining_usd: "18.50", shared_reference_usd: "3.00",
+    subscriptions: [
+      {...week, id: "s_A", remaining_usd: "6", used_usd: "4", resets_at: week.expires_at, expires_at: "2027-01-15T00:00:00Z"},
+      {...week, id: "s_B", remaining_usd: "4", used_usd: "6"},
+      {...week, name: "月套餐", id: "s_C", charge_enabled: false, allowance_usd: "20", remaining_usd: "20", used_usd: "0"},
+      {...week, name: "成员套餐", id: "s_D", unavailable_reason: "marketplace_disabled", remaining_usd: "10", used_usd: "0"},
+    ],
+    groups: [{id: "g_1", member_available_usd: "3", expires_at: null}, {id: "g_2", period_starts_at: "2027-01-03T00:00:00Z"}],
+    today: {...today, requests: 1900}, daily_requests: {limit: 2000, used: 1900, remaining: 100, unlimited: false},
+    effective_daily_requests_remaining: 100,
+  }};
+
+test("CC Switch summary uses the account reference without combining balances or inventing a hard cap", () => {
+  for (const suffix of ["", "/", "/v1", "/v1/"]) {
+    const extract = usageTemplate("total", "https://ai.xxx.xx" + suffix);
+    assert.deepEqual(extract(accountUsage), {isValid: true, planName: accountUsage.planName, unit: "USD", remaining: 21.5});
+    assert.equal(extract({...accountUsage, remaining: 0}).remaining, 0);
+    assert.deepEqual(extract(keyUsage), {isValid: true, planName: "本 Key 今日请求", used: 120, unit: "次"});
+    assert.throws(() => extract({error: {}}), /无效/);
+  }
+});
+
+test("CC Switch details keep each subscription, real dates, disabled funding and effective request limits", () => {
+  const extract = usageTemplate("details", "https://ai.xxx.xx/v1/");
+  const rows = extract(accountUsage);
+  assert.deepEqual(rows.map(row => row.remaining), [21.5, 8.5, 6, 4, 20, 10, 3, 100, 100, 880]);
+  assert.match(rows[0].extra, /个人 18.50.*共享参考 3.00.*群组 g_2 开始 2027-01-03/);
+  assert.equal(rows[1].extra, "余额 8.50 Guga");
+  assert.match(rows[2].planName, /周套餐.*s_A/);
+  assert.match(rows[2].extra, /重置 2027-01-08.*到期 2027-01-15/);
+  assert.match(rows[3].planName, /周套餐.*s_B/);
+  assert.doesNotMatch(rows[3].extra, /重置/);
+  assert.match(rows[4].planName, /扣费已关闭/);
+  assert.match(rows[5].planName, /成员商城已关闭/);
+  assert.match(rows[6].planName, /g_1.*本人可用/);
+  assert.match(rows[8].planName, /本 Key 今日可用/);
+  assert.match(rows[9].extra, /120 请求.*40000.*8000.*实扣 1.25 USD/);
+  for (const row of rows) {
+    for (const field of ["used", "remaining", "total"]) if (field in row) assert.ok(Number.isFinite(row[field]));
+  }
+  const debt = extract({...accountUsage, account: {...accountUsage.account,
+    wallet: {charge_enabled: false, available_usd: "0", balance_guga: "-3.21"}}});
+  assert.equal(debt[1].remaining, 0);
+  assert.match(debt[1].extra, /-3.21 Guga/);
+  assert.match(debt[1].planName, /扣费已关闭/);
+});
+
+test("CC Switch only shows the current key with restricted access and omits unlimited values", () => {
+  const extract = usageTemplate("details");
+  const rows = extract({...keyUsage, account: accountUsage.account,
+    key: {today, daily_requests: {unlimited: true, limit: null, remaining: null, used: 120}}});
+  assert.equal(rows.length, 1);
+  assert.match(rows[0].planName, /本 Key.*不限次数/);
+  assert.equal(rows[0].used, 120);
+  assert.equal(rows[0].remaining, undefined);
+  assert.equal(rows[0].total, undefined);
+  assert.throws(() => extract({isValid: false}), /无效/);
+});

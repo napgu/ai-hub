@@ -269,6 +269,7 @@ func (s *Server) routes() {
 	s.browserPOST("/admin/invitations/{id}/revoke", s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.revokeInvitation))))
 
 	s.mux.Handle("PUT /admin/api-keys/{id}/status", s.browserOrigin(s.requireRecentVerification(http.HandlerFunc(s.setAPIKeyStatus))))
+	s.mux.Handle("PUT /admin/api-keys/{id}/usage-access", s.browserOrigin(s.requireRecentVerification(http.HandlerFunc(s.setAPIKeyUsageAccess))))
 	s.mux.Handle("PUT /admin/api-keys/{id}/expiry", s.browserOrigin(s.requireRecentVerification(http.HandlerFunc(s.setAPIKeyExpiry))))
 	s.mux.Handle("DELETE /admin/api-keys/{id}", s.browserOrigin(s.requireRecentVerification(http.HandlerFunc(s.deleteAPIKey))))
 	s.mux.Handle("PUT /admin/password", s.browserOrigin(s.requireRecentVerification(http.HandlerFunc(s.putPassword))))
@@ -379,6 +380,7 @@ func (s *Server) routes() {
 	s.mux.Handle("PUT /admin/model-access/models/{model}/users", s.browserOrigin(s.requireRecentVerification(s.ownerOnly(http.HandlerFunc(s.updateUserModelAccess)))))
 	s.browserPOST("/admin/upstream-accounts/{id}/quota", s.requireSession(s.ownerOnly(http.HandlerFunc(s.upstreamAccountQuota))))
 
+	s.usageRoutes()
 	s.mux.Handle("GET /v1/models", s.requireAPIKey(http.HandlerFunc(s.proxyModels)))
 	s.mux.Handle("POST /v1/messages", s.requireAPIKey(http.HandlerFunc(s.proxyMessages)))
 	s.mux.Handle("POST /v1/messages/count_tokens", s.requireAPIKey(http.HandlerFunc(s.proxyMessagesCountTokens)))

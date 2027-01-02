@@ -166,6 +166,32 @@ func insertBillingEntitlementTx(ctx context.Context, tx *sql.Tx, userID, subscri
 	return id, end, mapDBError("create subscription entitlement", err)
 }
 
+// billingEntitlementPeriod locates the period containing at within the active
+// segment. Admission and the read-only usage view must agree even after long
+// idle intervals, including intervals beyond time.Duration's range.
+func billingEntitlementPeriod(start time.Time, days, first int, at time.Time) (time.Time, time.Time, int, error) {
+	if at.Before(start) || days < 1 {
+		return time.Time{}, time.Time{}, 0, fmt.Errorf("%w: invalid subscription period", ErrInvalid)
+	}
+	seconds := at.Unix() - start.Unix()
+	if at.Nanosecond() < start.Nanosecond() {
+		seconds--
+	}
+	elapsed := seconds / (int64(days) * 86400)
+	if elapsed > math.MaxInt32-int64(first) {
+		return time.Time{}, time.Time{}, 0, fmt.Errorf("%w: subscription period number overflow", ErrInvalid)
+	}
+	if elapsed > 0 {
+		var err error
+		start, err = billingExpiryDays(start, days, int(elapsed))
+		if err != nil {
+			return time.Time{}, time.Time{}, 0, err
+		}
+	}
+	end, err := billingExpiryDays(start, days, 1)
+	return start.UTC(), end, first + int(elapsed), err
+}
+
 // rollBillingEntitlementsTx locates the active segment and computes its current
 // period directly; dormant subscriptions cost one lookup rather than one loop
 // per missed period. Caller holds the account lock.
@@ -214,22 +240,7 @@ func rollBillingEntitlementsTx(ctx context.Context, tx *sql.Tx, userID string, a
 		if err := tx.QueryRowContext(ctx, `SELECT e.id,e.tier,e.allowance_usd::text,e.starts_at,e.ends_at,e.period_days,e.period_count,e.first_period_number,e.model_ids,s.period_count FROM billing_subscription_entitlements e JOIN billing_subscriptions s ON s.id=e.subscription_id WHERE e.subscription_id=$1 AND e.superseded_at IS NULL AND e.starts_at<=$2 AND (e.ends_at IS NULL OR e.ends_at>$2) ORDER BY e.starts_at DESC LIMIT 1`, value.id, at).Scan(&entitlementID, &tier, &allowance, &start, &end, &days, &count, &first, &models, &totalCount); err != nil {
 			return disabled, mapDBError("locate current subscription entitlement", err)
 		}
-		seconds := at.Unix() - start.Unix()
-		if at.Nanosecond() < start.Nanosecond() {
-			seconds--
-		}
-		elapsed := seconds / (int64(days) * 86400)
-		if elapsed > math.MaxInt32-int64(first) {
-			return disabled, fmt.Errorf("%w: subscription period number overflow", ErrInvalid)
-		}
-		periodNumber := first + int(elapsed)
-		if elapsed > 0 {
-			start, err = billingExpiryDays(start, days, int(elapsed))
-			if err != nil {
-				return disabled, err
-			}
-		}
-		periodEnd, err := billingExpiryDays(start, days, 1)
+		start, periodEnd, periodNumber, err := billingEntitlementPeriod(start, days, first, at)
 		if err != nil {
 			return disabled, err
 		}

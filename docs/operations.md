@@ -434,7 +434,7 @@ Caddy 的 `172.28.10.2/32`。Caddy 的 HSTS 不声明 `preload`；不要在未�
 Gateway 默认不启用工作台接入与 CORS。发布工作台时，将 `VITE_GATEWAY_URL`
 指向本站（示例为 `https://ai.xxx.xx`）。然后在网关的 `.env` 中设置工作台地址
 （示例为 `GATEWAY_BROWSER_CLIENT_URL=https://ai-browser.xxx.xx`），重新创建 Gateway 容器。
-Go 层为兑换、模型列表与 Responses 接口提供精确来源的 CORS。按
+Go 层为兑换、模型列表、用量查询与 Responses 接口提供精确来源的 CORS。按
 [网页工作台一键接入与 CORS](browser-cors.md)移除线上旧 Caddy CORS 块，
 避免重复响应头，并验证预检和错误响应。`WEBAUTHN_ORIGINS` 仍只用于管理台身份验证。
 
@@ -1493,6 +1493,12 @@ Gateway 命令（包括 `gateway migrate`）运行前执行新版 `bootstrap-sec
 并在 CI 中构建镜像（构建本身运行残余补丁测试、插件单测与竞态检测以及针对所产出二进制的
 端到端测试），部署按下文“CPA 插件镜像的升级与回退”执行。单实例替换；失败时停止新实例，
 再回到旧镜像，不能并行回滚。
+
+### 账号额度查询（0097）
+
+升级前备份 PostgreSQL，并公告[用量查询的默认可见范围](usage-api.md)。`0097_api_key_usage_access.sql` 给新旧 Key 设置 `allow_account_usage=true`，包括已有第三方应用。用户可逐把关闭，只有本人能更改，修改写入审计。数据库已迁移后回退旧版本须同步恢复备份。
+
+需要先清点授权或暂停查询时，设置 `GATEWAY_DISABLE_USAGE_API=true` 并重新创建 Gateway 容器。查询返回 503，控制台权限管理与模型调用仍可使用。默认值为 false。上线时先用测试账号检查关闭前后的返回范围、日限额耗尽和重复查询，观察数据库读耗时与 429、503 比例。禁止在访问日志或缓存中保存 Authorization 和响应正文。
 
 ### 上游账号与供应商删除（0096）
 

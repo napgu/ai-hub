@@ -40,7 +40,10 @@ const sectionTitles = {
   market: "商城管理",
 };
 // API Keys have a separate anchor on the resources page; old #keys links land there.
-const sectionAliases = {keys: {section: "resources", anchor: "resources-keys"}};
+const sectionAliases = {
+  keys: {section: "resources", anchor: "resources-keys"},
+  "usage-query": {section: "guide", anchor: "guide-usage-query"},
+};
 const ownerOnlySections = new Set(["upstream-accounts"]);
 ownerOnlySections.add("egress-servers");
 ownerOnlySections.add("site-settings");
@@ -2139,6 +2142,10 @@ async function loadConnect() {
     if (key) byId("connect-key").textContent = (key.name !== name ? `原名称「${key.name}」将在确认后更新。 ` : "") +
       `创建于 ${formatDateTime(key.created_at, "—")} · ${key.expires_at ? formatDateTime(key.expires_at) + " 到期" : "永久有效"} · ${keyChannelLabel(key)}`;
     byId("connect-reset-label").classList.toggle("hidden", key?.status !== "active");
+    byId("connect-usage-new").classList.toggle("hidden", Boolean(key));
+    byId("connect-usage").checked = true;
+    byId("connect-usage-existing").classList.toggle("hidden", !key);
+    byId("connect-usage-existing").textContent = key ? existingKeyUsageNotice(key, "应用") : "";
     byId("connect-reset").checked = false;
     byId("connect-days").value = "0";
     byId("connect-confirm").textContent = key ? "确认使用" : "确认授权";
@@ -2161,6 +2168,7 @@ function syncConnectExpiry() {
   byId("connect-expiry").classList.toggle("hidden", Boolean(key && !reset));
   byId("connect-days").disabled = Boolean(busy || (key && !reset));
   byId("connect-channel").disabled = Boolean(key || busy);
+  byId("connect-usage").disabled = Boolean(key || busy);
   byId("connect-reset").disabled = byId("connect-cancel").disabled = Boolean(busy);
   byId("connect-confirm").disabled = Boolean(busy || (key && (key.channel_revoked || key.status !== "active" || (keyExpired(key) && !reset))));
 }
@@ -2186,10 +2194,10 @@ async function confirmConnect(event) {
   const form = event.currentTarget;
   const active = identityLinkCurrent();
   const current = () => draft === connectDraft && active();
-  let channel;
-  try { channel = draft.key ? {} : keyChannelPayload("connect-channel"); }
+  let permissions;
+  try { permissions = draft.key ? {allow_account_usage: draft.key.allow_account_usage} : newKeyPermissions("connect"); }
   catch (error) { setLocalMessage(form, friendlyError(error)); return; }
-  const body = JSON.stringify({...channel, id: draft.id, name: draft.name, user_id: state.user.id, expected_key_id: draft.key?.id,
+  const body = JSON.stringify({...permissions, id: draft.id, name: draft.name, user_id: state.user.id, expected_key_id: draft.key?.id,
     code_challenge: draft.params.code_challenge, expires_days: Number(byId("connect-days").value),
     reset_expiry: byId("connect-reset").checked});
   draft.busy = true;
@@ -3144,9 +3152,13 @@ function renderAPIKeys() {
     const channel = element("button", {type: "button", className: "secondary", text: "修改渠道"});
     channel.addEventListener("click", () => editKeyChannel(key));
     actions.append(channel, status, expiry);
+    const usage = element("button", {type: "button", className: "text-button key-usage-edit",
+      text: `查询权限 · ${key.allow_account_usage === false ? "仅本 Key" : "全账号"}　修改`,
+      attributes: {"aria-haspopup": "dialog"}});
+    usage.addEventListener("click", () => editKeyUsage(key));
     const main = element("div", {className: "key-main"}, title,
       element("span", {className: key.channel_revoked ? "channel-alert" : "key-channel-label", text: keyChannelLabel(key)}),
-      element("span", {text: `到期：${formatDateTime(key.expires_at, "永久有效")}`}));
+      element("span", {text: `到期：${formatDateTime(key.expires_at, "永久有效")}`}), usage);
     if (expired) main.append(element("small", {text: key.status === "active" ? "修改有效期可恢复此 Key。" : "修改有效期不会启用已停用的 Key。"}));
     if (!key.secret_available) main.append(element("small", {text: "历史 Key 无法查看完整值。"}));
     if (key.app_id) {
@@ -3257,12 +3269,15 @@ function renderBrowserHandoff() {
   keySelect.replaceChildren(...keys.map((key) => option(key.id, `${key.name} · ${key.key_prefix} · 到期 ${formatDateTime(key.expires_at, "长期有效")}`)));
   keySelect.value = draft.keyID;
   const selected = keys.find((key) => key.id === draft.keyID);
+  draft.usagePreview = selected?.allow_account_usage;
+  byId("browser-handoff-usage-existing").textContent = selected ? existingKeyUsageNotice(selected, "工作台") : "";
   byId("browser-handoff-key-detail").textContent = selected ? `${selected.name} · ${selected.key_prefix} · 到期：${formatDateTime(selected.expires_at, "长期有效")} · ${keyChannelLabel(selected)}` : "";
   byId("browser-handoff-existing").classList.toggle("hidden", draft.create || !keys.length);
   byId("browser-handoff-empty").classList.toggle("hidden", keys.length > 0);
   byId("browser-handoff-create").classList.toggle("hidden", !draft.create);
   const busy = draft.busy || Boolean(browserHandoffCreationPending);
   byId("browser-handoff-channel").disabled = busy || !draft.create;
+  byId("browser-handoff-usage").disabled = busy || !draft.create;
   for (const id of ["browser-handoff-key", "browser-handoff-remember"]) byId(id).disabled = busy;
   for (const id of ["browser-handoff-name", "browser-handoff-days"]) {
     byId(id).disabled = busy || !draft.create;
@@ -3318,6 +3333,7 @@ async function openBrowserHandoff() {
   if (!state?.browser_client_enabled || loggingOut || browserHandoffDraft) return;
   const form = byId("browser-handoff-form");
   form.reset();
+  byId("browser-handoff-usage").checked = true;
   setLocalMessage(form);
   const draft = {actorID: state.user.id, generation: identityGeneration, initial: true, resourcesReady: false,
     keyID: "", remember: false, create: false, busy: false};
@@ -3363,6 +3379,7 @@ async function createBrowserHandoffResource(draft, kind, body) {
     requireCurrentRequest(identityCurrent);
     const key = {id: result.id, name: body.name, key_prefix: result.prefix,
       channel_id: body.channel_id, channel_name: result.channel_name, allow_member_channel: body.allow_member_channel,
+      allow_account_usage: result.allow_account_usage ?? body.allow_account_usage,
       expires_at: result.expires_at, status: "active", secret_available: true, model_allowlist: []};
     if (!state.api_keys.some((item) => item.id === result.id)) state.api_keys.push(key);
     draft.keyID = result.id;
@@ -3393,6 +3410,9 @@ async function submitBrowserHandoff(event) {
   const current = () => browserHandoffCurrent(draft);
   const form = byId("browser-handoff-form");
   const creating = draft.create;
+  // Rendering may replace a newly expired key with the next available key.
+  // Keep the exact selection and scope shown before this confirmation.
+  let keyID = draft.keyID, allowAccountUsage = draft.usagePreview;
   const name = byId("browser-handoff-name").value.trim();
   const days = Number(byId("browser-handoff-days").value);
   if (creating && (!name || !Number.isInteger(days) || days < 0 || days > 365)) {
@@ -3404,16 +3424,17 @@ async function submitBrowserHandoff(event) {
   renderBrowserHandoff();
   try {
     if (creating) {
-      const channel = keyChannelPayload("browser-handoff-channel");
+      const channel = newKeyPermissions("browser-handoff");
+      allowAccountUsage = channel.allow_account_usage;
       // Verify before creating the key so cancelling leaves the account untouched.
       await sensitiveAction(async () => {}, current);
       requireCurrentRequest(current);
-      await createBrowserHandoffResource(draft, "api-keys", {...channel, name, expires_days: days, model_scope: "unrestricted", models: []});
+      keyID = await createBrowserHandoffResource(draft, "api-keys", {...channel, name, expires_days: days, model_scope: "unrestricted", models: []});
     }
     requireCurrentRequest(current);
-    if (!browserHandoffKeys().some((key) => key.id === draft.keyID)) throw new Error("该密钥已不可用，请刷新资源后重新选择。");
-    const result = await sensitiveAction(() => api("/admin/browser-handoffs", {method: "POST",
-      body: JSON.stringify({api_key_id: draft.keyID, remember_key: draft.remember})}, current), current);
+    if (!browserHandoffKeys().some((key) => key.id === keyID)) throw new Error("该密钥已不可用，请刷新资源后重新选择。");
+    const body = JSON.stringify({api_key_id: keyID, remember_key: draft.remember, allow_account_usage: allowAccountUsage});
+    const result = await sensitiveAction(() => api("/admin/browser-handoffs", {method: "POST", body}, current), current);
     requireCurrentRequest(current);
     if (typeof result.launch_url !== "string" || !result.launch_url) throw new Error("未收到工作台接入链接，请重试。");
     location.assign(result.launch_url);
@@ -3483,6 +3504,70 @@ function clientSetupCommand(client) {
     "})().catch(function(error){console.error(error.message);process.exitCode=1;});",
   ].join("");
   return `node -e "${script}"`;
+}
+
+// CC Switch substitutes these two placeholders locally. Both extractors run in
+// its isolated JS runtime, so keep them independent of the dashboard and DOM.
+function usageQueryTemplate(detailed) {
+  function summary(response) {
+    if (response.object !== "watermiao.usage" || !response.isValid) throw new Error("用量响应无效");
+    if (response.scope === "key") return {isValid: true, planName: "本 Key 今日请求", used: response.key.today.requests, unit: "次"};
+    return {isValid: true, planName: response.planName, remaining: response.remaining, unit: "USD"};
+  }
+
+  function details(response) {
+    if (response.object !== "watermiao.usage" || !response.isValid) throw new Error("用量响应无效");
+    const rows = [];
+    const date = value => new Date(value).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+    const expiry = item => (item.resets_at ? "重置 " + date(item.resets_at) + " · " : "") +
+      (item.expires_at ? "到期 " + date(item.expires_at) : "永久有效");
+    const amount = value => String(value).replace(/(\.\d{2,}?)0+$/, "$1");
+    function daily(name, scope) {
+      const d = scope.daily_requests, t = scope.today;
+      const row = {isValid: true, planName: name + (d.unlimited ? " · 不限次数" : " · 日限额"),
+        used: d.used, unit: "次",
+        extra: t.requests + " 请求 · 输入 " + t.input_tokens + " / 输出 " + t.output_tokens + " Token · 实扣 " + amount(t.charged_usd) + " USD"};
+      if (!d.unlimited) { row.remaining = d.remaining; row.total = d.limit; }
+      rows.push(row);
+    }
+    if (response.scope === "account") {
+      const a = response.account, w = a.wallet;
+      rows.push({isValid: true, planName: response.planName, remaining: response.remaining, unit: "USD",
+        extra: "个人 " + amount(a.personal_remaining_usd) + " · 共享参考 " + amount(a.shared_reference_usd)});
+      rows.push({isValid: true, planName: "钱包" + (w.charge_enabled ? "" : " · 扣费已关闭"),
+        remaining: Number(w.available_usd), unit: "USD", extra: "余额 " + amount(w.balance_guga) + " Guga"});
+      for (const s of a.subscriptions) {
+        const status = (s.charge_enabled ? "" : "扣费已关闭 · ") +
+          (s.unavailable_reason === "marketplace_disabled" ? "成员商城已关闭 · " : "");
+        rows.push({isValid: true, planName: status + s.name + " · " + s.id, remaining: Number(s.remaining_usd),
+          used: Number(s.used_usd), total: Number(s.allowance_usd), unit: "USD", extra: expiry(s)});
+      }
+      for (const g of a.groups) {
+        const planName = "群组 " + g.id + " · 本人可用";
+        if (g.member_available_usd == null) {
+          rows[0].extra += " · 群组 " + g.id + " 开始 " + date(g.period_starts_at);
+        } else {
+          rows.push({isValid: true, planName, remaining: Number(g.member_available_usd), unit: "USD", extra: expiry(g)});
+        }
+      }
+      daily("账号今日", a);
+      if (a.effective_daily_requests_remaining != null) {
+        rows.push({isValid: true, planName: "本 Key 今日可用", remaining: a.effective_daily_requests_remaining,
+          unit: "次", extra: "同时受账号和本 Key 的日限额约束"});
+      }
+    }
+    daily("本 Key 今日", response.key);
+    return rows;
+  }
+
+  return String.raw`({
+  request: {
+    url: "{{baseUrl}}".replace(/\/+$/, "").replace(/\/v1$/, "") + "/v1/usage",
+    method: "GET",
+    headers: {"Authorization": "Bearer {{apiKey}}"}
+  },
+  extractor: ${detailed ? details : summary}
+})`;
 }
 
 const guideProviders = ["opencode", "codex", "claude", "agy"];
@@ -3688,6 +3773,9 @@ function renderGuide() {
   showGuideOS(guideOS);
   showGuideMode(guideMode);
   byId("guide-base-url").textContent = location.origin;
+  byId("guide-usage-origin").textContent = location.origin;
+  byId("guide-usage-total").textContent = usageQueryTemplate(false);
+  byId("guide-usage-details").textContent = usageQueryTemplate(true);
   byId("guide-opencode-base-url").textContent = `${location.origin}/v1`;
   byId("guide-codex-base-url").textContent = `${location.origin}/v1`;
   byId("guide-chat-base-url").textContent = `${location.origin}/v1`;
@@ -4276,6 +4364,42 @@ function keyChannelPayload(id) {
   return {channel_id: selected.value, allow_member_channel: picker.member.checked};
 }
 
+function newKeyPermissions(prefix) {
+  return {...keyChannelPayload(prefix + "-channel"), allow_account_usage: byId(prefix + "-usage").checked};
+}
+
+function existingKeyUsageNotice(key, client) {
+  const scope = key.allow_account_usage === false ? "只能查询本 Key 的用量和限制" :
+    "可查看钱包余额、各份订阅、本人群组额度和全账号汇总用量";
+  return `沿用原有权限。${client}${scope}。可在 API Keys 中修改。`;
+}
+
+function editKeyUsage(key) {
+  const form = byId("key-usage-form");
+  form.editingKey = key;
+  byId("key-usage-name").textContent = `${key.name} · ${key.key_prefix}`;
+  byId("key-usage-edit").checked = key.allow_account_usage !== false;
+  openDialog("key-usage-dialog");
+}
+
+async function updateKeyUsage(event) {
+  const form = event.currentTarget;
+  const key = form.editingKey;
+  const identity = modelSelectionIdentityCurrent();
+  const current = () => identity() && form.editingKey === key && byId("key-usage-dialog").open;
+  const allowed = byId("key-usage-edit").checked;
+  const result = await sensitiveAction(() => api(`/admin/api-keys/${encodeURIComponent(key.id)}/usage-access`, {
+    method: "PUT", body: JSON.stringify({allow_account_usage: allowed}),
+  }, current), current);
+  if (!current()) return;
+  if (result?.allow_account_usage !== allowed) throw new Error("服务器返回的查询权限不一致，请刷新后核对。");
+  key.allow_account_usage = allowed;
+  byId("key-usage-dialog").close();
+  renderAPIKeyMutation();
+  notice(allowed ? "已允许此 Key 查询账号额度与汇总用量。" : "此 Key 现在只能查询自身用量和限制。", "ok");
+  await refreshAfterMutation();
+}
+
 function editKeyChannel(key) {
   const form = byId("key-channel-form");
   form.editingKey = key;
@@ -4309,7 +4433,7 @@ async function createKey(event) {
   const form = event.currentTarget;
   const data = Object.fromEntries(new FormData(form));
   data.expires_days = Number(data.expires_days);
-  Object.assign(data, keyChannelPayload("key-channel"));
+  Object.assign(data, newKeyPermissions("key"));
   data.model_scope = form.elements.model_scope.value;
   data.models = data.model_scope === "restricted" ? selectedPickerModels("key-model-picker") : [];
   const result = await sensitiveAction(() => api("/admin/api-keys", {method: "POST", body: JSON.stringify(data)}, current), current);
@@ -6975,7 +7099,7 @@ function resetBillingChannels() {
   if (lookup) { lookup.open = false; lookup.classList.add("hidden"); }
   byId("billing-channel-form")?.reset?.();
   modelChannelEditor = null;
-  for (const id of ["model-channel-dialog", "key-channel-dialog", "key-dialog"]) {
+  for (const id of ["model-channel-dialog", "key-channel-dialog", "key-dialog", "key-usage-dialog"]) {
     if (byId(id)?.open) byId(id).close();
   }
   for (const id of ["key-channel", "key-channel-edit", "connect-channel", "browser-handoff-channel"]) {
@@ -21143,7 +21267,11 @@ function routeFromHash(focusContent = true, {deferPlanLoad = false} = {}) {
     closeNavigationDrawer(false);
     byId("content").focus({preventScroll: true});
   }
-  if (alias && section === alias.section) byId(alias.anchor)?.scrollIntoView({block: "start"});
+  if (alias && section === alias.section) {
+    const anchor = byId(alias.anchor);
+    if (anchor?.tagName === "DETAILS") anchor.open = true;
+    anchor?.scrollIntoView({block: "start"});
+  }
   else if (navigating) window.scrollTo({top: restore, behavior: "instant"});
   syncNavigation(navigating);
   const providerChanged = selectUpstreamAccountProvider(section);
@@ -22455,6 +22583,10 @@ function bindUI() {
   byId("connect-cancel").addEventListener("click", () => finishConnect());
   byId("connect-form").addEventListener("submit", confirmConnect);
   bindAsync("key-form", "submit", createKey, "创建中…", modelSelectionIdentityCurrent);
+  bindAsync("key-usage-form", "submit", updateKeyUsage, "保存中…", modelSelectionIdentityCurrent);
+  byId("key-usage-dialog").addEventListener("close", () => {
+    byId("key-usage-form").editingKey = null;
+  });
   bindAsync("key-channel-form", "submit", updateKeyChannel, "保存中…", modelSelectionIdentityCurrent);
   byId("key-channel-dialog").addEventListener("close", () => {
     byId("key-channel-form").editingKey = null;

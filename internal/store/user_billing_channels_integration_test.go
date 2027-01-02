@@ -106,6 +106,9 @@ func TestUserBillingChannelPermissions(t *testing.T) {
 			t.Fatalf("revoked Key retained a name, was disabled or rebound: %+v", k)
 		}
 	}
+	if _, err = s.KeyUsage(ctx, f.user.ID, fresh.ID); !errors.Is(err, ErrChannelRevoked) {
+		t.Fatalf("usage snapshot after revocation: %v", err)
+	}
 	if _, err = s.CatalogAccessForKey(ctx, f.user.ID, fresh.ID); !errors.Is(err, ErrChannelRevoked) {
 		t.Fatalf("websocket preflight after revocation: %v", err)
 	}

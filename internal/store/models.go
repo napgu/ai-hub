@@ -134,6 +134,7 @@ type APIKey struct {
 	ChannelID          string
 	ChannelName        string
 	AllowMemberChannel bool
+	AllowAccountUsage  bool
 	AppID              string // Empty for ordinary keys.
 	ID                 string
 	PublicID           string

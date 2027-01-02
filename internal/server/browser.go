@@ -221,15 +221,27 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, project)
 }
 
+// Only omission enables the default on a new key. Null or conflicting
+// duplicates must not accidentally grant access to the account summary.
+type newKeyUsageAccess struct{ allow *bool }
+
+func (a *newKeyUsageAccess) UnmarshalJSON(data []byte) error {
+	if a.allow != nil || json.Unmarshal(data, &a.allow) != nil || a.allow == nil {
+		return errors.New("allow_account_usage must be a single boolean")
+	}
+	return nil
+}
+
 func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Name               string          `json:"name"`
-		DefaultProjectID   string          `json:"default_project_id"`
-		ExpiresDays        int             `json:"expires_days"`
-		Models             []string        `json:"models"`
-		ModelScope         string          `json:"model_scope"`
-		ChannelID          json.RawMessage `json:"channel_id"`
-		AllowMemberChannel json.RawMessage `json:"allow_member_channel"`
+		Name               string            `json:"name"`
+		DefaultProjectID   string            `json:"default_project_id"`
+		ExpiresDays        int               `json:"expires_days"`
+		Models             []string          `json:"models"`
+		ModelScope         string            `json:"model_scope"`
+		ChannelID          json.RawMessage   `json:"channel_id"`
+		AllowMemberChannel json.RawMessage   `json:"allow_member_channel"`
+		AllowAccountUsage  newKeyUsageAccess `json:"allow_account_usage"`
 	}
 	if err := decodeJSON(w, r, &input, 64<<10); err != nil {
 		badJSON(w, r, err)
@@ -283,6 +295,7 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	params.DefaultProjectID, params.ModelAllowlist = input.DefaultProjectID, input.Models
+	params.AllowAccountUsage = input.AllowAccountUsage.allow
 	key, err := s.store.CreateAPIKey(r.Context(), params)
 	if err != nil {
 		s.storeWriteError(w, r, "create API key", err)
@@ -292,7 +305,8 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"id": key.ID, "api_key": token, "prefix": params.KeyPrefix,
 		"channel_id": key.ChannelID, "channel_name": key.ChannelName, "allow_member_channel": key.AllowMemberChannel,
-		"expires_at": apiKeyExpiryJSON(key.ExpiresAt), "warning": "请安全保存 API Key，之后可在控制台再次查看。",
+		"allow_account_usage": key.AllowAccountUsage,
+		"expires_at":          apiKeyExpiryJSON(key.ExpiresAt), "warning": "请安全保存 API Key，之后可在控制台再次查看。",
 	})
 }
 
@@ -318,7 +332,10 @@ func (s *Server) newAPIKey(userID, name string, days int) (store.CreateAPIKeyPar
 }
 
 func (s *Server) notifyAPIKeyCreated(r *http.Request, key store.APIKey) {
-	s.audit(r, key.UserID, sessionFrom(r.Context()).ID, "api_key.created", true, "api_key", key.ID, map[string]any{"prefix": key.KeyPrefix, "channel_id": key.ChannelID, "allow_member_channel": key.AllowMemberChannel})
+	s.audit(r, key.UserID, sessionFrom(r.Context()).ID, "api_key.created", true, "api_key", key.ID, map[string]any{
+		"prefix": key.KeyPrefix, "channel_id": key.ChannelID, "allow_member_channel": key.AllowMemberChannel,
+		"allow_account_usage": key.AllowAccountUsage,
+	})
 	_, _ = s.store.CreateAlert(r.Context(), store.CreateAlertParams{
 		Type: "api_key_created", Severity: "info", UserID: key.UserID,
 		Title: "已创建新的 API Key", Details: map[string]any{"prefix": key.KeyPrefix},
@@ -384,6 +401,23 @@ func (s *Server) setAPIKeyStatus(w http.ResponseWriter, r *http.Request) {
 		s.audit(r, user.ID, sessionFrom(r.Context()).ID, eventType, true, "api_key", key.ID, map[string]any{"prefix": key.KeyPrefix})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": key.Status})
+}
+
+func (s *Server) setAPIKeyUsageAccess(w http.ResponseWriter, r *http.Request) {
+	var allow *bool
+	if !decodeAllowedJSONFields(w, r, 4096, map[string]any{"allow_account_usage": &allow}) {
+		return
+	}
+	if allow == nil || !validBillingResourceID(r.PathValue("id")) {
+		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid_api_key_usage_access", "请提供有效的 API Key ID 和账号用量查询开关")
+		return
+	}
+	actor := s.billingWriteParams(r, "", "修改 API Key 账号用量查询权限")
+	if err := s.store.SetAPIKeyUsageAccess(r.Context(), actor, r.PathValue("id"), *allow); err != nil {
+		s.storeWriteError(w, r, "update API key usage access", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"allow_account_usage": *allow})
 }
 
 func (s *Server) setAPIKeyExpiry(w http.ResponseWriter, r *http.Request) {
@@ -627,6 +661,7 @@ type adminAPIKey struct {
 	ChannelName          string     `json:"channel_name"`
 	ChannelRevoked       bool       `json:"channel_revoked,omitempty"`
 	AllowMemberChannel   bool       `json:"allow_member_channel"`
+	AllowAccountUsage    bool       `json:"allow_account_usage"`
 	AppID                string     `json:"app_id,omitempty"`
 	AppOfficial          bool       `json:"app_official,omitempty"`
 	ID                   string     `json:"id"`
@@ -681,8 +716,9 @@ func newAdminStateResponse(
 		response.APIKeys = append(response.APIKeys, adminAPIKey{
 			ID: value.ID, Name: value.Name, KeyPrefix: value.KeyPrefix, AppID: value.AppID,
 			ChannelID: value.ChannelID, ChannelName: value.ChannelName, ChannelRevoked: revokedKeyChannel(value), AllowMemberChannel: value.AllowMemberChannel,
-			DefaultProjectID: value.DefaultProjectID,
-			Status:           value.Status, SecretAvailable: value.SecretAvailable,
+			AllowAccountUsage: value.AllowAccountUsage,
+			DefaultProjectID:  value.DefaultProjectID,
+			Status:            value.Status, SecretAvailable: value.SecretAvailable,
 			ModelAllowlist: models, CreatedAt: value.CreatedAt,
 			ExpiresAt: apiKeyExpiryJSON(value.ExpiresAt), LastUsedAt: value.LastUsedAt,
 			HasSuccessfulRequest: value.HasSuccessfulRequest,

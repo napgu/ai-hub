@@ -153,6 +153,11 @@
             <p id="connect-key" class="muted hidden"></p>
           </div>
           <fieldset id="connect-channel" class="key-channel hidden" aria-label="新 Key 渠道"></fieldset>
+          <div id="connect-usage-new" class="key-usage-choice hidden">
+            <label class="check-label"><input id="connect-usage" type="checkbox" checked aria-describedby="connect-usage-help">允许应用查看账号额度与汇总用量</label>
+            <small id="connect-usage-help" class="muted">默认开启。应用可查询钱包余额、各份订阅、本人群组额度和全账号用量。取消后只能查询这把 Key 自身的用量和限制。</small>
+          </div>
+          <p id="connect-usage-existing" class="muted hidden"></p>
           <label class="check-label hidden" id="connect-reset-label"><input type="checkbox" id="connect-reset">重置有效期</label>
           <label id="connect-expiry">从现在起有效天数
             <input type="number" id="connect-days" min="0" max="365" value="0" required aria-describedby="connect-expiry-help">
@@ -600,7 +605,7 @@
             </div>
             <div id="resources-keys" class="resources-keys" role="group" aria-labelledby="keys-title">
               <div class="section-head subsection-head">
-                <div><h3 id="keys-title">API Keys</h3><p>请妥善保管密钥，并为不同用途创建独立 Key。</p></div>
+                <div><h3 id="keys-title">API Keys</h3><p>请为不同用途创建独立 Key 并妥善保管。<a href="#usage-query">用 Key 查询额度</a></p></div>
                 <div class="button-group">
                   <input type="search" id="lake-find-key" aria-label="搜索密钥" placeholder="搜索名称或前缀" autocomplete="off">
                   <select id="key-filter" aria-label="按创建方式筛选 API Key">
@@ -612,6 +617,7 @@
                 </div>
               </div>
               <p id="key-guidance" class="callout hidden" role="status"></p>
+              <p class="key-usage-note">新旧 Key 默认都能查看全账号额度与汇总用量，包括已授权的第三方应用。可在下方逐把修改查询权限。</p>
               <div id="keys" class="list panel loading" aria-live="polite" aria-busy="true">正在加载 API Keys…</div>
               <form id="model-routes-form" class="panel model-routes" aria-labelledby="model-routes-title" novalidate>
                 <div class="model-routes-head">
@@ -680,6 +686,36 @@
                 </div>
               </div>
             </div>
+
+            <details id="guide-usage-query" class="guide-optional">
+              <summary>查询额度与用量 · 终端和 CC Switch</summary>
+              <div class="panel guide-step-body">
+                <p>用本站 Key 调用 <code>GET /v1/usage</code>。查询免费，不消耗模型请求次数。默认可查看钱包、每份订阅、本人群组额度和今日用量。在 <a href="#keys">API Keys</a> 关闭账号查询权限后，只能查这把 Key 自身的数据。</p>
+                <h3>终端查询</h3>
+                <p>在本机将 <code>GATEWAY_API_KEY</code> 设为本站 Key，<code>AI_HUB_ORIGIN</code> 设为 <code id="guide-usage-origin">正在生成…</code>。请核对地址，勿在命令中写入密钥。</p>
+                <div class="code-card" data-guide-os="windows">
+                  <div class="code-toolbar"><span>Windows PowerShell</span><button type="button" class="secondary copy-button" data-copy-target="guide-usage-windows">复制命令</button></div>
+                  <pre><code id="guide-usage-windows">curl.exe -fsS "$env:AI_HUB_ORIGIN/v1/usage" -H "Authorization: Bearer $env:GATEWAY_API_KEY"</code></pre>
+                </div>
+                <div class="code-card hidden" data-guide-os="macos linux">
+                  <div class="code-toolbar"><span>macOS / Linux</span><button type="button" class="secondary copy-button" data-copy-target="guide-usage-unix">复制命令</button></div>
+                  <pre><code id="guide-usage-unix">curl -fsS "$AI_HUB_ORIGIN/v1/usage" -H "Authorization: Bearer $GATEWAY_API_KEY"</code></pre>
+                </div>
+                <h3>CC Switch 用量查询</h3>
+                <p>在 CC Switch 中打开本站供应商的用量查询，确认地址和 Key 均属本站。看总额可直接选内置 Sub2API，查看分项请选自定义并粘贴水源喵模板。保留 <code>{{baseUrl}}</code> 和 <code>{{apiKey}}</code> 占位符，测试通过后保存。</p>
+                <div class="guide-usage-templates">
+                  <div class="code-card">
+                    <div class="code-toolbar"><span>Sub2API · 参考总额</span><button type="button" class="secondary copy-button" data-copy-target="guide-usage-total">复制模板</button></div>
+                    <details class="guide-command"><summary>查看总额查询脚本</summary><pre><code id="guide-usage-total"></code></pre></details>
+                  </div>
+                  <div class="code-card">
+                    <div class="code-toolbar"><span>水源喵 · 分项明细</span><button type="button" class="secondary copy-button" data-copy-target="guide-usage-details">复制模板</button></div>
+                    <details class="guide-command"><summary>查看分项查询脚本</summary><pre><code id="guide-usage-details"></code></pre></details>
+                  </div>
+                </div>
+                <p class="guide-note">参考总额包含本人可用的共享额度，可能随其他成员使用而变化。各来源的模型范围、扣费条件和到期日不同。关闭账号查询权限时，请用分项模板查看本 Key 的数据。每日请求限额在 UTC 零点重置。</p>
+              </div>
+            </details>
 
             <article id="guide-prepare" class="guide-client guide-prepare panel hidden" aria-labelledby="guide-prepare-title">
               <div class="guide-step-body">
@@ -3049,6 +3085,7 @@ cli_auth_credentials_store = "file"</code></pre>
       <div id="browser-handoff-existing">
         <label>API Key<select id="browser-handoff-key" aria-describedby="browser-handoff-key-detail"></select></label>
         <p id="browser-handoff-key-detail" class="muted"></p>
+        <p id="browser-handoff-usage-existing" class="muted"></p>
       </div>
       <p id="browser-handoff-empty" class="muted hidden">没有可用的 API Key。仅可使用未过期且能取回完整值的密钥。</p>
       <button id="browser-handoff-new" type="button" class="text-button">创建新的 API Key</button>
@@ -3057,6 +3094,10 @@ cli_auth_credentials_store = "file"</code></pre>
         <label>有效天数<input id="browser-handoff-days" type="number" min="0" max="365" value="0" inputmode="numeric"></label>
         <small class="muted">0 表示无限期，最多可设置 365 天。</small>
         <fieldset id="browser-handoff-channel" class="key-channel" aria-label="新 Key 渠道"></fieldset>
+        <div class="key-usage-choice">
+          <label class="check-label"><input id="browser-handoff-usage" type="checkbox" checked aria-describedby="browser-handoff-usage-help">允许工作台查看账号额度与汇总用量</label>
+          <small id="browser-handoff-usage-help" class="muted">默认开启。工作台可查询钱包余额、各份订阅、本人群组额度和全账号用量。取消后只能查询这把 Key 自身的用量和限制。</small>
+        </div>
       </div>
       <label class="check-label"><input id="browser-handoff-remember" type="checkbox"><span>在这台设备记住密钥</span></label>
       <p id="browser-handoff-remember-help" class="muted">未勾选：密钥仅用于本次页面，刷新工作台后需要重新连接。</p>
@@ -3300,10 +3341,27 @@ cli_auth_credentials_store = "file"</code></pre>
         <small id="key-expiry-help" class="muted">0 表示无限期，最多可设置 365 天。</small>
       </div>
       <fieldset id="key-channel" class="key-channel" aria-label="新 Key 渠道"></fieldset>
+      <div class="key-usage-choice">
+        <label class="check-label"><input id="key-usage" type="checkbox" checked aria-describedby="key-usage-help">查看账号额度与汇总用量</label>
+        <small id="key-usage-help" class="muted">默认开启。持有者可查看钱包余额、各份订阅、本人群组额度和全账号用量，即使只允许调用部分模型。取消后只能查询这把 Key 自身的用量和限制。</small>
+      </div>
       <label>模型范围<select name="model_scope" id="key-model-scope"><option value="unrestricted">不额外限制模型</option><option value="restricted">仅允许所选模型</option></select></label>
       <div id="key-model-picker" class="hidden" aria-label="API Key 模型范围"></div>
       <p class="form-message hidden" role="alert"></p>
       <div class="actions"><button type="button" class="secondary" data-close>取消</button><button type="submit">创建 Key</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="key-usage-dialog" aria-labelledby="key-usage-title">
+    <form id="key-usage-form">
+      <div class="dialog-heading"><h2 id="key-usage-title">修改用量查询权限</h2><p id="key-usage-name"></p></div>
+      <div class="key-usage-choice">
+        <label class="check-label"><input id="key-usage-edit" type="checkbox" aria-describedby="key-usage-edit-help">查看账号额度与汇总用量</label>
+        <small id="key-usage-edit-help" class="muted">开启后，持有者能查询钱包余额、各份订阅、本人群组额度和全账号用量。关闭后只能查这把 Key 的到期时间、今日用量和自身限制。</small>
+      </div>
+      <p class="muted">保存后立即生效。模型权限和扣费方式保持不变。</p>
+      <p class="form-message hidden" role="alert"></p>
+      <div class="actions"><button type="button" class="secondary" data-close>取消</button><button type="submit">保存权限</button></div>
     </form>
   </dialog>
 

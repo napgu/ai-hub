@@ -444,12 +444,20 @@ func TestUpstreamAccountsDashboardIsOwnerOnlyAndHandlesLiveQuota(t *testing.T) {
 			t.Fatalf("upstream accounts dashboard JavaScript is missing %s", required)
 		}
 	}
+	// The standalone CC Switch extractor reads our own snake_case usage API.
+	// Keep checking the entire dashboard outside that embedded client.
+	before, template, found := strings.Cut(javascript, "function usageQueryTemplate(")
+	_, after, end := strings.Cut(template, "const guideProviders =")
+	if !found || !end {
+		t.Fatal("cannot locate the CC Switch usage template")
+	}
+	dashboard := before + after
 	for _, forbidden := range []string{
 		"`/admin/upstream-accounts/${encodeURIComponent(account.id)}/quota`, {method: \"POST\", body: \"{}\"}",
 		`result?.five_hour`, `result?.seven_day`, `result?.additional_windows`,
 		`used_ratio`, `remaining_ratio`, `resets_at`, `limitName`,
 	} {
-		if strings.Contains(javascript, forbidden) {
+		if strings.Contains(dashboard, forbidden) {
 			t.Fatalf("upstream accounts dashboard JavaScript still contains legacy or unsafe quota field %s", forbidden)
 		}
 	}

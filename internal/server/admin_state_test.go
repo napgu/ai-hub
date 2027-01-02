@@ -26,7 +26,7 @@ func TestAdminStateDTOFieldWhitelist(t *testing.T) {
 			ID: "key-id", PublicID: "sensitive-public-id", KeyPrefix: "cgk_v1_demo",
 			KeyHash: []byte("sensitive-key-hash"), UserID: "sensitive-user-id", DefaultProjectID: &projectID, Name: "CLI", Status: store.StatusActive,
 			ModelAllowlist: nil, CreatedAt: now, ExpiresAt: now.Add(24 * time.Hour), LastUsedAt: &lastUsed,
-			SecretAvailable: true, HasSuccessfulRequest: true,
+			SecretAvailable: true, HasSuccessfulRequest: true, AllowAccountUsage: true,
 		}},
 		[]store.WebAuthnCredential{{
 			ID: "passkey-id", UserID: "sensitive-user-id", CredentialID: []byte("sensitive-credential-id"),
@@ -79,8 +79,11 @@ func TestAdminStateDTOFieldWhitelist(t *testing.T) {
 	assertJSONKeys(t, document["user"].(map[string]any), "display_name", "id", "role", "username")
 	assertJSONKeys(t, document["projects"].([]any)[0].(map[string]any), "created_at", "id", "name", "slug", "status")
 	assertJSONKeys(t, document["api_keys"].([]any)[0].(map[string]any),
-		"allow_member_channel", "channel_id", "channel_name", "created_at", "default_project_id", "expires_at", "has_successful_request", "id", "key_prefix", "last_used_at", "model_allowlist", "name", "secret_available", "status",
+		"allow_account_usage", "allow_member_channel", "channel_id", "channel_name", "created_at", "default_project_id", "expires_at", "has_successful_request", "id", "key_prefix", "last_used_at", "model_allowlist", "name", "secret_available", "status",
 	)
+	if document["api_keys"].([]any)[0].(map[string]any)["allow_account_usage"] != true {
+		t.Fatal("account usage permission missing from API key")
+	}
 	assertJSONKeys(t, document["passkeys"].([]any)[0].(map[string]any),
 		"backup_eligible", "backup_state", "created_at", "id", "last_used_at", "nickname",
 	)
@@ -116,6 +119,7 @@ func TestAdminStateDTOUsesArraysAndNullAssociations(t *testing.T) {
 	}
 	if got := string(raw); !strings.Contains(got, `"default_project_id":null`) ||
 		!strings.Contains(got, `"last_used_at":null`) ||
+		!strings.Contains(got, `"allow_account_usage":false`) ||
 		!strings.Contains(got, `"has_successful_request":false`) ||
 		!strings.Contains(got, `"secret_available":false`) {
 		t.Fatalf("nullable API key associations were not encoded as null: %s", got)
